@@ -107,9 +107,9 @@ A Zigbee2MQTT `/set` stood in for the knob.
   original for it.
 - Temperature, a real drop (2026-11-29): the room sensor reported 22 at 12:36:39 and 21 at 13:08:32.
   Heatmaster opened the window at 13:08:33 (trigger `temperature`). The valve went to `heat` 7, and
-  climate `hvac_action` showed `off` with `window: open`. No one was asked beforehand; the user can
-  say whether a window was opened. The opening ended after its fixed 30 min: at 13:38:39 the valve was
-  `auto` 22 again, heating.
+  climate `hvac_action` showed `off` with `window: open`. The user confirmed a window had been
+  opened then: a true detection, one second after the sensor reported the fall. The opening ended
+  after its fixed 30 min: at 13:38:39 the valve was `auto` 22 again, heating.
 - Contact by config: the contact was added to the room's `contacts` through the config API (revision 5),
   because it has no area in Home Assistant and a label alone would not place it in a room. Heatmaster
   put `heatmaster_window_sensor` on it. Its reported closed state was then 34 s old, so for the rest
