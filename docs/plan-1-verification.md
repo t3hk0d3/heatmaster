@@ -90,3 +90,41 @@ Times are local (CET). The `chauffage` integration was uninstalled before the te
   At the start (15:52:46) the valve was asked at the first tick without a token, and 2 s later the room
   was an override at 22 with origin the valve (11 minutes under 0.3.0). The week, sent again with the
   next token, keeps the room `pending` until then.
+
+## Plan 3b (0.4.0): windows, room Кабинет (2026-11-28/29)
+
+Times are UTC. Both Кабинет contacts were unavailable (dead batteries), so the contact steps used a fake: a
+retained `{"state":"online"}` on `zigbee2mqtt/sensor/door/mancave-window/availability`, then
+`{"contact":…}` on the device topic. Afterwards the availability went back to a retained `offline`.
+A Zigbee2MQTT `/set` stood in for the knob.
+
+- Install (2026-11-28 13:01): the tag's release built `ghcr.io/t3hk0d3/heatmaster:0.4.0`. `main` was
+  fast-forwarded, the store reloaded, and the app updated in place from 0.3.1. Кабинет came up `in_sync`
+  (valve `auto` 22), no problems, the window settings at their defaults. Home Assistant had the window
+  binary sensor (attributes `triggers`, `open_contacts`, `since`, `suspended`, `limit_reached`), the
+  switches "Window handling" and "Temperature drop" and the four window selects. The valve's
+  `open_window` read back `OFF`. It was off already, so no write was made and the ledger records no
+  original for it.
+- Temperature, a real drop (2026-11-29): the room sensor reported 22 at 12:36:39 and 21 at 13:08:32.
+  Heatmaster opened the window at 13:08:33 (trigger `temperature`). The valve went to `heat` 7, and
+  climate `hvac_action` showed `off` with `window: open`. No one was asked beforehand; the user can
+  say whether a window was opened. The opening ended after its fixed 30 min: at 13:38:39 the valve was
+  `auto` 22 again, heating.
+- Contact by config: the contact was added to the room's `contacts` through the config API (revision 5),
+  because it has no area in Home Assistant and a label alone would not place it in a room. Heatmaster
+  put `heatmaster_window_sensor` on it. Its reported closed state was then 34 s old, so for the rest
+  of the 60 s close debounce it counted as not closed and showed in the opening's `triggers`. It
+  dropped out at the end of the debounce and held nothing.
+- Contact opens: open at 13:39:39.5. At 13:40:19.7 the valve was `heat` 7 (30 s debounce plus the
+  tick). The binary sensor was on with `open_contacts` naming the contact, and the climate showed
+  `hvac_action` `off`, `window: open`.
+- Person's change: setpoint 21 by `/set` at 13:40:30. The room became an override at 21 (origin the
+  valve, ending at the next change, 22:00) and the opening was suspended. The binary sensor went off
+  with `suspended: true`, and the climate showed `heat` 21 with `window: suspended`. Over the next 45 s
+  the valve stayed at 21: no write back.
+- Contact closes at 13:41:27. After the 60 s debounce the room had no opening and kept the override at 21.
+  Resuming the schedule (DELETE `/api/rooms/mancave/override`) put the valve back to `auto` 22.
+- Label to config: taking `heatmaster_window_sensor` off the contact in Home Assistant became revision 6,
+  with the contact gone from the room.
+- Not run: the 2 h limit and its notification (optional), and a faked temperature drop (the real
+  one above covered the rule). No notification was raised; there were no problems at the end.
