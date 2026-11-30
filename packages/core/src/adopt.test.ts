@@ -131,6 +131,7 @@ function valve(options: {
   ctx?: AdapterContext;
   week?: SavedWeek | undefined;
   previousPoints?: readonly number[];
+  writtenPoints?: readonly number[];
 }): JudgedValve {
   return {
     valveId: options.valveId ?? V,
@@ -143,6 +144,7 @@ function valve(options: {
     week: options.week,
     previousPoints:
       options.previousPoints === undefined ? undefined : new Set(options.previousPoints),
+    writtenPoints: options.writtenPoints === undefined ? undefined : new Set(options.writtenPoints),
   };
 }
 
@@ -1019,6 +1021,72 @@ describe("adopt", () => {
             ),
           );
           expect(result.thermostat).toBe(thermostat);
+        });
+      });
+    });
+
+    describe("a week just written, not yet confirmed (seed 1481946975)", () => {
+      /** A TRV-ZBT holding an adopted knob turn, its week written and no message heard since. */
+      const holding = makeExpectation({ confirmed: adoptedAuto(17.5) });
+      describe("With the valve showing auto 20, the written week's point at heardAt", () => {
+        const thermostat = byValve(17.5);
+        const result = adopt(
+          input(
+            [
+              valve({
+                model: "trv_zbt",
+                shows: seen("auto", 20),
+                expectation: holding,
+                writtenPoints: [20],
+              }),
+            ],
+            thermostat,
+          ),
+        );
+        it("the room keeps its override", () => {
+          expect(result.thermostat).toBe(thermostat);
+        });
+        it("the schedule group is not written again", () => {
+          expect(result.resend).toEqual(new Set());
+        });
+        it("its expectation is unchanged", () => {
+          expect(expectationOf(result)).toBe(holding);
+        });
+      });
+      describe("With the valve showing auto 24, no point of the written week", () => {
+        it("an override at 24", () => {
+          const result = adopt(
+            input(
+              [
+                valve({
+                  model: "trv_zbt",
+                  shows: seen("auto", 24),
+                  expectation: holding,
+                  writtenPoints: [20],
+                }),
+              ],
+              byValve(17.5),
+            ),
+          );
+          expect(result.thermostat).toEqual(byValve(24));
+        });
+      });
+      describe("With the valve confirmed heat 22 and showing auto 20, the written week's point", () => {
+        it("the room goes back to its schedule (auto pressed at the valve)", () => {
+          const result = adopt(
+            input(
+              [
+                valve({
+                  model: "trv_zbt",
+                  shows: seen("auto", 20),
+                  expectation: makeExpectation({ confirmed: heat(22) }),
+                  writtenPoints: [20],
+                }),
+              ],
+              apiOverride(22),
+            ),
+          );
+          expect(result.thermostat).toBe(SCHEDULE);
         });
       });
     });

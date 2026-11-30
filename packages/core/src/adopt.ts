@@ -41,6 +41,7 @@ export type JudgedValve = Readonly<{
   ctx: AdapterContext;
   week: SavedWeek | undefined;
   previousPoints: ReadonlySet<number> | undefined;
+  writtenPoints: ReadonlySet<number> | undefined;
 }>;
 
 /** A report no expected state explains; `before` is the valve's confirmed state before it. */
@@ -138,6 +139,22 @@ function previousPoint(valve: JudgedValve, known: readonly ThermostatWanted[]): 
     seen.setpoint !== undefined &&
     previousPoints?.has(seen.setpoint) === true &&
     known.some(scheduledAuto)
+  );
+}
+
+/**
+ * The report is a point of the week Heatmaster last wrote to the valve, before a message after the
+ * write confirmed that week: an `auto` state is expected and it shows `auto` at a value in force
+ * near its `heardAt` in that week. A valve in `auto`, a held value too, takes a new week's value at
+ * once (M1), so this is Heatmaster's doing, not a person's change.
+ */
+function writtenPoint(valve: JudgedValve, known: readonly ThermostatWanted[]): boolean {
+  const { seen, writtenPoints } = valve;
+  return (
+    seen.mode === "auto" &&
+    seen.setpoint !== undefined &&
+    writtenPoints?.has(seen.setpoint) === true &&
+    known.some((x) => x.mode === "auto")
   );
 }
 
@@ -273,6 +290,8 @@ function judge(valve: JudgedValve, roomId: string): Judging {
   }
   // A point of the week the valve ran before: its new week did not land, so it is written again.
   if (previousPoint(valve, known)) return { expectation: e, change: undefined, resend: true };
+  // A point of the week just written: the valve took it before Heatmaster heard that it landed.
+  if (writtenPoint(valve, known)) return { expectation: e, change: undefined, resend: false };
   // R4.6: a person's change. The saved week is kept: while the valve's week is unconfirmed it
   // still gives the points that explain an adopted `auto` value (R23, R24; fix round 1).
   return {

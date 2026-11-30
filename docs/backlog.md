@@ -38,9 +38,6 @@ Known follow-ups left after 0.4.0.
 - **Measurements pending (M18–M20).** M18 and M19: a knob turn in `heat` and in `off` on the TRVZB and TRV-ZBT (the
   window writes and `resume_heating` assume the 3a reports). M20: whether a valve's own window detection in a room
   Heatmaster does not watch changes its mode (3a would adopt that as a person's change). Docs change if they differ.
-- **Pre-existing 3a simulator failure (P-keep).** Seed 1481946975 fails on `main` too: "place valve 0 in room a, knob
-  valve 1 +1, edit alt 0, edit default 0, turn valve 0 +1" ends with "b is override 20, the turn left override 17.5".
-  Needs its own diagnosis.
 - **P-own exclusion is sticky.** The simulator's P-own leaves out a valve that changed rooms while a write to it was
   unconfirmed, for the rest of the run; a valve removed and re-added to the same room with a write in flight is not
   covered. The behaviour itself is a known limit (README).

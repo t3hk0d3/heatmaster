@@ -824,7 +824,8 @@ const NOTHING_SEEN: ThermostatSeen = { mode: undefined, setpoint: undefined };
  * `vm` must already have noted this tick's desired schedule values. The expectation's saved week
  * counts only when it was kept for this room. The weeks the valve may still run instead of the
  * desired one are its previous week and a saved week of another key; their points near its
- * `heardAt` are `previousPoints`.
+ * `heardAt` are `previousPoints`. The points near `heardAt` of the week last written to it, when
+ * that is the desired week, are `writtenPoints`: it may run that week before a message confirms it.
  */
 function judgedValve(
   valveId: string,
@@ -853,6 +854,7 @@ function judgedValve(
       ? undefined
       : { key, values: [...values].sort((a, b) => a - b) };
   const previous = expectation?.roomId === plan.room.id ? expectation.previous : undefined;
+  const written = expectation?.roomId === plan.room.id ? expectation.written : undefined;
   const others = [previous, saved?.key === key ? undefined : saved].flatMap((w) =>
     w === undefined ? [] : [w],
   );
@@ -867,6 +869,10 @@ function judgedValve(
     previousPoints: otherGroupActive(spec, state)
       ? undefined
       : savedPointValues(spec, others, state?.heardAt, now.timeZoneId),
+    writtenPoints:
+      otherGroupActive(spec, state) || written?.key !== key
+        ? undefined
+        : savedPointValues(spec, [written], state?.heardAt, now.timeZoneId),
   };
 }
 

@@ -1091,6 +1091,29 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       );
     });
 
+    describe("With the TRV-ZBT holding a knob turn when its room's week changes (seed 1481946975, P-keep)", () => {
+      const plan: FaultPlan = {
+        initial: { ...initial, intervalMin: 1 },
+        steps: [
+          { k: "place", valve: 0, room: "a" },
+          { k: "wait", seconds: 30 },
+          { k: "knob", valve: 1, clicks: 1 },
+          { k: "wait", seconds: 30 },
+          { k: "edit", schedule: "alt", variant: 0 },
+          { k: "wait", seconds: 30 },
+          { k: "edit", schedule: "default", variant: 0 },
+        ],
+        turn: { valve: 0, clicks: 1 },
+      };
+      it(
+        "the new week's value it takes is not a person's change, and every property holds",
+        () => {
+          nothingBroken(execute(plan).report);
+        },
+        PLAN_MS,
+      );
+    });
+
     describe("With the TRV-ZBT released, managed again in another room, and its first week write lost (seed 1578396460)", () => {
       const plan: FaultPlan = {
         initial: { ...initial, intervalMin: 1 },
