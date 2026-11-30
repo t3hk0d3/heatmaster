@@ -18,7 +18,7 @@ Short list; the sections below hold the measurements. Fixtures: `packages/core/t
 2. **Writes land in 0.35–2.6 s** (fresh report). Time out a write after 120 s, not less. All writes during M2 landed.
 3. **Activation is `none` on both models.** A new schedule takes effect within ~20 s (TRVZB acts up to ~40 s late, TRV-ZBT ~1 s); no mode toggle is needed.
 4. **Setpoint written in auto:** TRVZB switches to `heat`; TRV-ZBT stays in `auto` and holds until the next schedule point. Never write a setpoint to a TRVZB that should stay in auto.
-5. **TRV-ZBT days are write-only.** Messages after a `schedule_group_to_edit` change carry the previous group's cached days with a fresh `last_seen`, so day keys cannot be trusted as group readback. Write groups via `schedule_group_to_edit`; the valve runs `schedule_active_group` (switch shows within ~1.2 s and applies at once). Edit group survives a Z2M restart (cache).
+5. **TRV-ZBT days read back (M24, 2026-12-01; replaces "write-only" of 2026-11-15).** With edit group = active group = 3, a `get` of one day is answered with group 3's week, and a day write's answer carries the written days. After a `schedule_group_to_edit` change, the first message repeats the old `last_seen` with the previous group's days; the next one, ~1.2 s later with a fresh `last_seen`, carries the new group's days. **After a Zigbee2MQTT restart the valve answers edit group 1** (the replay still says 3); writing `schedule_group_to_edit: 3` brings group 3's days back. Trust days only from a fresh message naming edit group 3. Whether a write that never reached the valve enters Zigbee2MQTT's cache was not measured (user skipped).
 6. **TRVZB days have no `get`** (access 3); a day `get` is ignored. TRV-ZBT day `get` yields 7 messages.
 7. **`get` answers in 0.13–15.8 s** with the whole cached state and a fresh `last_seen`; asking two keys can yield two messages.
 8. **Seven identical days in one message become one radio command** (`scheduleGroup`, day mask 127). Send whole weeks in one message.
@@ -355,3 +355,29 @@ On both models, through Zigbee2MQTT `/set`, `ON` and `OFF` in turn:
 - **Spelling:** `"ON"` / `"OFF"` on both models. The TRV-ZBT also reports `open_window_detected` (boolean); the TRVZB does not.
 - **Side effects:** the write changed no other key (mode, setpoint and frost protection unchanged).
 - Both valves were restored to their cards (mancave OFF at 20:30:15, window valve ON at 20:30:47) and confirmed by a `get`.
+
+## Seasons (plan 3c, Task 1, 2026-11-30 and 2026-12-01, local time CET)
+
+Tools: `seq.mjs` (timed `/set` and `/get` on one valve, every message logged with its `last_seen`). Heatmaster's writes were held (stop-writing button, released through `/api/hold`) while Кабинет's valve was written. Both valves were restored to their cards and confirmed by a fresh report.
+
+### M21: another weekday written in `auto`
+- **TRV-ZBT** (`living-room/window`, Monday 23:36, current point 16): Thursday of the active group written with other points. Setpoint stayed 16, mode `auto`, for 2 min.
+- **TRV-ZBT with a hold** (`{auto, 20}`, 23:38): Friday written. The hold at 20 survived for 2 min.
+- **TRVZB** (`mancave`, Tuesday 00:18, `auto` 18): Thursday written. Setpoint and mode unchanged; no further report for 2 min.
+- **Result:** writing a day that is not today disturbs neither model. Approach B (days written ahead) stands.
+
+### M22: another weekday written in `heat` at 7 °C
+- TRV-ZBT (Saturday) and TRVZB (Friday): `heat 7` unchanged for 2 min. A held room is not knocked by days written ahead.
+- On the way into `heat 7` the TRV-ZBT showed `auto 17` and the TRVZB `heat 18` for under 2 s (M14's half-applied states).
+
+### M23: outdoor history
+- `weather.weer_home` through the recorder (read via Home Assistant's history API, 2026-11-28 23:00 to 2026-11-30 23:44): 298 states over 48 h, a state every ~10 min (gaps 0.3–10.8 min), the first at the window's start. Every state has `attributes.temperature` and `temperature_unit: "°C"`; range 1.2–7.5 °C.
+- The raw websocket shape of `history/history_during_period` was not captured (the tool normalises it); the server follows Home Assistant's documented compressed form.
+
+### M24: TRV-ZBT read-back (edit group = active group = 3)
+- **(a)** A `get` of `weekly_schedule_monday` gave 7 messages with fresh `last_seen`, carrying group 3's week (a distinct Sunday written to group 3 was in them).
+- **(b)** A Sunday write to group 3: the echo (old `last_seen`) and the answer 0.1 s later (fresh) both carried the written Sunday; a later `get` returned it.
+- **(d)** Edit group 3 → 1: the first message (old `last_seen`) still showed group 3's Sunday; 1.2 s later a fresh message showed group 1's. 1 → 3: the same, the other way. Settle ≈ 1.2 s; 15 s is ample.
+- **(c)** Zigbee2MQTT restarted (00:24): the replays said edit group 3 with group 3's days, but the first `get` afterwards was answered with **edit group 1** and group 1's days. Writing `schedule_group_to_edit: 3` alone brought group 3's days (unchanged on the valve) in the next fresh message.
+- **(e)** A day write that never reaches the valve: not measured (user, 2026-12-01: skip pulling batteries).
+
