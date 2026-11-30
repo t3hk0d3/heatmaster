@@ -83,6 +83,9 @@ Known follow-ups left after 0.4.0.
 
 - `packages/server/src/main.test.ts` "the seven days are published once…" is load-flaky (asserts ≤ 31 s simulated).
 - MQTT takeover tests use four real 150 ms sleeps.
+- The simulator's property budget (`SLOW_MS`, 120 s) does not cover the dev profile's 100 runs for every seed: with
+  seed 1481946975 the convergence property takes 155–170 s on its own. There is no way to pass a seed from the command
+  line (`FC_PROFILE` sets only the CI seed).
 - No test for a failed save of the fresh-install config at start; the label-write merge copy is not updated by an
   earlier delete in the same batch; no runtime test for the N1 stranded rule before `bridge/devices` arrives.
 
