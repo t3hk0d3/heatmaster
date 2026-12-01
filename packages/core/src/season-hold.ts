@@ -83,10 +83,11 @@ export function holdDropSettles(hold: SeasonHold | undefined, nowMs: number): bo
 
 /**
  * One tick of a room's hold. A room no longer held drops its hold; a newly held one starts a hold
- * since now. A person's change judged while the hold held the valves (and the window did not) is
- * dropped under `ignore`: the room keeps its previous thermostat and the hold's `droppedAt` is now.
- * The hold holds the valves unless the room is off or its override is exempt. Returns the given
- * hold object when it does not change.
+ * since now. A person's change judged during a saved hold, while the room was not off and the
+ * window did not hold the valves, is dropped under `ignore`, an exempt override's room included:
+ * the room keeps its previous thermostat and the hold's `droppedAt` is now. The hold holds the
+ * valves unless the room is off or its override is exempt. The status is `ignored` while a dropped
+ * change settles. Returns the given hold object when it does not change.
  */
 export function seasonHoldStep(
   hold: SeasonHold | undefined,
@@ -99,19 +100,21 @@ export function seasonHoldStep(
   }
   let h: SeasonHold = hold ?? { since: nowMs, droppedAt: undefined };
   const exempt = (t: Thermostat): boolean => holdExempt(t, h, settings.manualChange);
-  const heldBefore =
-    hold !== undefined && previous.kind !== "off" && !exempt(previous) && !input.windowHeld;
+  // A change during an exempt override is dropped too: the override keeps heating (ruling, S6).
+  const heldBefore = hold !== undefined && previous.kind !== "off" && !input.windowHeld;
   let t = thermostat;
   if (input.personChange && heldBefore && settings.manualChange === "ignore") {
     t = previous;
     h = { ...h, droppedAt: nowMs };
   }
   const holdsValves = t.kind !== "off" && !exempt(t);
-  const state = exempt(t)
-    ? "resumed"
-    : t.kind === "override" || holdDropSettles(h, nowMs)
-      ? "ignored"
-      : "held";
+  const state = holdDropSettles(h, nowMs)
+    ? "ignored"
+    : exempt(t)
+      ? "resumed"
+      : t.kind === "override"
+        ? "ignored"
+        : "held";
   return {
     hold: h,
     thermostat: t,

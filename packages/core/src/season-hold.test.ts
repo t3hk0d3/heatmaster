@@ -177,6 +177,60 @@ describe("season-hold", () => {
       });
     });
 
+    describe("With a person's change under ignore during an exempt override", () => {
+      const running = makeThermostat({ since: HOLD.since - MINUTE_MS });
+      const adopted = makeThermostat({
+        target: 25,
+        since: NOW_MS,
+        origin: { source: "valve", valveId: "z2m:1" },
+      });
+      const change = input({
+        settings: IGNORE,
+        thermostat: adopted,
+        previous: running,
+        personChange: true,
+      });
+      const step = seasonHoldStep(HOLD, change, NOW_MS);
+      it("keeps the exempt override", () => {
+        expect(step.thermostat).toBe(running);
+      });
+      it("sets droppedAt", () => {
+        expect(step.hold).toEqual({ ...HOLD, droppedAt: NOW_MS });
+      });
+      it("does not hold the valves", () => {
+        expect(step.holdsValves).toBe(false);
+      });
+      it("shows ignored while the dropped change settles, then resumed", () => {
+        expect(step.status?.state).toBe("ignored");
+        const settled = seasonHoldStep(
+          step.hold,
+          input({ settings: IGNORE, thermostat: running, previous: running }),
+          NOW_MS + 11 * SECOND_MS,
+        );
+        expect(settled.status?.state).toBe("resumed");
+      });
+    });
+
+    describe("With a person's change under resume_heating during an exempt override", () => {
+      const running = makeThermostat({ since: HOLD.since - MINUTE_MS });
+      const adopted = makeThermostat({
+        target: 25,
+        since: NOW_MS,
+        origin: { source: "valve", valveId: "z2m:1" },
+      });
+      const step = seasonHoldStep(
+        HOLD,
+        input({ thermostat: adopted, previous: running, personChange: true }),
+        NOW_MS,
+      );
+      it("adopts the change", () => {
+        expect([step.thermostat, step.hold]).toEqual([adopted, HOLD]);
+      });
+      it("keeps it exempt", () => {
+        expect([step.holdsValves, step.status?.state]).toEqual([false, "resumed"]);
+      });
+    });
+
     describe("With a person's change while the window held the valves", () => {
       it("leaves it to the window step", () => {
         const step = seasonHoldStep(

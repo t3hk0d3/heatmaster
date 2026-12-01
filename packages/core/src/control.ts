@@ -768,9 +768,10 @@ function stepWindows(
  * Runs each planned room's season hold step after the window step (while the state is readable).
  * `before` holds the plans before judging. A person's change is the hold's only when the saved
  * opening did not hold the valves (S7); under `ignore` its adoption is discarded and the hold's
- * `droppedAt` is now; the expectations adoption recorded stay. While the opening holds the valves
- * its settle stands; while the hold does, only a dropped change settles them; otherwise the settle
- * stands as the window step left it.
+ * `droppedAt` is now (an exempt override keeps heating); the expectations adoption recorded stay.
+ * While the opening holds the valves its settle stands; while the hold does, only a dropped change
+ * (the hold's, or the window's within its settle) settles them; otherwise a dropped change settles
+ * them too.
  */
 function stepSeasons(
   plans: ReadonlyMap<string, RoomPlan>,
@@ -798,10 +799,15 @@ function stepSeasons(
       },
       nowMs,
     );
-    const settling =
-      !plan.window.holdsValves && step.holdsValves
-        ? holdDropSettles(step.hold, nowMs)
-        : plan.settling;
+    // The window's settle stands while it holds the valves; a held room settles only for a dropped
+    // change, the window's (one that closed within the settle) or the hold's; otherwise both add
+    // to 3a's.
+    const dropSettles =
+      holdDropSettles(step.hold, nowMs) || windowDropSettles(plan.window.opening, nowMs);
+    let settling = plan.settling;
+    if (!plan.window.holdsValves) {
+      settling = step.holdsValves ? dropSettles : plan.settling || dropSettles;
+    }
     stepped.set(roomId, {
       ...plan,
       thermostat: step.thermostat,

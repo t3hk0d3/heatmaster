@@ -5932,6 +5932,96 @@ describe("control", () => {
       });
     });
 
+    describe("With a knob turned under ignore while a pre-hold override heats", () => {
+      const override = makeThermostat({
+        rule: "manual",
+        endsAt: undefined,
+        since: msOf("2026-05-31T20:00"),
+      });
+      let base = withThermostat(heldPair("2026-06-10T12:00", { manualChange: "ignore" }), override);
+      for (const id of [V, V2]) base = overridden(base, id);
+      const turned = hear(base, { system_mode: "heat", setpoint: 25 });
+      const first = tick(turned);
+      it("keeps the override", () => {
+        expect(stateAfter(first).rooms.get(BUILDER_ROOM)).toEqual(override);
+      });
+      it("publishes nothing within 10 s", () => {
+        expect(thermostatWrites(first.effects)).toEqual([]);
+        const soon = tick(next(turned, first, 5 * SECOND_MS));
+        expect(thermostatWrites(soon.effects)).toEqual([]);
+      });
+      it("republishes the override to the turned valve after 10 s", () => {
+        const after = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([{ system_mode: "heat", setpoint: 22 }]);
+      });
+    });
+
+    describe("With a knob turned under resume_heating while a pre-hold override heats", () => {
+      it("adopts the change, which keeps heating", () => {
+        const override = makeThermostat({
+          rule: "manual",
+          endsAt: undefined,
+          since: msOf("2026-05-31T20:00"),
+        });
+        let base = withThermostat(heldPair("2026-06-10T12:00"), override);
+        for (const id of [V, V2]) base = overridden(base, id);
+        const turned = hear(base, { system_mode: "heat", setpoint: 25 });
+        const first = tick(turned);
+        expect(stateAfter(first).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 25,
+        });
+        const after = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(after, V2))).toEqual([{ system_mode: "heat", setpoint: 25 }]);
+      });
+    });
+
+    describe("With a window's drop settling as the window closes into a hold", () => {
+      it("publishes nothing to the turned valve until the window's settle ends", () => {
+        let base = withWindow(heldPair("2026-06-10T12:00"), { manualChange: "ignore" });
+        // The turned valve's change was dropped by the window 5 s ago; its adoption is kept.
+        base = overridden(base, V);
+        const opened = withOpening(
+          base,
+          makeOpening({
+            startedAt: nowOf(base) - 10 * MINUTE_MS,
+            droppedAt: nowOf(base) - 5 * SECOND_MS,
+          }),
+        );
+        const world = withContact(opened, contactAt(opened, false, 61 * SECOND_MS));
+        const first = tick(world);
+        expect(thermostatWrites(first.effects, V)).toEqual([]);
+        const after = tick(next(world, first, 6 * SECOND_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("With a TRV-ZBT off under a window receiving the hold's heat 7", () => {
+      it("adopts nothing from its off 7, then heat 7", () => {
+        let base = withWindow(heldPair("2026-06-10T12:00"), { action: "off" });
+        for (const id of [V, V2]) {
+          base = confirmedAt(withValues(base, { system_mode: "off" }, id), OFF_WANTED, id);
+        }
+        const opened = withOpening(base, makeOpening({ startedAt: nowOf(base) - 10 * MINUTE_MS }));
+        const world = withContact(opened, contactAt(opened, false, 61 * SECOND_MS));
+        const wrote = tick(world);
+        expect(publishes(valveEffects(wrote, V2))).toEqual([FROST_HEAT]);
+        const t = nowOf(world);
+        const half = hear(
+          next(world, wrote, 0),
+          { system_mode: "off", setpoint: 7 },
+          t + SECOND_MS,
+          V2,
+        );
+        const first = tick(later(half, 2 * SECOND_MS));
+        const full = hear(next(half, first, 0), FROST_HEAT, t + 3 * SECOND_MS, V2);
+        const second = tick(later(full, 4 * SECOND_MS));
+        expect(stateAfter(first).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(stateAfter(second).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(thermostatWrites([...first.effects, ...second.effects], V2)).toEqual([]);
+      });
+    });
+
     describe("With the hold just written and the valve's half-applied report (TRVZB heat 7 echo, TRV-ZBT off 17)", () => {
       it("adopts nothing", () => {
         const heat = pairOn("2026-05-31T23:00", "2026-06-01T00:00");
