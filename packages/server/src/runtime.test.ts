@@ -906,6 +906,24 @@ function roomStatus(rig: Rig, roomId: string): RoomStatus | undefined {
   return rig.rt.snapshot().rooms.find((room) => room.roomId === roomId)?.status;
 }
 
+/** The `season` of state.json, as written. */
+function savedSeason(rig: Rig): Record<string, unknown> {
+  return readJson(path.join(rig.dataDir, "state.json")).season as Record<string, unknown>;
+}
+
+const OUTDOOR_SOURCE = "ha:weather.home";
+
+/** Valve A managed in the living room; the house reads its outdoor value from `source`. */
+function outdoorSeed(source = OUTDOOR_SOURCE): Seed {
+  const config = raw();
+  const document = {
+    ...config,
+    settings: { ...config.settings, seasons: { outdoor: { source } } },
+  } as RawConfig;
+  housesOf.set(document, housesOf.get(config) ?? DEFAULT_HOUSE);
+  return { config: document, ledger: [record(A)] };
+}
+
 describe("runtime", () => {
   describe("executeEffects", () => {
     describe("With saveLedger, writeOriginalsCopy, saveConfig, publish", () => {
@@ -3386,6 +3404,19 @@ describe("runtime", () => {
         const error = await rejectionOf(rig.rt.apply(raw({ timezone: null }), APPLY));
         expect(codeOf(error)).toBe("timezone_missing");
         expect(rig.stores.calls).toEqual([]);
+      });
+    });
+
+    describe("With a config changing the source", () => {
+      it("watches the new source", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: outdoorSeed(), ha });
+        expect(ha.outdoorWatches().at(-1)?.entityId).toBe("weather.home");
+        await rig.rt.apply(outdoorSeed("ha:sensor.outside").config, APPLY);
+        expect(ha.outdoorWatches().at(-1)).toEqual({
+          entityId: "sensor.outside",
+          windowMs: 24 * HOUR,
+        });
       });
     });
   });
@@ -6065,6 +6096,97 @@ describe("runtime", () => {
         expect(world?.now.epochMilliseconds).toBe(T);
         expect(world?.thermostats?.rooms.get("living")).toMatchObject({ since: T });
         expect(world?.thermostats?.valves.get(A)?.sent[0]?.at).toBe(T);
+      });
+    });
+
+    describe("With a weather source at 14 °C for a day in autumn_spring", () => {
+      /** 16 Nov is in autumn_spring; the source has read 14 °C since a day ago. */
+      async function warmDay(): Promise<Rig> {
+        const ha = createStubHaLink();
+        const dayAgo = T - 24 * HOUR;
+        ha.setOutdoor({
+          samples: [{ celsius: 14, at: dayAgo }],
+          state: "available",
+          since: dayAgo,
+          watchedAt: dayAgo,
+        });
+        const rig = await boot({ seed: outdoorSeed(), ha });
+        await inSync(rig, [A]);
+        await rig.advance(TICK_INTERVAL_MS);
+        return rig;
+      }
+
+      it("saves the gate closed", async () => {
+        const rig = await warmDay();
+        expect(savedSeason(rig).gate).toMatchObject({ state: "closed" });
+      });
+
+      it("publishes freeze protection to the room's valve", async () => {
+        const rig = await warmDay();
+        expect(sends(rig, A).map((send) => send.payload)).toContainEqual({
+          system_mode: "heat",
+          occupied_heating_setpoint: 7,
+        });
+      });
+    });
+
+    describe("With HA down at start", () => {
+      async function downAtStart(): Promise<Rig> {
+        const ha = createStubHaLink();
+        ha.setState("down");
+        const rig = await boot({ seed: outdoorSeed(), ha });
+        await rig.advance(5 * TICK_INTERVAL_MS);
+        return rig;
+      }
+
+      it("reads the outdoor source as unknown", async () => {
+        await downAtStart();
+        expect(tickWorlds.at(-1)?.outdoor?.state).toBe("unknown");
+      });
+
+      it("raises no outdoor problem", async () => {
+        const rig = await downAtStart();
+        expect(problemKinds(rig.rt.snapshot())).not.toContain("outdoor_unavailable");
+        expect(problemKinds(rig.rt.snapshot())).not.toContain("outdoor_source_missing");
+      });
+    });
+  });
+
+  describe("seasonCommand", () => {
+    describe("With summer", () => {
+      it("saves the force in state.json", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const at = rig.clock.nowMs();
+        await rig.rt.seasonCommand("summer");
+        expect(savedSeason(rig).forced).toMatchObject({ season: "summer", at });
+      });
+
+      it("ticks", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const before = tickWorlds.length;
+        await rig.rt.seasonCommand("summer");
+        expect(tickWorlds.length).toBe(before + 1);
+        expect(rig.rt.snapshot().season?.season).toBe("summer");
+      });
+    });
+
+    describe("With the state save failing", () => {
+      it("rejects", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.stores.fail.state = 1;
+        const error = await rejectionOf(rig.rt.seasonCommand("summer"));
+        expect(codeOf(error)).toBe("io_failed");
+      });
+
+      it("keeps the season as it was", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.stores.fail.state = 1;
+        await rejectionOf(rig.rt.seasonCommand("summer"));
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.rt.snapshot().season).toMatchObject({
+          season: "autumn_spring",
+          forced: undefined,
+        });
       });
     });
   });

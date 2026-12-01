@@ -86,6 +86,7 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     valveIds: [],
     sensorIds: [],
     window: undefined,
+    seasonOff: undefined,
     status: undefined,
     ...over,
   };
@@ -118,6 +119,7 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     transportFaults: {},
     areaNames: {},
     schedules: [],
+    season: undefined,
     ...over,
   };
 }

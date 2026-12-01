@@ -63,6 +63,7 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     transportFaults: {},
     areaNames: {},
     schedules: [],
+    season: undefined,
     ...over,
   };
 }

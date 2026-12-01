@@ -32,7 +32,10 @@ export type FakeHa = Readonly<{
   /** For `HaOptions`: the base address, without a path. */
   url: string;
   setConfig(config: Readonly<{ time_zone: string; language: string }>): void;
-  /** Stores a full state object whose three times are `at`, and sends `state_changed`. */
+  /**
+   * Stores a full state object whose three times are `at`, records it in the entity's history, and
+   * sends `state_changed`.
+   */
   setState(
     entityId: string,
     state: string,
@@ -94,6 +97,8 @@ export type FakeHa = Readonly<{
   writes(): readonly Readonly<Record<string, unknown>>[];
   /** Every `call_service` received, in order, as sent without its `id`. */
   services(): readonly Readonly<Record<string, unknown>>[];
+  /** Every `history/history_during_period` received, in order, as sent without its `id`. */
+  histories(): readonly Readonly<Record<string, unknown>>[];
   /** While on, every label write fails with `unauthorized`, as for a user who is not an admin. */
   answerUnauthorized(on: boolean): void;
   /** The next label write is received and never answered. */
@@ -109,6 +114,13 @@ interface StateObject {
   last_updated: string;
   last_reported?: string;
   context: Record<string, unknown>;
+}
+
+/** One recorded state of an entity, as the recorder keeps it. */
+interface Recorded {
+  readonly state: string;
+  readonly attributes: Readonly<Record<string, unknown>>;
+  readonly at: number;
 }
 
 interface Subscription {
@@ -165,6 +177,8 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   let acceptedCount = 0;
   const written: Readonly<Record<string, unknown>>[] = [];
   const serviceCalls: Readonly<Record<string, unknown>>[] = [];
+  const historyCalls: Readonly<Record<string, unknown>>[] = [];
+  const recorded = new Map<string, Recorded[]>();
   let unauthorized = false;
   let stalling = false;
   const coalesced = new Map<string, () => void>();
@@ -322,6 +336,29 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     }
   }
 
+  /**
+   * The recorder's answer in Home Assistant's compressed form: per entity `{ s, a, lu }`, `lu` in
+   * seconds. With `include_start_time_state` the state in force at `start_time` comes first, its
+   * `lu` moved to `start_time`.
+   */
+  function history(message: Readonly<Record<string, unknown>>): Record<string, unknown> {
+    const startMs = Date.parse(String(message.start_time));
+    const ids = Array.isArray(message.entity_ids) ? (message.entity_ids as string[]) : [];
+    const answer: Record<string, unknown> = {};
+    for (const id of ids) {
+      const entries = [...(recorded.get(id) ?? [])].sort((a, b) => a.at - b.at);
+      const before = entries.filter((entry) => entry.at < startMs).at(-1);
+      const rows = entries
+        .filter((entry) => entry.at >= startMs)
+        .map((entry) => ({ s: entry.state, a: { ...entry.attributes }, lu: entry.at / 1000 }));
+      if (message.include_start_time_state === true && before !== undefined) {
+        rows.unshift({ s: before.state, a: { ...before.attributes }, lu: startMs / 1000 });
+      }
+      if (rows.length > 0) answer[id] = rows;
+    }
+    return answer;
+  }
+
   function answer(socket: WebSocket, message: Readonly<Record<string, unknown>>): void {
     const type = String(message.type);
     const id = Number(message.id);
@@ -355,6 +392,10 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     }
     if (type === "get_states") {
       result(socket, id, [...states.values()]);
+      return;
+    }
+    if (type === "history/history_during_period") {
+      result(socket, id, history(message));
       return;
     }
     if (type === "config/entity_registry/list") {
@@ -429,6 +470,11 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
           Object.fromEntries(Object.entries(message).filter(([key]) => key !== "id")),
         );
       }
+      if (type === "history/history_during_period") {
+        historyCalls.push(
+          Object.fromEntries(Object.entries(message).filter(([key]) => key !== "id")),
+        );
+      }
       if (LABEL_WRITES.includes(type)) {
         written.push(Object.fromEntries(Object.entries(message).filter(([key]) => key !== "id")));
       }
@@ -489,6 +535,9 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
         context: {},
       };
       states.set(entityId, next);
+      const entries = recorded.get(entityId) ?? [];
+      entries.push({ state, attributes: { ...attributes }, at });
+      recorded.set(entityId, entries);
       emit("state_changed", { entity_id: entityId, old_state: old, new_state: next });
     },
     report(entityId, at) {
@@ -526,6 +575,7 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     },
     commands: () => received,
     services: () => serviceCalls,
+    histories: () => historyCalls,
     requests: () => requested,
     tokens: () => tokens,
     upgrades: () => upgraded,

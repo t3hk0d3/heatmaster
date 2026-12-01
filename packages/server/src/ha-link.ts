@@ -1,7 +1,8 @@
 /**
- * The optional Home Assistant link: the house's settings, the registries and the states of the room
- * sensors and window contacts, over Home Assistant's websocket and, for liveness, its REST API. Its
- * only writes are the five label commands of `writeLabels` (`LABEL_COMMANDS`) and the service calls
+ * The optional Home Assistant link: the house's settings, the registries, the states of the room
+ * sensors, the window contacts and the outdoor source, and the outdoor source's recorder history
+ * (`history/history_during_period`), over Home Assistant's websocket and, for liveness, its REST
+ * API. Its only writes are the five label commands of `writeLabels` (`LABEL_COMMANDS`) and the service calls
  * `persistent_notification.create` and `persistent_notification.dismiss` (`notify`, `dismiss`).
  * It is never used for valves.
  */
@@ -13,6 +14,8 @@ import type {
   HaEntity,
   HaSnapshot,
   LabelOp,
+  OutdoorReading,
+  OutdoorSample,
   SensorInfo,
 } from "@heatmaster/core";
 import {
@@ -31,7 +34,10 @@ export const HA_POLL_MS = 2 * 60 * 1000;
 export const HA_RETRY_MS = 5 * 1000;
 export const Z2M_IDENTIFIER_PREFIX = "zigbee2mqtt_";
 const HA_REQUEST_TIMEOUT_MS = 10 * 1000;
-/** How long a label write, or a registry reload of the write queue, waits for its answer. */
+/**
+ * How long a label write, a registry reload of the write queue, or the outdoor source's history
+ * read waits for its answer.
+ */
 export const HA_LABEL_TIMEOUT_MS = 10 * 1000;
 
 export type HaLinkState = "connecting" | "up" | "down" | "auth_invalid";
@@ -93,6 +99,20 @@ export type HaLink = Readonly<{
   dismiss(id: string): Promise<void>;
   entityName(entityId: string): string | undefined;
   areaName(areaId: string): string | undefined;
+  /**
+   * Sets the outdoor source (an entity id without `ha:`; undefined: none) and its window. A new
+   * source starts with no sample and is watched from now; when the source or the window changes,
+   * and at each load, the window's history is read from the recorder (S14).
+   */
+  watchOutdoor(entityId: string | undefined, windowMs: number): void;
+  /**
+   * The outdoor source as held (S9): its samples in time order, inside the window plus the newest
+   * older one, never saved; `missing` while loaded and the entity is absent or has no temperature,
+   * `unavailable` from the instant it showed `unavailable` or `unknown`, `unknown` from the link's
+   * loss until the next load. `watchedAt` is the start or the last source change. Undefined while no
+   * source is watched.
+   */
+  outdoor(): OutdoorReading | undefined;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
   snapshot(): HaSnapshot | undefined;
   /**
@@ -132,6 +152,9 @@ type StateRecord = Readonly<{
   friendlyName: string | undefined;
   reportedAt: number | undefined;
   changedAt: number | undefined;
+  updatedAt: number | undefined;
+  /** The state as an outdoor source reads it (`outdoorCelsius`). */
+  outdoorCelsius: number | null | undefined;
 }>;
 type Kept = Readonly<{ celsius: number | undefined; lastReportedAt: number | undefined }>;
 type RegistryKind = "config" | "entities" | "devices" | "areas" | "labels";
@@ -360,18 +383,18 @@ function parseState(raw: unknown): { entityId: string; record: StateRecord } | u
       friendlyName: text(attributes.friendly_name),
       reportedAt: parseTime(raw.last_reported) ?? parseTime(raw.last_updated),
       changedAt: parseTime(raw.last_changed),
+      updatedAt: parseTime(raw.last_updated),
+      outdoorCelsius: outdoorCelsius(entityId, state, attributes),
     },
   };
 }
 
 const NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
 
-/** The state text as °C; nothing is rounded. */
-function toCelsius(record: StateRecord): number | undefined {
-  if (!NUMBER.test(record.state)) return undefined;
-  const value = Number(record.state);
+/** A value in `unit` as °C; undefined for a unit that is no temperature unit. Nothing is rounded. */
+function inCelsius(value: number, unit: unknown): number | undefined {
   if (!Number.isFinite(value)) return undefined;
-  switch (record.unit) {
+  switch (unit) {
     case "°C":
       return value;
     case "°F":
@@ -381,6 +404,53 @@ function toCelsius(record: StateRecord): number | undefined {
     default:
       return undefined;
   }
+}
+
+/** The state text as °C; nothing is rounded. */
+function toCelsius(record: StateRecord): number | undefined {
+  if (!NUMBER.test(record.state)) return undefined;
+  return inCelsius(Number(record.state), record.unit);
+}
+
+/**
+ * An outdoor source's state in °C: a `weather` entity's `temperature` attribute in its
+ * `temperature_unit`, a `sensor`'s state in its `unit_of_measurement`, °F and K converted.
+ * Undefined while the state is `unavailable` or `unknown`; null when it holds no temperature.
+ */
+export function outdoorCelsius(
+  entityId: string,
+  state: string,
+  attributes: Readonly<Record<string, unknown>>,
+): number | null | undefined {
+  if (state === "unavailable" || state === "unknown") return undefined;
+  if (entityId.startsWith("weather.")) {
+    const value = attributes.temperature;
+    if (typeof value !== "number") return null;
+    return inCelsius(value, attributes.temperature_unit) ?? null;
+  }
+  if (entityId.startsWith("sensor.") && NUMBER.test(state)) {
+    return inCelsius(Number(state), attributes.unit_of_measurement) ?? null;
+  }
+  return null;
+}
+
+/**
+ * The samples of `entityId` in a `history/history_during_period` answer, in time order. Home
+ * Assistant answers in its compressed form: per entity a list of `{ s, a, lu }`, `lu` in seconds
+ * (M23). A row without a temperature gives no sample; a malformed answer gives none.
+ */
+export function parseOutdoorHistory(raw: unknown, entityId: string): readonly OutdoorSample[] {
+  if (!isRecord(raw)) return [];
+  const rows = raw[entityId];
+  if (!Array.isArray(rows)) return [];
+  const samples: OutdoorSample[] = [];
+  for (const row of rows as unknown[]) {
+    if (!isRecord(row) || typeof row.s !== "string") continue;
+    if (typeof row.lu !== "number" || !Number.isFinite(row.lu)) continue;
+    const celsius = outdoorCelsius(entityId, row.s, isRecord(row.a) ? row.a : {});
+    if (typeof celsius === "number") samples.push({ celsius, at: Math.round(row.lu * 1000) });
+  }
+  return samples.sort((a, b) => a.at - b.at);
 }
 
 function sameSensor(a: HaSensor | undefined, b: HaSensor | undefined): boolean {
@@ -423,6 +493,15 @@ export function createHaLink(
   const keptContacts = new Map<string, Readonly<{ open: boolean; at: number | undefined }>>();
   let contactView: ReadonlyMap<string, ContactReading> = new Map();
   const warnedNoDevice = new Set<string>();
+  // The outdoor source (S9, S14). The samples array is replaced, never changed in place.
+  let outdoorId: string | undefined;
+  let outdoorWindowMs = 0;
+  let outdoorWatchedAt = 0;
+  let outdoorSamples: readonly OutdoorSample[] = [];
+  let outdoorState: OutdoorReading["state"] = "unknown";
+  let outdoorSince: number | undefined;
+  // The load whose failed history read was logged: one warning per load.
+  let historyWarnedFor: number | undefined;
 
   let connection: Connection | undefined;
   let loadId = 0;
@@ -551,6 +630,91 @@ export function createHaLink(
     return differs;
   }
 
+  // ---- the outdoor source --------------------------------------------------------------------
+
+  function enterOutdoor(next: OutdoorReading["state"], at: number | undefined): void {
+    if (outdoorState === next) return;
+    outdoorState = next;
+    outdoorSince = at;
+  }
+
+  /** Keeps the samples inside the window and the newest older one. */
+  function trimSamples(nowMs: number): void {
+    const start = nowMs - outdoorWindowMs;
+    const inside = outdoorSamples.findIndex((sample) => sample.at >= start);
+    const from = inside === -1 ? outdoorSamples.length - 1 : inside - 1;
+    if (from > 0) outdoorSamples = outdoorSamples.slice(from);
+  }
+
+  /** Adds samples in time order, one per instant (the added one wins); true when any was new. */
+  function addSamples(added: readonly OutdoorSample[]): boolean {
+    const byAt = new Map(outdoorSamples.map((sample) => [sample.at, sample]));
+    let differs = false;
+    for (const sample of added) {
+      if (byAt.get(sample.at)?.celsius === sample.celsius) continue;
+      byAt.set(sample.at, sample);
+      differs = true;
+    }
+    if (!differs) return false;
+    outdoorSamples = [...byAt.values()].sort((a, b) => a.at - b.at);
+    trimSamples(clock.nowMs());
+    return true;
+  }
+
+  /** Takes in the source's state as Home Assistant shows it; true when the reading changed. */
+  function takeOutdoor(record: StateRecord | undefined): boolean {
+    const nowMs = clock.nowMs();
+    const [before, since] = [outdoorState, outdoorSince];
+    let added = false;
+    if (record === undefined || record.outdoorCelsius === null) {
+      enterOutdoor("missing", nowMs);
+    } else if (record.outdoorCelsius === undefined) {
+      enterOutdoor("unavailable", record.changedAt ?? record.updatedAt ?? nowMs);
+    } else {
+      const at = record.updatedAt ?? nowMs;
+      enterOutdoor("available", at);
+      added = addSamples([{ celsius: record.outdoorCelsius, at }]);
+    }
+    return added || outdoorState !== before || outdoorSince !== since;
+  }
+
+  /**
+   * Reads the source's recorder history over the window, with the state in force at its start,
+   * and adds its samples (S14). A failure is logged once per load; the samples are then the
+   * current state and the changes that follow.
+   */
+  async function backfill(): Promise<void> {
+    const conn = connection;
+    const entityId = outdoorId;
+    const id = loadId;
+    if (conn === undefined || entityId === undefined || state !== "up") return;
+    let samples: readonly OutdoorSample[];
+    try {
+      const raw = await timed(
+        conn.sendMessagePromise<unknown>({
+          type: "history/history_during_period",
+          start_time: new Date(clock.nowMs() - outdoorWindowMs).toISOString(),
+          entity_ids: [entityId],
+          include_start_time_state: true,
+          significant_changes_only: false,
+          minimal_response: false,
+          no_attributes: false,
+        }),
+      );
+      samples = parseOutdoorHistory(raw, entityId);
+    } catch (error) {
+      if (stale(id) || historyWarnedFor === id) return;
+      historyWarnedFor = id;
+      log.warn("reading the outdoor source's history failed", {
+        entityId,
+        error: errorCode(error),
+      });
+      return;
+    }
+    if (stale(id) || entityId !== outdoorId) return;
+    if (addSamples(samples)) changed();
+  }
+
   function setLinkState(next: HaLinkState): void {
     state = next;
   }
@@ -652,7 +816,10 @@ export function createHaLink(
       if (parsed === undefined) return;
       states.set(entityId, parsed.record);
     }
-    if (refresh()) changed();
+    const differs = refresh();
+    // Before the load ends the source stays `unknown`; the load reads its state.
+    const outdoorDiffers = entityId === outdoorId && isUp() && takeOutdoor(states.get(entityId));
+    if (differs || outdoorDiffers) changed();
   }
 
   function snapshot(kind: RegistryKind): string {
@@ -1027,6 +1194,7 @@ export function createHaLink(
       states = loaded;
       reindex();
       refresh();
+      if (outdoorId !== undefined) takeOutdoor(states.get(outdoorId));
       loadedOnce = true;
       setLinkState("up");
       cancelPoll?.();
@@ -1036,6 +1204,7 @@ export function createHaLink(
       emit({ kind: "link_up" });
       for (const kind of pendingReloads) enqueue({ kind: "reload", registry: kind });
       pendingReloads.clear();
+      void backfill();
     } catch (error) {
       if (stale(id)) return;
       log.warn("loading from Home Assistant failed", { error: String(error) });
@@ -1065,6 +1234,7 @@ export function createHaLink(
     cancelPoll?.();
     cancelPoll = undefined;
     if (stopped) return;
+    if (outdoorId !== undefined) enterOutdoor("unknown", clock.nowMs());
     const wasUp = state === "up";
     setLinkState(loadedOnce ? "down" : "connecting");
     if (wasUp) emit({ kind: "link_down" });
@@ -1149,6 +1319,29 @@ export function createHaLink(
       for (const id of keptContacts.keys()) if (!watched.has(id)) keptContacts.delete(id);
       refresh();
       if (state === "up" && added.length > 0) void fetchStates(entitiesToAsk(added));
+    },
+    watchOutdoor(entityId, windowMs) {
+      if (entityId === outdoorId && windowMs === outdoorWindowMs) return;
+      outdoorWindowMs = windowMs;
+      if (entityId !== outdoorId) {
+        outdoorId = entityId;
+        outdoorWatchedAt = clock.nowMs();
+        outdoorSamples = [];
+        outdoorState = "unknown";
+        outdoorSince = outdoorWatchedAt;
+        if (entityId !== undefined && state === "up") takeOutdoor(states.get(entityId));
+      }
+      void backfill();
+    },
+    outdoor() {
+      if (outdoorId === undefined) return undefined;
+      trimSamples(clock.nowMs());
+      return {
+        samples: outdoorSamples,
+        state: outdoorState,
+        since: outdoorSince,
+        watchedAt: outdoorWatchedAt,
+      };
     },
     sensor: (entityId) => view.get(entityId),
     sensorInfo(entityId, valveAddresses) {

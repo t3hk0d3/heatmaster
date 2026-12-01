@@ -1,0 +1,137 @@
+{
+  "weather.weer_home": [
+    {
+      "s": "cloudy",
+      "a": {
+        "temperature": 3.4,
+        "dew_point": 1.2,
+        "temperature_unit": "°C",
+        "humidity": 86,
+        "cloud_coverage": 100,
+        "uv_index": 0,
+        "pressure": 1012.4,
+        "pressure_unit": "hPa",
+        "wind_bearing": 214.3,
+        "wind_speed": 14.8,
+        "wind_speed_unit": "km/h",
+        "visibility_unit": "km",
+        "precipitation_unit": "mm",
+        "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        "friendly_name": "Forecast Home",
+        "supported_features": 3
+      },
+      "lu": 1795903200,
+      "lc": 1795897767.882
+    },
+    {
+      "s": "cloudy",
+      "a": {
+        "temperature": 3.1,
+        "dew_point": 1.2,
+        "temperature_unit": "°C",
+        "humidity": 86,
+        "cloud_coverage": 100,
+        "uv_index": 0,
+        "pressure": 1012.4,
+        "pressure_unit": "hPa",
+        "wind_bearing": 214.3,
+        "wind_speed": 14.8,
+        "wind_speed_unit": "km/h",
+        "visibility_unit": "km",
+        "precipitation_unit": "mm",
+        "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        "friendly_name": "Forecast Home",
+        "supported_features": 3
+      },
+      "lu": 1795903800.512301
+    },
+    {
+      "s": "cloudy",
+      "a": {
+        "temperature": 2.9,
+        "dew_point": 1.2,
+        "temperature_unit": "°C",
+        "humidity": 86,
+        "cloud_coverage": 100,
+        "uv_index": 0,
+        "pressure": 1012.4,
+        "pressure_unit": "hPa",
+        "wind_bearing": 214.3,
+        "wind_speed": 14.8,
+        "wind_speed_unit": "km/h",
+        "visibility_unit": "km",
+        "precipitation_unit": "mm",
+        "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        "friendly_name": "Forecast Home",
+        "supported_features": 3
+      },
+      "lu": 1795904399.874512
+    },
+    {
+      "s": "rainy",
+      "a": {
+        "temperature": 2.9,
+        "dew_point": 1.2,
+        "temperature_unit": "°C",
+        "humidity": 86,
+        "cloud_coverage": 100,
+        "uv_index": 0,
+        "pressure": 1012.4,
+        "pressure_unit": "hPa",
+        "wind_bearing": 214.3,
+        "wind_speed": 14.8,
+        "wind_speed_unit": "km/h",
+        "visibility_unit": "km",
+        "precipitation_unit": "mm",
+        "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        "friendly_name": "Forecast Home",
+        "supported_features": 3
+      },
+      "lu": 1795905000.031277
+    },
+    {
+      "s": "cloudy",
+      "a": {
+        "temperature": 2.6,
+        "dew_point": 1.2,
+        "temperature_unit": "°C",
+        "humidity": 86,
+        "cloud_coverage": 100,
+        "uv_index": 0,
+        "pressure": 1012.4,
+        "pressure_unit": "hPa",
+        "wind_bearing": 214.3,
+        "wind_speed": 14.8,
+        "wind_speed_unit": "km/h",
+        "visibility_unit": "km",
+        "precipitation_unit": "mm",
+        "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        "friendly_name": "Forecast Home",
+        "supported_features": 3
+      },
+      "lu": 1795905601.664909
+    },
+    {
+      "s": "cloudy",
+      "a": {
+        "temperature": 2.4,
+        "dew_point": 1.2,
+        "temperature_unit": "°C",
+        "humidity": 86,
+        "cloud_coverage": 100,
+        "uv_index": 0,
+        "pressure": 1012.4,
+        "pressure_unit": "hPa",
+        "wind_bearing": 214.3,
+        "wind_speed": 14.8,
+        "wind_speed_unit": "km/h",
+        "visibility_unit": "km",
+        "precipitation_unit": "mm",
+        "attribution": "Weather forecast from met.no, delivered by the Norwegian Meteorological Institute.",
+        "friendly_name": "Forecast Home",
+        "supported_features": 3
+      },
+      "lu": 1795906199.402158
+    }
+  ]
+}

@@ -42,6 +42,7 @@ import {
   restoreValve as coreRestoreValve,
   roomsOf,
   sameMembership,
+  seasonCommand as coreSeasonCommand,
   sensorId,
   storedToRaw,
   strandedValve,
@@ -85,6 +86,9 @@ import type {
   Room,
   RoomChoice,
   RoomStatus,
+  SeasonChoice,
+  SeasonOffSettings,
+  SeasonStatus,
   SensorInfo,
   ContactInfo,
   SensorReading,
@@ -173,6 +177,8 @@ export type RoomSnapshot = Readonly<{
   sensorIds: readonly string[];
   /** The room's merged window settings; undefined while the room is not resolved. */
   window: WindowSettings | undefined;
+  /** The room's merged season-off settings; undefined while the room is not resolved. */
+  seasonOff: SeasonOffSettings | undefined;
   status: RoomStatus | undefined;
 }>;
 
@@ -245,6 +251,8 @@ export type Snapshot = Readonly<{
   areaNames: Readonly<Record<string, string>>;
   /** The config's schedules in config order; empty while the config is unreadable. */
   schedules: readonly Readonly<{ id: string; name: string }>[];
+  /** The house's season as the last tick found it; undefined before it or with no config. */
+  season: SeasonStatus | undefined;
 }>;
 
 export type HeatmasterRuntime = Readonly<{
@@ -270,6 +278,11 @@ export type HeatmasterRuntime = Readonly<{
    * propagates; a failed save rejects and leaves the room as it was (R20).
    */
   roomCommand(roomId: string, command: ThermostatCommand, origin: Origin): Promise<void>;
+  /**
+   * Forces a season or, with `auto`, lets the dates decide (`seasonCommand`), and saves it; then a
+   * tick. `ChangeRefused` propagates; a failed save rejects and leaves the season as it was (R20).
+   */
+  seasonCommand(choice: SeasonChoice): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
   /**
@@ -495,6 +508,7 @@ type Queued = Readonly<{ key: string; event: RawEvent; at: number }>;
 
 type TickRecord = Readonly<{
   rooms: ReadonlyMap<string, RoomStatus>;
+  season: SeasonStatus | undefined;
   problems: readonly Problem[];
   pending: readonly Pending[];
   timeZone: string;
@@ -1164,8 +1178,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       buckets,
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),
       thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
-      // The outdoor source's reading comes with plan 3c's Task 9.
-      outdoor: undefined,
+      outdoor: ha?.outdoor(),
     };
   }
 
@@ -1233,6 +1246,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         entities.add(entity);
       }
       ha.watch(entities);
+      const { source, windowMs } = (config ?? EMPTY_CONFIG).settings.seasons.outdoor;
+      ha.watchOutdoor(source === undefined ? undefined : entityOf(source), windowMs);
     }
     placeAgainIfChanged();
   }
@@ -1598,18 +1613,19 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const result = withoutForcedHold(given, world.stored?.config);
     keepClamped(nowMs);
     inbox = { ...inbox, memory: result.memory };
-    const previousRooms = lastTick?.rooms;
+    const previous = lastTick;
     // The budget is saved before anything is sent: a crash after a send never loses a charge.
     const outcome = await execute(result.effects, false, {
       before: () => savePacing(result.memory, nowMs),
       start: world.memory,
     });
-    // R20: the room statuses show the committed state; a state save that failed or was skipped
-    // keeps those of the previous tick.
+    // R20: the room statuses and the season show the committed state; a state save that failed
+    // or was skipped keeps those of the previous tick.
     const uncommitted =
       outcome.stores.state !== true && result.effects.some((e) => e.kind === "saveThermostats");
     lastTick = {
-      rooms: uncommitted ? (previousRooms ?? new Map()) : result.rooms,
+      rooms: uncommitted ? (previous?.rooms ?? new Map()) : result.rooms,
+      season: uncommitted ? previous?.season : result.season,
       problems: result.problems,
       pending: result.pending,
       timeZone: world.now.timeZoneId,
@@ -1790,6 +1806,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           valveIds: area.valveIds,
           sensorIds: sensors.map((sensor) => sensorId(sensor)),
           window: room?.window,
+          seasonOff: room?.seasonOff,
           status: lastTick?.rooms.get(areaId),
         };
       },
@@ -1895,6 +1912,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       transportFaults: faults(),
       areaNames,
       schedules: config.schedules.map(({ id, name }) => ({ id, name })),
+      season: lastTick?.season,
     };
   }
 
@@ -2252,6 +2270,15 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       return withLock(async () => {
         requireStarted();
         const effects = thermostatCommand(buildWorld(clock.nowMs()), roomId, command, origin);
+        await carryOut(effects, false);
+      });
+    },
+
+    seasonCommand(choice) {
+      if (!started || stopping) return Promise.reject(notStarted());
+      return withLock(async () => {
+        requireStarted();
+        const effects = coreSeasonCommand(buildWorld(clock.nowMs()), choice);
         await carryOut(effects, false);
       });
     },

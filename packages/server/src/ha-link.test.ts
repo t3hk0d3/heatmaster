@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket as WsWebSocket } from "ws";
 import type { LabelOp } from "@heatmaster/core";
@@ -9,6 +11,8 @@ import {
   HA_RETRY_MS,
   buildHaLink,
   createHaLink,
+  outdoorCelsius,
+  parseOutdoorHistory,
   type HaEvent,
   type HaLink,
   type LabelWriteResult,
@@ -115,6 +119,46 @@ function startOn(w: World): void {
 }
 
 const celsiusOf = (w: World, id = TEMP): number | undefined => w.link.sensor(id)?.celsius;
+
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+const NINE = T - 3 * HOUR_MS;
+const TEN = T - 2 * HOUR_MS;
+const ELEVEN = T - HOUR_MS;
+const OUTDOOR = "weather.home";
+const HISTORY_FIXTURE = path.resolve(
+  import.meta.dirname,
+  "../test/fixtures/ha/outdoor-history.json",
+);
+const weather = (celsius: number): Readonly<Record<string, unknown>> => ({
+  temperature: celsius,
+  temperature_unit: "°C",
+  friendly_name: "Home",
+});
+
+/**
+ * The link watching the outdoor source from its start (6 °C since 09:00 unless the entity is
+ * another), up and with its first backfill sent.
+ */
+async function watching(
+  options: Readonly<{ entityId?: string; windowMs?: number }> = {},
+): Promise<World> {
+  const w = await world({
+    start: false,
+    seed: (ha) => {
+      seed(ha);
+      ha.setState(OUTDOOR, "cloudy", weather(6), NINE);
+    },
+  });
+  w.link.watchOutdoor(options.entityId ?? OUTDOOR, options.windowMs ?? DAY_MS);
+  startOn(w);
+  await until(() => {
+    expect(w.link.state()).toBe("up");
+    expect(w.ha.histories()).toHaveLength(1);
+  });
+  return w;
+}
 
 describe("ha-link", () => {
   describe("buildHaLink", () => {
@@ -1195,6 +1239,235 @@ describe("ha-link", () => {
         });
         expect(celsiusOf(w)).toBe(19.6);
         expect(w.link.contact("binary_sensor.window")?.open).toBe(false);
+      });
+    });
+  });
+
+  describe("outdoorCelsius", () => {
+    describe("With weather.x temperature 6.6 and temperature_unit °C", () => {
+      it("returns 6.6", () => {
+        expect(outdoorCelsius("weather.x", "cloudy", weather(6.6))).toBe(6.6);
+      });
+    });
+
+    describe("With weather.x temperature 50 and temperature_unit °F", () => {
+      it("returns 10", () => {
+        expect(
+          outdoorCelsius("weather.x", "sunny", { temperature: 50, temperature_unit: "°F" }),
+        ).toBe(10);
+      });
+    });
+
+    describe('With sensor.x state "283.15" and unit K', () => {
+      it("returns 10", () => {
+        expect(outdoorCelsius("sensor.x", "283.15", { unit_of_measurement: "K" })).toBeCloseTo(
+          10,
+          9,
+        );
+      });
+    });
+
+    describe("With state unavailable", () => {
+      it("returns undefined", () => {
+        expect(outdoorCelsius("weather.x", "unavailable", {})).toBeUndefined();
+        expect(outdoorCelsius("sensor.x", "unknown", C)).toBeUndefined();
+      });
+    });
+
+    describe("With weather.x without a temperature attribute", () => {
+      it("returns null", () => {
+        expect(outdoorCelsius("weather.x", "cloudy", { temperature_unit: "°C" })).toBeNull();
+      });
+    });
+  });
+
+  describe("outdoor", () => {
+    describe("With no source watched", () => {
+      it("returns undefined", async () => {
+        const w = await world();
+        expect(w.link.outdoor()).toBeUndefined();
+      });
+    });
+
+    describe("With a state_changed of the source at 10:00, 7.2 °C", () => {
+      it("adds a sample 7.2 at 10:00", async () => {
+        const w = await watching();
+        w.ha.setState(OUTDOOR, "cloudy", weather(7.2), TEN);
+        await until(() => {
+          expect(w.link.outdoor()?.samples).toEqual([
+            { celsius: 6, at: NINE },
+            { celsius: 7.2, at: TEN },
+          ]);
+        });
+      });
+    });
+
+    describe("With the source unavailable since 11:00", () => {
+      it("returns state unavailable since 11:00", async () => {
+        const w = await watching();
+        w.ha.setState(OUTDOOR, "unavailable", {}, ELEVEN);
+        await until(() => {
+          expect(w.link.outdoor()?.state).toBe("unavailable");
+        });
+        expect(w.link.outdoor()?.since).toBe(ELEVEN);
+      });
+    });
+
+    describe("With the entity absent after a load", () => {
+      it("returns state missing", async () => {
+        const w = await watching({ entityId: "weather.nothing" });
+        expect(w.link.outdoor()).toMatchObject({ state: "missing", samples: [] });
+      });
+    });
+
+    describe("With the link lost at 12:00", () => {
+      it("returns state unknown since 12:00 and keeps the samples", async () => {
+        const w = await watching();
+        await until(() => {
+          expect(w.link.outdoor()?.samples).toHaveLength(1);
+        });
+        w.ha.refuseConnections(true);
+        w.ha.dropConnections();
+        await until(() => {
+          expect(w.link.state()).toBe("down");
+        });
+        expect(w.link.outdoor()).toEqual({
+          samples: [{ celsius: 6, at: NINE }],
+          state: "unknown",
+          since: T,
+          watchedAt: T,
+        });
+      });
+    });
+
+    describe("With samples older than the window", () => {
+      it("keeps only the newest of them", async () => {
+        const w = await watching({ windowMs: HOUR_MS });
+        w.ha.setState(OUTDOOR, "cloudy", weather(7), T - 10 * MINUTE_MS);
+        await until(() => {
+          expect(w.link.outdoor()?.samples).toContainEqual({ celsius: 7, at: T - 10 * MINUTE_MS });
+        });
+        w.clock.advance(2 * HOUR_MS);
+        expect(w.link.outdoor()?.samples).toEqual([{ celsius: 7, at: T - 10 * MINUTE_MS }]);
+      });
+    });
+  });
+
+  describe("watchOutdoor", () => {
+    /** The source with three recorded states; the last, 7 °C at 11:00, is its state now. */
+    const recorded = (ha: FakeHa): void => {
+      ha.setState(OUTDOOR, "cloudy", weather(5), T - 20 * HOUR_MS);
+      ha.setState(OUTDOOR, "cloudy", weather(6), T - 10 * HOUR_MS);
+      ha.setState(OUTDOOR, "cloudy", weather(7), ELEVEN);
+    };
+    async function recordedWorld(): Promise<World> {
+      return world({
+        seed: (ha) => {
+          seed(ha);
+          recorded(ha);
+        },
+      });
+    }
+
+    describe("With the link up", () => {
+      it("sends history/history_during_period for the source over the window with the start state", async () => {
+        const w = await recordedWorld();
+        w.link.watchOutdoor(OUTDOOR, DAY_MS);
+        await until(() => {
+          expect(w.ha.histories()).toHaveLength(1);
+        });
+        expect(w.ha.histories()[0]).toEqual({
+          type: "history/history_during_period",
+          start_time: new Date(T - DAY_MS).toISOString(),
+          entity_ids: [OUTDOOR],
+          include_start_time_state: true,
+          significant_changes_only: false,
+          minimal_response: false,
+          no_attributes: false,
+        });
+      });
+
+      it("adds the history's samples", async () => {
+        const w = await recordedWorld();
+        w.link.watchOutdoor(OUTDOOR, DAY_MS);
+        await until(() => {
+          expect(w.link.outdoor()?.samples).toEqual([
+            { celsius: 5, at: T - 20 * HOUR_MS },
+            { celsius: 6, at: T - 10 * HOUR_MS },
+            { celsius: 7, at: ELEVEN },
+          ]);
+        });
+      });
+    });
+
+    describe("With the history call failing", () => {
+      it("logs one warning", async () => {
+        const w = await recordedWorld();
+        w.ha.failNext("history/history_during_period");
+        w.link.watchOutdoor(OUTDOOR, DAY_MS);
+        await until(() => {
+          expect(w.warnings).toHaveLength(1);
+        });
+        // A round trip after the failure: nothing more is logged for it.
+        w.ha.setState(TEMP, "21", C, T);
+        await until(() => {
+          expect(celsiusOf(w)).toBe(21);
+        });
+        expect(w.warnings).toHaveLength(1);
+      });
+
+      it("keeps the current state as the only sample", async () => {
+        const w = await recordedWorld();
+        w.ha.failNext("history/history_during_period");
+        w.link.watchOutdoor(OUTDOOR, DAY_MS);
+        await until(() => {
+          expect(w.warnings).toHaveLength(1);
+        });
+        expect(w.link.outdoor()?.samples).toEqual([{ celsius: 7, at: ELEVEN }]);
+      });
+    });
+
+    describe("With a load after a reconnect", () => {
+      it("backfills again", async () => {
+        const w = await watching();
+        w.ha.dropConnections();
+        await until(() => {
+          expect(w.kinds()).toEqual(["link_up", "link_down", "link_up"]);
+          expect(w.ha.histories()).toHaveLength(2);
+        });
+      });
+    });
+  });
+
+  describe("parseOutdoorHistory", () => {
+    describe("With the response M23 recorded", () => {
+      it("returns its samples in time order", () => {
+        const raw: unknown = JSON.parse(readFileSync(HISTORY_FIXTURE, "utf8"));
+        const at = (seconds: number): number => Math.round(seconds * 1000);
+        expect(parseOutdoorHistory(raw, "weather.weer_home")).toEqual([
+          { celsius: 3.4, at: at(1795903200) },
+          { celsius: 3.1, at: at(1795903800.512301) },
+          { celsius: 2.9, at: at(1795904399.874512) },
+          { celsius: 2.9, at: at(1795905000.031277) },
+          { celsius: 2.6, at: at(1795905601.664909) },
+          { celsius: 2.4, at: at(1795906199.402158) },
+        ]);
+      });
+    });
+
+    describe("With a malformed response", () => {
+      it("returns no sample", () => {
+        const id = "weather.weer_home";
+        for (const raw of [
+          null,
+          [],
+          "x",
+          {},
+          { [id]: "x" },
+          { [id]: [{ s: "cloudy" }, { a: weather(3), lu: "x" }, null] },
+        ]) {
+          expect(parseOutdoorHistory(raw, id), JSON.stringify(raw)).toEqual([]);
+        }
       });
     });
   });

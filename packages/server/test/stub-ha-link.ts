@@ -4,6 +4,7 @@ import type {
   ContactReading,
   HaSnapshot,
   LabelOp,
+  OutdoorReading,
   SensorInfo,
 } from "@heatmaster/core";
 import type { Clock } from "../src/clock.ts";
@@ -76,10 +77,20 @@ export type StubHaLink = HaLink &
     onLabelBatch(run: (() => void) | undefined): void;
     /** The ops of every `writeLabels` call, oldest first. */
     labelBatches(): readonly (readonly LabelOp[])[];
+    /** What `outdoor()` answers while a source is watched and the stub is up. */
+    setOutdoor(reading: OutdoorReading): void;
+    /** Every `watchOutdoor` call, oldest first. */
+    outdoorWatches(): readonly Readonly<{ entityId: string | undefined; windowMs: number }>[];
   }>;
 
 const UNKNOWN_CONTACT: ContactInfo = { exists: false, isBinary: false };
 const UNKNOWN: SensorInfo = { exists: false, isTemperature: false, onValve: false };
+const NO_OUTDOOR: OutdoorReading = {
+  samples: [],
+  state: "missing",
+  since: undefined,
+  watchedAt: 0,
+};
 
 export const EMPTY_HA_SNAPSHOT: HaSnapshot = {
   areas: new Map(),
@@ -112,6 +123,9 @@ function reliesOn(op: LabelOp): readonly string[] {
  * is taken gives `<id>_2` (`label_clash`, and the ops relying on it fail the same way), an area or
  * entity it does not have is `not_found`, and while it is not up every op fails with `link_down`.
  * When an op was done it sends `registries_changed`, then answers.
+ *
+ * `outdoor()` is undefined while no source is watched; else the reading `setOutdoor` gave (by
+ * default `missing`, no sample, watched at 0), with its state `unknown` while the stub is not up.
  */
 export function createStubHaLink(): StubHaLink {
   let state: HaLinkState = "up";
@@ -145,6 +159,8 @@ export function createStubHaLink(): StubHaLink {
   let settle = true;
   let loads = 0;
   const batches: (readonly LabelOp[])[] = [];
+  let outdoor: OutdoorReading = NO_OUTDOOR;
+  const outdoorWatches: Readonly<{ entityId: string | undefined; windowMs: number }>[] = [];
 
   /** Carries the ops out on the snapshot; true when something changed. */
   function carryOut(
@@ -217,6 +233,13 @@ export function createStubHaLink(): StubHaLink {
     house: () => house,
     watch(entityIds) {
       watched.push(new Set(entityIds));
+    },
+    watchOutdoor(entityId, windowMs) {
+      outdoorWatches.push({ entityId, windowMs });
+    },
+    outdoor() {
+      if (outdoorWatches.at(-1)?.entityId === undefined) return undefined;
+      return state === "up" ? outdoor : { ...outdoor, state: "unknown" };
     },
     sensor: (entityId) => sensors.get(entityId),
     sensorInfo(entityId, valveAddresses) {
@@ -294,6 +317,10 @@ export function createStubHaLink(): StubHaLink {
       beforeBatch = run;
     },
     labelBatches: () => [...batches],
+    setOutdoor(reading) {
+      outdoor = reading;
+    },
+    outdoorWatches: () => [...outdoorWatches],
     setState(next) {
       state = next;
     },
