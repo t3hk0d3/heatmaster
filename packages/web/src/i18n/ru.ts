@@ -82,6 +82,7 @@ export const ru: Dictionary = {
   "room.season.held": "{prefix}: отопление выключено",
   "room.season.resumed": "{prefix}: отопление включено по запросу",
   "room.season.ignored": "{prefix}: отопление выключено, изменение отменено",
+  "room.season.waits": "{prefix}: отопление выключено, изменение ждёт включения отопления",
   "room.window.hours": "{n} ч",
   "room.window.minutes": "{n} мин",
   "room.state.origin": "Изменено: {origin}",

@@ -176,6 +176,7 @@ export const en = {
   "room.season.held": "{prefix}: heating off",
   "room.season.resumed": "{prefix}: heating on by request",
   "room.season.ignored": "{prefix}: heating off, the change was dropped",
+  "room.season.waits": "{prefix}: heating off, the change waits until heating is back",
   "room.window.hours": "{n} h",
   "room.window.minutes": "{n} min",
   "room.state.origin": "Changed on {origin}",

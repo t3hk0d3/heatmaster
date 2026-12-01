@@ -16,9 +16,6 @@ import type { ConnectionStatus } from "./events.ts";
 import { DICTIONARIES, codeText, isTextKey } from "./i18n.ts";
 import type { Language, Translate } from "./i18n.ts";
 
-/** TRV-ZBT day readback is cache, not the valve's schedule: it is never shown. */
-const WRITE_ONLY_DAYS_MODEL = "TRV-ZBT";
-
 type Child = Node | string;
 
 function el(
@@ -113,16 +110,11 @@ function formatValue(value: unknown, t: Translate): string {
   return JSON.stringify(value);
 }
 
-function isDaySetting(setting: string): boolean {
-  return setting.startsWith("day_");
-}
-
-function hidesDays(modelId: string | undefined): boolean {
-  return modelId === WRITE_ONLY_DAYS_MODEL;
-}
-
-/** The header's season line: the season, whether heating is allowed, and the outdoor value. */
-function seasonText(season: SeasonView, language: Language, t: Translate): string {
+/**
+ * The header's season line: the season, whether heating is allowed, and the outdoor value. A warm
+ * spell's start shows its date too when it is not on `nowMs`'s day.
+ */
+function seasonText(season: SeasonView, language: Language, t: Translate, nowMs: number): string {
   const name = t(`season.${season.season}`);
   const head = !season.forced
     ? name
@@ -136,11 +128,11 @@ function seasonText(season: SeasonView, language: Language, t: Translate): strin
         });
   const parts = [head];
   if (season.reason === "warm" && !season.heatingAllowed) {
-    parts.push(t("header.season.warm", { since: formatClock(season.since, language) }));
+    parts.push(t("header.season.warm", { since: formatSince(season.since, nowMs, language) }));
   } else {
     parts.push(t(season.heatingAllowed ? "header.season.allowed" : "header.season.off"));
-    if (season.reason !== "summer") parts.push(outdoorText(season.outdoor, language, t));
   }
+  if (season.reason !== "summer") parts.push(outdoorText(season.outdoor, language, t));
   return parts.join(" · ");
 }
 
@@ -162,6 +154,7 @@ export function renderHeader(
   status: ConnectionStatus,
   language: Language,
   t: Translate,
+  nowMs: number = Date.now(),
 ): HTMLElement {
   const header = el("header", { class: "top" });
   header.append(textElement("h1", t("app.title")));
@@ -178,7 +171,9 @@ export function renderHeader(
     header.append(links);
 
     if (state.season !== undefined) {
-      header.append(textElement("p", seasonText(state.season, language, t), { class: "season" }));
+      header.append(
+        textElement("p", seasonText(state.season, language, t, nowMs), { class: "season" }),
+      );
     }
     header.append(
       textElement("p", state.held ? t("header.held") : t("header.not_held"), { class: "held" }),
@@ -292,6 +287,18 @@ function formatClock(at: number, language: Language): string {
   return new Intl.DateTimeFormat(language, { timeStyle: "short" }).format(new Date(at));
 }
 
+/** A past time: its time of day on `nowMs`'s day, else its date and time (viewer's zone). */
+function formatSince(at: number, nowMs: number, language: Language): string {
+  const date = new Date(at);
+  if (date.toDateString() === new Date(nowMs).toDateString()) return formatClock(at, language);
+  return new Intl.DateTimeFormat(language, {
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
 /** A limit as "2 h" or "30 min". */
 function formatLimit(ms: number, t: Translate): string {
   const minutes = Math.round(ms / 60_000);
@@ -334,7 +341,11 @@ function renderRoomWindow(
   return textElement("p", [line, ...notes].join(". "), { class: "room-window" });
 }
 
-/** The season hold line: why heating is off in the room, or that it is on by request. */
+/**
+ * The season hold line: why heating is off in the room, or that it is on by request. Under
+ * `ignore`, a room override that the hold holds is a command saved for the hold's end: it waits;
+ * any other `ignored` hold is a valve change just dropped.
+ */
 function renderRoomSeason(
   room: RoomView,
   state: StateView,
@@ -348,7 +359,15 @@ function renderRoomSeason(
   else if (hold.state === "held" && state.season?.outdoor.celsius !== undefined) {
     prefix = `${prefix} (${formatTemperature(state.season.outdoor.celsius, language)})`;
   }
-  return textElement("p", t(`room.season.${hold.state}`, { prefix }), { class: "room-season" });
+  const waits =
+    hold.state === "ignored" && hold.holdsValves && room.thermostat?.kind === "override";
+  return textElement(
+    "p",
+    t(waits ? "room.season.waits" : `room.season.${hold.state}`, { prefix }),
+    {
+      class: "room-season",
+    },
+  );
 }
 
 function renderRoomState(
@@ -455,7 +474,7 @@ export function renderRooms(state: StateView, language: Language, t: Translate):
   return section;
 }
 
-function renderReported(entry: UnassignedValveView, valve: ValveView, t: Translate): HTMLElement {
+function renderReported(entry: UnassignedValveView, t: Translate): HTMLElement {
   const holder = el("div", { class: "reported" });
   if (!entry.observed) {
     holder.append(textElement("p", t("others.not_reported")));
@@ -464,12 +483,9 @@ function renderReported(entry: UnassignedValveView, valve: ValveView, t: Transla
   holder.append(
     textElement("p", `${t("valve.liveness")}: ${codeText(t, "liveness", entry.liveness)}`),
   );
-  const shown = Object.entries(entry.values).filter(
-    ([setting]) => !(hidesDays(valve.modelId) && isDaySetting(setting)),
-  );
   holder.append(textElement("h5", t("others.reported")));
   const list = el("dl", {});
-  for (const [setting, value] of shown) {
+  for (const [setting, value] of Object.entries(entry.values)) {
     list.append(labelled(codeText(t, "setting", setting), formatValue(value, t)));
   }
   holder.append(list);
@@ -602,7 +618,7 @@ export function renderOtherValves(state: StateView, t: Translate): HTMLElement {
         textElement("p", codeText(t, "unassigned.reason", entry.reason), { class: "reason" }),
       );
     }
-    if (entry !== undefined) row.append(renderReported(entry, valve, t));
+    if (entry !== undefined) row.append(renderReported(entry, t));
     list.append(row);
   }
   section.append(list);
@@ -685,16 +701,14 @@ export function renderProblems(state: StateView, t: Translate, offerEmpty = fals
   return section;
 }
 
-function renderWrite(write: WriteView, valves: readonly ValveView[], t: Translate): HTMLElement {
-  const modelId = valves.find((valve) => valve.valveId === write.valveId)?.modelId;
+function renderWrite(write: WriteView, t: Translate): HTMLElement {
   const item = el("li", {}, textElement("strong", write.name));
   const list = el("ul", {});
   for (const change of write.settings) {
-    const from = hidesDays(modelId) && isDaySetting(change.setting) ? undefined : change.from;
     list.append(
       textElement(
         "li",
-        `${codeText(t, "setting", change.setting)}: ${formatValue(from, t)} → ${formatValue(change.to, t)}`,
+        `${codeText(t, "setting", change.setting)}: ${formatValue(change.from, t)} → ${formatValue(change.to, t)}`,
       ),
     );
   }
@@ -717,11 +731,7 @@ function renderPlanPending(pending: readonly PendingView[], t: Translate): HTMLE
   return list;
 }
 
-export function renderPlan(
-  plan: PlanView,
-  t: Translate,
-  valves: readonly ValveView[],
-): HTMLElement {
+export function renderPlan(plan: PlanView, t: Translate): HTMLElement {
   const section = el("section", { class: "plan" });
   section.append(textElement("h3", t("plan.title")));
   section.append(textElement("p", t("plan.revision", { revision: plan.revision })));
@@ -766,7 +776,7 @@ export function renderPlan(
     section.append(textElement("p", t("plan.nothing")));
   } else {
     const list = el("ul", {});
-    for (const write of plan.writes) list.append(renderWrite(write, valves, t));
+    for (const write of plan.writes) list.append(renderWrite(write, t));
     section.append(list);
   }
   section.append(textElement("p", plan.held ? t("plan.held") : t("plan.not_held")));

@@ -5,6 +5,7 @@ import type {
   SeasonView,
   SettingKey,
   StateView,
+  ThermostatView,
   WindowSettingsView,
 } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
@@ -579,7 +580,7 @@ describe("render", () => {
         expect(out).toContain("internal");
         expect(out).not.toContain(en["others.not_reported"]);
       });
-      it("shows no day readback of a TRV-ZBT, whose days are write-only", () => {
+      it("shows the day readback of a TRV-ZBT, whose days are read back", () => {
         const state = stateView({
           valves: [valveView({ valveId: ID, modelId: "TRV-ZBT" })],
           unassigned: [
@@ -593,7 +594,7 @@ describe("render", () => {
           ],
         });
         const out = text(renderOtherValves(state, t));
-        expect(out).not.toContain("06:30/20");
+        expect(out).toContain("06:30/20");
         expect(out).toContain(en["setting.active_group"]);
       });
     });
@@ -1107,7 +1108,7 @@ describe("render", () => {
             },
           ],
         });
-        const out = text(renderPlan(plan, t, []));
+        const out = text(renderPlan(plan, t));
         for (const part of [
           "Hall valve",
           en["setting.sensor_source"],
@@ -1130,7 +1131,7 @@ describe("render", () => {
             },
           ],
         });
-        expect(text(renderPlan(plan, t, []))).toContain(
+        expect(text(renderPlan(plan, t))).toContain(
           `${en["setting.active_group"]}: could not be read`,
         );
       });
@@ -1149,11 +1150,11 @@ describe("render", () => {
             },
           ],
         });
-        const out = text(renderPlan(plan, t, []));
+        const out = text(renderPlan(plan, t));
         expect(out).toContain(`${en["setting.sensor_source"]}: internal → external`);
         expect(out).toContain(`${en["setting.active_group"]}: ${en.unknown} → 3`);
       });
-      it("does not show the readback of TRV-ZBT days as the valve's schedule", () => {
+      it("shows the days read back from a TRV-ZBT as the write's from", () => {
         const plan = planView({
           writes: [
             {
@@ -1163,20 +1164,19 @@ describe("render", () => {
             },
           ],
         });
-        const out = text(renderPlan(plan, t, [valveView({ valveId: ID, modelId: "TRV-ZBT" })]));
-        expect(out).not.toContain("06:30/19");
-        expect(out).toContain("06:30/20");
+        const out = text(renderPlan(plan, t));
+        expect(out).toContain(`${en["setting.day_mon"]}: 06:30/19 → 06:30/20`);
       });
     });
     describe("With no writes", () => {
       it('shows the "nothing will be written" text', () => {
-        expect(text(renderPlan(planView(), t, []))).toContain(en["plan.nothing"]);
+        expect(text(renderPlan(planView(), t))).toContain(en["plan.nothing"]);
       });
     });
     describe("With held true / false", () => {
       it("says that writes stay held / that Heatmaster will write to the valves", () => {
-        expect(text(renderPlan(planView({ held: true }), t, []))).toContain(en["plan.held"]);
-        expect(text(renderPlan(planView({ held: false }), t, []))).toContain(en["plan.not_held"]);
+        expect(text(renderPlan(planView({ held: true }), t))).toContain(en["plan.held"]);
+        expect(text(renderPlan(planView({ held: false }), t))).toContain(en["plan.not_held"]);
       });
     });
     describe("With a pending valve in the plan", () => {
@@ -1192,7 +1192,7 @@ describe("render", () => {
             },
           ],
         });
-        const out = text(renderPlan(plan, t, []));
+        const out = text(renderPlan(plan, t));
         expect(out).toContain("Waiting valve");
         expect(out).toContain(en["pending.reason.valve_not_observed"]);
       });
@@ -1210,7 +1210,7 @@ describe("render", () => {
             },
           ],
         });
-        const headings = [...renderPlan(plan, t, []).querySelectorAll("h4")].map(
+        const headings = [...renderPlan(plan, t).querySelectorAll("h4")].map(
           (heading) => heading.textContent,
         );
         expect(headings).toEqual([en["plan.pending"], en["plan.writes"]]);
@@ -1403,12 +1403,15 @@ describe("render", () => {
       outdoor,
       ...over,
     });
+    /** 2026-11-23 18:00 in the viewer's zone. */
+    const NOW = new Date(2026, 10, 23, 18, 0).getTime();
     const lineOf = (season: SeasonView | undefined, language: "en" | "ru" = "en") =>
       renderHeader(
         stateView(season === undefined ? {} : { season }),
         "live",
         language,
         translator(language),
+        NOW,
       ).querySelector(".season")?.textContent;
     describe("With winter, heating allowed, outdoor 6.6 °C", () => {
       it('shows "Winter · heating allowed · outdoor 6.6 °C (24 h average)"', () => {
@@ -1446,8 +1449,8 @@ describe("render", () => {
         ).toBe("Summer (forced until Dec 1) · heating off");
       });
     });
-    describe("With autumn_spring and the gate closed since 14:20", () => {
-      it("shows the warm text with the time", () => {
+    describe("With autumn_spring and the gate closed since 14:20 today, outdoor 13.1 °C", () => {
+      it("shows the warm text with the time and the outdoor value", () => {
         expect(
           lineOf(
             seasonOf({
@@ -1459,7 +1462,25 @@ describe("render", () => {
               outdoor: { ...outdoor, celsius: 13.1 },
             }),
           ),
-        ).toMatch(/^Autumn\/Spring · warm outside: heating off since (14:20|2:20 PM)$/);
+        ).toMatch(
+          /^Autumn\/Spring · warm outside: heating off since (14:20|2:20 PM) · outdoor 13\.1 °C \(24 h average\)$/,
+        );
+      });
+    });
+    describe("With the gate closed since 14:20 two days ago", () => {
+      it("shows the date with the time", () => {
+        expect(
+          lineOf(
+            seasonOf({
+              season: "autumn_spring",
+              heatingAllowed: false,
+              reason: "warm",
+              gate: "closed",
+              since: new Date(2026, 10, 21, 14, 20).getTime(),
+              outdoor: { ...outdoor, celsius: 13.1 },
+            }),
+          ),
+        ).toMatch(/ · warm outside: heating off since Nov 21, (14:20|2:20 PM) · outdoor 13\.1 °C/);
       });
     });
     describe("With no source", () => {
@@ -1492,10 +1513,14 @@ describe("render", () => {
       holdsValves: true,
       ...over,
     });
-    const lineOf = (season: SeasonHoldView | undefined, celsius?: number) =>
+    const lineOf = (
+      season: SeasonHoldView | undefined,
+      celsius?: number,
+      thermostat: ThermostatView = { kind: "schedule" },
+    ) =>
       renderRooms(
         stateView({
-          rooms: [roomView(season === undefined ? {} : { season })],
+          rooms: [roomView(season === undefined ? { thermostat } : { season, thermostat })],
           season: {
             season: "autumn_spring",
             forced: false,
@@ -1547,6 +1572,33 @@ describe("render", () => {
     describe("With a dropped change", () => {
       it("shows the dropped text", () => {
         expect(lineOf(hold({ state: "ignored" }))).toBe(
+          "Summer: heating off, the change was dropped",
+        );
+      });
+    });
+    describe("With a room command saved under ignore, waiting for the hold's end", () => {
+      const waiting: ThermostatView = { kind: "override", target: 22, rule: "manual", since: 0 };
+      it("shows the waiting text", () => {
+        expect(lineOf(hold({ state: "ignored" }), undefined, waiting)).toBe(
+          "Summer: heating off, the change waits until heating is back",
+        );
+      });
+      it("shows the Russian waiting text", () => {
+        expect(
+          renderRooms(
+            stateView({
+              rooms: [roomView({ season: hold({ state: "ignored" }), thermostat: waiting })],
+            }),
+            "ru",
+            translator("ru"),
+          ).querySelector(".room-season")?.textContent,
+        ).toBe("Лето: отопление выключено, изменение ждёт включения отопления");
+      });
+    });
+    describe("With a valve change dropped during an override heating through the hold", () => {
+      it("shows the dropped text", () => {
+        const heating: ThermostatView = { kind: "override", target: 22, rule: "manual", since: 0 };
+        expect(lineOf(hold({ state: "ignored", holdsValves: false }), undefined, heating)).toBe(
           "Summer: heating off, the change was dropped",
         );
       });

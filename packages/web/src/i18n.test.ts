@@ -187,6 +187,7 @@ describe("i18n", () => {
           "room.season.held",
           "room.season.resumed",
           "room.season.ignored",
+          "room.season.waits",
           "room.end.next_change",
           "room.end.manual",
           "room.origin.climate",

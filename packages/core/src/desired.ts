@@ -46,7 +46,8 @@ function hasGroup(spec: ValveSpec, group: Group): boolean {
 /**
  * What a managed valve should hold. `active_group` waits for `scheduleTrusted`, the caller's
  * word that the week was sent and is not in doubt, and for a state to exist. The observed days are
- * not read, because the TRV-ZBT's days are write-only.
+ * not read here: the days come from the week, and comparing them is `differing`'s (a TRV-ZBT's
+ * days are in its state only once read back and trusted).
  */
 export function managedDesired(
   spec: ValveSpec,

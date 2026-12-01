@@ -151,9 +151,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     textarea.setAttribute("aria-label", t("editor.title"));
     if (textarea.value !== editor.text) textarea.value = editor.text;
     controlsBox.replaceChildren(renderEditorControls(editor, state, busy, t));
-    planBox.replaceChildren(
-      ...(editor.plan === undefined ? [] : [renderPlan(editor.plan, t, state?.valves ?? [])]),
-    );
+    planBox.replaceChildren(...(editor.plan === undefined ? [] : [renderPlan(editor.plan, t)]));
     editorErrorBox.replaceChildren(
       ...(editor.error === undefined ? [] : [renderError(editor.error, t)]),
     );
