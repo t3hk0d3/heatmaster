@@ -12,11 +12,17 @@ import {
   sensorId,
   validateConfig,
 } from "./index.ts";
-import { DEFAULT_SETTINGS, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
+import {
+  DEFAULT_SEASON_OFF,
+  DEFAULT_SEASON_SETTINGS,
+  DEFAULT_SETTINGS,
+  DEFAULT_WINDOW_SETTINGS,
+  seasonOffCelsius,
+} from "./model.ts";
 import { windowTargetCelsius } from "./model.ts";
 import type { WindowTarget } from "./model.ts";
-import { NO_WINDOW_PATCH, resolveRooms } from "./house.ts";
-import { MAX_CONTACTS } from "./validation.ts";
+import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, resolveRooms } from "./house.ts";
+import { MAX_CONTACTS, MAX_SEASON_STARTS } from "./validation.ts";
 
 function resolveRoomsOf(config: Config): readonly Room[] {
   const rooms = new Map([
@@ -151,6 +157,7 @@ describe("validation", () => {
           presets: { comfort: 22, eco: undefined, frost: undefined, boost: undefined },
           contacts: [],
           window: NO_WINDOW_PATCH,
+          seasonOff: NO_SEASON_OFF_PATCH,
         });
       });
 
@@ -171,6 +178,8 @@ describe("validation", () => {
           overrideEnd: "next_change",
           overrideDurationMs: 7_200_000,
           window: DEFAULT_WINDOW_SETTINGS,
+          seasons: DEFAULT_SEASON_SETTINGS,
+          seasonOff: DEFAULT_SEASON_OFF,
         });
         expect(config.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
         expect(config.rooms.get("a")?.sensors[0]?.weight).toBe(1);
@@ -907,6 +916,7 @@ describe("validation", () => {
           presets: NO_PRESETS,
           contacts: [],
           window: NO_WINDOW_PATCH,
+          seasonOff: NO_SEASON_OFF_PATCH,
         });
       });
 
@@ -963,6 +973,7 @@ describe("validation", () => {
           presets: NO_PRESETS,
           contacts: [],
           window: NO_WINDOW_PATCH,
+          seasonOff: NO_SEASON_OFF_PATCH,
         });
       });
     });
@@ -1395,6 +1406,7 @@ describe("validation", () => {
       overrideDurationMs: 2 * 60 * 60 * 1000,
       contacts: [],
       window: DEFAULT_WINDOW_SETTINGS,
+      seasonOff: DEFAULT_SEASON_OFF,
     };
 
     describe("With a room that sets comfort only", () => {
@@ -1617,6 +1629,268 @@ describe("window settings in the config", () => {
           expect(validateConfig(configToRaw(config))).toEqual(config);
         },
       );
+    });
+  });
+});
+
+describe("season settings in the config", () => {
+  const SCHEDULE_SEASONS = ["schedules", 0, "seasons"] as const;
+  const SEASON_OFF_ENTRY = [...ROOM, "season_off"] as const;
+  const monthDay = (month: number, day: number): Temporal.PlainMonthDay =>
+    Temporal.PlainMonthDay.from({ month, day });
+  const startsOf = (...starts: readonly (readonly [string, string])[]): unknown =>
+    starts.map(([from, season]) => ({ from, season }));
+  /** The valid document with `settings.seasons` set to the given object. */
+  const withSeasons = (seasons: unknown): Record<string, unknown> =>
+    patched(["settings"], { ...validRaw().settings, seasons });
+  const withOutdoor = (outdoor: unknown): Record<string, unknown> => withSeasons({ outdoor });
+  const withStarts = (...starts: readonly (readonly [string, string])[]): Record<string, unknown> =>
+    withSeasons({ starts: startsOf(...starts) });
+
+  describe("validateConfig", () => {
+    describe("With no season keys", () => {
+      const config = validateConfig(validRaw());
+      it("gives the house the default starts and no outdoor source", () => {
+        expect(config.settings.seasons).toEqual(DEFAULT_SEASON_SETTINGS);
+        expect(config.settings.seasons.outdoor.source).toBeUndefined();
+      });
+      it("gives every schedule no season settings", () => {
+        expect(config.schedules.map((schedule) => schedule.seasons)).toEqual([{}, {}]);
+      });
+      it("gives every room the default season_off settings", () => {
+        expect(config.settings.seasonOff).toEqual(DEFAULT_SEASON_OFF);
+        expect(config.rooms.get("living_room")?.seasonOff).toEqual(NO_SEASON_OFF_PATCH);
+        expect(resolveRoomsOf(config).map((room) => room.seasonOff)).toEqual([DEFAULT_SEASON_OFF]);
+      });
+    });
+
+    describe('With starts [{ from: "10-01", season: "winter" }]', () => {
+      it("sets one start on 1 October", () => {
+        const config = validateConfig(withStarts(["10-01", "winter"]));
+        expect(config.settings.seasons.starts).toEqual([
+          { from: monthDay(10, 1), season: "winter" },
+        ]);
+      });
+    });
+
+    describe('With a start "02-29"', () => {
+      it("throws ConfigError with season_date_invalid at the start", () => {
+        expectIssue(
+          withStarts(["02-29", "winter"]),
+          "season_date_invalid",
+          "settings.seasons.starts[0].from",
+        );
+      });
+    });
+
+    describe('With a start "04-31"', () => {
+      it("throws ConfigError with season_date_invalid (parsed with overflow reject)", () => {
+        expectIssue(
+          withStarts(["04-31", "winter"]),
+          "season_date_invalid",
+          "settings.seasons.starts[0].from",
+        );
+      });
+    });
+
+    describe('With two starts "12-01"', () => {
+      it("throws ConfigError with season_date_duplicate at the second", () => {
+        expectIssue(
+          withStarts(["12-01", "winter"], ["12-01", "summer"]),
+          "season_date_duplicate",
+          "settings.seasons.starts[1].from",
+        );
+      });
+    });
+
+    describe('With a start season "spring"', () => {
+      it("throws ConfigError with season_unknown", () => {
+        expectIssue(
+          withStarts(["03-01", "spring"]),
+          "season_unknown",
+          "settings.seasons.starts[0].season",
+        );
+      });
+    });
+
+    describe("With starts []", () => {
+      it("throws ConfigError with season_starts_empty", () => {
+        expectIssue(withSeasons({ starts: [] }), "season_starts_empty", "settings.seasons.starts");
+      });
+    });
+
+    describe("With 25 starts", () => {
+      it("throws ConfigError with season_starts_too_many", () => {
+        const days = Array.from({ length: MAX_SEASON_STARTS + 1 }, (_, i): [string, string] => [
+          `${i < 12 ? "01" : "02"}-${String((i % 12) + 1).padStart(2, "0")}`,
+          "winter",
+        ]);
+        expectIssue(withStarts(...days), "season_starts_too_many", "settings.seasons.starts");
+      });
+    });
+
+    describe('With outdoor.source "ha:weather.weer_home"', () => {
+      it("sets the source", () => {
+        const config = validateConfig(withOutdoor({ source: "ha:weather.weer_home" }));
+        expect(config.settings.seasons.outdoor.source).toBe("ha:weather.weer_home");
+      });
+    });
+
+    describe('With outdoor.source "ha:binary_sensor.x"', () => {
+      it("throws ConfigError with outdoor_source_invalid", () => {
+        expectIssue(
+          withOutdoor({ source: "ha:binary_sensor.x" }),
+          "outdoor_source_invalid",
+          "settings.seasons.outdoor.source",
+        );
+      });
+    });
+
+    describe("With threshold_c 25.1, hysteresis_c 0.4 or window_h 73", () => {
+      it("throws ConfigError at each key", () => {
+        for (const [key, value] of [
+          ["threshold_c", 25.1],
+          ["hysteresis_c", 0.4],
+          ["window_h", 73],
+        ] as const) {
+          expectIssue(
+            withOutdoor({ [key]: value }),
+            "setting_out_of_range",
+            `settings.seasons.outdoor.${key}`,
+          );
+        }
+      });
+    });
+
+    describe("With threshold_c 10.05", () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          withOutdoor({ threshold_c: 10.05 }),
+          "setting_out_of_range",
+          "settings.seasons.outdoor.threshold_c",
+        );
+      });
+    });
+
+    describe("With a schedule's seasons.summer as week blocks", () => {
+      it("sets the summer setting to that week", () => {
+        const config = validateConfig(patched([...SCHEDULE_SEASONS], { summer: ECO_WEEK }));
+        const summer = config.schedules[0]?.seasons.summer;
+        expect(summer?.kind).toBe("week");
+        if (summer?.kind !== "week") throw new Error("not a week");
+        expect(summer.week.mon.map((point) => point.preset)).toEqual(["eco"]);
+        expect(summer.week.sun.map((point) => point.preset)).toEqual(["eco"]);
+      });
+    });
+
+    describe('With a schedule\'s seasons.winter "off"', () => {
+      it("sets the winter setting to off", () => {
+        const config = validateConfig(patched([...SCHEDULE_SEASONS], { winter: "off" }));
+        expect(config.schedules[0]?.seasons).toEqual({ winter: { kind: "off" } });
+      });
+    });
+
+    describe("With a schedule's seasons.summer 3", () => {
+      it("throws ConfigError with season_setting_invalid", () => {
+        expectIssue(
+          patched([...SCHEDULE_SEASONS], { summer: 3 }),
+          "season_setting_invalid",
+          "schedules[0].seasons.summer",
+        );
+      });
+    });
+
+    describe("With a schedule's summer week missing Sunday", () => {
+      it("throws ConfigError with day_missing under seasons.summer", () => {
+        const week = [{ days: ["mon", "tue", "wed", "thu", "fri", "sat"], temperature: ECO }];
+        expectIssue(
+          patched([...SCHEDULE_SEASONS], { summer: week }),
+          "day_missing",
+          "schedules[0].seasons.summer",
+        );
+      });
+    });
+
+    describe('With a room season_off.target "eco"', () => {
+      it("sets the room target to the eco preset", () => {
+        const config = validateConfig(patched([...SEASON_OFF_ENTRY], { target: "eco" }));
+        expect(config.rooms.get("living_room")?.seasonOff.target).toEqual({
+          kind: "preset",
+          preset: "eco",
+        });
+      });
+    });
+
+    describe('With season_off.action "close"', () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          patched([...SEASON_OFF_ENTRY], { action: "close" }),
+          "window_value_unsupported",
+          "rooms.living_room.season_off.action",
+        );
+      });
+    });
+  });
+
+  describe("configToRaw", () => {
+    describe("With a schedule without season settings", () => {
+      it("writes no seasons on it", () => {
+        const raw = configToRaw(validateConfig(validRaw()));
+        expect(raw.schedules?.map((schedule) => "seasons" in schedule)).toEqual([false, false]);
+      });
+    });
+
+    describe("With the default house seasons", () => {
+      it("writes settings.seasons with the four starts and the outdoor defaults", () => {
+        const raw = configToRaw(validateConfig(validRaw()));
+        expect(raw.settings?.seasons).toStrictEqual({
+          starts: [
+            { from: "12-01", season: "winter" },
+            { from: "03-01", season: "autumn_spring" },
+            { from: "06-01", season: "summer" },
+            { from: "09-01", season: "autumn_spring" },
+          ],
+          outdoor: {
+            threshold_c: 10,
+            hysteresis_c: 2,
+            window_h: 24,
+            method: "average",
+            fallback: "on",
+          },
+        });
+      });
+    });
+
+    describe("Round trip", () => {
+      fcTest.prop([arbConfig])(
+        "validateConfig(configToRaw(c)) equals c for arbitrary season settings",
+        (config) => {
+          expect(validateConfig(configToRaw(config))).toEqual(config);
+        },
+      );
+    });
+  });
+
+  describe("seasonOffCelsius", () => {
+    const config = validateConfig(validRaw());
+    const room = (target: WindowTarget, frost?: number): Room => {
+      const first = resolveRoomsOf(config)[0];
+      if (first === undefined) throw new Error("no room");
+      return {
+        ...first,
+        presets: { comfort: undefined, eco: undefined, frost, boost: undefined },
+        seasonOff: { ...DEFAULT_SEASON_OFF, target },
+      };
+    };
+    describe("With target preset frost and a room frost preset of 8", () => {
+      it("returns 8", () => {
+        expect(seasonOffCelsius(config, room({ kind: "preset", preset: "frost" }, 8))).toBe(8);
+      });
+    });
+    describe("With target 6", () => {
+      it("returns 6", () => {
+        expect(seasonOffCelsius(config, room({ kind: "celsius", celsius: 6 }))).toBe(6);
+      });
     });
   });
 });

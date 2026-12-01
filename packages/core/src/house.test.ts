@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { makeConfig, makeMembership, makeSnapshot, weekOf } from "../test/builders.ts";
 import {
   byCodeUnit,
+  mergeSeasonOff,
+  NO_SEASON_OFF_PATCH,
   NO_WINDOW_PATCH,
   membershipFrom,
   resolveRooms,
@@ -14,7 +16,7 @@ import {
 } from "./house.ts";
 import { FRESH_STORED } from "./ledger.ts";
 import type { StoredConfig } from "./ledger.ts";
-import { DEFAULT_WINDOW_SETTINGS } from "./model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
 import type { Config, Room, RoomEntry, Schedule } from "./model.ts";
 
 const A = "z2m:0x00124b0000000001";
@@ -22,7 +24,7 @@ const B = "z2m:0x00124b0000000002";
 
 const NO_PRESETS = { comfort: undefined, eco: undefined, frost: undefined, boost: undefined };
 const OFFICE_SENSOR = { ref: "ha:sensor.office", weight: 2 };
-const NIGHT: Schedule = { id: "night", name: "Night", defaultWeek: weekOf([]) };
+const NIGHT: Schedule = { id: "night", name: "Night", defaultWeek: weekOf([]), seasons: {} };
 
 /** The builder config (default schedule `default`) plus `night`, with the given entries. */
 function configWith(entries: Readonly<Record<string, RoomEntry>>): Config {
@@ -42,6 +44,7 @@ const OFFICE_ENTRY: RoomEntry = {
   overrideDurationMs: undefined,
   contacts: [],
   window: NO_WINDOW_PATCH,
+  seasonOff: NO_SEASON_OFF_PATCH,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -69,6 +72,7 @@ describe("house", () => {
       overrideDurationMs: 2 * 60 * 60 * 1000,
       contacts: [],
       window: DEFAULT_WINDOW_SETTINGS,
+      seasonOff: DEFAULT_SEASON_OFF,
     });
 
     describe("With rooms that each list their own valves", () => {
@@ -310,7 +314,41 @@ describe("house", () => {
     });
   });
 
+  describe("mergeSeasonOff", () => {
+    describe("With a patch of target 6 only", () => {
+      const merged = mergeSeasonOff(
+        { action: "off", target: { kind: "preset", preset: "eco" }, manualChange: "ignore" },
+        { ...NO_SEASON_OFF_PATCH, target: { kind: "celsius", celsius: 6 } },
+      );
+      it("keeps the house action and manualChange", () => {
+        expect([merged.action, merged.manualChange]).toEqual(["off", "ignore"]);
+        expect(merged.target).toEqual({ kind: "celsius", celsius: 6 });
+      });
+    });
+  });
+
   describe("resolveRooms", () => {
+    describe("With a house action off and a room manual_change ignore", () => {
+      it("gives the room action off and manualChange ignore", () => {
+        const base = configWith({
+          office: {
+            ...OFFICE_ENTRY,
+            seasonOff: { ...NO_SEASON_OFF_PATCH, manualChange: "ignore" },
+          },
+        });
+        const config: Config = {
+          ...base,
+          settings: { ...base.settings, seasonOff: { ...DEFAULT_SEASON_OFF, action: "off" } },
+        };
+        const membership: AreaMembership = {
+          rooms: new Map([["office", { name: "Office", valveIds: [A] }]]),
+          ignored: [],
+        };
+        const room = resolveRooms(config, membership).rooms[0];
+        expect([room?.seasonOff.action, room?.seasonOff.manualChange]).toEqual(["off", "ignore"]);
+      });
+    });
+
     describe("With membership {office: [v1]} and an entry for office naming night", () => {
       it("one Room office with the area's name, valve v1, schedule night, and the entry's sensors and presets", () => {
         const membership: AreaMembership = {
@@ -329,6 +367,7 @@ describe("house", () => {
             overrideDurationMs: 2 * 60 * 60 * 1000,
             contacts: [],
             window: DEFAULT_WINDOW_SETTINGS,
+            seasonOff: DEFAULT_SEASON_OFF,
           },
         ]);
       });
@@ -377,6 +416,7 @@ describe("house", () => {
             overrideDurationMs: 2 * 60 * 60 * 1000,
             contacts: [],
             window: DEFAULT_WINDOW_SETTINGS,
+            seasonOff: DEFAULT_SEASON_OFF,
           },
         ]);
       });
@@ -517,6 +557,7 @@ describe("house", () => {
             overrideDurationMs: 2 * 60 * 60 * 1000,
             contacts: [],
             window: DEFAULT_WINDOW_SETTINGS,
+            seasonOff: DEFAULT_SEASON_OFF,
           },
         ]);
       });

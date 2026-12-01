@@ -42,7 +42,8 @@ export type HaChangeKind =
   | "contact_added"
   | "contact_removed"
   | "override_end"
-  | "window_setting";
+  | "window_setting"
+  | "season_off_setting";
 
 export type HaChangeItem = Readonly<{
   kind: HaChangeKind;
@@ -51,9 +52,9 @@ export type HaChangeItem = Readonly<{
   scheduleId: string | undefined;
   /** The end rule an `override_end` item chose. */
   rule: EndRule | undefined;
-  /** The raw key a `window_setting` item changed, such as `temperature.end`. */
+  /** The raw key a `window_setting` or `season_off_setting` item changed, such as `temperature.end`. */
   setting: string | undefined;
-  /** The raw value a `window_setting` item chose, as text. */
+  /** The raw value a `window_setting` or `season_off_setting` item chose, as text. */
   value: string | undefined;
 }>;
 
@@ -519,6 +520,7 @@ const HA_CHANGE_KINDS: readonly HaChangeKind[] = [
   "contact_removed",
   "override_end",
   "window_setting",
+  "season_off_setting",
 ];
 const DROPPED_ROOM_REASONS: readonly DroppedRoomReason[] = [
   "no_area",

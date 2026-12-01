@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { arbConfig, makeConfig, makeMembership, makeSnapshot, weekOf } from "../test/builders.ts";
 import type { ContactInfo, SensorInfo } from "./change.ts";
 import {
+  NO_SEASON_OFF_PATCH,
   NO_WINDOW_PATCH,
   IGNORE_LABEL,
   LEGACY_SENSOR_LABEL,
@@ -34,8 +35,8 @@ import {
   problemSensorLabelUnused,
 } from "./status.ts";
 
-const DAY: Schedule = { id: "day", name: "Day", defaultWeek: weekOf([]) };
-const NIGHT: Schedule = { id: "night", name: "Night", defaultWeek: weekOf([]) };
+const DAY: Schedule = { id: "day", name: "Day", defaultWeek: weekOf([]), seasons: {} };
+const NIGHT: Schedule = { id: "night", name: "Night", defaultWeek: weekOf([]), seasons: {} };
 const DAY_LABEL = "heatmaster_schedule_day";
 const NIGHT_LABEL = "heatmaster_schedule_night";
 const DAY_CLASH = "heatmaster_schedule_day_2";
@@ -55,6 +56,7 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     overrideDurationMs: undefined,
     contacts: [],
     window: NO_WINDOW_PATCH,
+    seasonOff: NO_SEASON_OFF_PATCH,
   };
 }
 
@@ -105,7 +107,7 @@ function rank(op: LabelOp): number {
   }
 }
 
-const EVE: Schedule = { id: "eve", name: "Eve", defaultWeek: weekOf([]) };
+const EVE: Schedule = { id: "eve", name: "Eve", defaultWeek: weekOf([]), seasons: {} };
 const EVE_LABEL = "heatmaster_schedule_eve";
 const OFFICE_T = "sensor.office_t";
 const GOOD: SensorInfo = { exists: true, isTemperature: true, onValve: false };
@@ -263,7 +265,12 @@ describe("labels", () => {
     });
 
     describe('With schedule id "work-week"', () => {
-      const workWeek: Schedule = { id: "work-week", name: "Work week", defaultWeek: weekOf([]) };
+      const workWeek: Schedule = {
+        id: "work-week",
+        name: "Work week",
+        defaultWeek: weekOf([]),
+        seasons: {},
+      };
       const plan = mirrorLabels(configOf({}, [workWeek]), NO_MEMBERSHIP, makeSnapshot());
       it("createLabel names heatmaster_schedule_work_week", () => {
         expect(plan.ops).toContainEqual({

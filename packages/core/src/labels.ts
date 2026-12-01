@@ -2,6 +2,7 @@ import type { ContactInfo, SensorInfo } from "./change.ts";
 import {
   LEGACY_SENSOR_LABEL,
   NO_PRESETS,
+  NO_SEASON_OFF_PATCH,
   NO_WINDOW_PATCH,
   SCHEDULE_LABEL_PREFIX,
   SENSOR_LABEL,
@@ -292,6 +293,7 @@ export const EMPTY_ENTRY: RoomEntry = {
   overrideDurationMs: undefined,
   contacts: [],
   window: NO_WINDOW_PATCH,
+  seasonOff: NO_SEASON_OFF_PATCH,
 };
 
 /** The schedule id each existing schedule's own label stands for, by label id. */

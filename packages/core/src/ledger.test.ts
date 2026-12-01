@@ -24,7 +24,7 @@ import {
   type UpgradeReport,
   type ValveRecord,
 } from "./ledger.ts";
-import { DEFAULT_WINDOW_SETTINGS, ConfigError, type Room } from "./model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, ConfigError, type Room } from "./model.ts";
 import { SETTING_KEYS, type SettingKey, type SettingValue } from "./settings.ts";
 
 const T0 = Temporal.Instant.from("2026-11-14T09:30:00Z").epochMilliseconds;
@@ -60,6 +60,7 @@ function roomsWith(valveIds: readonly string[]): readonly Room[] {
       overrideDurationMs: 2 * 60 * 60 * 1000,
       contacts: [],
       window: DEFAULT_WINDOW_SETTINGS,
+      seasonOff: DEFAULT_SEASON_OFF,
     },
   ];
 }
@@ -157,6 +158,7 @@ const arbHaChangeItem: fc.Arbitrary<HaChangeItem> = fc.record({
     "sensors_imported",
     "override_end",
     "window_setting",
+    "season_off_setting",
   ),
   areaId: fc.option(text, { nil: undefined }),
   entityId: fc.option(text, { nil: undefined }),
@@ -718,6 +720,35 @@ describe("ledger", () => {
         };
         const item = storedFromRaw(raw).haChanges[0]?.items[0];
         expect(item?.rule).toBeUndefined();
+      });
+    });
+    describe("With a season_off_setting item with setting action and value off", () => {
+      const item: HaChangeItem = {
+        kind: "season_off_setting",
+        areaId: "office",
+        entityId: undefined,
+        scheduleId: undefined,
+        rule: undefined,
+        setting: "action",
+        value: "off",
+      };
+      const value: StoredConfig = {
+        ...aFullStored(),
+        haChanges: [{ revision: 11, at: T0, items: [item] }],
+      };
+      const raw: unknown = JSON.parse(JSON.stringify(storedToRaw(value)));
+      it("storedToRaw writes setting and value", () => {
+        const rawItem = (raw as { ha_changes: { items: Record<string, unknown>[] }[] })
+          .ha_changes[0]?.items[0];
+        expect(rawItem).toEqual({
+          kind: "season_off_setting",
+          area_id: "office",
+          setting: "action",
+          value: "off",
+        });
+      });
+      it("round-trips through storedToRaw", () => {
+        expect(storedFromRaw(raw)).toEqual(value);
       });
     });
     describe("With a window_setting item with setting temperature.end and value stopped_falling", () => {

@@ -74,7 +74,7 @@ export type Variant = 0 | 1 | 2;
 export type Placement = readonly [RoomName | null, RoomName | null];
 
 function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
-  return { id, name: id, defaultWeek: weekOf(VARIANTS[variant] ?? []) };
+  return { id, name: id, defaultWeek: weekOf(VARIANTS[variant] ?? []), seasons: {} };
 }
 
 // Fault plans ----------------------------------------------------------------------------------------

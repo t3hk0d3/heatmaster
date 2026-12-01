@@ -20,7 +20,7 @@ import {
   weekKey,
   withRecord,
 } from "../src/index.ts";
-import { DEFAULT_SETTINGS, DEFAULT_WINDOW_SETTINGS } from "../src/model.ts";
+import { DEFAULT_SETTINGS, DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "../src/model.ts";
 import type {
   Config,
   ContactRef,
@@ -35,7 +35,10 @@ import type {
   HaSnapshot,
   HouseInput,
   Inbox,
+  ManualChange,
   Origin,
+  OutdoorFallback,
+  OutdoorMethod,
   PresetName,
   RawConfig,
   Readings,
@@ -44,6 +47,12 @@ import type {
   RoomEntry,
   SavedWeek,
   Schedule,
+  Season,
+  SeasonOffAction,
+  SeasonOffPatch,
+  SeasonOffSettings,
+  SeasonSetting,
+  SeasonSettings,
   SensorRef,
   SetPoint,
   SettingValues,
@@ -227,6 +236,73 @@ export const arbWindowPatch: fc.Arbitrary<WindowPatch> = fc.record({
   ),
 });
 
+const seasonName = fc.constantFrom<Season>("winter", "autumn_spring", "summer");
+
+/** Any valid season settings: unique start dates (never 29 February), an outdoor gate. */
+const arbSeasonSettings: fc.Arbitrary<SeasonSettings> = fc.record({
+  starts: fc
+    .uniqueArray(
+      fc.record({ month: fc.integer({ min: 1, max: 12 }), day: fc.integer({ min: 1, max: 28 }) }),
+      {
+        minLength: 1,
+        maxLength: 6,
+        selector: (d) => `${String(d.month)}-${String(d.day)}`,
+      },
+    )
+    .chain((dates) =>
+      fc.array(seasonName, { minLength: dates.length, maxLength: dates.length }).map((seasons) =>
+        dates.map((date, i) => ({
+          from: Temporal.PlainMonthDay.from(date),
+          season: seasons[i] ?? "winter",
+        })),
+      ),
+    ),
+  outdoor: fc.record({
+    source: fc.option(fc.stringMatching(/^ha:(weather|sensor)\.[a-z0-9_]{1,8}$/), {
+      nil: undefined,
+    }),
+    thresholdC: fc.integer({ min: -100, max: 250 }).map((n) => n / 10),
+    hysteresisC: fc.integer({ min: 5, max: 100 }).map((n) => n / 10),
+    windowMs: fc.integer({ min: 1, max: 72 }).map((n) => n * 3_600_000),
+    method: fc.constantFrom<OutdoorMethod>("average", "min"),
+    fallback: fc.constantFrom<OutdoorFallback>("on", "off", "keep"),
+  }),
+});
+
+const seasonOffAction = fc.constantFrom<SeasonOffAction>("frost_heat", "off");
+const manualChange = fc.constantFrom<ManualChange>("resume_heating", "ignore");
+
+const arbSeasonOffSettings: fc.Arbitrary<SeasonOffSettings> = fc.record({
+  action: seasonOffAction,
+  target: windowTarget,
+  manualChange,
+});
+
+const arbSeasonOffPatch: fc.Arbitrary<SeasonOffPatch> = fc.record({
+  action: maybe(seasonOffAction),
+  target: maybe(windowTarget),
+  manualChange: maybe(manualChange),
+});
+
+/** A schedule's sparse season settings. */
+const arbScheduleSeasons: fc.Arbitrary<Schedule["seasons"]> = fc
+  .record({
+    winter: maybe(seasonSetting()),
+    autumn_spring: maybe(seasonSetting()),
+    summer: maybe(seasonSetting()),
+  })
+  .map((seasons) =>
+    Object.fromEntries(Object.entries(seasons).filter(([, setting]) => setting !== undefined)),
+  );
+
+function seasonSetting(): fc.Arbitrary<SeasonSetting> {
+  return fc.oneof(
+    fc.constant<SeasonSetting>({ kind: "default" }),
+    fc.constant<SeasonSetting>({ kind: "off" }),
+    week.map((w): SeasonSetting => ({ kind: "week", week: w })),
+  );
+}
+
 const roomPresets = fc.record({
   comfort: fc.option(halfDegree, { nil: undefined }),
   eco: fc.option(halfDegree, { nil: undefined }),
@@ -256,6 +332,8 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         overrideEnd: endRule,
         overrideDurationMs: fc.integer({ min: 15, max: 1440 }).map((n) => n * 60_000),
         window: arbWindowSettings,
+        seasons: arbSeasonSettings,
+        seasonOff: arbSeasonOffSettings,
       }),
       presets: fc.record({
         comfort: halfDegree,
@@ -271,12 +349,17 @@ export const arbConfig: fc.Arbitrary<Config> = fc
             selector: (n) => n.toLowerCase(),
           }),
           fc.array(week, { minLength: scheduleIds.length, maxLength: scheduleIds.length }),
+          fc.array(arbScheduleSeasons, {
+            minLength: scheduleIds.length,
+            maxLength: scheduleIds.length,
+          }),
         )
-        .map(([names, weeks]) =>
+        .map(([names, weeks, seasons]) =>
           scheduleIds.map((id, i): Schedule => ({
             id,
             name: names[i] ?? "x",
             defaultWeek: weeks[i] ?? weekOf([]),
+            seasons: seasons[i] ?? {},
           })),
         ),
       defaultScheduleId:
@@ -300,6 +383,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               ),
               contacts: fc.uniqueArray(contact, { maxLength: 4, selector: (c) => c.ref }),
               window: arbWindowPatch,
+              seasonOff: arbSeasonOffPatch,
             }),
           ),
         )
@@ -466,6 +550,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         overrideDurationMs: room.overrideDurationMs,
         contacts: room.contacts,
         window: windowPatchOf(room.window),
+        seasonOff: room.seasonOff,
       },
     ]),
   );
@@ -497,7 +582,12 @@ export function makeConfig(
   options: { rooms?: readonly Room[]; schedules?: readonly Schedule[]; holdWrites?: boolean } = {},
 ): Config {
   const schedules = options.schedules ?? [
-    { id: BUILDER_SCHEDULE, name: "Default", defaultWeek: weekOf(BUILDER_WEEK_DAY) },
+    {
+      id: BUILDER_SCHEDULE,
+      name: "Default",
+      defaultWeek: weekOf(BUILDER_WEEK_DAY),
+      seasons: {},
+    },
   ];
   return {
     ...EMPTY_CONFIG,
@@ -647,6 +737,7 @@ export function makeManaged(
     overrideDurationMs: DEFAULT_SETTINGS.overrideDurationMs,
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
+    seasonOff: DEFAULT_SEASON_OFF,
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

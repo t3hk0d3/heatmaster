@@ -42,7 +42,7 @@ import { fitted, weekKey } from "./desired.ts";
 import type { Desired } from "./desired.ts";
 import { applyEvent } from "./events.ts";
 import type { Event } from "./events.ts";
-import { NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "./house.ts";
+import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "./house.ts";
 import type { AreaMembership, HouseInput } from "./house.ts";
 import { reconcile } from "./join.ts";
 import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "./ledger.ts";
@@ -379,7 +379,7 @@ function withWeekDay(world: World, day: ResolvedDay): World {
   const week = weekOf(day.map((p) => ({ ...p, preset: undefined })));
   const config = {
     ...stored.config,
-    schedules: [{ id: BUILDER_SCHEDULE, name: "Other", defaultWeek: week }],
+    schedules: [{ id: BUILDER_SCHEDULE, name: "Other", defaultWeek: week, seasons: {} }],
   };
   return { ...world, stored: { ...stored, config } };
 }
@@ -1799,7 +1799,7 @@ describe("control", () => {
         const stored = storedOf(base);
         const config = {
           ...stored.config,
-          schedules: [{ id: BUILDER_SCHEDULE, name: "Hot", defaultWeek: weekOf(hot) }],
+          schedules: [{ id: BUILDER_SCHEDULE, name: "Hot", defaultWeek: weekOf(hot), seasons: {} }],
         };
         const world = { ...base, stored: { ...stored, config } };
         const found = problemsOf(tick(world), "schedule_clamped");
@@ -2480,6 +2480,7 @@ describe("control", () => {
           id: "other",
           name: "Other",
           defaultWeek: weekOf(OTHER_DAY.map((p) => ({ ...p, preset: undefined }))),
+          seasons: {},
         };
         const config = {
           ...stored.config,
@@ -2500,6 +2501,7 @@ describe("control", () => {
           id: "third",
           name: "Third",
           defaultWeek: weekOf(THIRD_DAY.map((p) => ({ ...p, preset: undefined }))),
+          seasons: {},
         };
         const entry = (scheduleId: string): RoomEntry => ({
           scheduleId,
@@ -2509,6 +2511,7 @@ describe("control", () => {
           overrideDurationMs: undefined,
           contacts: [],
           window: NO_WINDOW_PATCH,
+          seasonOff: NO_SEASON_OFF_PATCH,
         });
         const config = {
           ...stored.config,

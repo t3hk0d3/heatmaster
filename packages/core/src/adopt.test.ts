@@ -10,7 +10,7 @@ import {
 } from "../test/builders.ts";
 import { adopt, clampThermostatState, withWeek, withWritten } from "./adopt.ts";
 import type { AdoptInput, Adoption, JudgedValve } from "./adopt.ts";
-import { DEFAULT_WINDOW_SETTINGS, DEFAULT_SETTINGS } from "./model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, DEFAULT_SETTINGS } from "./model.ts";
 import type { Room } from "./model.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import type { ValveMode } from "./settings.ts";
@@ -69,6 +69,7 @@ const ROOM: Room = {
   overrideDurationMs: DEFAULT_SETTINGS.overrideDurationMs,
   contacts: [],
   window: DEFAULT_WINDOW_SETTINGS,
+  seasonOff: DEFAULT_SEASON_OFF,
 };
 
 // States ------------------------------------------------------------------------------------------

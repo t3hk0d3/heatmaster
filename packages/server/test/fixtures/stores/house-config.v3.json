@@ -36,6 +36,26 @@
           "notify": true,
           "manual_change": "resume_heating",
           "valve_detection": "off_when_watched"
+        },
+        "seasons": {
+          "starts": [
+            { "from": "12-01", "season": "winter" },
+            { "from": "03-01", "season": "autumn_spring" },
+            { "from": "06-01", "season": "summer" },
+            { "from": "09-01", "season": "autumn_spring" }
+          ],
+          "outdoor": {
+            "threshold_c": 10,
+            "hysteresis_c": 2,
+            "window_h": 24,
+            "method": "average",
+            "fallback": "on"
+          }
+        },
+        "season_off": {
+          "action": "frost_heat",
+          "target": "frost",
+          "manual_change": "resume_heating"
         }
       },
       "presets": {

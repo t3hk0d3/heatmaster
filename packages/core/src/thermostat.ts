@@ -10,6 +10,8 @@ import type {
   PresetName,
   Room,
   RoomEntry,
+  SeasonOffAction,
+  SeasonOffPatch,
   WindowAction,
   WindowEnd,
   WindowPatch,
@@ -146,7 +148,9 @@ export type RoomChoice =
   | Readonly<{ kind: "window_action"; action: WindowAction }>
   | Readonly<{ kind: "window_end"; end: WindowEnd }>
   | Readonly<{ kind: "window_limit"; limitMs: number | undefined }>
-  | Readonly<{ kind: "window_manual_change"; manualChange: ManualChange }>;
+  | Readonly<{ kind: "window_manual_change"; manualChange: ManualChange }>
+  | Readonly<{ kind: "season_off_action"; action: SeasonOffAction }>
+  | Readonly<{ kind: "season_manual_change"; manualChange: ManualChange }>;
 
 /** The temperatures a room's targets are held in, inclusive. */
 export type RoomLimits = Readonly<{ min: number; max: number }>;
@@ -306,6 +310,32 @@ function windowEdit(
   }
 }
 
+type SeasonChoice = Extract<RoomChoice, { kind: `season_${string}` }>;
+
+/**
+ * The season-off patch with the choice written over it, with the raw key and the raw text value
+ * of the change; undefined when the patch already holds that value.
+ */
+function seasonOffEdit(
+  patch: SeasonOffPatch,
+  choice: SeasonChoice,
+): Readonly<{ seasonOff: SeasonOffPatch; setting: string; value: string }> | undefined {
+  if (choice.kind === "season_off_action") {
+    if (patch.action === choice.action) return undefined;
+    return {
+      seasonOff: { ...patch, action: choice.action },
+      setting: "action",
+      value: choice.action,
+    };
+  }
+  if (patch.manualChange === choice.manualChange) return undefined;
+  return {
+    seasonOff: { ...patch, manualChange: choice.manualChange },
+    setting: "manual_change",
+    value: choice.manualChange,
+  };
+}
+
 /**
  * The stored config with the room's entry changed by the choice (created when missing), saved as a
  * Home Assistant change through `withHaEdit` (R13). The default schedule clears `scheduleId`. A
@@ -350,6 +380,19 @@ export function withRoomChoice(
       rule: choice.rule,
       setting: undefined,
       value: undefined,
+    };
+  } else if (choice.kind === "season_off_action" || choice.kind === "season_manual_change") {
+    const edit = seasonOffEdit(entry.seasonOff, choice);
+    if (edit === undefined) return stored;
+    changed = { ...entry, seasonOff: edit.seasonOff };
+    item = {
+      kind: "season_off_setting",
+      areaId: roomId,
+      entityId: undefined,
+      scheduleId: undefined,
+      rule: undefined,
+      setting: edit.setting,
+      value: edit.value,
     };
   } else {
     const edit = windowEdit(entry.window, choice);

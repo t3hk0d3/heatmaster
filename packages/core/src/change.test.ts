@@ -31,7 +31,7 @@ import type {
 import type { DeviceView, Effect, World } from "./control.ts";
 import { EMPTY_LEDGER, FRESH_STORED, withRecord } from "./ledger.ts";
 import type { HaChangeItem, Ledger, StoredConfig, ValveRecord } from "./ledger.ts";
-import { DEFAULT_WINDOW_SETTINGS, ConfigError } from "./model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, ConfigError } from "./model.ts";
 import type { Room, SensorRef } from "./model.ts";
 import type { DeviceState } from "./observation.ts";
 import { DAY_KEYS } from "./settings.ts";
@@ -123,6 +123,7 @@ function room(id: string, valveIds: readonly string[], sensors: readonly SensorR
     overrideDurationMs: 2 * 60 * 60 * 1000,
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
+    seasonOff: DEFAULT_SEASON_OFF,
   };
 }
 

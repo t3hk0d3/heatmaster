@@ -1,4 +1,4 @@
-import { DEFAULT_WINDOW_SETTINGS } from "../../src/model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "../../src/model.ts";
 import {
   ChangeRefused,
   EMPTY_LEDGER,
@@ -683,6 +683,7 @@ export function simRoom(
     overrideDurationMs: 2 * 60 * 60 * 1000,
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
+    seasonOff: DEFAULT_SEASON_OFF,
   };
 }
 

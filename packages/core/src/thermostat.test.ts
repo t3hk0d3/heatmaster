@@ -16,10 +16,15 @@ import {
 } from "../test/builders.ts";
 import { ChangeRefused } from "./change.ts";
 import type { Effect, World } from "./control.ts";
-import { NO_WINDOW_PATCH } from "./house.ts";
+import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH } from "./house.ts";
 import { FRESH_STORED } from "./ledger.ts";
 import type { HaChangeItem, StoredConfig } from "./ledger.ts";
-import { BOOST_DURATION_MS, DEFAULT_WINDOW_SETTINGS, EMPTY_CONFIG } from "./model.ts";
+import {
+  BOOST_DURATION_MS,
+  DEFAULT_SEASON_OFF,
+  DEFAULT_WINDOW_SETTINGS,
+  EMPTY_CONFIG,
+} from "./model.ts";
 import type { Config, Presets, Room, RoomEntry, Schedule, SetPoint, Week } from "./model.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import {
@@ -73,6 +78,7 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     overrideDurationMs: 120 * MINUTE_MS,
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
+    seasonOff: DEFAULT_SEASON_OFF,
     ...fields,
   };
 }
@@ -152,8 +158,8 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
   const config: Config = {
     ...EMPTY_CONFIG,
     schedules: [
-      { id: "default", name: "Default", defaultWeek: DEFAULT_WEEK },
-      { id: "night", name: "Night", defaultWeek: NIGHT_WEEK },
+      { id: "default", name: "Default", defaultWeek: DEFAULT_WEEK, seasons: {} },
+      { id: "night", name: "Night", defaultWeek: NIGHT_WEEK, seasons: {} },
     ],
     defaultScheduleId: "default",
     rooms: new Map([
@@ -167,6 +173,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           overrideDurationMs: undefined,
           contacts: [],
           window: NO_WINDOW_PATCH,
+          seasonOff: NO_SEASON_OFF_PATCH,
           ...entry,
         },
       ],
@@ -527,7 +534,12 @@ describe("thermostat", () => {
         it("throws ChangeRefused room_unknown", () => {
           const day = [presetPoint("00:00", "eco")];
           const schedules: Schedule[] = [
-            { id: BUILDER_SCHEDULE, name: "Default", defaultWeek: { ...weekOf(day), sun: [] } },
+            {
+              id: BUILDER_SCHEDULE,
+              name: "Default",
+              defaultWeek: { ...weekOf(day), sun: [] },
+              seasons: {},
+            },
           ];
           const world = roomWorld({ schedules });
           expect(refusal(() => command(world, setTarget)).code).toBe("room_unknown");
@@ -629,6 +641,7 @@ describe("thermostat", () => {
             overrideDurationMs: undefined,
             contacts: [],
             window: NO_WINDOW_PATCH,
+            seasonOff: NO_SEASON_OFF_PATCH,
           });
         });
       });
@@ -760,6 +773,43 @@ describe("thermostat", () => {
         });
       });
     });
+    describe("With season_off_action off", () => {
+      const next = withRoomChoice(
+        storedWith(),
+        BUILDER_ROOM,
+        { kind: "season_off_action", action: "off" },
+        NOW_MS,
+      );
+      it("sets the entry's seasonOff.action to off", () => {
+        expect(entryOf(next)?.seasonOff).toEqual({ ...NO_SEASON_OFF_PATCH, action: "off" });
+      });
+      it("records an HA change item season_off_setting with setting action and value off", () => {
+        const item: HaChangeItem = {
+          kind: "season_off_setting",
+          areaId: BUILDER_ROOM,
+          entityId: undefined,
+          scheduleId: undefined,
+          rule: undefined,
+          setting: "action",
+          value: "off",
+        };
+        expect(next.haChanges.at(-1)?.items).toEqual([item]);
+      });
+    });
+    describe("With season_manual_change ignore for a room with no entry", () => {
+      it("creates the entry with seasonOff.manualChange ignore", () => {
+        const next = withRoomChoice(
+          storedWith(),
+          "attic",
+          { kind: "season_manual_change", manualChange: "ignore" },
+          NOW_MS,
+        );
+        expect(entryOf(next, "attic")?.seasonOff).toEqual({
+          ...NO_SEASON_OFF_PATCH,
+          manualChange: "ignore",
+        });
+      });
+    });
     describe("With a choice equal to the entry's value", () => {
       it("returns stored itself", () => {
         const stored = storedWith({ window: { ...NO_WINDOW_PATCH, action: "off" } });
@@ -767,6 +817,16 @@ describe("thermostat", () => {
           stored,
           BUILDER_ROOM,
           { kind: "window_action", action: "off" },
+          NOW_MS,
+        );
+        expect(next).toBe(stored);
+      });
+      it("returns stored itself for a season choice too", () => {
+        const stored = storedWith({ seasonOff: { ...NO_SEASON_OFF_PATCH, action: "off" } });
+        const next = withRoomChoice(
+          stored,
+          BUILDER_ROOM,
+          { kind: "season_off_action", action: "off" },
           NOW_MS,
         );
         expect(next).toBe(stored);

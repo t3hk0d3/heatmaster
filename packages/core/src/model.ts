@@ -36,7 +36,34 @@ export type SetPoint = Readonly<{
 
 export type Week = Readonly<Record<Weekday, readonly SetPoint[]>>;
 
-export type Schedule = Readonly<{ id: string; name: string; defaultWeek: Week }>;
+export type Season = "winter" | "autumn_spring" | "summer";
+
+/** The seasons, in the order of the year's heating: winter first. */
+export const SEASONS: readonly Season[] = ["winter", "autumn_spring", "summer"];
+
+/** A date of the year (no year; never 29 February) on which a season starts. */
+export type SeasonStart = Readonly<{ from: Temporal.PlainMonthDay; season: Season }>;
+
+export const DEFAULT_SEASON_STARTS: readonly SeasonStart[] = [
+  { from: Temporal.PlainMonthDay.from({ month: 12, day: 1 }), season: "winter" },
+  { from: Temporal.PlainMonthDay.from({ month: 3, day: 1 }), season: "autumn_spring" },
+  { from: Temporal.PlainMonthDay.from({ month: 6, day: 1 }), season: "summer" },
+  { from: Temporal.PlainMonthDay.from({ month: 9, day: 1 }), season: "autumn_spring" },
+];
+
+/** What a schedule does in a season: its default week, heating off, or a week of its own. */
+export type SeasonSetting =
+  | Readonly<{ kind: "default" }>
+  | Readonly<{ kind: "off" }>
+  | Readonly<{ kind: "week"; week: Week }>;
+
+/** `seasons` is sparse: a missing season follows the default (summer off, the others default). */
+export type Schedule = Readonly<{
+  id: string;
+  name: string;
+  defaultWeek: Week;
+  seasons: Readonly<Partial<Record<Season, SeasonSetting>>>;
+}>;
 
 export type Presets = Readonly<{ comfort: number; eco: number; frost: number; boost: number }>;
 
@@ -58,12 +85,18 @@ export type ContactRef = Readonly<{ ref: string }>;
 export type ValveRef = Readonly<{ valveId: string }>;
 
 export type WindowAction = "frost_heat" | "off";
+export type OutdoorMethod = "average" | "min";
+export type OutdoorFallback = "on" | "off" | "keep";
+export type SeasonOffAction = "frost_heat" | "off";
 export type WindowEnd = "fixed" | "stopped_falling";
 export type AfterLimit = "heat" | "stay";
 export type ManualChange = "resume_heating" | "ignore";
 export type ValveDetection = "off_when_watched" | "always_off" | "leave";
 
 export const WINDOW_ACTIONS: readonly WindowAction[] = ["frost_heat", "off"];
+export const OUTDOOR_METHODS: readonly OutdoorMethod[] = ["average", "min"];
+export const OUTDOOR_FALLBACKS: readonly OutdoorFallback[] = ["on", "off", "keep"];
+export const SEASON_OFF_ACTIONS: readonly SeasonOffAction[] = ["frost_heat", "off"];
 export const WINDOW_ENDS: readonly WindowEnd[] = ["fixed", "stopped_falling"];
 export const AFTER_LIMITS: readonly AfterLimit[] = ["heat", "stay"];
 export const MANUAL_CHANGES: readonly ManualChange[] = ["resume_heating", "ignore"];
@@ -133,6 +166,34 @@ export type WindowPatch = Readonly<{
   valveDetection: ValveDetection | undefined;
 }>;
 
+/** The outdoor gate's rule; `source` is the ref `ha:<entity id>`, undefined when none is set. */
+export type OutdoorSettings = Readonly<{
+  source: string | undefined;
+  thresholdC: number;
+  hysteresisC: number;
+  windowMs: number;
+  method: OutdoorMethod;
+  fallback: OutdoorFallback;
+}>;
+
+/** The date ranges of the seasons and the outdoor gate. */
+export type SeasonSettings = Readonly<{
+  starts: readonly SeasonStart[];
+  outdoor: OutdoorSettings;
+}>;
+
+/** How a room is held while its season is off: what is written and what a person's change does. */
+export type SeasonOffSettings = Readonly<{
+  action: SeasonOffAction;
+  target: WindowTarget;
+  manualChange: ManualChange;
+}>;
+
+/** A room's sparse overrides of the house season-off settings. */
+export type SeasonOffPatch = Readonly<{
+  [K in keyof SeasonOffSettings]: SeasonOffSettings[K] | undefined;
+}>;
+
 /**
  * A config entry for one Home Assistant area (`Config.rooms` is keyed by area id). `scheduleId`
  * undefined: the room follows the default schedule.
@@ -147,6 +208,7 @@ export type RoomEntry = Readonly<{
   overrideDurationMs: number | undefined;
   contacts: readonly ContactRef[];
   window: WindowPatch;
+  seasonOff: SeasonOffPatch;
 }>;
 
 /**
@@ -167,6 +229,8 @@ export type Room = Readonly<{
   contacts: readonly ContactRef[];
   /** The entry's values over the house's. */
   window: WindowSettings;
+  /** The entry's values over the house's. */
+  seasonOff: SeasonOffSettings;
 }>;
 
 export type Settings = Readonly<{
@@ -186,6 +250,10 @@ export type Settings = Readonly<{
   overrideDurationMs: number;
   /** The house's window settings; a room entry may override each. */
   window: WindowSettings;
+  /** The house's season dates and outdoor gate. */
+  seasons: SeasonSettings;
+  /** The house's season-off settings; a room entry may override each. */
+  seasonOff: SeasonOffSettings;
 }>;
 
 /** `rooms` holds the entries, keyed by area id; entries for areas that are no room are kept. */
@@ -237,6 +305,24 @@ export const DEFAULT_WINDOW_SETTINGS: WindowSettings = {
   valveDetection: "off_when_watched",
 };
 
+export const DEFAULT_SEASON_SETTINGS: SeasonSettings = {
+  starts: DEFAULT_SEASON_STARTS,
+  outdoor: {
+    source: undefined,
+    thresholdC: 10,
+    hysteresisC: 2,
+    windowMs: 24 * 60 * 60 * 1000,
+    method: "average",
+    fallback: "on",
+  },
+};
+
+export const DEFAULT_SEASON_OFF: SeasonOffSettings = {
+  action: "frost_heat",
+  target: { kind: "preset", preset: "frost" },
+  manualChange: "resume_heating",
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   externalWriteIntervalMs: 5 * 60 * 1000,
   sensorStaleAfterMs: 120 * 60 * 1000,
@@ -246,6 +332,8 @@ export const DEFAULT_SETTINGS: Settings = {
   overrideEnd: "next_change",
   overrideDurationMs: DEFAULT_OVERRIDE_DURATION_MS,
   window: DEFAULT_WINDOW_SETTINGS,
+  seasons: DEFAULT_SEASON_SETTINGS,
+  seasonOff: DEFAULT_SEASON_OFF,
 };
 
 /** Defaults (writes held), no schedule, no default schedule, no entry. */
@@ -270,6 +358,12 @@ export function contactId(contact: ContactRef): string {
 /** The temperature an open window holds the room at: the preset's (the room's own, else the house's) or the number. */
 export function windowTargetCelsius(config: Config, room: Room): number {
   const { target } = room.window;
+  return target.kind === "celsius" ? target.celsius : effectivePresets(config, room)[target.preset];
+}
+
+/** The temperature a season hold writes in `frost_heat`: the preset's (the room's own, else the house's) or the number. */
+export function seasonOffCelsius(config: Config, room: Room): number {
+  const { target } = room.seasonOff;
   return target.kind === "celsius" ? target.celsius : effectivePresets(config, room)[target.preset];
 }
 

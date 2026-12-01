@@ -1,5 +1,13 @@
 import type { ConfigState, StoredConfig } from "./ledger.ts";
-import type { Config, Room, RoomPresets, WindowPatch, WindowSettings } from "./model.ts";
+import type {
+  Config,
+  Room,
+  RoomPresets,
+  SeasonOffPatch,
+  SeasonOffSettings,
+  WindowPatch,
+  WindowSettings,
+} from "./model.ts";
 
 export const IGNORE_LABEL = "heatmaster_ignore";
 export const SENSOR_LABEL = "heatmaster_temp_sensor";
@@ -90,6 +98,22 @@ export const NO_WINDOW_PATCH: WindowPatch = {
   manualChange: undefined,
   valveDetection: undefined,
 };
+
+/** A room entry that overrides no house season-off setting. */
+export const NO_SEASON_OFF_PATCH: SeasonOffPatch = {
+  action: undefined,
+  target: undefined,
+  manualChange: undefined,
+};
+
+/** The patch's values over the house's, field by field. */
+export function mergeSeasonOff(house: SeasonOffSettings, patch: SeasonOffPatch): SeasonOffSettings {
+  return {
+    action: patch.action ?? house.action,
+    target: patch.target ?? house.target,
+    manualChange: patch.manualChange ?? house.manualChange,
+  };
+}
 
 /** The patch's values over the house's, field by field; `temperature` too. `"none"` is no limit. */
 export function mergeWindow(house: WindowSettings, patch: WindowPatch): WindowSettings {
@@ -263,6 +287,7 @@ export function resolveRooms(
       overrideDurationMs: entry?.overrideDurationMs ?? config.settings.overrideDurationMs,
       contacts: entry?.contacts ?? [],
       window: mergeWindow(config.settings.window, entry?.window ?? NO_WINDOW_PATCH),
+      seasonOff: mergeSeasonOff(config.settings.seasonOff, entry?.seasonOff ?? NO_SEASON_OFF_PATCH),
     });
   }
   return { rooms, unused };

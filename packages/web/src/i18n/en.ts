@@ -253,6 +253,7 @@ export const en = {
   "ha_changes.item.contact_removed": "Window contact {entity} removed from {area}",
   "ha_changes.item.override_end": "Override end in {area}",
   "ha_changes.item.window_setting": "Window setting {setting} in {area}: {value}",
+  "ha_changes.item.season_off_setting": "Season setting {setting} in {area}: {value}",
 
   "upgrade.title": "Configuration converted",
   "upgrade.intro":

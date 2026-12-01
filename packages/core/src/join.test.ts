@@ -1,4 +1,4 @@
-import { DEFAULT_WINDOW_SETTINGS } from "./model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
 import { describe, expect, it } from "vitest";
 import {
   BUILDER_NOW,
@@ -48,6 +48,7 @@ function room(id: string, valveIds: readonly string[]): Room {
     overrideDurationMs: 2 * 60 * 60 * 1000,
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
+    seasonOff: DEFAULT_SEASON_OFF,
   };
 }
 

@@ -1,14 +1,26 @@
-import { NO_WINDOW_PATCH, mergeWindow, scheduleLabelId } from "./house.ts";
+import {
+  NO_SEASON_OFF_PATCH,
+  NO_WINDOW_PATCH,
+  mergeSeasonOff,
+  mergeWindow,
+  scheduleLabelId,
+} from "./house.ts";
 import {
   AFTER_LIMITS,
   ConfigError,
   DEFAULT_PRESETS,
+  DEFAULT_SEASON_OFF,
+  DEFAULT_SEASON_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
   END_RULES,
   MANUAL_CHANGES,
+  OUTDOOR_FALLBACKS,
+  OUTDOOR_METHODS,
   OVERRIDE_DURATION_RANGE_MS,
   PRESET_NAMES,
+  SEASONS,
+  SEASON_OFF_ACTIONS,
   VALVE_DETECTIONS,
   WEEKDAYS,
   WINDOW_ACTIONS,
@@ -19,11 +31,18 @@ import type {
   ConfigIssue,
   ContactRef,
   EndRule,
+  OutdoorSettings,
   PresetName,
   Presets,
   RoomEntry,
   RoomPresets,
   Schedule,
+  Season,
+  SeasonOffPatch,
+  SeasonOffSettings,
+  SeasonSetting,
+  SeasonSettings,
+  SeasonStart,
   SensorRef,
   Settings,
   SetPoint,
@@ -82,6 +101,33 @@ export type RawWindow = Readonly<{
   valve_detection?: "off_when_watched" | "always_off" | "leave";
 }>;
 
+/** A season's first date, `"MM-DD"`. */
+export type RawSeasonStart = Readonly<{ from: string; season: Season }>;
+
+/** The outdoor gate's rule: the keys of `RawSeasons.outdoor`. */
+export type RawOutdoor = Readonly<{
+  /** `ha:weather.<id>` or `ha:sensor.<id>`. */
+  source?: string;
+  /** -10 to 25 in steps of 0.1. */
+  threshold_c?: number;
+  /** 0.5 to 10 in steps of 0.1. */
+  hysteresis_c?: number;
+  /** Whole hours, 1 to 72. */
+  window_h?: number;
+  method?: "average" | "min";
+  fallback?: "on" | "off" | "keep";
+}>;
+
+export type RawSeasons = Readonly<{ starts?: readonly RawSeasonStart[]; outdoor?: RawOutdoor }>;
+
+/** Season-off settings: the house's in full, a room's sparse. */
+export type RawSeasonOff = Readonly<{
+  action?: "frost_heat" | "off";
+  /** A preset name or degrees. */
+  target?: number | PresetName;
+  manual_change?: "resume_heating" | "ignore";
+}>;
+
 export type RawContact = Readonly<{ ref: string }>;
 
 export type RawSettings = Readonly<{
@@ -94,6 +140,8 @@ export type RawSettings = Readonly<{
   /** Whole minutes. */
   override_duration_min?: number;
   window?: RawWindow;
+  seasons?: RawSeasons;
+  season_off?: RawSeasonOff;
 }>;
 
 /** A day plan: "HH:MM" to a temperature or a preset name. */
@@ -105,7 +153,17 @@ export type RawDays = string | readonly string[];
 /** Days that share one day plan. */
 export type RawWeekBlock = Readonly<{ days: RawDays; temperature: RawDayPlan }>;
 
-export type RawSchedule = Readonly<{ id: string; name: string; week: readonly RawWeekBlock[] }>;
+/** What a schedule does in a season: `"default"`, `"off"` or a week of blocks. */
+export type RawScheduleSeasons = Readonly<
+  Partial<Record<Season, "default" | "off" | readonly RawWeekBlock[]>>
+>;
+
+export type RawSchedule = Readonly<{
+  id: string;
+  name: string;
+  week: readonly RawWeekBlock[];
+  seasons?: RawScheduleSeasons;
+}>;
 
 export type RawSensor = Readonly<{ ref: string; weight?: number }>;
 
@@ -119,6 +177,7 @@ export type RawRoomEntry = Readonly<{
   override_duration_min?: number;
   contacts?: readonly RawContact[];
   window?: RawWindow;
+  season_off?: RawSeasonOff;
 }>;
 
 /** `rooms` is keyed by Home Assistant area id. */
@@ -133,6 +192,8 @@ export type RawConfig = Readonly<{
 
 const ID_PATTERN = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 const HA_ENTITY_PATTERN = /^sensor\.[a-z0-9_]+$/;
+const HA_OUTDOOR_PATTERN = /^(?:weather|sensor)\.[a-z0-9_]+$/;
+const SEASON_DATE_PATTERN = /^(\d{2})-(\d{2})$/;
 const HA_CONTACT_PATTERN = /^binary_sensor\.[a-z0-9_]+$/;
 /** An id ending in `-<digits>` or `_<digits>` after something else. */
 const NUMBERED_ID_PATTERN = /^.+[-_][0-9]+$/;
@@ -148,6 +209,8 @@ const MAX_SCHEDULES = 64;
 export const MAX_SENSORS = 16;
 /** How many contacts a room entry may list. */
 export const MAX_CONTACTS = 16;
+/** The most start dates `settings.seasons.starts` holds. */
+export const MAX_SEASON_STARTS = 24;
 const MAX_NAME_LENGTH = 64;
 const MAX_SENSOR_WEIGHT = 10;
 const MAX_DAY_SET_POINTS = 6;
@@ -159,6 +222,7 @@ const ALIASES: Readonly<Record<string, readonly Weekday[]>> = {
 };
 const MS_PER_MINUTE = 60 * 1000;
 const MS_PER_SECOND = 1000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 const MIDNIGHT = Temporal.PlainTime.from("00:00");
 
 type Report = (path: string, code: string, message: string) => void;
@@ -594,6 +658,154 @@ function parseWindowPatch(report: Report, path: string, value: unknown): WindowP
   };
 }
 
+/** A date `"MM-DD"` of the year; undefined when it is no date (or is 29 February). */
+function parseSeasonDate(value: string): Temporal.PlainMonthDay | undefined {
+  const match = SEASON_DATE_PATTERN.exec(value);
+  if (match === null) return undefined;
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  if (month === 2 && day === 29) return undefined;
+  try {
+    return Temporal.PlainMonthDay.from({ month, day }, { overflow: "reject" });
+  } catch {
+    return undefined;
+  }
+}
+
+function seasonDateToRaw(date: Temporal.PlainMonthDay): string {
+  return `${date.monthCode.slice(1)}-${String(date.day).padStart(2, "0")}`;
+}
+
+function parseSeasonStarts(report: Report, path: string, value: unknown): readonly SeasonStart[] {
+  if (value === undefined) return DEFAULT_SEASON_SETTINGS.starts;
+  if (!isList(value)) {
+    typeInvalid(report, path, "a list");
+    return DEFAULT_SEASON_SETTINGS.starts;
+  }
+  if (value.length < 1) report(path, "season_starts_empty", "at least one start date is needed");
+  if (value.length > MAX_SEASON_STARTS) {
+    report(path, "season_starts_too_many", `at most ${String(MAX_SEASON_STARTS)} start dates`);
+  }
+  const seen = new Set<string>();
+  const starts: SeasonStart[] = [];
+  value.forEach((item, index) => {
+    const itemPath = atIndex(path, index);
+    const obj = asObject(report, itemPath, item, ["from", "season"]);
+    const fromPath = at(itemPath, "from");
+    const rawFrom = requiredKey(report, itemPath, obj, "from");
+    const rawSeason = requiredKey(report, itemPath, obj, "season");
+    let from: Temporal.PlainMonthDay | undefined;
+    if (typeof rawFrom === "string") {
+      from = parseSeasonDate(rawFrom);
+      if (from === undefined) {
+        report(fromPath, "season_date_invalid", 'a start date is "MM-DD", never "02-29"');
+      } else if (seen.has(rawFrom)) {
+        report(fromPath, "season_date_duplicate", `"${rawFrom}" starts two seasons`);
+      } else seen.add(rawFrom);
+    } else if (rawFrom !== undefined) typeInvalid(report, fromPath, "a text");
+    let season: Season | undefined;
+    if (typeof rawSeason === "string") {
+      season = SEASONS.find((name) => name === rawSeason);
+      if (season === undefined) {
+        report(
+          at(itemPath, "season"),
+          "season_unknown",
+          `the season is ${SEASONS.map((name) => `"${name}"`).join(", ")}`,
+        );
+      }
+    } else if (rawSeason !== undefined) typeInvalid(report, at(itemPath, "season"), "a text");
+    if (from !== undefined && season !== undefined) starts.push({ from, season });
+  });
+  return starts;
+}
+
+/** A number in `[min, max]` that is a multiple of 0.1; undefined when the key is missing. */
+function optionalTenths(
+  report: Report,
+  path: string,
+  value: unknown,
+  min: number,
+  max: number,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number") {
+    typeInvalid(report, path, "a number");
+    return undefined;
+  }
+  const tenths = Math.round(value * 10);
+  if (!(value >= min && value <= max && Math.abs(value * 10 - tenths) < 1e-9)) {
+    report(
+      path,
+      "setting_out_of_range",
+      `expected a number from ${String(min)} to ${String(max)} in steps of 0.1`,
+    );
+  }
+  return value;
+}
+
+function parseOutdoor(report: Report, path: string, value: unknown): OutdoorSettings {
+  const defaults = DEFAULT_SEASON_SETTINGS.outdoor;
+  const obj = asObject(report, path, value === undefined ? {} : value, [
+    "source",
+    "threshold_c",
+    "hysteresis_c",
+    "window_h",
+    "method",
+    "fallback",
+  ]);
+  let source: string | undefined;
+  const sourcePath = at(path, "source");
+  const rawSource = read(obj, "source");
+  if (typeof rawSource === "string") {
+    source = rawSource;
+    if (!(rawSource.startsWith("ha:") && HA_OUTDOOR_PATTERN.test(rawSource.slice(3)))) {
+      report(sourcePath, "outdoor_source_invalid", "a source is ha:weather.<id> or ha:sensor.<id>");
+    }
+  } else if (rawSource !== undefined) typeInvalid(report, sourcePath, "a text");
+  const hours = optionalWhole(report, at(path, "window_h"), read(obj, "window_h"), 1, 72);
+  return {
+    source,
+    thresholdC:
+      optionalTenths(report, at(path, "threshold_c"), read(obj, "threshold_c"), -10, 25) ??
+      defaults.thresholdC,
+    hysteresisC:
+      optionalTenths(report, at(path, "hysteresis_c"), read(obj, "hysteresis_c"), 0.5, 10) ??
+      defaults.hysteresisC,
+    windowMs: hours === undefined ? defaults.windowMs : hours * MS_PER_HOUR,
+    method:
+      optionalChoice(report, at(path, "method"), read(obj, "method"), OUTDOOR_METHODS) ??
+      defaults.method,
+    fallback:
+      optionalChoice(report, at(path, "fallback"), read(obj, "fallback"), OUTDOOR_FALLBACKS) ??
+      defaults.fallback,
+  };
+}
+
+function parseSeasonSettings(report: Report, path: string, value: unknown): SeasonSettings {
+  const obj = asObject(report, path, value === undefined ? {} : value, ["starts", "outdoor"]);
+  return {
+    starts: parseSeasonStarts(report, at(path, "starts"), read(obj, "starts")),
+    outdoor: parseOutdoor(report, at(path, "outdoor"), read(obj, "outdoor")),
+  };
+}
+
+/** The season-off keys a document holds; the ones missing stay undefined. */
+function parseSeasonOffPatch(report: Report, path: string, value: unknown): SeasonOffPatch {
+  if (value === undefined) return NO_SEASON_OFF_PATCH;
+  const obj = asObject(report, path, value, ["action", "target", "manual_change"]);
+  const key = (name: string): string => at(path, name);
+  return {
+    action: optionalChoice(report, key("action"), read(obj, "action"), SEASON_OFF_ACTIONS),
+    target: parseWindowTarget(report, key("target"), read(obj, "target")),
+    manualChange: optionalChoice(
+      report,
+      key("manual_change"),
+      read(obj, "manual_change"),
+      MANUAL_CHANGES,
+    ),
+  };
+}
+
 function parseSettings(report: Report, path: string, value: unknown): Settings {
   const obj = asObject(report, path, value === undefined ? {} : value, [
     "external_write_interval_min",
@@ -604,6 +816,8 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     "override_end",
     "override_duration_min",
     "window",
+    "seasons",
+    "season_off",
   ]);
   const interval = parseWholeMinutes(
     report,
@@ -652,6 +866,11 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     DEFAULT_WINDOW_SETTINGS,
     parseWindowPatch(report, at(path, "window"), read(obj, "window")),
   );
+  const seasons = parseSeasonSettings(report, at(path, "seasons"), read(obj, "seasons"));
+  const seasonOff = mergeSeasonOff(
+    DEFAULT_SEASON_OFF,
+    parseSeasonOffPatch(report, at(path, "season_off"), read(obj, "season_off")),
+  );
 
   return {
     externalWriteIntervalMs: interval * MS_PER_MINUTE,
@@ -665,6 +884,8 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
         ? DEFAULT_SETTINGS.overrideDurationMs
         : overrideMinutes * MS_PER_MINUTE,
     window,
+    seasons,
+    seasonOff,
   };
 }
 
@@ -837,6 +1058,32 @@ function parseList(report: Report, path: string, value: unknown, max: number): r
   return value;
 }
 
+/** The seasons a schedule sets; a missing key is not in the result. */
+function parseScheduleSeasons(
+  report: Report,
+  path: string,
+  value: unknown,
+): Readonly<Partial<Record<Season, SeasonSetting>>> {
+  if (value === undefined) return {};
+  const obj = asObject(report, path, value, SEASONS);
+  const out: Partial<Record<Season, SeasonSetting>> = {};
+  for (const season of SEASONS) {
+    const raw = read(obj, season);
+    if (raw === undefined) continue;
+    const seasonPath = at(path, season);
+    if (raw === "default" || raw === "off") out[season] = { kind: raw };
+    else if (isList(raw)) out[season] = { kind: "week", week: parseWeek(report, seasonPath, raw) };
+    else {
+      report(
+        seasonPath,
+        "season_setting_invalid",
+        'a season is "default", "off" or a list of blocks of days',
+      );
+    }
+  }
+  return out;
+}
+
 function parseSchedules(
   report: Report,
   path: string,
@@ -849,7 +1096,7 @@ function parseSchedules(
   let complete = isList(value) || value === undefined;
   const schedules = list.map((item, index): Schedule => {
     const itemPath = atIndex(path, index);
-    const obj = asObject(report, itemPath, item, ["id", "name", "week"]);
+    const obj = asObject(report, itemPath, item, ["id", "name", "week", "seasons"]);
     const rawId = requiredKey(report, itemPath, obj, "id");
     const id = parseId(report, at(itemPath, "id"), rawId);
     if (typeof rawId !== "string") complete = false;
@@ -888,7 +1135,8 @@ function parseSchedules(
       at(itemPath, "week"),
       requiredKey(report, itemPath, obj, "week"),
     );
-    return { id, name, defaultWeek };
+    const seasons = parseScheduleSeasons(report, at(itemPath, "seasons"), read(obj, "seasons"));
+    return { id, name, defaultWeek, seasons };
   });
   return { schedules, ids, complete };
 }
@@ -1014,6 +1262,7 @@ function parseEntry(
     "override_duration_min",
     "contacts",
     "window",
+    "season_off",
   ]);
   const rawSchedule = read(obj, "schedule");
   let scheduleId: string | undefined;
@@ -1054,6 +1303,7 @@ function parseEntry(
     overrideDurationMs: minutes === undefined ? undefined : minutes * MS_PER_MINUTE,
     contacts: parseContacts(report, at(path, "contacts"), read(obj, "contacts")),
     window: parseWindowPatch(report, at(path, "window"), read(obj, "window")),
+    seasonOff: parseSeasonOffPatch(report, at(path, "season_off"), read(obj, "season_off")),
   };
 }
 
@@ -1232,6 +1482,48 @@ function windowToRaw(window: WindowSettings): RawWindow {
   return windowPatchToRaw({ ...window, limitMs: window.limitMs ?? "none" });
 }
 
+function seasonOffPatchToRaw(patch: SeasonOffPatch): RawSeasonOff {
+  return {
+    ...(patch.action === undefined ? {} : { action: patch.action }),
+    ...(patch.target === undefined ? {} : { target: windowTargetToRaw(patch.target) }),
+    ...(patch.manualChange === undefined ? {} : { manual_change: patch.manualChange }),
+  };
+}
+
+function seasonOffToRaw(seasonOff: SeasonOffSettings): RawSeasonOff {
+  return seasonOffPatchToRaw(seasonOff);
+}
+
+function seasonsToRaw(seasons: SeasonSettings): RawSeasons {
+  const { outdoor } = seasons;
+  return {
+    starts: seasons.starts.map((start) => ({
+      from: seasonDateToRaw(start.from),
+      season: start.season,
+    })),
+    outdoor: {
+      ...(outdoor.source === undefined ? {} : { source: outdoor.source }),
+      threshold_c: outdoor.thresholdC,
+      hysteresis_c: outdoor.hysteresisC,
+      window_h: outdoor.windowMs / MS_PER_HOUR,
+      method: outdoor.method,
+      fallback: outdoor.fallback,
+    },
+  };
+}
+
+function scheduleSeasonsToRaw(
+  seasons: Readonly<Partial<Record<Season, SeasonSetting>>>,
+): RawScheduleSeasons {
+  const out: Partial<Record<Season, "default" | "off" | readonly RawWeekBlock[]>> = {};
+  for (const season of SEASONS) {
+    const setting = seasons[season];
+    if (setting === undefined) continue;
+    out[season] = setting.kind === "week" ? weekToRaw(setting.week) : setting.kind;
+  }
+  return out;
+}
+
 function sensorToRaw(sensor: SensorRef): RawSensor {
   return { ref: sensor.ref, weight: sensor.weight };
 }
@@ -1240,6 +1532,7 @@ function sensorToRaw(sensor: SensorRef): RawSensor {
 function entryToRaw(entry: RoomEntry): RawRoomEntry {
   const presets = presetsToRaw(entry.presets);
   const window = windowPatchToRaw(entry.window);
+  const seasonOff = seasonOffPatchToRaw(entry.seasonOff);
   return {
     ...(entry.scheduleId === undefined ? {} : { schedule: entry.scheduleId }),
     ...(entry.sensors.length === 0 ? {} : { sensors: entry.sensors.map(sensorToRaw) }),
@@ -1250,6 +1543,7 @@ function entryToRaw(entry: RoomEntry): RawRoomEntry {
       : { override_duration_min: entry.overrideDurationMs / MS_PER_MINUTE }),
     ...(entry.contacts.length === 0 ? {} : { contacts: entry.contacts.map(contactToRaw) }),
     ...(Object.keys(window).length === 0 ? {} : { window }),
+    ...(Object.keys(seasonOff).length === 0 ? {} : { season_off: seasonOff }),
   };
 }
 
@@ -1267,12 +1561,17 @@ export function configToRaw(config: Config): RawConfig {
       override_end: settings.overrideEnd,
       override_duration_min: settings.overrideDurationMs / MS_PER_MINUTE,
       window: windowToRaw(settings.window),
+      seasons: seasonsToRaw(settings.seasons),
+      season_off: seasonOffToRaw(settings.seasonOff),
     },
     presets: presetsToRaw(config.presets),
     schedules: config.schedules.map((schedule) => ({
       id: schedule.id,
       name: schedule.name,
       week: weekToRaw(schedule.defaultWeek),
+      ...(Object.keys(schedule.seasons).length === 0
+        ? {}
+        : { seasons: scheduleSeasonsToRaw(schedule.seasons) }),
     })),
     ...(config.defaultScheduleId === undefined
       ? {}

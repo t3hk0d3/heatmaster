@@ -1,4 +1,4 @@
-import { DEFAULT_WINDOW_SETTINGS } from "./model.ts";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
 import { describe, expect, it } from "vitest";
 import { points } from "../test/builders.ts";
 import { activePoint, type ResolvedWeek } from "./schedule.ts";
@@ -68,6 +68,7 @@ const ROOM: Room = {
   overrideDurationMs: 2 * 60 * 60 * 1000,
   contacts: [],
   window: DEFAULT_WINDOW_SETTINGS,
+  seasonOff: DEFAULT_SEASON_OFF,
 };
 
 const DAY = points("00:00/18 06:30/21 22:00/18");

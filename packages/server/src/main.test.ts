@@ -1121,6 +1121,31 @@ const WINDOW: Shape = {
     valve_detection: "leaf",
   },
 };
+const SEASON_OFF: Shape = {
+  fields: { action: "leaf", target: "leaf", manual_change: "leaf" },
+};
+const SEASONS: Shape = {
+  fields: {
+    starts: { listOf: { fields: { from: "leaf", season: "leaf" } } },
+    outdoor: {
+      fields: {
+        source: "leaf",
+        threshold_c: "leaf",
+        hysteresis_c: "leaf",
+        window_h: "leaf",
+        method: "leaf",
+        fallback: "leaf",
+      },
+    },
+  },
+};
+const SCHEDULE_SEASONS: Shape = {
+  fields: {
+    winter: { listOf: WEEK_BLOCK },
+    autumn_spring: { listOf: WEEK_BLOCK },
+    summer: { listOf: WEEK_BLOCK },
+  },
+};
 const CONFIG_DOCUMENT: Shape = {
   fields: {
     version: "leaf",
@@ -1135,6 +1160,8 @@ const CONFIG_DOCUMENT: Shape = {
         override_end: "leaf",
         override_duration_min: "leaf",
         window: WINDOW,
+        seasons: SEASONS,
+        season_off: SEASON_OFF,
       },
     },
     presets: PRESETS,
@@ -1144,6 +1171,7 @@ const CONFIG_DOCUMENT: Shape = {
           id: "leaf",
           name: "leaf",
           week: { listOf: WEEK_BLOCK },
+          seasons: SCHEDULE_SEASONS,
         },
       },
     },
@@ -1157,6 +1185,7 @@ const CONFIG_DOCUMENT: Shape = {
           override_duration_min: "leaf",
           contacts: { listOf: { fields: { ref: "leaf" } } },
           window: WINDOW,
+          season_off: SEASON_OFF,
         },
       },
       keys: (key) => AREA_ID.test(key),
