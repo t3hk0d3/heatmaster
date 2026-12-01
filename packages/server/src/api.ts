@@ -16,6 +16,7 @@ import type {
   Origin,
   OverrideRequest,
   PlanView,
+  SeasonChoice,
   StateView,
   ThermostatCommand,
 } from "@heatmaster/core";
@@ -57,6 +58,7 @@ export type ApiRuntime = Pick<
   | "diagnostics"
   | "roomCommand"
   | "resetThermostats"
+  | "seasonCommand"
 >;
 
 export type ApiDeps = Readonly<{
@@ -201,6 +203,12 @@ const SCHEMAS = {
     additionalProperties: false,
     properties: { end: { $ref: "#/definitions/end" } },
     definitions: { end: END_REQUEST },
+  },
+  season: {
+    type: "object",
+    additionalProperties: false,
+    required: ["season"],
+    properties: { season: { enum: ["auto", "winter", "autumn_spring", "summer"] } },
   },
 } as const;
 
@@ -523,6 +531,15 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       async (request, reply) => {
         const end = endChoiceOf(request.body.end);
         await runtime.roomCommand(request.params.id, { kind: "off", end }, API_ORIGIN);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Body: { season: SeasonChoice } }>(
+      "/api/season",
+      { schema: { body: SCHEMAS.season } },
+      async (request, reply) => {
+        await runtime.seasonCommand(request.body.season);
         return noContent(reply);
       },
     );

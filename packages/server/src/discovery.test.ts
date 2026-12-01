@@ -1,8 +1,11 @@
-import { DEFAULT_WINDOW_SETTINGS } from "@heatmaster/core";
+import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "@heatmaster/core";
 import type {
   ProblemView,
   RoomChoice,
   RoomView,
+  SeasonChoice,
+  SeasonHoldView,
+  SeasonView,
   StateView,
   ThermostatCommand,
   WindowView,
@@ -13,6 +16,8 @@ import {
   ENTITY_TEXTS,
   PRESS_TOPIC,
   PROBLEMS_TOPIC,
+  SEASON_COMMAND_TOPIC,
+  SEASON_TOPIC,
   SYNC_OPTIONS,
   SYSTEM_STATE_TOPIC,
   configMessages,
@@ -142,7 +147,7 @@ describe("discovery", () => {
       it("availability_topic is heatmaster/status", () => {
         expect(config.availability_topic).toBe("heatmaster/status");
       });
-      it("components holds exactly the seven plain ones and the seven window ones", () => {
+      it("components holds exactly the seven plain ones, the seven window ones and the two season ones", () => {
         expect(Object.keys(config.components)).toEqual([
           "temperature",
           "target",
@@ -158,6 +163,8 @@ describe("discovery", () => {
           "window_end",
           "window_limit",
           "window_manual_change",
+          "season_off_action",
+          "season_manual_change",
         ]);
       });
       it("every sensor's and select's state_topic is the room's state topic", () => {
@@ -241,6 +248,8 @@ describe("discovery", () => {
             window_end: texts.windowEnd,
             window_limit: texts.windowLimit,
             window_manual_change: texts.windowManualChange,
+            season_off_action: texts.seasonOffAction,
+            season_manual_change: texts.seasonManualChange,
           });
         });
         it("every system component is named from the language's texts", () => {
@@ -259,6 +268,10 @@ describe("discovery", () => {
             problem_count: texts.problemCount,
             held: texts.held,
             stop_writing: texts.stopWriting,
+            season: texts.season,
+            active_season: texts.activeSeason,
+            heating_allowed: texts.heatingAllowed,
+            outdoor_temperature: texts.outdoorTemperature,
           });
         });
         it(`the device model is "${ENTITY_TEXTS[language].roomModel}"`, () => {
@@ -366,6 +379,8 @@ describe("discovery", () => {
           window_end: "select.heatmaster_a_window_end",
           window_limit: "select.heatmaster_a_window_limit",
           window_manual_change: "select.heatmaster_a_window_manual_change",
+          season_off_action: "select.heatmaster_a_season_off_action",
+          season_manual_change: "select.heatmaster_a_season_manual_change",
         });
       });
       it("a hyphen in the room id becomes an underscore", () => {
@@ -394,6 +409,10 @@ describe("discovery", () => {
           problem_count: "sensor.heatmaster_problem_count",
           held: "binary_sensor.heatmaster_held",
           stop_writing: "button.heatmaster_stop_writing",
+          season: "select.heatmaster_season",
+          active_season: "sensor.heatmaster_active_season",
+          heating_allowed: "binary_sensor.heatmaster_heating_allowed",
+          outdoor_temperature: "sensor.heatmaster_outdoor_temperature",
         });
       });
       it("the unique ids are unchanged", () => {
@@ -410,12 +429,16 @@ describe("discovery", () => {
       it('identifiers is ["heatmaster"]', () => {
         expect(config.device.identifiers).toEqual(["heatmaster"]);
       });
-      it("components holds exactly problem, problem_count, held and stop_writing", () => {
+      it("components holds exactly problem, problem_count, held, stop_writing and the four season ones", () => {
         expect(Object.keys(config.components)).toEqual([
           "problem",
           "problem_count",
           "held",
           "stop_writing",
+          "season",
+          "active_season",
+          "heating_allowed",
+          "outdoor_temperature",
         ]);
       });
       it("problem_count is a measurement and a diagnostic", () => {
@@ -770,6 +793,252 @@ describe("discovery", () => {
     });
   });
 
+  describe("configMessages (seasons)", () => {
+    describe("For the system device", () => {
+      const components = (language: "en" | "ru" = "en"): Config =>
+        parse(configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")))
+          .components;
+      it("adds the Season select with the four options and its command topic", () => {
+        expect(components().season).toEqual({
+          platform: "select",
+          unique_id: "heatmaster_season",
+          name: "Season",
+          default_entity_id: "select.heatmaster_season",
+          options: ["Auto", "Winter", "Autumn/Spring", "Summer"],
+          state_topic: "heatmaster/system/season",
+          value_template: "{{ value_json.select }}",
+          command_topic: "heatmaster/system/set/season",
+        });
+        expect(components("ru").season.options).toEqual(["Авто", "Зима", "Осень/весна", "Лето"]);
+        expect(SEASON_TOPIC).toBe("heatmaster/system/season");
+        expect(SEASON_COMMAND_TOPIC).toBe("heatmaster/system/set/season");
+      });
+      it("adds Active season as an enum sensor", () => {
+        expect(components().active_season).toEqual({
+          platform: "sensor",
+          unique_id: "heatmaster_active_season",
+          name: "Active season",
+          default_entity_id: "sensor.heatmaster_active_season",
+          device_class: "enum",
+          options: ["winter", "autumn_spring", "summer"],
+          state_topic: "heatmaster/system/season",
+          value_template: "{{ value_json.season }}",
+          json_attributes_topic: "heatmaster/system/season",
+          json_attributes_template:
+            '{{ {"forced": value_json.forced, ' +
+            '"forced_until": value_json.forced_until, ' +
+            '"next_change": value_json.next_change, ' +
+            '"next_season": value_json.next_season} | tojson }}',
+        });
+      });
+      it("adds Heating allowed with device class heat", () => {
+        expect(components().heating_allowed).toEqual({
+          platform: "binary_sensor",
+          unique_id: "heatmaster_heating_allowed",
+          name: "Heating allowed",
+          default_entity_id: "binary_sensor.heatmaster_heating_allowed",
+          device_class: "heat",
+          state_topic: "heatmaster/system/season",
+          value_template: "{{ value_json.heating_allowed }}",
+          json_attributes_topic: "heatmaster/system/season",
+          json_attributes_template:
+            '{{ {"since": value_json.since, ' +
+            '"reason": value_json.reason, ' +
+            '"gate": value_json.gate} | tojson }}',
+        });
+      });
+      it("adds Outdoor temperature in °C with state class measurement", () => {
+        expect(components().outdoor_temperature).toEqual({
+          platform: "sensor",
+          unique_id: "heatmaster_outdoor_temperature",
+          name: "Outdoor temperature",
+          default_entity_id: "sensor.heatmaster_outdoor_temperature",
+          device_class: "temperature",
+          state_class: "measurement",
+          unit_of_measurement: "°C",
+          suggested_display_precision: 1,
+          state_topic: "heatmaster/system/season",
+          value_template: "{{ value_json.outdoor }}",
+          json_attributes_topic: "heatmaster/system/season",
+          json_attributes_template:
+            '{{ {"method": value_json.method, ' +
+            '"window": value_json.window_h, ' +
+            '"samples": value_json.samples, ' +
+            '"source": value_json.source} | tojson }}',
+        });
+      });
+    });
+    describe("For a managed room", () => {
+      const components = (language: "en" | "ru" = "en"): Config =>
+        parse(
+          configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
+            roomConfigTopic("homeassistant", "a"),
+          ),
+        ).components;
+      it("adds the two season selects with their options in the entity language", () => {
+        expect(components().season_off_action).toEqual({
+          platform: "select",
+          unique_id: "heatmaster_room_a_season_off_action",
+          name: "Season off action",
+          default_entity_id: "select.heatmaster_a_season_off_action",
+          options: ["Frost heat", "Valves off"],
+          state_topic: "heatmaster/rooms/a/state",
+          value_template: "{{ value_json.season_off_action }}",
+          command_topic: "heatmaster/rooms/a/set/season_off_action",
+        });
+        expect(components().season_manual_change).toEqual({
+          platform: "select",
+          unique_id: "heatmaster_room_a_season_manual_change",
+          name: "Change while season off",
+          default_entity_id: "select.heatmaster_a_season_manual_change",
+          options: ["Resume heating", "Ignore"],
+          state_topic: "heatmaster/rooms/a/state",
+          value_template: "{{ value_json.season_manual_change }}",
+          command_topic: "heatmaster/rooms/a/set/season_manual_change",
+        });
+        const ru = components("ru");
+        expect(ru.season_off_action).toMatchObject({
+          name: "Действие вне сезона",
+          options: ["Защита от мороза", "Клапаны выключены"],
+        });
+        expect(ru.season_manual_change).toMatchObject({
+          name: "Ручное изменение вне сезона",
+          options: ["Вернуть отопление", "Игнорировать"],
+        });
+      });
+      it("gives the climate the attribute season_hold", () => {
+        expect(components().climate.json_attributes_template).toContain(
+          '"season_hold": value_json.season_hold',
+        );
+      });
+    });
+  });
+
+  describe("stateMessages (seasons)", () => {
+    const FORCED_SUMMER: SeasonView = {
+      season: "summer",
+      forced: true,
+      forcedUntil: Date.UTC(2026, 10, 30, 23, 0, 0),
+      nextChange: { at: Date.UTC(2026, 10, 30, 23, 0, 0), season: "winter" },
+      heatingAllowed: false,
+      reason: "summer",
+      since: Date.UTC(2026, 10, 30, 11, 0, 0),
+      gate: "closed",
+      outdoor: {
+        source: "ha:weather.home",
+        celsius: 13.1,
+        samples: 12,
+        method: "average",
+        windowMs: 6 * 60 * 60 * 1000,
+        state: "available",
+      },
+    };
+    const seasonPayload = (season: SeasonView): Config =>
+      parse(stateMessages(view({ season })).get(SEASON_TOPIC));
+    const roomPayload = (extra: Partial<RoomView>): Config =>
+      parse(stateMessages(view({ rooms: [room("a", extra)] })).get(roomStateTopic("a")));
+    const hold: SeasonHoldView = {
+      state: "held",
+      reason: "warm",
+      season: "autumn_spring",
+      since: Date.UTC(2026, 10, 29, 9, 0, 0),
+      holdsValves: true,
+    };
+    describe("With forced summer and the gate closed", () => {
+      it("publishes select Summer, season summer, forced true, heating_allowed OFF, reason summer, gate closed", () => {
+        expect(seasonPayload(FORCED_SUMMER)).toEqual({
+          select: "Summer",
+          season: "summer",
+          forced: true,
+          forced_until: "2026-11-30T23:00:00.000Z",
+          next_change: "2026-11-30T23:00:00.000Z",
+          next_season: "winter",
+          heating_allowed: "OFF",
+          since: "2026-11-30T11:00:00.000Z",
+          reason: "summer",
+          gate: "closed",
+          outdoor: 13.1,
+          method: "average",
+          window_h: 6,
+          samples: 12,
+          source: "weather.home",
+        });
+      });
+      it("publishes the season state after the system state and before the problems", () => {
+        const topics = [...stateMessages(view({ season: FORCED_SUMMER })).keys()];
+        expect(topics.slice(-3)).toEqual([SYSTEM_STATE_TOPIC, SEASON_TOPIC, PROBLEMS_TOPIC]);
+      });
+    });
+    describe("Not forced, with no next change and no gate tracked", () => {
+      it("publishes select Auto, forced false and forced_until, next_change, next_season and gate null", () => {
+        expect(
+          seasonPayload({
+            season: "autumn_spring",
+            forced: false,
+            heatingAllowed: true,
+            reason: "cold",
+            since: FORCED_SUMMER.since,
+            outdoor: FORCED_SUMMER.outdoor,
+          }),
+        ).toMatchObject({
+          select: "Auto",
+          season: "autumn_spring",
+          forced: false,
+          forced_until: null,
+          next_change: null,
+          next_season: null,
+          heating_allowed: "ON",
+          reason: "cold",
+          gate: null,
+        });
+      });
+    });
+    describe("With no outdoor aggregate", () => {
+      it("publishes outdoor null", () => {
+        const outdoor = { samples: 0, method: "average", windowMs: 6 * 60 * 60 * 1000 } as const;
+        expect(seasonPayload({ ...FORCED_SUMMER, outdoor })).toMatchObject({
+          outdoor: null,
+          samples: 0,
+          source: null,
+        });
+      });
+    });
+    describe("With no season status (config unreadable)", () => {
+      it("publishes no season state", () => {
+        expect(stateMessages(view({ configState: "unreadable" })).has(SEASON_TOPIC)).toBe(false);
+      });
+    });
+    describe("With a room held, reason warm", () => {
+      const state = roomPayload({ season: hold, thermostat: { kind: "schedule" }, heating: true });
+      it("sets season_hold warm", () => {
+        expect(state.season_hold).toBe("warm");
+      });
+      it("sets the climate action off", () => {
+        expect(state.action).toBe("off");
+      });
+    });
+    describe("With an exempt override heating through a hold", () => {
+      it("sets season_hold resumed", () => {
+        expect(
+          roomPayload({
+            season: { ...hold, state: "resumed", holdsValves: false },
+            thermostat: { kind: "override", target: 21, rule: "manual" },
+            heating: true,
+          }),
+        ).toMatchObject({ season_hold: "resumed", action: "heating" });
+      });
+    });
+    describe("With the room's season-off settings", () => {
+      it("sets the two selects from them", () => {
+        expect(
+          roomPayload({
+            seasonOffSettings: { ...DEFAULT_SEASON_OFF, action: "off", manualChange: "ignore" },
+          }),
+        ).toMatchObject({ season_off_action: "Valves off", season_manual_change: "Ignore" });
+      });
+    });
+  });
+
   describe("stateMessages", () => {
     const one = (state: StateView, topic: string): string | undefined =>
       stateMessages(state).get(topic);
@@ -802,6 +1071,9 @@ describe("discovery", () => {
           window_end: null,
           window_limit: null,
           window_manual_change: null,
+          season_hold: null,
+          season_off_action: null,
+          season_manual_change: null,
         });
       });
     });
@@ -1056,13 +1328,14 @@ function stub(initial: MqttState = "connected") {
 function make(
   mqttStub = stub(),
   stopWriting: () => Promise<unknown> = () => Promise.resolve(),
-  extra: Partial<Pick<DiscoveryDeps, "roomCommand" | "roomChoice" | "log">> = {},
+  extra: Partial<Pick<DiscoveryDeps, "roomCommand" | "roomChoice" | "seasonChoice" | "log">> = {},
 ) {
   const discovery = createDiscovery({
     mqtt: mqttStub.mqtt,
     stopWriting,
     roomCommand: () => Promise.resolve(),
     roomChoice: () => Promise.resolve(),
+    seasonChoice: () => Promise.resolve(),
     options: OPTIONS,
     log: undefined,
     ...extra,
@@ -1077,13 +1350,14 @@ const ROOM_B = roomConfigTopic("homeassistant", "b");
 describe("discovery (createDiscovery)", () => {
   describe("start", () => {
     describe("Always", () => {
-      it("subscribes to homeassistant/status, to the press topic, to the room commands and to <prefix>/device/heatmaster/+/config", async () => {
+      it("subscribes to homeassistant/status, to the press topic, to the room commands, to the season command and to <prefix>/device/heatmaster/+/config", async () => {
         const { discovery, stub: s } = make();
         await discovery.start();
         expect(s.subscribed()).toEqual([
           "homeassistant/status",
           PRESS_TOPIC,
           "heatmaster/rooms/+/set/+",
+          SEASON_COMMAND_TOPIC,
           "homeassistant/device/heatmaster/+/config",
         ]);
       });
@@ -1281,6 +1555,7 @@ describe("discovery (createDiscovery)", () => {
           stopWriting: () => Promise.resolve(),
           roomCommand: () => Promise.resolve(),
           roomChoice: () => Promise.resolve(),
+          seasonChoice: () => Promise.resolve(),
           options: OPTIONS,
           log: { error: (message) => errors.push(message), warn: () => undefined },
         });
@@ -1584,6 +1859,26 @@ describe("discovery (createDiscovery)", () => {
         });
       });
     });
+    describe('With season_off_action "Valves off"', () => {
+      it("calls roomChoice with season_off_action off", async () => {
+        const { roomChoice, send } = await ready();
+        send("season_off_action", "Valves off");
+        expect(roomChoice).toHaveBeenCalledExactlyOnceWith("mancave", {
+          kind: "season_off_action",
+          action: "off",
+        });
+      });
+    });
+    describe('With season_manual_change "Ignore"', () => {
+      it("calls roomChoice with season_manual_change ignore", async () => {
+        const { roomChoice, send } = await ready();
+        send("season_manual_change", "Ignore");
+        expect(roomChoice).toHaveBeenCalledExactlyOnceWith("mancave", {
+          kind: "season_manual_change",
+          manualChange: "ignore",
+        });
+      });
+    });
     describe("With an unknown window option", () => {
       it("calls nothing and logs a warning", async () => {
         const { roomChoice, roomCommand, warn, send } = await ready();
@@ -1669,6 +1964,74 @@ describe("discovery (createDiscovery)", () => {
     });
   });
 
+  describe("season command", () => {
+    async function ready(language: "en" | "ru" = "en") {
+      const seasonChoice = vi.fn<(choice: SeasonChoice) => Promise<unknown>>(() =>
+        Promise.resolve(),
+      );
+      const warn = vi.fn();
+      const log = { error: vi.fn(), warn };
+      const { discovery, stub: s } = make(stub(), undefined, { seasonChoice, log });
+      await discovery.start();
+      await discovery.sync(view({ language }));
+      const send = (text: string, retained = false): void => {
+        s.deliver(SEASON_COMMAND_TOPIC, text, retained);
+      };
+      return { seasonChoice, warn, send };
+    }
+
+    describe('With "Autumn/Spring"', () => {
+      it("calls seasonChoice with autumn_spring", async () => {
+        const { seasonChoice, send } = await ready();
+        send("Autumn/Spring");
+        expect(seasonChoice).toHaveBeenCalledExactlyOnceWith("autumn_spring");
+      });
+    });
+    describe('With "Auto"', () => {
+      it("calls seasonChoice with auto", async () => {
+        const { seasonChoice, send } = await ready();
+        send("Auto");
+        expect(seasonChoice).toHaveBeenCalledExactlyOnceWith("auto");
+      });
+    });
+    describe('With "Лето" in Russian', () => {
+      it("calls seasonChoice with summer", async () => {
+        const { seasonChoice, send } = await ready("ru");
+        send("Лето");
+        expect(seasonChoice).toHaveBeenCalledExactlyOnceWith("summer");
+      });
+    });
+    describe("With an unknown option", () => {
+      it("calls nothing", async () => {
+        const { seasonChoice, send } = await ready();
+        send("Spring");
+        expect(seasonChoice).not.toHaveBeenCalled();
+      });
+      it("logs a warning", async () => {
+        const { warn, send } = await ready();
+        send("Spring");
+        expect(warn).toHaveBeenCalledTimes(1);
+      });
+    });
+    describe("With a retained message", () => {
+      it("calls nothing", async () => {
+        const { seasonChoice, send } = await ready();
+        send("Summer", true);
+        expect(seasonChoice).not.toHaveBeenCalled();
+      });
+    });
+    describe("With seasonChoice rejecting", () => {
+      it("logs a warning", async () => {
+        const { seasonChoice, warn, send } = await ready();
+        seasonChoice.mockRejectedValueOnce(new Error("no"));
+        send("Winter");
+        await vi.waitFor(() => {
+          expect(warn).toHaveBeenCalledTimes(1);
+        }, WAIT);
+      });
+    });
+  });
+
   describe("stop", () => {
     describe("Always", () => {
       it("the subscriptions are removed", async () => {
@@ -1709,6 +2072,7 @@ describe("discovery on the test broker (the real MQTT client)", () => {
       stopWriting,
       roomCommand: () => Promise.resolve(),
       roomChoice: () => Promise.resolve(),
+      seasonChoice: () => Promise.resolve(),
       options: OPTIONS,
       log: undefined,
     });

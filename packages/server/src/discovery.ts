@@ -4,14 +4,20 @@ import {
   END_RULES,
   MANUAL_CHANGES,
   PRESET_NAMES,
+  SEASONS,
+  SEASON_OFF_ACTIONS,
   WINDOW_ACTIONS,
   WINDOW_ENDS,
   WINDOW_LIMIT_CHOICES_MS,
+  seasonHoldValue,
   type EndRule,
   type ManualChange,
   type ProblemView,
   type RoomChoice,
   type RoomView,
+  type SeasonChoice,
+  type SeasonOffAction,
+  type SeasonView,
   type StateView,
   type SyncState,
   type ThermostatCommand,
@@ -27,6 +33,10 @@ export const SYSTEM_STATE_TOPIC = "heatmaster/system/state";
 export const PROBLEMS_TOPIC = "heatmaster/system/problems";
 export const PRESS_TOPIC = "heatmaster/system/stop_writing/press";
 export const PRESS_PAYLOAD = "PRESS";
+/** The house's season, a retained JSON state the four season entities read. */
+export const SEASON_TOPIC = "heatmaster/system/season";
+/** Where Home Assistant sends the Season select's option text. */
+export const SEASON_COMMAND_TOPIC = "heatmaster/system/set/season";
 export const PROBLEM_ATTRIBUTE_LIMIT = 50;
 export const SYNC_OPTIONS: readonly SyncState[] = [
   "in_sync",
@@ -40,6 +50,9 @@ export const SYNC_OPTIONS: readonly SyncState[] = [
 const SUPPORT_URL = "https://github.com/t3hk0d3/heatmaster";
 const ROOM_PREFIX = "room_";
 const ATTRIBUTE_KEYS = ["rule", "ends_at", "origin", "next_change_at", "next_target"] as const;
+/** The Season select's choices, in its options' order. */
+const SEASON_CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
+const HOUR_MS = 60 * 60 * 1000;
 
 export type EntityTexts = Readonly<{
   temperature: string;
@@ -69,6 +82,16 @@ export type EntityTexts = Readonly<{
   windowEndOptions: Readonly<Record<WindowEnd, string>>;
   windowLimitOptions: readonly string[];
   windowManualChangeOptions: Readonly<Record<ManualChange, string>>;
+  /** The season entities' names (the Heatmaster device's four, then the room's two selects). */
+  season: string;
+  activeSeason: string;
+  heatingAllowed: string;
+  outdoorTemperature: string;
+  seasonOffAction: string;
+  seasonManualChange: string;
+  /** The Season select's options; the room's manual-change select reuses `windowManualChangeOptions`. */
+  seasonOptions: Readonly<Record<SeasonChoice, string>>;
+  seasonOffActionOptions: Readonly<Record<SeasonOffAction, string>>;
 }>;
 
 export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
@@ -100,6 +123,19 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     windowEndOptions: { fixed: "After a set time", stopped_falling: "Stopped falling" },
     windowLimitOptions: ["30 min", "1 h", "2 h", "4 h", "8 h", "none"],
     windowManualChangeOptions: { resume_heating: "Resume heating", ignore: "Ignore" },
+    season: "Season",
+    activeSeason: "Active season",
+    heatingAllowed: "Heating allowed",
+    outdoorTemperature: "Outdoor temperature",
+    seasonOffAction: "Season off action",
+    seasonManualChange: "Change while season off",
+    seasonOptions: {
+      auto: "Auto",
+      winter: "Winter",
+      autumn_spring: "Autumn/Spring",
+      summer: "Summer",
+    },
+    seasonOffActionOptions: { frost_heat: "Frost heat", off: "Valves off" },
   },
   ru: {
     temperature: "Температура",
@@ -129,6 +165,14 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     windowEndOptions: { fixed: "Через заданное время", stopped_falling: "Падение прекратилось" },
     windowLimitOptions: ["30 мин", "1 ч", "2 ч", "4 ч", "8 ч", "нет"],
     windowManualChangeOptions: { resume_heating: "Вернуть отопление", ignore: "Игнорировать" },
+    season: "Сезон",
+    activeSeason: "Активный сезон",
+    heatingAllowed: "Отопление разрешено",
+    outdoorTemperature: "Уличная температура",
+    seasonOffAction: "Действие вне сезона",
+    seasonManualChange: "Ручное изменение вне сезона",
+    seasonOptions: { auto: "Авто", winter: "Зима", autumn_spring: "Осень/весна", summer: "Лето" },
+    seasonOffActionOptions: { frost_heat: "Защита от мороза", off: "Клапаны выключены" },
   },
 };
 
@@ -138,7 +182,10 @@ export function roomStateTopic(roomId: string): string {
   return `heatmaster/rooms/${roomId}/state`;
 }
 
-/** Where Home Assistant sends a room's command: `what` is mode, temperature, preset, schedule, override_end or a `window_` field. */
+/**
+ * Where Home Assistant sends a room's command: `what` is mode, temperature, preset, schedule,
+ * override_end, or a `window_` or `season_` field.
+ */
 export function roomCommandTopic(roomId: string, what: string): string {
   return `heatmaster/rooms/${roomId}/set/${what}`;
 }
@@ -182,8 +229,15 @@ const ATTRIBUTES_TEMPLATE =
   [
     ...ATTRIBUTE_KEYS.map((key) => `"${key}": value_json.${key}`),
     '"window": value_json.window_attr',
+    '"season_hold": value_json.season_hold',
   ].join(", ") +
   "} | tojson }}";
+
+/** Attributes read from a state's keys: attribute name → payload key. */
+function attributesTemplate(pairs: Readonly<Record<string, string>>): string {
+  const entries = Object.entries(pairs).map(([name, key]) => `"${name}": value_json.${key}`);
+  return `{{ {${entries.join(", ")}} | tojson }}`;
+}
 
 /** The window binary_sensor's attributes (spec, Home Assistant): from the room state's keys. */
 const WINDOW_ATTRIBUTES_TEMPLATE =
@@ -217,7 +271,7 @@ function windowSwitch(
   };
 }
 
-function windowSelect(
+function roomSelect(
   room: RoomView,
   id: string,
   field: string,
@@ -363,32 +417,46 @@ function roomConfig(
       },
       window_enabled: windowSwitch(room, id, "window_enabled", texts.windowEnabled),
       window_temperature: windowSwitch(room, id, "window_temperature", texts.windowTemperature),
-      window_action: windowSelect(
+      window_action: roomSelect(
         room,
         id,
         "window_action",
         texts.windowAction,
         WINDOW_ACTIONS.map((action) => texts.windowActionOptions[action]),
       ),
-      window_end: windowSelect(
+      window_end: roomSelect(
         room,
         id,
         "window_end",
         texts.windowEnd,
         WINDOW_ENDS.map((end) => texts.windowEndOptions[end]),
       ),
-      window_limit: windowSelect(
+      window_limit: roomSelect(
         room,
         id,
         "window_limit",
         texts.windowLimit,
         texts.windowLimitOptions,
       ),
-      window_manual_change: windowSelect(
+      window_manual_change: roomSelect(
         room,
         id,
         "window_manual_change",
         texts.windowManualChange,
+        MANUAL_CHANGES.map((change) => texts.windowManualChangeOptions[change]),
+      ),
+      season_off_action: roomSelect(
+        room,
+        id,
+        "season_off_action",
+        texts.seasonOffAction,
+        SEASON_OFF_ACTIONS.map((action) => texts.seasonOffActionOptions[action]),
+      ),
+      season_manual_change: roomSelect(
+        room,
+        id,
+        "season_manual_change",
+        texts.seasonManualChange,
         MANUAL_CHANGES.map((change) => texts.windowManualChangeOptions[change]),
       ),
     },
@@ -444,6 +512,67 @@ function systemConfig(texts: EntityTexts, options: DiscoveryOptions): string {
         default_entity_id: entityId("button", undefined, "stop_writing"),
         command_topic: PRESS_TOPIC,
         payload_press: PRESS_PAYLOAD,
+      },
+      season: {
+        platform: "select",
+        unique_id: "heatmaster_season",
+        name: texts.season,
+        default_entity_id: entityId("select", undefined, "season"),
+        options: SEASON_CHOICES.map((choice) => texts.seasonOptions[choice]),
+        state_topic: SEASON_TOPIC,
+        value_template: template("select"),
+        command_topic: SEASON_COMMAND_TOPIC,
+      },
+      active_season: {
+        platform: "sensor",
+        unique_id: "heatmaster_active_season",
+        name: texts.activeSeason,
+        default_entity_id: entityId("sensor", undefined, "active_season"),
+        device_class: "enum",
+        options: SEASONS,
+        state_topic: SEASON_TOPIC,
+        value_template: template("season"),
+        json_attributes_topic: SEASON_TOPIC,
+        json_attributes_template: attributesTemplate({
+          forced: "forced",
+          forced_until: "forced_until",
+          next_change: "next_change",
+          next_season: "next_season",
+        }),
+      },
+      heating_allowed: {
+        platform: "binary_sensor",
+        unique_id: "heatmaster_heating_allowed",
+        name: texts.heatingAllowed,
+        default_entity_id: entityId("binary_sensor", undefined, "heating_allowed"),
+        device_class: "heat",
+        state_topic: SEASON_TOPIC,
+        value_template: template("heating_allowed"),
+        json_attributes_topic: SEASON_TOPIC,
+        json_attributes_template: attributesTemplate({
+          since: "since",
+          reason: "reason",
+          gate: "gate",
+        }),
+      },
+      outdoor_temperature: {
+        platform: "sensor",
+        unique_id: "heatmaster_outdoor_temperature",
+        name: texts.outdoorTemperature,
+        default_entity_id: entityId("sensor", undefined, "outdoor_temperature"),
+        device_class: "temperature",
+        state_class: "measurement",
+        unit_of_measurement: "°C",
+        suggested_display_precision: 1,
+        state_topic: SEASON_TOPIC,
+        value_template: template("outdoor"),
+        json_attributes_topic: SEASON_TOPIC,
+        json_attributes_template: attributesTemplate({
+          method: "method",
+          window: "window_h",
+          samples: "samples",
+          source: "source",
+        }),
       },
     },
   });
@@ -513,7 +642,9 @@ function thermostatPayload(room: RoomView, state: StateView): Record<string, unk
     mode: thermostat === undefined ? null : MODES[thermostat.kind],
     preset: thermostat?.preset ?? "none",
     action:
-      thermostat?.kind === "off" || room.window?.holdsValves === true
+      thermostat?.kind === "off" ||
+      room.window?.holdsValves === true ||
+      room.season?.holdsValves === true
         ? "off"
         : room.heating === true
           ? "heating"
@@ -527,6 +658,7 @@ function thermostatPayload(room: RoomView, state: StateView): Record<string, unk
     override_end:
       room.overrideEnd === undefined ? null : texts.overrideEndOptions[room.overrideEnd],
     ...windowPayload(room, texts),
+    ...seasonHoldPayload(room, texts),
   };
 }
 
@@ -560,7 +692,44 @@ function windowPayload(room: RoomView, texts: EntityTexts): Record<string, unkno
   };
 }
 
-/** Topic → JSON text: the managed rooms in order, then the system state, then the problems. */
+/** The part of a room's state message that belongs to its season hold and season selects. */
+function seasonHoldPayload(room: RoomView, texts: EntityTexts): Record<string, unknown> {
+  const settings = room.seasonOffSettings;
+  return {
+    season_hold: seasonHoldValue(room.season),
+    season_off_action:
+      settings === undefined ? null : texts.seasonOffActionOptions[settings.action],
+    season_manual_change:
+      settings === undefined ? null : texts.windowManualChangeOptions[settings.manualChange],
+  };
+}
+
+/** The house's season state (`SEASON_TOPIC`): the select's option text and the entities' keys. */
+function seasonPayload(season: SeasonView, texts: EntityTexts): Record<string, unknown> {
+  const { outdoor } = season;
+  return {
+    select: texts.seasonOptions[season.forced ? season.season : "auto"],
+    season: season.season,
+    forced: season.forced,
+    forced_until: isoOrNull(season.forcedUntil),
+    next_change: isoOrNull(season.nextChange?.at),
+    next_season: season.nextChange?.season ?? null,
+    heating_allowed: onOff(season.heatingAllowed),
+    since: isoOrNull(season.since),
+    reason: season.reason,
+    gate: season.gate ?? null,
+    outdoor: outdoor.celsius ?? null,
+    method: outdoor.method,
+    window_h: outdoor.windowMs / HOUR_MS,
+    samples: outdoor.samples,
+    source: outdoor.source?.replace(/^ha:/, "") ?? null,
+  };
+}
+
+/**
+ * Topic → JSON text: the managed rooms in order, then the system state, then the season state
+ * (left out while there is none), then the problems.
+ */
 export function stateMessages(state: StateView): ReadonlyMap<string, string> {
   const messages = new Map<string, string>();
   for (const room of managedRooms(state)) {
@@ -583,6 +752,12 @@ export function stateMessages(state: StateView): ReadonlyMap<string, string> {
       held: onOff(state.held),
     }),
   );
+  if (state.season !== undefined) {
+    messages.set(
+      SEASON_TOPIC,
+      JSON.stringify(seasonPayload(state.season, ENTITY_TEXTS[state.language])),
+    );
+  }
   messages.set(
     PROBLEMS_TOPIC,
     JSON.stringify({
@@ -600,6 +775,8 @@ export type DiscoveryDeps = Readonly<{
   stopWriting: () => Promise<unknown>;
   roomCommand(roomId: string, command: ThermostatCommand): Promise<unknown>;
   roomChoice(roomId: string, choice: RoomChoice): Promise<unknown>;
+  /** Called for the Season select's option, from a message that is not retained. */
+  seasonChoice(choice: SeasonChoice): Promise<unknown>;
   options: DiscoveryOptions;
   /** Defaults to one JSON line on stderr. */
   log: ErrorLog | undefined;
@@ -766,12 +943,16 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         if (index < 0) return undefined;
         return { kind: "window_limit", limitMs: WINDOW_LIMIT_CHOICES_MS[index] };
       }
-      case "window_manual_change": {
+      case "window_manual_change":
+      case "season_manual_change": {
         const options = ENTITY_TEXTS[state.language].windowManualChangeOptions;
         const manualChange = MANUAL_CHANGES.find((candidate) => options[candidate] === text);
-        return manualChange === undefined
-          ? undefined
-          : { kind: "window_manual_change", manualChange };
+        return manualChange === undefined ? undefined : { kind: what, manualChange };
+      }
+      case "season_off_action": {
+        const options = ENTITY_TEXTS[state.language].seasonOffActionOptions;
+        const action = SEASON_OFF_ACTIONS.find((candidate) => options[candidate] === text);
+        return action === undefined ? undefined : { kind: "season_off_action", action };
       }
       default:
         return undefined;
@@ -782,7 +963,8 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     return (
       command.kind === "schedule" ||
       command.kind === "override_end" ||
-      command.kind.startsWith("window_")
+      command.kind.startsWith("window_") ||
+      command.kind.startsWith("season_")
     );
   }
 
@@ -815,6 +997,24 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     })();
   }
 
+  /** The Season select's command: its option text in the entity language. */
+  function onSeasonCommand(topic: string, payload: Buffer, retained: boolean): void {
+    const text = payload.toString("utf8");
+    const options = latest === undefined ? undefined : ENTITY_TEXTS[latest.language].seasonOptions;
+    const choice = SEASON_CHOICES.find((candidate) => options?.[candidate] === text);
+    if (retained || choice === undefined) {
+      warn("a season command was ignored", { topic, payload: text, retained });
+      return;
+    }
+    void (async () => {
+      try {
+        await deps.seasonChoice(choice);
+      } catch (error) {
+        warn("a season command was refused", { topic, payload: text, err: String(error) });
+      }
+    })();
+  }
+
   function resend(): void {
     published.clear();
     if (latest !== undefined) void sync(latest);
@@ -833,6 +1033,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
           });
         }),
         mqtt.subscribe(ROOM_COMMANDS_FILTER, onRoomCommand),
+        mqtt.subscribe(SEASON_COMMAND_TOPIC, onSeasonCommand),
         mqtt.subscribe(
           `${options.prefix}/device/${DISCOVERY_NODE}/+/config`,
           (topic, payload, retained) => {

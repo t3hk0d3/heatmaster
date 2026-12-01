@@ -10,13 +10,17 @@ import type {
   AfterLimit,
   EndRule,
   ManualChange,
+  OutdoorMethod,
   PresetName,
+  Season,
+  SeasonOffAction,
   ValveDetection,
   WindowAction,
   WindowEnd,
   WindowTarget,
 } from "./model.ts";
 import type { Liveness } from "./observation.ts";
+import type { HeatingReason } from "./outdoor.ts";
 import type { Evidence, SettingKey, ValveMode } from "./settings.ts";
 import type { ProblemKind, Severity, Subject, SyncState, WindowNote } from "./status.ts";
 
@@ -84,6 +88,54 @@ export type WindowSettingsView = Readonly<{
 }>;
 
 /**
+ * A room held off by the season (plan 3c): `held` by its season's `off` setting (`season_off`) or
+ * by the closed outdoor gate (`warm`), `resumed` while an exempt override heats, `ignored` while a
+ * dropped valve change settles or a command waits. `since` is epoch milliseconds; `holdsValves`
+ * says whether its valves get the hold's action.
+ */
+export type SeasonHoldView = Readonly<{
+  state: "held" | "resumed" | "ignored";
+  reason: "season_off" | "warm";
+  season: Season;
+  since: number;
+  holdsValves: boolean;
+}>;
+
+/** A room's merged season-off settings as JSON. */
+export type SeasonOffSettingsView = Readonly<{
+  action: SeasonOffAction;
+  target: WindowTarget;
+  manualChange: ManualChange;
+}>;
+
+/**
+ * The house's season (plan 3c). `forced` says whether a forced season applies, until `forcedUntil`;
+ * `nextChange` is the first later date whose season differs. `heatingAllowed`, `reason` and `since`
+ * are the house-wide verdict. `gate` is left out while no gate is tracked (the state file is
+ * unreadable). `outdoor` is the aggregate over `windowMs` with the count of the samples that count:
+ * `source` is the source's ref, left out when none is set; `celsius` left out: no aggregate;
+ * `state` left out: no reading of the source. Instants are epoch milliseconds.
+ */
+export type SeasonView = Readonly<{
+  season: Season;
+  forced: boolean;
+  forcedUntil?: number;
+  nextChange?: Readonly<{ at: number; season: Season }>;
+  heatingAllowed: boolean;
+  reason: HeatingReason;
+  since: number;
+  gate?: "open" | "closed";
+  outdoor: Readonly<{
+    source?: string;
+    celsius?: number;
+    samples: number;
+    method: OutdoorMethod;
+    windowMs: number;
+    state?: "available" | "unavailable" | "missing" | "unknown";
+  }>;
+}>;
+
+/**
  * A room of the membership the page shows: the live one, or the saved one while rooms are frozen or
  * there is no Home Assistant link. `managed` says whether Heatmaster acts on it; `scheduleId` and
  * `scheduleName` are its schedule, left out when the config has none.
@@ -117,6 +169,10 @@ export type RoomView = Readonly<{
   window?: WindowView;
   /** Left out while the room is not resolved from a readable config. */
   windowSettings?: WindowSettingsView;
+  /** Left out when the season does not hold the room. */
+  season?: SeasonHoldView;
+  /** Left out while the room is not resolved from a readable config. */
+  seasonOffSettings?: SeasonOffSettingsView;
 }>;
 
 /**
@@ -215,6 +271,8 @@ export type StateView = Readonly<{
   upgrade?: UpgradeView;
   /** The config's schedules in config order; empty while the config is unreadable. */
   schedules: readonly Readonly<{ id: string; name: string }>[];
+  /** Left out before the first tick and while the config is unreadable. */
+  season?: SeasonView;
 }>;
 
 /** How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. */

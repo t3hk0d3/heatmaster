@@ -13,6 +13,8 @@ import type {
   PlanView,
   ProblemView,
   RoomView,
+  SeasonStatus,
+  SeasonView,
   SettingKey,
   StateView,
   Thermostat,
@@ -55,6 +57,28 @@ function windowSettingsView(settings: WindowSettings): WindowSettingsView {
   return { ...settings, limitMs: settings.limitMs ?? null };
 }
 
+function seasonView(status: SeasonStatus): SeasonView {
+  const { outdoor } = status;
+  return present<SeasonView>({
+    season: status.season,
+    forced: status.forced !== undefined,
+    forcedUntil: status.forced?.until,
+    nextChange: status.nextChange,
+    heatingAllowed: status.heating.allowed,
+    reason: status.heating.reason,
+    since: status.heating.since,
+    gate: status.gate?.state,
+    outdoor: present<SeasonView["outdoor"]>({
+      source: outdoor.source,
+      celsius: outdoor.celsius,
+      samples: outdoor.samples,
+      method: outdoor.method,
+      windowMs: outdoor.windowMs,
+      state: outdoor.state,
+    }),
+  });
+}
+
 function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
   const status = room.status;
   const concerns = (problem: Snapshot["problems"][number]): boolean => {
@@ -87,6 +111,8 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     overrideDurationMs: status?.overrideDurationMs,
     window: status?.window,
     windowSettings: room.window === undefined ? undefined : windowSettingsView(room.window),
+    season: status?.season,
+    seasonOffSettings: room.seasonOff,
   });
 }
 
@@ -226,6 +252,7 @@ export function stateView(snapshot: Snapshot): StateView {
     haChanges: snapshot.haChanges.map(haChangeView),
     upgrade: snapshot.upgrade === undefined ? undefined : upgradeView(snapshot.upgrade),
     schedules: snapshot.schedules,
+    season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
   });
 }
 

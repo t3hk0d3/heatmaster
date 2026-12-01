@@ -105,6 +105,7 @@ type Stub = Readonly<{
   diagnostics: ReturnType<typeof vi.fn<ApiRuntime["diagnostics"]>>;
   roomCommand: ReturnType<typeof vi.fn<ApiRuntime["roomCommand"]>>;
   resetThermostats: ReturnType<typeof vi.fn<ApiRuntime["resetThermostats"]>>;
+  seasonCommand: ReturnType<typeof vi.fn<ApiRuntime["seasonCommand"]>>;
 }>;
 
 function stub(): Stub {
@@ -132,6 +133,7 @@ function stub(): Stub {
   const diagnostics = vi.fn<ApiRuntime["diagnostics"]>(() => ({ devices: { a: 1 } }));
   const roomCommand = vi.fn<ApiRuntime["roomCommand"]>(() => Promise.resolve());
   const resetThermostats = vi.fn<ApiRuntime["resetThermostats"]>(() => Promise.resolve());
+  const seasonCommand = vi.fn<ApiRuntime["seasonCommand"]>(() => Promise.resolve());
   const all = {
     snapshot,
     subscribe,
@@ -149,6 +151,7 @@ function stub(): Stub {
     diagnostics,
     roomCommand,
     resetThermostats,
+    seasonCommand,
   };
   return {
     runtime: all,
@@ -1195,6 +1198,60 @@ describe("api", () => {
         const response = await post(app, "/api/thermostats/reset", {});
         expect(response.statusCode).toBe(409);
         expect(errorOf(response).code).toBe("state_readable");
+      });
+    });
+  });
+
+  describe("POST /api/season", () => {
+    describe('With { season: "summer" }', () => {
+      it("calls seasonCommand with summer", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/season", { season: "summer" });
+        expect(runtime.seasonCommand.mock.calls).toEqual([["summer"]]);
+      });
+      it("answers 204", async () => {
+        const { app } = await rig();
+        const response = await post(app, "/api/season", { season: "summer" });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe('With { season: "auto" }', () => {
+      it("calls seasonCommand with auto", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/season", { season: "auto" });
+        expect(runtime.seasonCommand.mock.calls).toEqual([["auto"]]);
+      });
+    });
+
+    describe('With { season: "spring" }', () => {
+      it("answers 400", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/season", { season: "spring" });
+        expect(response.statusCode).toBe(400);
+        expect(errorOf(response).code).toBe("body_invalid");
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+
+    describe("With no season or an unknown field", () => {
+      it("answers 400", async () => {
+        const { app, stub: runtime } = await rig();
+        const missing = await post(app, "/api/season", {});
+        const extra = await post(app, "/api/season", { season: "winter", until: 1 });
+        expect(missing.statusCode).toBe(400);
+        expect(extra.statusCode).toBe(400);
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+
+    describe("With the state file unreadable", () => {
+      it("answers with code state_unreadable", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.seasonCommand.mockRejectedValue(new ChangeRefused("state_unreadable"));
+        const response = await post(app, "/api/season", { season: "winter" });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("state_unreadable");
       });
     });
   });

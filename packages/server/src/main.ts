@@ -60,6 +60,7 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
     diagnostics: () => current().diagnostics(),
     roomCommand: (roomId, command, origin) => current().roomCommand(roomId, command, origin),
     resetThermostats: () => current().resetThermostats(),
+    seasonCommand: (choice) => current().seasonCommand(choice),
   };
 }
 
@@ -114,6 +115,7 @@ export async function start(
     stopWriting: () => runtime.setHold(true),
     roomCommand: (roomId, command) => runtime.roomCommand(roomId, command, CLIMATE_ORIGIN),
     roomChoice: (roomId, choice) => runtime.roomChoice(roomId, choice),
+    seasonChoice: (choice) => runtime.seasonCommand(choice),
     options: { prefix: options.discoveryPrefix, version: pkg.version },
     log,
   });

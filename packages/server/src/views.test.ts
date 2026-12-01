@@ -1,4 +1,5 @@
 import {
+  DEFAULT_SEASON_OFF,
   DEFAULT_WINDOW_SETTINGS,
   EMPTY_CONFIG,
   FRESH_STORED,
@@ -11,6 +12,7 @@ import type {
   PlannedWrite,
   Problem,
   RoomStatus,
+  SeasonStatus,
   ValveStatus,
 } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
@@ -142,6 +144,26 @@ function oneRoom(): Snapshot {
   });
 }
 
+const FORCED_SUMMER: SeasonStatus = {
+  season: "summer",
+  forced: {
+    season: "summer",
+    at: Date.UTC(2026, 10, 30, 11, 0, 0),
+    until: Date.UTC(2026, 10, 30, 23, 0, 0),
+  },
+  nextChange: { at: Date.UTC(2026, 10, 30, 23, 0, 0), season: "winter" },
+  heating: { allowed: false, reason: "summer", since: Date.UTC(2026, 10, 30, 11, 0, 0) },
+  gate: { state: "closed", since: Date.UTC(2026, 10, 29, 9, 0, 0) },
+  outdoor: {
+    source: "ha:weather.home",
+    celsius: 13.1,
+    samples: 12,
+    method: "average",
+    windowMs: 6 * 60 * 60 * 1000,
+    state: "available",
+  },
+};
+
 function viewOf(over: Partial<Snapshot>) {
   return stateView(snapshot(over));
 }
@@ -235,6 +257,97 @@ describe("views", () => {
           limitMs: 90 * 60 * 1000,
         });
         expect(view.rooms[1]?.windowSettings?.limitMs).toBeNull();
+      });
+
+      it("includes seasonOffSettings with the merged values", () => {
+        const merged = {
+          ...DEFAULT_SEASON_OFF,
+          action: "off",
+          target: { kind: "celsius", celsius: 6 },
+        } as const;
+        const view = viewOf({ rooms: [room("living", { seasonOff: merged })] });
+        expect(view.rooms[0]?.seasonOffSettings).toEqual({
+          action: "off",
+          target: { kind: "celsius", celsius: 6 },
+          manualChange: DEFAULT_SEASON_OFF.manualChange,
+        });
+      });
+    });
+
+    describe("With a room held by the gate", () => {
+      it("includes season with state held and reason warm", () => {
+        const hold = {
+          state: "held",
+          reason: "warm",
+          season: "autumn_spring",
+          since: 7000,
+          holdsValves: true,
+        } as const;
+        const view = viewOf({
+          rooms: [
+            room("living", {
+              valveIds: [A],
+              status: status("living", [valveStatus(A)], { season: hold }),
+            }),
+          ],
+        });
+        expect(view.rooms[0]?.season).toEqual(hold);
+      });
+    });
+
+    describe("With a season status, forced summer", () => {
+      it("includes season with forced true and forcedUntil", () => {
+        expect(viewOf({ season: FORCED_SUMMER }).season).toEqual({
+          season: "summer",
+          forced: true,
+          forcedUntil: Date.UTC(2026, 10, 30, 23, 0, 0),
+          nextChange: { at: Date.UTC(2026, 10, 30, 23, 0, 0), season: "winter" },
+          heatingAllowed: false,
+          reason: "summer",
+          since: Date.UTC(2026, 10, 30, 11, 0, 0),
+          gate: "closed",
+          outdoor: {
+            source: "ha:weather.home",
+            celsius: 13.1,
+            samples: 12,
+            method: "average",
+            windowMs: 6 * 60 * 60 * 1000,
+            state: "available",
+          },
+        });
+      });
+    });
+
+    describe("With no force, no next change, no gate tracked, no aggregate and no reading", () => {
+      it("leaves forcedUntil, nextChange, gate and the outdoor celsius, source and state out", () => {
+        const view = viewOf({
+          season: {
+            ...FORCED_SUMMER,
+            forced: undefined,
+            nextChange: undefined,
+            gate: undefined,
+            outdoor: {
+              ...FORCED_SUMMER.outdoor,
+              source: undefined,
+              celsius: undefined,
+              state: undefined,
+            },
+          },
+        }).season;
+        expect(view).toEqual({
+          season: "summer",
+          forced: false,
+          heatingAllowed: false,
+          reason: "summer",
+          since: Date.UTC(2026, 10, 30, 11, 0, 0),
+          outdoor: { samples: 12, method: "average", windowMs: 6 * 60 * 60 * 1000 },
+        });
+      });
+    });
+
+    describe("With no tick yet", () => {
+      it("leaves season out", () => {
+        expect(Object.hasOwn(viewOf({ season: undefined }), "season")).toBe(false);
       });
     });
 
@@ -800,6 +913,7 @@ describe("views", () => {
           ],
           upgrade: { fromVersion: 2, droppedRooms: [] },
           devices: [device(A), device(B)],
+          season: FORCED_SUMMER,
         });
         expect(JSON.parse(JSON.stringify(view))).toEqual(view);
       });
