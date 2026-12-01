@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { START_TOKENS, newValveMemory } from "../memory.ts";
 import { charge, chargeAsk, mayAsk, mayWrite } from "../pacing.ts";
+import { points } from "../../test/builders.ts";
+import { daysEqual } from "../schedule.ts";
 import { decodeDay } from "./sonoff-codec.ts";
 import { TRV_ZBT_BINDING as binding, TRV_ZBT_SPEC } from "./sonoff-trv-zbt.ts";
 import type { Group } from "../settings.ts";
@@ -16,32 +18,47 @@ const DAY: ResolvedDay = decodeDay("00:00/16 06:00/19 22:00/16") ?? [];
 
 describe("TRV-ZBT binding", () => {
   describe("decode", () => {
-    describe("With a recorded message whose group to edit is 3", () => {
-      it("no day key is returned and editGroup is 3", () => {
-        const decoded = binding.decode(fixture("trv_zbt_state_group3.json"));
-        expect(Object.keys(decoded.values).filter((k) => k.startsWith("day_"))).toEqual([]);
+    describe('With schedule_group_to_edit "3" and seven days', () => {
+      const decoded = binding.decode(fixture("trv_zbt_state_group3_days.json"));
+      it("yields the seven days", () => {
+        expect(Object.keys(decoded.values).filter((k) => k.startsWith("day_"))).toEqual([
+          "day_mon",
+          "day_tue",
+          "day_wed",
+          "day_thu",
+          "day_fri",
+          "day_sat",
+          "day_sun",
+        ]);
+        const sunday = decoded.values.day_sun;
+        expect(Array.isArray(sunday)).toBe(true);
+        const day = Array.isArray(sunday) ? sunday : [];
+        expect(daysEqual(day, points("00:00/16 06:00/19 09:00/16 15:33/18"))).toBe(true);
+      });
+      it("sets groupDays", () => {
+        expect(decoded.groupDays).toBe(true);
         expect(decoded.readings.editGroup).toBe(3);
       });
     });
-    describe("With a recorded message whose group to edit is 1, and one right after an edit-group change that carries the old group's days", () => {
-      it("no day key is returned and editGroup is 1", () => {
+    describe('With schedule_group_to_edit "1" and seven days', () => {
+      it("leaves every day out", () => {
         const fresh = binding.decode(fixture("trv_zbt_state_group1.json"));
         const stale = binding.decode({
-          ...fixture("trv_zbt_state_group3.json"),
+          ...fixture("trv_zbt_state_group3_days.json"),
           schedule_group_to_edit: "1",
         });
         for (const decoded of [fresh, stale]) {
           expect(Object.keys(decoded.values).filter((k) => k.startsWith("day_"))).toEqual([]);
+          expect(decoded.groupDays).toBe(false);
           expect(decoded.readings.editGroup).toBe(1);
         }
       });
     });
-    describe("With a message that has no group to edit", () => {
-      it("no day key is returned", () => {
-        const payload = { ...fixture("trv_zbt_state_group3.json") };
-        delete payload.schedule_group_to_edit;
-        const decoded = binding.decode(payload);
-        expect(Object.keys(decoded.values).filter((k) => k.startsWith("day_"))).toEqual([]);
+    describe("With no schedule_group_to_edit and a day", () => {
+      it("leaves the day out", () => {
+        const decoded = binding.decode({ weekly_schedule_monday: "00:00/16 06:00/19" });
+        expect(decoded.values).toEqual({});
+        expect(decoded.groupDays).toBe(false);
         expect(decoded.readings.editGroup).toBeUndefined();
       });
     });
@@ -87,6 +104,11 @@ describe("TRV-ZBT binding", () => {
         expect(binding.encode({ active_group: 3 })).toEqual({ schedule_active_group: "3" });
       });
     });
+    describe("With no values", () => {
+      it("writes schedule_group_to_edit 3 alone", () => {
+        expect(binding.encode({})).toEqual({ schedule_group_to_edit: "3" });
+      });
+    });
     describe("With active_group 1 (a release)", () => {
       it("the message carries active group 1 and no days", () => {
         const message = binding.encode({ active_group: 1 });
@@ -95,9 +117,23 @@ describe("TRV-ZBT binding", () => {
     });
   });
   describe("encodeRefresh", () => {
-    describe("Always", () => {
-      it("returns the active group key, the sensor select key and the thermostat and frost keys, each with an empty text", () => {
-        expect(binding.encodeRefresh()).toEqual({
+    describe("With days", () => {
+      it("asks schedule_group_to_edit and weekly_schedule_monday with the readable keys", () => {
+        expect(binding.encodeRefresh(true)).toEqual({
+          schedule_active_group: "",
+          temperature_sensor_select: "",
+          system_mode: "",
+          occupied_heating_setpoint: "",
+          frost_protection_temperature: "",
+          open_window: "",
+          schedule_group_to_edit: "",
+          weekly_schedule_monday: "",
+        });
+      });
+    });
+    describe("Without days", () => {
+      it("asks no day", () => {
+        expect(binding.encodeRefresh(false)).toEqual({
           schedule_active_group: "",
           temperature_sensor_select: "",
           system_mode: "",
@@ -105,11 +141,6 @@ describe("TRV-ZBT binding", () => {
           frost_protection_temperature: "",
           open_window: "",
         });
-      });
-      it("holds no day key and no group to edit", () => {
-        const keys = Object.keys(binding.encodeRefresh() ?? {});
-        expect(keys.some((k) => k.startsWith("weekly_schedule_"))).toBe(false);
-        expect(keys).not.toContain("schedule_group_to_edit");
       });
     });
   });
@@ -142,6 +173,23 @@ describe("TRV-ZBT binding", () => {
       it("at most 7 writes per group and 7 asks", () => {
         for (const gs of TRV_ZBT_SPEC.groups) expect(writes[gs.group] ?? 0).toBeLessThanOrEqual(7);
         expect(asks).toBeLessThanOrEqual(7);
+      });
+    });
+  });
+});
+
+describe("TRV_ZBT_SPEC", () => {
+  describe("groups", () => {
+    describe("For the schedule group", () => {
+      it("lists it as acked, readable, not captured", () => {
+        expect(TRV_ZBT_SPEC.groups.find((g) => g.group === "schedule")).toEqual({
+          group: "schedule",
+          evidence: "acked",
+          maxAgeMs: 24 * 60 * 60 * 1000,
+          capture: false,
+          readable: true,
+          atomic: false,
+        });
       });
     });
   });

@@ -24,6 +24,7 @@ import { DEFAULT_SETTINGS, DEFAULT_WINDOW_SETTINGS } from "../src/model.ts";
 import type {
   Config,
   ContactRef,
+  Decoded,
   DeviceState,
   DeviceView,
   EndRule,
@@ -428,6 +429,7 @@ export function makeState(
     heardAt: options.heardAgoMs === undefined ? undefined : nowMs - options.heardAgoMs,
     messageAt: nowMs - (options.messageAgoMs ?? 0),
     since: nowMs,
+    editGroupChangedAt: undefined,
   };
 }
 
@@ -615,7 +617,8 @@ export function withExpectation(
 
 /**
  * One schedule, one room (`BUILDER_ROOM`) holding the valve and the given sensors, a ledger record
- * with the captured originals, and a usable device with `makeSpec(model)` and the state. The
+ * with the captured originals, and a usable device with `spec` (`makeSpec(model)` unless told) and
+ * the state. The
  * room follows its schedule and the valve's expectation is confirmed at what the room wants for
  * it (`makeExpectation`), unless `expectation` says otherwise (`null`: none, so it is taken over).
  */
@@ -627,11 +630,12 @@ export function makeManaged(
     state?: DeviceState;
     holdWrites?: boolean;
     expectation?: ValveExpectation | null;
+    spec?: ValveSpec;
   } = {},
 ): World {
   const model = options.model ?? "trvzb";
   const valveId = options.valveId ?? BUILDER_VALVE;
-  const spec = makeSpec(model);
+  const spec = options.spec ?? makeSpec(model);
   const room: Room = {
     id: BUILDER_ROOM,
     name: "Living room",
@@ -686,6 +690,24 @@ function atMs(world: World, nowMs: number): Temporal.ZonedDateTime {
 }
 
 /**
+ * A valve's answer holding `values`: on a model whose schedule is read back from its own group,
+ * it names that group as the one to edit, so its days count (`groupDays`).
+ */
+function answerOf(spec: ValveSpec | undefined, values: SettingValues): Decoded {
+  const readBack =
+    spec?.scheduleGroup !== undefined &&
+    spec.groups.some((g) => g.group === "schedule" && g.readable);
+  if (spec === undefined || !readBack) {
+    return { values, readings: EMPTY_READINGS, groupDays: false };
+  }
+  return {
+    values,
+    readings: { ...EMPTY_READINGS, editGroup: spec.scheduleGroup },
+    groupDays: true,
+  };
+}
+
+/**
  * Runs `tick` and answers every refresh, write and setpoint write with a heard message that holds
  * what was written, a second after the tick, until no managed valve's memory holds a mark. Each
  * tick's thermostat state is carried on, as the runtime keeps a saved one. Returns that world with
@@ -715,7 +737,7 @@ export function settled(world: World): World {
       const event: Event = {
         kind: "device_message",
         deviceId,
-        decoded: { values, readings: EMPTY_READINGS },
+        decoded: answerOf(specs.get(deviceId), values),
         lifeToken: `settle-${String(round)}-${String(messageAt)}`,
       };
       inbox = applyEvent(inbox, event, specs, messageAt);

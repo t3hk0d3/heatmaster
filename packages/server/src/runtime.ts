@@ -360,7 +360,7 @@ async function sendValveEffect(effect: ValveEffect, context: EffectContext): Pro
       await transport.publish(effect.valveId, binding.encodeTemperature(effect.celsius));
       return true;
     case "refresh": {
-      const payload = binding.encodeRefresh();
+      const payload = binding.encodeRefresh(effect.days);
       if (payload === undefined) return false;
       await transport.read(effect.valveId, payload);
       return true;
@@ -599,7 +599,7 @@ function unaddressable(info: DeviceInfo): boolean {
   return /[+#]/.test(info.name);
 }
 
-const NOTHING_DECODED: Decoded = { values: {}, readings: EMPTY_READINGS };
+const NOTHING_DECODED: Decoded = { values: {}, readings: EMPTY_READINGS, groupDays: false };
 
 export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   const { clock, log, ha } = deps;
@@ -1655,7 +1655,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       directAsks.set(valveId, recent);
       throw new HeatmasterError("ask_limited", { valveId });
     }
-    const payload = profile.binding.encodeRefresh();
+    // A direct ask reports what a refresh reports; the days are the tick's to ask for.
+    const payload = profile.binding.encodeRefresh(false);
     if (payload === undefined) return;
     directAsks.set(valveId, [...recent, nowMs]);
     // Stamped before the send, so a tick that runs while the read is awaited already waits; a

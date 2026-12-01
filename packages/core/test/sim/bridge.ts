@@ -81,13 +81,25 @@ export function createSimBridge(): SimBridge {
     });
   };
 
+  /**
+   * The TRV-ZBT reports its edit group and that group's days. After a restart Zigbee2MQTT has
+   * forgotten the group to edit and the valve answers group 1 (M24 c).
+   */
   const refreshDays = (entry: Entry): void => {
     if (entry.valve.model !== "trv_zbt") return;
     const group = entry.editGroup ?? 1;
     const texts = entry.valve.truth().schedules[group];
     if (texts !== undefined) Object.assign(entry.cache, dayPayload(texts));
+    entry.cache[Z2M_KEYS.editGroup] = String(group);
     entry.dayGroup = group;
   };
+
+  /** A read that asks a day or the edit group: the TRV-ZBT answers with that group's week (M24 a). */
+  const asksDays = (speech: Speech): boolean =>
+    speech.cause === "read" &&
+    (speech.keys ?? []).some(
+      (key) => key === Z2M_KEYS.editGroup || Object.values(Z2M_DAY_PAYLOAD).includes(key),
+    );
 
   const spoke = (valveId: string, speech: Speech, nowMs: number): void => {
     const entry = entryOf(valveId);
@@ -108,7 +120,9 @@ export function createSimBridge(): SimBridge {
     if (entry.valve.model === "trv_zbt" && speech.wroteDays)
       extra.weekly_schedule_status = "success";
     // The days in the message are the cache's: after a change of the group to edit they are the
-    // previous group's, with a fresh token. The valve's own report of them reaches the cache later.
+    // previous group's, with a fresh token. The valve's own report of them reaches the cache later,
+    // except in the answer to a day ask, which carries them (M24 a).
+    if (asksDays(speech)) refreshDays(entry);
     message(valveId, entry, extra);
     if (speech.cause !== "read") refreshDays(entry);
   };
@@ -123,15 +137,17 @@ export function createSimBridge(): SimBridge {
       });
       const truth = valve.truth();
       const cache: Record<string, unknown> = reported(valve.model, truth);
-      if (valve.model === "trv_zbt") cache[Z2M_KEYS.editGroup] = "1";
-      const days = truth.schedules[1];
+      const editGroup = valve.model === "trv_zbt" ? options.editGroup : undefined;
+      const dayGroup = editGroup ?? 1;
+      if (valve.model === "trv_zbt") cache[Z2M_KEYS.editGroup] = String(dayGroup);
+      const days = truth.schedules[dayGroup];
       if (days !== undefined) Object.assign(cache, dayPayload(days));
       entries.set(valveId, {
         valve,
         cache,
         tokenMs: options.nowMs - HOUR_MS,
-        editGroup: undefined,
-        dayGroup: 1,
+        editGroup,
+        dayGroup,
       });
       return valve;
     },
@@ -154,9 +170,9 @@ export function createSimBridge(): SimBridge {
         const value = payload[key];
         if (!Object.hasOwn(payload, key) || typeof value !== "string") continue;
         texts[day] = value;
-        // The TRVZB's days are echoed into the cache whether or not the write lands; the
-        // TRV-ZBT's days are write-only and never enter the cache from a write.
-        if (model === "trvzb") echoed[key] = value;
+        // Zigbee2MQTT echoes the days into the cache whether or not the write lands: the TRVZB's,
+        // and the TRV-ZBT's (M24 b; whether a lost TRV-ZBT write is echoed was not measured, M24 e).
+        echoed[key] = value;
       }
       const days =
         Object.keys(texts).length === 0
@@ -184,7 +200,9 @@ export function createSimBridge(): SimBridge {
         Object.assign(entry.cache, echoed);
         message(valveId, entry); // the echo: the valve has not spoken, so the token is the old one
       }
+      const editGroup = model === "trv_zbt" ? groupNumber(payload[Z2M_KEYS.editGroup]) : undefined;
       const write: ValveWrite = {
+        editGroup,
         days,
         activeGroup,
         select,
@@ -195,6 +213,7 @@ export function createSimBridge(): SimBridge {
         external,
       };
       if (
+        editGroup === undefined &&
         days === undefined &&
         activeGroup === undefined &&
         select === undefined &&

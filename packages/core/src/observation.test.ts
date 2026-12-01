@@ -15,7 +15,7 @@ const SILENT_MS = 2 * HOUR_MS;
 const T0 = 1_700_000_000_000;
 
 function decoded(over: Partial<Decoded> = {}): Decoded {
-  return { values: {}, readings: EMPTY_READINGS, ...over };
+  return { values: {}, readings: EMPTY_READINGS, groupDays: false, ...over };
 }
 
 /** A state whose stored token is "a", heard at `heardAt`. */
@@ -27,19 +27,44 @@ function heardState(heardAt: number | undefined, since = T0): DeviceState {
     heardAt,
     messageAt: heardAt ?? since,
     since,
+    editGroupChangedAt: undefined,
   };
+}
+
+const OLD_DAY = points("00:00/17 07:00/20");
+const NEW_DAY = points("00:00/16 06:00/21");
+
+/** A TRV-ZBT heard at `T0` with token "a", showing `OLD_DAY` on Monday and edit group `group`. */
+function zbtState(group: number, editGroupChangedAt?: number): DeviceState {
+  const state = heardState(T0);
+  return {
+    ...state,
+    values: { ...state.values, day_mon: OLD_DAY },
+    readings: { ...state.readings, editGroup: group },
+    editGroupChangedAt,
+  };
+}
+
+/** A TRV-ZBT message naming edit group `group` and carrying group days: Monday is `NEW_DAY`. */
+function groupDays(group: number): Decoded {
+  return decoded({
+    values: { day_mon: NEW_DAY },
+    readings: { ...EMPTY_READINGS, editGroup: group },
+    groupDays: true,
+  });
 }
 
 describe("observation", () => {
   describe("newState", () => {
     describe("Always", () => {
-      it("values is empty, readings is EMPTY_READINGS, lifeToken, heardAt and messageAt are undefined", () => {
+      it("values is empty, readings is EMPTY_READINGS, lifeToken, heardAt, messageAt and editGroupChangedAt are undefined", () => {
         const state = newState(T0);
         expect(state.values).toEqual({});
         expect(state.readings).toEqual(EMPTY_READINGS);
         expect(state.lifeToken).toBeUndefined();
         expect(state.heardAt).toBeUndefined();
         expect(state.messageAt).toBeUndefined();
+        expect(state.editGroupChangedAt).toBeUndefined();
       });
       it("since is now", () => {
         expect(newState(T0).since).toBe(T0);
@@ -171,6 +196,70 @@ describe("observation", () => {
         expect([same, none, first]).toEqual([false, false, false]);
       });
     });
+    describe("With group days on a heard message and the edit group never changed", () => {
+      it("stores the days", () => {
+        const [state] = onMessage(zbtState(3), groupDays(3), "b", now, SILENT_MS);
+        expect(state.values.day_mon).toEqual(NEW_DAY);
+      });
+    });
+    describe("With group days on a message that is not heard (an echo or a replay)", () => {
+      it("keeps the stored days", () => {
+        const [echo] = onMessage(zbtState(3), groupDays(3), "a", now, SILENT_MS);
+        const [replay] = onMessage(
+          { ...zbtState(3), lifeToken: undefined },
+          groupDays(3),
+          "b",
+          now,
+          SILENT_MS,
+        );
+        expect(echo.values.day_mon).toEqual(OLD_DAY);
+        expect(replay.values.day_mon).toEqual(OLD_DAY);
+      });
+    });
+    describe("With group days 10 s after the edit group changed from 1 to 3", () => {
+      it("keeps the stored days", () => {
+        const [changed] = onMessage(zbtState(1), groupDays(3), "a", now, SILENT_MS);
+        const [state] = onMessage(changed, groupDays(3), "b", now + 10 * 1000, SILENT_MS);
+        expect(state.values.day_mon).toEqual(OLD_DAY);
+      });
+    });
+    describe("With group days 16 s after the edit group changed", () => {
+      it("stores the days", () => {
+        const [changed] = onMessage(zbtState(1), groupDays(3), "a", now, SILENT_MS);
+        const [state] = onMessage(changed, groupDays(3), "b", now + 16 * 1000, SILENT_MS);
+        expect(state.values.day_mon).toEqual(NEW_DAY);
+      });
+    });
+    describe("With a message naming edit group 1 after 3", () => {
+      it("sets editGroupChangedAt to now", () => {
+        const [state] = onMessage(
+          zbtState(3, T0),
+          decoded({ readings: { ...EMPTY_READINGS, editGroup: 1 } }),
+          "b",
+          now,
+          SILENT_MS,
+        );
+        expect(state.editGroupChangedAt).toBe(now);
+      });
+    });
+    describe("With the first message since start naming edit group 3", () => {
+      it("leaves editGroupChangedAt undefined", () => {
+        const [state] = onMessage(newState(T0), groupDays(3), "a", now, SILENT_MS);
+        expect(state.editGroupChangedAt).toBeUndefined();
+      });
+    });
+    describe("With TRVZB days on a message that is not heard", () => {
+      it("stores the days", () => {
+        const [state] = onMessage(
+          heardState(T0),
+          decoded({ values: { day_mon: NEW_DAY } }),
+          "a",
+          now,
+          SILENT_MS,
+        );
+        expect(state.values.day_mon).toEqual(NEW_DAY);
+      });
+    });
   });
 
   describe("onLinkUp", () => {
@@ -186,6 +275,12 @@ describe("observation", () => {
         expect(state.values).toEqual(before.values);
         expect(state.readings).toEqual(before.readings);
         expect(state.messageAt).toBe(before.messageAt);
+      });
+      it("an editGroupChangedAt later than now becomes now, an earlier one is kept", () => {
+        const ahead = onLinkUp({ ...before, editGroupChangedAt: later + HOUR_MS }, later);
+        const behind = onLinkUp({ ...before, editGroupChangedAt: T0 }, later);
+        expect(ahead.editGroupChangedAt).toBe(later);
+        expect(behind.editGroupChangedAt).toBe(T0);
       });
       it("the next token is stored without counting as heard", () => {
         const [next] = onMessage(state, decoded(), "b", later + 1000, SILENT_MS);

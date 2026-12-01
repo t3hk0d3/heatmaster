@@ -234,12 +234,15 @@ describe("scenarios", () => {
         expect(times(sim, b, "pushTemperature")[0]).toBe(30);
       });
 
-      it("the seven days are published once, in full, after the valve was heard; the TRV-ZBT's name group 3", () => {
+      it("the TRVZB's seven days are published once, in full, after it was heard; the TRV-ZBT's are read back from group 3 and not written", () => {
         const { sim, a, b } = run();
-        // The TRVZB waits for a second message (1 min). The TRV-ZBT's days cannot be read back, so
-        // the core counts them as differing and sends them at its first message (30 s).
+        // The TRVZB waits for a second message (1 min). The TRV-ZBT's start ask asks its days, and
+        // its group 3 already holds the room's.
         expect(published(sim, a)).toEqual([{ at: 60, keys: SEVEN_DAYS }]);
-        expect(published(sim, b)).toEqual([{ at: 30, keys: SEVEN_DAYS }]);
+        expect(published(sim, b)).toEqual([]);
+        expect(sim.effectsOf(b, "refresh").map((e) => e.effect)).toEqual([
+          { kind: "refresh", valveId: b, days: true },
+        ]);
         const truth = sim.valve(b).truth();
         expect(sim.bridge.editGroup(b)).toBe(3);
         expect(truth.schedules[3]).toEqual(wantedTexts(sim, "r2", "trv_zbt"));
@@ -257,7 +260,7 @@ describe("scenarios", () => {
         }
       });
 
-      it("each valve is in sync by 1 min 30 s and has used 2 of its 4 start tokens", () => {
+      it("each valve is in sync by 1 min 30 s; the TRVZB has used 2 of its 4 start tokens, the TRV-ZBT 1", () => {
         const built = build({
           rooms: [
             { id: "r1", valves: [[A, "trvzb"]] },
@@ -266,9 +269,12 @@ describe("scenarios", () => {
         });
         built.sim.step(0);
         built.sim.runTo(90 * 1000);
-        for (const n of [A, B]) {
+        for (const [n, used] of [
+          [A, 2],
+          [B, 1],
+        ] as const) {
           expect(sync(built.sim, valveIdOf(n))).toBe("in_sync");
-          expect(tokensUsed(built.sim, valveIdOf(n))).toBe(2);
+          expect(tokensUsed(built.sim, valveIdOf(n))).toBe(used);
         }
       });
     });
@@ -535,22 +541,29 @@ describe("scenarios", () => {
         return { ...built, n, joinedAt };
       }
 
-      it('it gets one refresh, its seven days with group 3 named, active group 3, and after 10 min "external": 4 of its 4 start tokens', () => {
+      it('it gets a refresh, its edit group 3 alone, a day ask, its seven days, a second day ask, active group 3 and "external", one token each, the last ones as tokens come back', () => {
         const { sim, n, joinedAt } = joined();
+        sim.runTo(joinedAt + 2 * 60 * MINUTE_MS);
         const since = (t: number): number => t - seconds(joinedAt);
-        expect(times(sim, n, "refresh").map(since)).toEqual([30]);
-        const writes = published(sim, n);
-        expect(writes.map((w) => w.keys)).toEqual([
-          SEVEN_DAYS,
-          ["active_group"],
-          ["sensor_source"],
+        // M24: the valve names edit group 1, so group 3 is named alone before its days are asked;
+        // a day write is trusted only from a day ask after the settle (S12a).
+        const sent = sim.effectsOf(n).flatMap((e) => {
+          if (e.effect.kind === "refresh") return [`days ${String(e.effect.days)}`];
+          return e.effect.kind === "publish" ? [Object.keys(e.effect.values).join(",")] : [];
+        });
+        expect(sent).toEqual([
+          "days false",
+          "",
+          "days true",
+          SEVEN_DAYS.join(","),
+          "days true",
+          "active_group",
+          "sensor_source",
         ]);
-        expect(since(writes[2]?.at ?? 0)).toBeGreaterThanOrEqual(10 * 60);
+        expect(since(seconds(sim.effectsOf(n, "publish")[0]?.at ?? 0))).toBeLessThan(120);
         expect(sim.valve(n).truth().activeGroup).toBe(3);
         expect(sim.valve(n).truth().select).toBe("remote_temperature");
-        const vm = sim.memory().valves.get(n);
-        const held = (vm?.tokens ?? 0) + (sim.now() - (vm?.tokensAt ?? 0)) / REFILL_MS;
-        expect(Math.round(START_TOKENS - held + (20 * MINUTE_MS + STEP_MS) / REFILL_MS)).toBe(4);
+        expect(sim.bridge.editGroup(n)).toBe(3);
       });
 
       it("groups 1 and 2 are unchanged", () => {
@@ -615,9 +628,9 @@ describe("scenarios", () => {
         return sim.effectsOf(id).filter((e) => e.at > restartedAt);
       }
 
-      it("each valve gets one refresh, then its seven days once, only after it was heard", () => {
+      it("each TRVZB gets one refresh, then its seven days once, only after it was heard", () => {
         const { sim, ids, restartedAt } = run();
-        for (const id of ids) {
+        for (const id of ids.filter((_, i) => i % 2 === 0)) {
           const kinds = after(sim, id, restartedAt)
             .filter((e) => e.effect.kind === "refresh" || e.effect.kind === "publish")
             .map((e) => e.effect.kind);
@@ -631,16 +644,27 @@ describe("scenarios", () => {
         }
       });
 
+      it("each TRV-ZBT gets a day ask, answers edit group 1, gets edit group 3 alone and a day ask after the settle, and no day (M24 c)", () => {
+        const { sim, ids, restartedAt } = run();
+        for (const id of ids.filter((_, i) => i % 2 === 1)) {
+          const sent = after(sim, id, restartedAt).flatMap((e) => {
+            if (e.effect.kind === "refresh") return [`days ${String(e.effect.days)}`];
+            return e.effect.kind === "publish" ? [Object.keys(e.effect.values).join(",")] : [];
+          });
+          expect(sent).toEqual(["days true", "", "days true"]);
+        }
+      });
+
       it("the sensor source and the active group are not written", () => {
         const { sim, ids, restartedAt } = run();
-        for (const id of ids) {
+        for (const [i, id] of ids.entries()) {
           for (const entry of published(sim, id).filter((p) => p.at * 1000 > restartedAt)) {
-            expect(entry.keys).toEqual(SEVEN_DAYS);
+            expect(entry.keys).toEqual(i % 2 === 0 ? SEVEN_DAYS : []);
           }
         }
       });
 
-      it("a TRV-ZBT's days are written with group 3 named, and groups 1 and 2 are unchanged", () => {
+      it("a TRV-ZBT's edit group is group 3 again, and groups 1 and 2 are unchanged", () => {
         const { sim, ids } = run();
         for (const [i, id] of ids.entries()) {
           if (i % 2 === 0) continue;
@@ -651,13 +675,13 @@ describe("scenarios", () => {
         }
       });
 
-      it("each valve has used 2 tokens", () => {
+      it("each TRVZB has used 2 tokens and each TRV-ZBT 3", () => {
         const { sim, ids, restartedAt } = run();
-        for (const id of ids) {
+        for (const [i, id] of ids.entries()) {
           const charged = after(sim, id, restartedAt).filter(
             (e) => e.effect.kind === "refresh" || e.effect.kind === "publish",
           );
-          expect(charged).toHaveLength(2);
+          expect(charged).toHaveLength(i % 2 === 0 ? 2 : 3);
         }
       });
     });
@@ -980,12 +1004,15 @@ describe("scenarios", () => {
         return { ...built, id, person };
       }
 
-      it("nothing is written and group 1 keeps the person's values", () => {
+      it("only the edit group 3 is written back, alone, and group 1 keeps the person's values (M24 c)", () => {
         const { sim, id, person } = run(23 * HOUR_MS);
         const writes = sim.effectsOf(id, "publish").filter((e) => e.at > 15 * MINUTE_MS);
-        expect(writes).toEqual([]);
+        expect(writes.map((e) => (e.effect.kind === "publish" ? e.effect.values : {}))).toEqual([
+          {},
+        ]);
         expect(sim.valve(id).truth().schedules[1]?.mon).toBe(person);
-        expect(sim.bridge.editGroup(id)).toBe(1);
+        expect(sim.valve(id).truth().schedules[3]).toEqual(wantedTexts(sim, "r1", "trv_zbt"));
+        expect(sim.bridge.editGroup(id)).toBe(3);
       });
 
       it("the next day Heatmaster writes still names group 3", () => {
@@ -1447,13 +1474,24 @@ describe("scenarios", () => {
       });
 
       it("stays armed through a step with fewer effects", () => {
-        const { sim } = build({ rooms: [{ id: "r1", valves: [[A, "trv_zbt"]] }] });
-        // The first step has two effects: the ask and the state save of the take-over.
-        sim.crashAfterEffects(3);
+        const { sim } = build({
+          rooms: [
+            {
+              id: "r1",
+              valves: [
+                [A, "trvzb"],
+                [B, "trv_zbt"],
+              ],
+            },
+          ],
+          outOfSync: true,
+        });
+        // The first step has three effects: the two asks and the state save of the take-over.
+        sim.crashAfterEffects(4);
         sim.step(0);
-        expect(sim.memory().valves.size).toBe(1);
+        expect(sim.memory().valves.size).toBe(2);
         sim.step(STEP_MS);
-        // The first step with three effects (the push, the days and the state save) crashes.
+        // The first step with four effects (the two pushes, a write and the state save) crashes.
         expect(sim.memory().valves.size).toBe(0);
       });
     });
@@ -1503,25 +1541,26 @@ describe("scenarios", () => {
     });
 
     describe("a TRV-ZBT day write", () => {
-      it("is echoed with the old last_seen, and a fresh message with weekly_schedule_status success follows", () => {
+      it("is echoed with the old last_seen, and a fresh message with weekly_schedule_status success follows, both carrying the written day (M24 b)", () => {
         const { sim, b } = pair();
         const before = sim.bridge.lastSeen(b);
+        const tuesday = sim.bridge.cache(b)[Z2M_DAY_PAYLOAD.tue];
+        const monday = factoryWeek("trv_zbt").mon;
+        expect(sim.bridge.cache(b)[Z2M_DAY_PAYLOAD.mon]).not.toBe(monday);
         sim.bridge.write(
           b,
-          {
-            schedule_group_to_edit: "3",
-            [Z2M_DAY_PAYLOAD.mon]: wantedTexts(sim, "r2", "trv_zbt").mon,
-          },
+          { schedule_group_to_edit: "3", [Z2M_DAY_PAYLOAD.mon]: monday },
           sim.now() + 1000,
         );
         const [echo, answer] = sim.bridge.drain();
         expect(echo?.kind === "message" && echo.payload.last_seen).toBe(before);
         expect(answer?.kind === "message" && answer.payload.last_seen).not.toBe(before);
         expect(answer?.kind === "message" && answer.payload.weekly_schedule_status).toBe("success");
-        // The days in that answer are the previous edit group's cache, not the written ones.
-        expect(answer?.kind === "message" && answer.payload[Z2M_DAY_PAYLOAD.mon]).toBe(
-          factoryWeek("trv_zbt").mon,
-        );
+        for (const item of [echo, answer]) {
+          expect(item?.kind === "message" && item.payload[Z2M_DAY_PAYLOAD.mon]).toBe(monday);
+        }
+        // The other days in that answer are the cache's.
+        expect(answer?.kind === "message" && answer.payload[Z2M_DAY_PAYLOAD.tue]).toBe(tuesday);
       });
     });
 
@@ -1612,6 +1651,7 @@ describe("scenarios", () => {
         return { valve, reports };
       };
       const write = (over: Partial<ValveWrite>): ValveWrite => ({
+        editGroup: undefined,
         days: undefined,
         activeGroup: undefined,
         select: undefined,

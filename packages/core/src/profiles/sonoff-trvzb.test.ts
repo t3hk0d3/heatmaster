@@ -140,15 +140,17 @@ describe("TRVZB binding", () => {
     });
   });
   describe("encodeRefresh", () => {
-    describe("Always", () => {
+    describe("Always, with or without days", () => {
       it("returns the sensor select key and the thermostat and frost keys, each with an empty text", () => {
-        expect(binding.encodeRefresh()).toEqual({
-          temperature_sensor_select: "",
-          system_mode: "",
-          occupied_heating_setpoint: "",
-          frost_protection_temperature: "",
-          open_window: "",
-        });
+        for (const days of [true, false]) {
+          expect(binding.encodeRefresh(days)).toEqual({
+            temperature_sensor_select: "",
+            system_mode: "",
+            occupied_heating_setpoint: "",
+            frost_protection_temperature: "",
+            open_window: "",
+          });
+        }
       });
     });
   });

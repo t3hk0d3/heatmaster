@@ -1034,24 +1034,37 @@ describe("runtime", () => {
     });
 
     describe("With a refresh for a TRVZB", () => {
-      it("the transport's read receives binding.encodeRefresh()", async () => {
+      it("the transport's read receives binding.encodeRefresh(false)", async () => {
         const rig = execRig();
-        await executeEffects([{ kind: "refresh", valveId: A }], rig.context);
-        expect(rig.reads).toEqual([{ deviceId: A, payload: TRVZB_BINDING.encodeRefresh() }]);
+        await executeEffects([{ kind: "refresh", valveId: A, days: false }], rig.context);
+        expect(rig.reads).toEqual([{ deviceId: A, payload: TRVZB_BINDING.encodeRefresh(false) }]);
+      });
+    });
+
+    describe("With a refresh with days for a TRV-ZBT", () => {
+      it("the transport's read receives binding.encodeRefresh(true)", async () => {
+        const zbt = findProfile("TRV-ZBT", "z2m")?.binding;
+        if (zbt === undefined) throw new Error("no TRV-ZBT binding");
+        const rig = execRig({ bindings: { [A]: zbt } });
+        await executeEffects([{ kind: "refresh", valveId: A, days: true }], rig.context);
+        expect(rig.reads).toEqual([{ deviceId: A, payload: zbt.encodeRefresh(true) }]);
       });
     });
 
     describe("With a refresh for a valve whose binding returns nothing to read", () => {
       it("nothing is sent and the valve is not in unsent", async () => {
         const rig = execRig({ bindings: { [A]: NO_READ } });
-        const outcome = await executeEffects([{ kind: "refresh", valveId: A }], rig.context);
+        const outcome = await executeEffects(
+          [{ kind: "refresh", valveId: A, days: false }],
+          rig.context,
+        );
         expect(rig.reads).toEqual([]);
         expect(outcome.unsent).toEqual([]);
       });
 
       it("onSent is not called", async () => {
         const rig = execRig({ bindings: { [A]: NO_READ } });
-        await executeEffects([{ kind: "refresh", valveId: A }], rig.context);
+        await executeEffects([{ kind: "refresh", valveId: A, days: false }], rig.context);
         expect(rig.order.filter((line) => line.startsWith("onSent"))).toEqual([]);
       });
     });
@@ -1061,7 +1074,7 @@ describe("runtime", () => {
         const rig = execRig();
         await executeEffects(
           [
-            { kind: "refresh", valveId: A },
+            { kind: "refresh", valveId: A, days: false },
             { kind: "publish", valveId: B, values: { day_mon: DAY } },
           ],
           rig.context,
@@ -1216,7 +1229,7 @@ describe("runtime", () => {
       const effects: Effect[] = [
         { kind: "pushTemperature", valveId: A, celsius: 19 },
         { kind: "publish", valveId: A, values: { day_mon: DAY } },
-        { kind: "refresh", valveId: B },
+        { kind: "refresh", valveId: B, days: false },
       ];
 
       it("A's publish is not executed and B's refresh is", async () => {
@@ -1245,7 +1258,7 @@ describe("runtime", () => {
           [
             { kind: "pushTemperature", valveId: A, celsius: 19 },
             { kind: "pushTemperature", valveId: B, celsius: 19 },
-            { kind: "refresh", valveId: B },
+            { kind: "refresh", valveId: B, days: false },
           ],
           rig.context,
         );
@@ -1306,7 +1319,7 @@ describe("runtime", () => {
         await expect(
           executeEffects(
             [
-              { kind: "refresh", valveId: A },
+              { kind: "refresh", valveId: A, days: false },
               { kind: "publish", valveId: B, values: { day_mon: DAY } },
             ],
             context,
@@ -3016,7 +3029,7 @@ describe("runtime", () => {
         expect(rig.z2m.attempts()[0]).toEqual({
           kind: "read",
           deviceId: A,
-          payload: TRVZB_BINDING.encodeRefresh(),
+          payload: TRVZB_BINDING.encodeRefresh(false),
         });
         expect(rig.stores.sendsAtCall[0]).toBe(1);
       });
@@ -3093,11 +3106,11 @@ describe("runtime", () => {
         ]);
       });
 
-      it("the transport received one read for that valve, holding binding.encodeRefresh()", async () => {
+      it("the transport received one read for that valve, holding binding.encodeRefresh(false)", async () => {
         const rig = await boot();
         await rig.rt.preview(raw(), APPLY);
         expect(rig.z2m.sent()).toEqual([
-          { kind: "read", deviceId: A, payload: TRVZB_BINDING.encodeRefresh() },
+          { kind: "read", deviceId: A, payload: TRVZB_BINDING.encodeRefresh(false) },
         ]);
       });
 
@@ -3119,7 +3132,7 @@ describe("runtime", () => {
         expect(rig.z2m.attempts()[0]).toEqual({
           kind: "read",
           deviceId: A,
-          payload: TRVZB_BINDING.encodeRefresh(),
+          payload: TRVZB_BINDING.encodeRefresh(false),
         });
       });
     });
@@ -3408,7 +3421,7 @@ describe("runtime", () => {
         rig.say(A, "a-1");
         await rig.rt.preview(raw(), APPLY);
         expect(rig.z2m.sent()).toEqual([
-          { kind: "read", deviceId: A, payload: TRVZB_BINDING.encodeRefresh() },
+          { kind: "read", deviceId: A, payload: TRVZB_BINDING.encodeRefresh(false) },
         ]);
       });
     });
@@ -3565,11 +3578,11 @@ describe("runtime", () => {
     const held: Seed = { config: raw({ rooms: [], hold: true }) };
 
     describe("With a followed TRVZB that is in no room, while hold is on", () => {
-      it("the transport receives one read holding binding.encodeRefresh()", async () => {
+      it("the transport receives one read holding binding.encodeRefresh(false)", async () => {
         const rig = await boot({ seed: held });
         await rig.rt.refreshValve(A);
         expect(rig.z2m.sent()).toEqual([
-          { kind: "read", deviceId: A, payload: TRVZB_BINDING.encodeRefresh() },
+          { kind: "read", deviceId: A, payload: TRVZB_BINDING.encodeRefresh(false) },
         ]);
       });
     });

@@ -7,8 +7,12 @@ export type ValveModel = "trvzb" | "trv_zbt";
 export type SelectValue = "local_temperature" | "remote_temperature" | "remote_source_offline";
 export type DayTexts = Readonly<Record<Weekday, string>>;
 
-/** What a write does to the valve, after the bridge has read the payload. */
+/**
+ * What a write does to the valve, after the bridge has read the payload. `editGroup` is the TRV-ZBT's
+ * group to edit; the bridge keeps it, and a write of it alone makes the valve report (M24 c).
+ */
 export type ValveWrite = Readonly<{
+  editGroup: number | undefined;
   days: Readonly<{ group: number; texts: Readonly<Partial<Record<Weekday, string>>> }> | undefined;
   activeGroup: number | undefined;
   select: SelectValue | undefined;
@@ -70,6 +74,11 @@ export type SimValveOptions = Readonly<{
   schedules?: Readonly<Record<number, DayTexts>>;
   select?: SelectValue;
   activeGroup?: number;
+  /**
+   * The TRV-ZBT's group to edit as Zigbee2MQTT last set it; the bridge keeps it, the valve ignores
+   * it. Undefined: never set since Zigbee2MQTT started, so the valve edits group 1 (M24 c).
+   */
+  editGroup?: number;
   mode?: ValveTruth["mode"];
   setpoint?: number;
   frostProtection?: number;

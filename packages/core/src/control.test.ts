@@ -50,9 +50,19 @@ import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
 import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "./memory.ts";
 import type { ValveMemory } from "./memory.ts";
 import { DEFAULT_SETTINGS, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
-import type { Config, Room, RoomEntry, SensorRef, SetPoint, WindowSettings } from "./model.ts";
-import { newState } from "./observation.ts";
-import type { DeviceState } from "./observation.ts";
+import type {
+  Config,
+  Room,
+  RoomEntry,
+  SensorRef,
+  SetPoint,
+  Weekday,
+  WindowSettings,
+} from "./model.ts";
+import { EDIT_GROUP_SETTLE_MS, newState } from "./observation.ts";
+import type { Decoded, DeviceState } from "./observation.ts";
+import { Z2M_DAY_PAYLOAD, encodeDay } from "./profiles/sonoff-codec.ts";
+import { TRV_ZBT_BINDING, TRV_ZBT_SPEC } from "./profiles/sonoff-trv-zbt.ts";
 import { BUCKET, REFILL_MS, charge, chargeAsk, noteDesired } from "./pacing.ts";
 import type { ResolvedDay, ResolvedWeek } from "./schedule.ts";
 import { DAY_KEYS, EMPTY_READINGS, groupOf } from "./settings.ts";
@@ -289,7 +299,7 @@ function hear(world: World, values: SettingValues = {}, atMs = nowOf(world), val
   const event: Event = {
     kind: "device_message",
     deviceId: valveId,
-    decoded: { values, readings: EMPTY_READINGS },
+    decoded: { values, readings: EMPTY_READINGS, groupDays: false },
     lifeToken: `h${String(tokenCount)}`,
   };
   const inbox = applyEvent({ states, memory: world.memory }, event, specs, atMs);
@@ -421,7 +431,7 @@ function unmarkedVm(spec: ValveSpec): ValveMemory {
   const event: Event = {
     kind: "device_message",
     deviceId: V,
-    decoded: { values: {}, readings: EMPTY_READINGS },
+    decoded: { values: {}, readings: EMPTY_READINGS, groupDays: false },
     lifeToken: "t1",
   };
   const inbox = applyEvent(
@@ -488,6 +498,7 @@ const arbState: fc.Arbitrary<DeviceState | undefined> = fc.option(
       heardAgo: fc.option(arbRecentAgo, { nil: undefined, freq: 3 }),
       messageAgo: fc.option(arbRecentAgo, { nil: undefined, freq: 4 }),
       sinceAgo: arbRecentAgo,
+      editGroupChangedAgo: fc.option(arbRecentAgo, { nil: undefined, freq: 4 }),
     })
     .map((s): DeviceState => ({
       values: s.values,
@@ -496,6 +507,8 @@ const arbState: fc.Arbitrary<DeviceState | undefined> = fc.option(
       heardAt: s.heardAgo === undefined ? undefined : NOW_MS - s.heardAgo,
       messageAt: s.messageAgo === undefined ? undefined : NOW_MS - s.messageAgo,
       since: NOW_MS - s.sinceAgo,
+      editGroupChangedAt:
+        s.editGroupChangedAgo === undefined ? undefined : NOW_MS - s.editGroupChangedAgo,
     })),
   { nil: undefined },
 );
@@ -503,6 +516,7 @@ const arbState: fc.Arbitrary<DeviceState | undefined> = fc.option(
 const SPECS: readonly ValveSpec[] = [
   makeSpec("trvzb"),
   makeSpec("trv_zbt"),
+  TRV_ZBT_SPEC,
   unreadable(makeSpec("trv_zbt")),
   { ...makeSpec("trvzb"), feedWhenOff: true },
 ];
@@ -918,7 +932,7 @@ describe("control", () => {
         expect(isThermostatWrite({ kind: "pushTemperature", valveId: "z2m:a", celsius: 20 })).toBe(
           false,
         );
-        expect(isThermostatWrite({ kind: "refresh", valveId: "z2m:a" })).toBe(false);
+        expect(isThermostatWrite({ kind: "refresh", valveId: "z2m:a", days: false })).toBe(false);
       });
     });
   });
@@ -1028,7 +1042,7 @@ describe("control", () => {
       const base = equalWorld();
       const world = held(updateVm(base, (vm) => mark(vm, ["sensor_source"], nowOf(base))));
       it("one refresh and no other effect for the valve", () => {
-        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
       it("one token is taken, asks holds now, and the mark has askedAt now", () => {
         const before = vmOf(world);
@@ -1311,7 +1325,7 @@ describe("control", () => {
     describe("With a managed valve whose DeviceView has a spec and no state", () => {
       const world = withState(makeManaged(), undefined);
       it("one refresh for the valve and no other effect for it", () => {
-        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
       it("a ValveMemory is created with every group marked", () => {
         const vm = vmOf(tick(world));
@@ -1334,14 +1348,14 @@ describe("control", () => {
         const base = makeManaged({ sensors: [SENSOR] });
         const state = { ...newState(NOW_MS), values: { day_mon: OTHER_DAY } };
         const world = withSensor(withState(base, state), reading(20));
-        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
     });
     describe("With a releasing valve that has no state", () => {
       it("one refresh and no other effect; it is not finished", () => {
         const base = released(makeManaged(), NOW_MS - HOUR_MS);
         const world = withState(base, undefined);
-        expect(tick(world).effects).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(tick(world).effects).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
     });
     function askedWorld(asks: readonly number[]): World {
@@ -1358,7 +1372,7 @@ describe("control", () => {
     describe("With a valve asked 3 min ago and still not observable", () => {
       it("a second refresh", () => {
         expect(valveEffects(tick(askedWorld([NOW_MS - 3 * MINUTE_MS])))).toEqual([
-          { kind: "refresh", valveId: V },
+          { kind: "refresh", valveId: V, days: false },
         ]);
       });
     });
@@ -1367,7 +1381,7 @@ describe("control", () => {
         const first = NOW_MS - 30 * MINUTE_MS;
         expect(valveEffects(tick(askedWorld([first, NOW_MS - 5 * MINUTE_MS])))).toEqual([]);
         expect(valveEffects(tick(askedWorld([first, NOW_MS - 11 * MINUTE_MS])))).toEqual([
-          { kind: "refresh", valveId: V },
+          { kind: "refresh", valveId: V, days: false },
         ]);
       });
     });
@@ -1403,7 +1417,7 @@ describe("control", () => {
       const base = withState(makeManaged(), undefined);
       it("one refresh, charged as without the hold, and no other effect", () => {
         const result = tick(held(base));
-        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V, days: false }]);
         expect(vmOf(result)).toEqual(vmOf(tick(base)));
       });
       it('the valve\'s sync is "held"', () => {
@@ -1437,7 +1451,7 @@ describe("control", () => {
       const base = equalWorld();
       const world = updateVm(base, (vm) => mark(vm, ["sensor_source"], nowOf(base)));
       it("one refresh and no publish", () => {
-        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
       it("the mark has askedAt now", () => {
         expect(vmOf(tick(world)).groups.sensor_source?.mark?.askedAt).toBe(nowOf(world));
@@ -1461,7 +1475,7 @@ describe("control", () => {
     describe("With sensor_source marked and asked 3 min ago, nothing heard since", () => {
       it("a second refresh", () => {
         expect(valveEffects(tick(askedSource(3 * MINUTE_MS)))).toEqual([
-          { kind: "refresh", valveId: V },
+          { kind: "refresh", valveId: V, days: false },
         ]);
       });
     });
@@ -1491,7 +1505,7 @@ describe("control", () => {
       const base = withValues(equalWorld(), { sensor_source: "external" });
       const world = updateVm(base, (vm) => mark(vm, ["sensor_source"], nowOf(base)));
       it("a refresh and no publish in this tick", () => {
-        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
       it("the next tick, 30 s later, publishes the sensor source", () => {
         const first = tick(world);
@@ -1520,7 +1534,7 @@ describe("control", () => {
     describe("With schedule marked, values equal, and the valve not heard since the marking", () => {
       it("a refresh and no publish", () => {
         expect(valveEffects(tick(scheduleMarked(false)))).toEqual([
-          { kind: "refresh", valveId: V },
+          { kind: "refresh", valveId: V, days: false },
         ]);
       });
     });
@@ -1580,7 +1594,7 @@ describe("control", () => {
         expect(vm.groups.sensor_source?.mark).toBeDefined();
       });
       it("a refresh and no publish", () => {
-        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
     });
     describe("With a group asserted 25 h ago and no mark", () => {
@@ -1620,7 +1634,7 @@ describe("control", () => {
         const second = updateVm(next(world, first, 3 * MINUTE_MS), (vm) =>
           mark(vm, ["sensor_source"], nowOf(world)),
         );
-        expect(valveEffects(tick(second))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(second))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
     });
     describe("With a temperature push due and a refresh due", () => {
@@ -2141,7 +2155,7 @@ describe("control", () => {
       it("one refresh; after its answer is heard the release finishes", () => {
         const world = unheardFifteen();
         const result = tick(world);
-        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V, days: false }]);
         const answered = hear({ ...world, memory: result.memory }, {}, nowOf(world) + SECOND_MS);
         expect(kindsOf(saves(tick(later(answered, 3 * SECOND_MS))))).toEqual([
           "saveLedger",
@@ -2158,7 +2172,7 @@ describe("control", () => {
         expect(vmOf(first).equalSince).toBe(nowOf(world));
         const result = tick(next(world, first, RELEASE_HOLD_MS));
         expect(saves(result)).toEqual([]);
-        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V, days: false }]);
       });
     });
     describe("With the same and a refresh sent 1 min ago", () => {
@@ -2400,7 +2414,11 @@ describe("control", () => {
     }
     describe("With memory stamped 2 h ahead and link_up applied after the clock was set back by 2 h", () => {
       it("the next tick sends a refresh", () => {
-        expect(valveEffects(tick(setBack()))).toContainEqual({ kind: "refresh", valveId: V });
+        expect(valveEffects(tick(setBack()))).toContainEqual({
+          kind: "refresh",
+          valveId: V,
+          days: false,
+        });
       });
       it("after the answer, the differing day is published again once its backoff has passed from the link_up", () => {
         const world = setBack();
@@ -2794,7 +2812,7 @@ describe("control", () => {
       it("one paced refresh is its only effect", () => {
         const world = withState(joining(), undefined);
         const first = tick(world);
-        expect(first.effects).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(first.effects).toEqual([{ kind: "refresh", valveId: V, days: false }]);
         expect(tick(next(world, first, MINUTE_MS)).effects).toEqual([]);
       });
     });
@@ -2828,7 +2846,7 @@ describe("control", () => {
         expect(publishes(alone)).toHaveLength(1);
         const shared = tick(withPendingV2(world));
         expect(valveEffects(shared)).toEqual(alone);
-        expect(valveEffects(shared, V2)).toEqual([{ kind: "refresh", valveId: V2 }]);
+        expect(valveEffects(shared, V2)).toEqual([{ kind: "refresh", valveId: V2, days: false }]);
       });
     });
     describe("With a valve released this tick while writes are not held", () => {
@@ -2995,7 +3013,7 @@ describe("control", () => {
       const world = fresh({ stamps: new Map([[V, now + BUCKET * REFILL_MS]]), fallback: 0 });
       it("the first tick asks it to report, without a token", () => {
         const result = tick(world);
-        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(result)).toEqual([{ kind: "refresh", valveId: V, days: false }]);
         expect(tokensAt(vmOf(result), now)).toBe(0);
       });
       it("the next tick, 2 min later and with the valve not heard again, does not ask again", () => {
@@ -3016,7 +3034,9 @@ describe("control", () => {
             freeAsks: new Map([[V, now - ago]]),
           });
         expect(valveEffects(tick(empty(29 * MINUTE_MS)))).toEqual([]);
-        expect(valveEffects(tick(empty(REFILL_MS)))).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(tick(empty(REFILL_MS)))).toEqual([
+          { kind: "refresh", valveId: V, days: false },
+        ]);
       });
     });
     describe("With an empty bucket, no free ask stamp and the free ask fallback now (an unreadable file)", () => {
@@ -3623,7 +3643,7 @@ describe("control", () => {
         const sent = tick(world);
         expect(thermostatWrites(sent.effects)).toHaveLength(1);
         const due = tick(next(world, sent, SENT_RETIRE_MS + SECOND_MS));
-        expect(valveEffects(due)).toEqual([{ kind: "refresh", valveId: V }]);
+        expect(valveEffects(due)).toEqual([{ kind: "refresh", valveId: V, days: false }]);
         const after = tick(next(world, due, SENT_RETIRE_MS + 30 * SECOND_MS));
         expect(valveEffects(after).filter((e) => e.kind === "refresh")).toEqual([]);
       });
@@ -4805,6 +4825,363 @@ describe("control", () => {
             setpoint: 7,
           });
         }
+      });
+    });
+  });
+
+  // The TRV-ZBT's days read back (plan 3c, Task 2) ----------------------------------------------
+
+  /** The TRV-ZBT as shipped: its days are read back from group 3. */
+  const ZBT_READ = TRV_ZBT_SPEC;
+
+  /** `values` without `keys`. */
+  function without(values: SettingValues, keys: readonly SettingKey[]): SettingValues {
+    return Object.fromEntries(
+      Object.entries(values).filter(([key]) => !keys.includes(key as SettingKey)),
+    );
+  }
+
+  /** A TRV-ZBT message naming edit group 3, so its days count when it is heard. */
+  function groupThree(values: SettingValues): Decoded {
+    return { values, readings: { ...EMPTY_READINGS, editGroup: 3 }, groupDays: true };
+  }
+
+  /** Delivers `decoded` at `atMs`: heard unless `heard` is false (it repeats the stored token). */
+  function deliver(world: World, decoded: Decoded, atMs: number, heard = true): World {
+    tokenCount += 1;
+    const specs = new Map<string, ValveSpec>([[V, ZBT_READ]]);
+    const state = stateOf(world);
+    const event: Event = {
+      kind: "device_message",
+      deviceId: V,
+      decoded,
+      lifeToken: heard ? `r${String(tokenCount)}` : state.lifeToken,
+    };
+    const inbox = applyEvent(
+      { states: new Map([[V, state]]), memory: world.memory },
+      event,
+      specs,
+      atMs,
+    );
+    return withState({ ...world, memory: inbox.memory }, inbox.states.get(V));
+  }
+
+  /** A settled TRV-ZBT that reads its days back, showing `EQUAL_ZBT` with edit group 3. */
+  function readWorld(): World {
+    return settled(
+      makeManaged({
+        model: "trv_zbt",
+        spec: ZBT_READ,
+        state: makeState({ values: EQUAL_ZBT, readings: { editGroup: 3 } }),
+      }),
+    );
+  }
+
+  /** The world with one weekday of the room's schedule set to `day`. */
+  function withOneDay(world: World, weekday: Weekday, day: ResolvedDay): World {
+    const stored = storedOf(world);
+    const schedules = stored.config.schedules.map((s) =>
+      s.id === BUILDER_SCHEDULE
+        ? {
+            ...s,
+            defaultWeek: {
+              ...s.defaultWeek,
+              [weekday]: day.map((p) => ({ ...p, preset: undefined })),
+            },
+          }
+        : s,
+    );
+    return { ...world, stored: { ...stored, config: { ...stored.config, schedules } } };
+  }
+
+  /** The builder week with Tuesday `OTHER_DAY`, fitted to the TRV-ZBT. */
+  const TUESDAY_CHANGED = fitted({ ...everyDay(BUILDER_DAY), tue: OTHER_DAY }, ZBT_READ).days;
+
+  /** The refreshes of `effects` that ask for the days. */
+  function dayAsks(effects: readonly Effect[]): readonly Effect[] {
+    return effects.filter((e) => e.kind === "refresh" && e.days);
+  }
+
+  /** The publishes of `effects` that carry a day. */
+  function dayWrites(effects: readonly Effect[]): readonly Effect[] {
+    return effects.filter(
+      (e) => e.kind === "publish" && Object.keys(e.values).some((key) => key.startsWith("day_")),
+    );
+  }
+
+  /** Ticks every 2 s from `world` until `untilMs`, with no message; returns every effect. */
+  function quiet(world: World, untilMs: number): [World, Effect[]] {
+    let current = world;
+    const all: Effect[] = [];
+    while (nowOf(current) <= untilMs) {
+      const result = tick(current);
+      all.push(...valveEffects(result));
+      current = next(current, result, 2 * SECOND_MS);
+    }
+    return [current, all];
+  }
+
+  describe("confirmedWeek (a TRV-ZBT reading its days back)", () => {
+    const world = readWorld();
+    const week = fitted(everyDay(BUILDER_DAY), ZBT_READ).days;
+    describe("With a TRV-ZBT showing the desired seven days and active group 3", () => {
+      it("returns the fitted week", () => {
+        expect(confirmedWeek(ZBT_READ, vmOf(world), stateOf(world), week)).toBe(week);
+      });
+    });
+    describe("With one day differing", () => {
+      it("returns undefined", () => {
+        const differs = stateOf(withValues(world, { day_tue: OTHER_DAY }));
+        expect(confirmedWeek(ZBT_READ, vmOf(world), differs, week)).toBeUndefined();
+      });
+    });
+    describe("With a day unknown", () => {
+      it("returns undefined", () => {
+        const unknown = { ...stateOf(world), values: without(stateOf(world).values, ["day_mon"]) };
+        expect(confirmedWeek(ZBT_READ, vmOf(world), unknown, week)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("candidates (a TRV-ZBT reading its days back)", () => {
+    const desired = want(EQUAL_ZBT);
+    const noMonWed = without(EQUAL_ZBT, ["day_mon", "day_wed"]);
+    describe("With a TRV-ZBT whose Tuesday differs", () => {
+      it("selects the schedule with day_tue only", () => {
+        const state = heardAt(C0, { ...EQUAL_ZBT, day_tue: OTHER_DAY });
+        expect(candidates(ZBT_READ, desired, state, unmarkedVm(ZBT_READ))).toEqual([
+          { group: "schedule", values: { day_tue: BUILDER_DAY }, differed: true, marked: false },
+        ]);
+      });
+    });
+    describe("With every day equal", () => {
+      it("selects no schedule", () => {
+        const state = heardAt(C0, EQUAL_ZBT);
+        expect(candidates(ZBT_READ, desired, state, unmarkedVm(ZBT_READ))).toEqual([]);
+      });
+    });
+    describe("With the schedule marked and Monday unknown", () => {
+      it("selects no schedule", () => {
+        const vm = mark(unmarkedVm(ZBT_READ), ["schedule"], C0 + MINUTE_MS);
+        const state = heardAt(C0 + 2 * MINUTE_MS, noMonWed);
+        expect(candidates(ZBT_READ, desired, state, vm)).toEqual([]);
+      });
+    });
+    describe("With the schedule unmarked and Monday unknown", () => {
+      it("selects every unknown day", () => {
+        const state = heardAt(C0, noMonWed);
+        expect(candidates(ZBT_READ, desired, state, unmarkedVm(ZBT_READ))).toEqual([
+          {
+            group: "schedule",
+            values: { day_mon: BUILDER_DAY, day_wed: BUILDER_DAY },
+            differed: true,
+            marked: false,
+          },
+        ]);
+      });
+    });
+  });
+
+  describe("tick — a TRV-ZBT reading its days back", () => {
+    describe("With a TRV-ZBT whose desired week changed in one day", () => {
+      it("publishes schedule_group_to_edit 3 and that one day", () => {
+        const result = tick(withOneDay(readWorld(), "tue", OTHER_DAY));
+        const sent = valveEffects(result).flatMap((e) =>
+          e.kind === "publish" ? [TRV_ZBT_BINDING.encode(e.values)] : [],
+        );
+        expect(sent).toEqual([
+          { schedule_group_to_edit: "3", weekly_schedule_tuesday: encodeDay(OTHER_DAY, 12) },
+        ]);
+      });
+    });
+
+    /** The world after the Tuesday write, with that tick's memory, at the write's instant. */
+    function tuesdayWritten(): [World, TickResult] {
+      const world = withOneDay(readWorld(), "tue", OTHER_DAY);
+      const result = tick(world);
+      expect(dayWrites(result.effects)).toHaveLength(1);
+      return [next(world, result, 0), result];
+    }
+
+    describe("With a message heard at the instant of the day write, showing the old day", () => {
+      const [written] = tuesdayWritten();
+      const t = nowOf(written);
+      const heard = deliver(written, groupThree({ day_tue: BUILDER_DAY }), t);
+      const world = later(heard, 2 * SECOND_MS);
+      const result = tick(world);
+      it("does not confirm the week", () => {
+        expect(
+          confirmedWeek(ZBT_READ, vmOf(result), stateOf(world), TUESDAY_CHANGED),
+        ).toBeUndefined();
+      });
+      it("publishes no thermostat write (no R26 activation)", () => {
+        expect(thermostatWrites(result.effects)).toEqual([]);
+        expect(result.effects.filter((e) => e.kind === "publishSetpoint")).toEqual([]);
+      });
+    });
+
+    describe("With a routine fresh message carrying the written day before the ask", () => {
+      it("does not confirm the week", () => {
+        const [written] = tuesdayWritten();
+        const t = nowOf(written);
+        const heard = deliver(written, groupThree({ day_tue: OTHER_DAY }), t + 5 * SECOND_MS);
+        const world = later(heard, 7 * SECOND_MS);
+        const result = tick(world);
+        expect(dayAsks(result.effects)).toEqual([]);
+        expect(
+          confirmedWeek(ZBT_READ, vmOf(result), stateOf(world), TUESDAY_CHANGED),
+        ).toBeUndefined();
+      });
+    });
+
+    describe("With the valve's answer to the ask after the settle, heard 2 s after the ask, showing the new day", () => {
+      it("confirms the week", () => {
+        const [written] = tuesdayWritten();
+        const t = nowOf(written);
+        const asking = later(written, EDIT_GROUP_SETTLE_MS);
+        const asked = tick(asking);
+        expect(dayAsks(asked.effects)).toHaveLength(1);
+        const answered = deliver(
+          next(asking, asked, 0),
+          groupThree({ day_tue: OTHER_DAY }),
+          t + EDIT_GROUP_SETTLE_MS + 2 * SECOND_MS,
+        );
+        const world = later(answered, 4 * SECOND_MS);
+        const result = tick(world);
+        expect(confirmedWeek(ZBT_READ, vmOf(result), stateOf(world), TUESDAY_CHANGED)).toEqual(
+          TUESDAY_CHANGED,
+        );
+      });
+    });
+
+    describe("With Heatmaster just started and the TRV-ZBT's days unknown", () => {
+      const noDays = without(EQUAL_ZBT, DAY_KEY_LIST);
+      const world = makeManaged({
+        model: "trv_zbt",
+        spec: ZBT_READ,
+        state: makeState({ values: noDays, readings: { editGroup: 3 } }),
+      });
+      const [, effects] = quiet(world, nowOf(world) + MINUTE_MS);
+      it("publishes a refresh with days", () => {
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: true }]);
+      });
+      it("publishes no day before the answer", () => {
+        expect(dayWrites(effects)).toEqual([]);
+      });
+    });
+
+    describe("With a day write unanswered for 60 s", () => {
+      const [written] = tuesdayWritten();
+      const [, effects] = quiet(written, nowOf(written) + MINUTE_MS);
+      it("publishes one refresh with days", () => {
+        expect(dayAsks(effects)).toHaveLength(1);
+      });
+      it("publishes no second day write before its answer or the backoff", () => {
+        expect(dayWrites(effects)).toEqual([]);
+      });
+    });
+
+    describe("With an R4 ask for a thermostat write only", () => {
+      it("publishes a refresh without days", () => {
+        const base = readWorld();
+        const t = nowOf(base);
+        const from = { mode: "auto", setpoint: 17 } as const;
+        const sent = { wanted: HEAT_22, at: t - MINUTE_MS - SECOND_MS, from };
+        const expectation = makeExpectation({ week: savedWeekOf(base, ZBT_READ), sent: [sent] });
+        const world = withThermostat(withExpectation(base, expectation), overrideAt(base, HOUR_MS));
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: false }]);
+      });
+    });
+
+    describe("With a resend marked on a TRV-ZBT showing the previous week's point", () => {
+      it("publishes a refresh with days, not the whole week", () => {
+        const base = readWorld();
+        const previous = savedWeekOf(withWeekDay(base, OTHER_DAY), ZBT_READ);
+        const expectation = makeExpectation({ week: savedWeekOf(base, ZBT_READ), previous });
+        // OTHER_DAY holds 21 at noon; the builder week holds 17 and 20.
+        const world = withExpectation(
+          withValues(base, { system_mode: "auto", setpoint: 21 }),
+          expectation,
+        );
+        expect(valveEffects(tick(world))).toEqual([{ kind: "refresh", valveId: V, days: true }]);
+      });
+    });
+
+    describe("With a TRV-ZBT reporting edit group 1 after a Zigbee2MQTT restart", () => {
+      const base = readWorld();
+      const t = nowOf(base);
+      const specs = new Map<string, ValveSpec>([[V, ZBT_READ]]);
+      const restarted = applyEvent(
+        { states: new Map([[V, stateOf(base)]]), memory: base.memory },
+        { kind: "bridge_restarted", transport: "z2m" },
+        specs,
+        t,
+      );
+      const payload = {
+        ...Object.fromEntries(
+          Object.values(Z2M_DAY_PAYLOAD).map((key) => [key, encodeDay(OTHER_DAY, 12)]),
+        ),
+        schedule_group_to_edit: "1",
+        schedule_active_group: "3",
+      };
+      const world = later(
+        deliver(
+          withState({ ...base, memory: restarted.memory }, restarted.states.get(V)),
+          TRV_ZBT_BINDING.decode(payload),
+          t + SECOND_MS,
+        ),
+        2 * SECOND_MS,
+      );
+      const effects = valveEffects(tick(world));
+      const first = effects.findIndex((e) => e.kind === "publish");
+      it("writes the edit group alone", () => {
+        const sent = effects.flatMap((e) =>
+          e.kind === "publish" ? [TRV_ZBT_BINDING.encode(e.values)] : [],
+        );
+        expect(sent).toEqual([{ schedule_group_to_edit: "3" }]);
+      });
+      it("asks no day before it", () => {
+        expect(dayAsks(effects.slice(0, first))).toEqual([]);
+      });
+      it("writes no day before it", () => {
+        expect(dayWrites(effects.slice(0, first))).toEqual([]);
+      });
+      it("takes no days from that message", () => {
+        expect(stateOf(world).values.day_tue).toEqual(BUILDER_DAY);
+      });
+    });
+
+    describe("With a knob hold on a TRV-ZBT and another weekday written", () => {
+      const base = readWorld();
+      const t = nowOf(base);
+      const knob: ThermostatWanted = { mode: "auto", setpoint: 17.5, scheduled: false };
+      const override = makeThermostat({
+        target: 17.5,
+        origin: { source: "valve", valveId: V },
+        since: t - 3 * SECOND_MS,
+      });
+      const holding = withThermostat(
+        confirmedAt(withValues(base, { system_mode: "auto", setpoint: 17.5 }), knob),
+        override,
+      );
+      const world = withOneDay(holding, "tue", OTHER_DAY);
+      const first = tick(world);
+      // M21: the hold survives a write of another weekday.
+      const answered = deliver(
+        next(world, first, 0),
+        groupThree({ system_mode: "auto", setpoint: 17.5, day_tue: OTHER_DAY }),
+        t + SECOND_MS,
+      );
+      const second = tick(later(answered, 2 * SECOND_MS));
+      it("keeps the room's override", () => {
+        expect(dayWrites(first.effects)).toHaveLength(1);
+        expect(stateAfter(second).rooms.get(BUILDER_ROOM)).toEqual(override);
+      });
+      it("publishes no thermostat write", () => {
+        expect(thermostatWrites([...first.effects, ...second.effects])).toEqual([]);
+      });
+      it("adopts nothing", () => {
+        expect(stateAfter(second).valves.get(V)?.confirmed).toEqual(knob);
       });
     });
   });

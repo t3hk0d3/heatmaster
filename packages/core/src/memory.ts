@@ -4,6 +4,8 @@ import type { Trails } from "./window.ts";
 /**
  * "Do not trust the cached value of this group." `askedAt` is when the valve was last asked to
  * report since the marking; `writtenAt` is when the group was last sent in full since the marking.
+ * A schedule whose days are read back is marked by its own day write, with `writtenAt` the write:
+ * its days wait for a day ask's answer (plan 3c, S12a).
  */
 export type Mark = Readonly<{
   at: number;

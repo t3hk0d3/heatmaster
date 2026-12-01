@@ -53,7 +53,7 @@ export const TRVZB_SPEC: ValveSpec = {
 
 export const TRVZB_BINDING: Binding = {
   decode(payload) {
-    return decodeCommon(payload, true);
+    return { ...decodeCommon(payload, true), groupDays: false };
   },
   encode(values) {
     const message: Record<string, unknown> = {};
@@ -70,6 +70,7 @@ export const TRVZB_BINDING: Binding = {
   },
   encodeSetpoint: (celsius) => ({ [Z2M_KEYS.setpoint]: celsius }),
   encodeTemperature: (celsius) => ({ [Z2M_KEYS.external]: celsius }),
+  // Its days have no `get` (M7): `days` is ignored.
   encodeRefresh: () => ({ [Z2M_KEYS.select]: "", ...THERMOSTAT_REFRESH }),
 };
 

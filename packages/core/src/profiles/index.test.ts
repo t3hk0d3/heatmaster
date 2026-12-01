@@ -17,14 +17,14 @@ describe("profiles index", () => {
       it("returns the TRVZB spec and binding", () => {
         const found = findProfile("TRVZB", "z2m");
         expect(found?.spec).toBe(TRVZB_SPEC);
-        expect(found?.binding.encodeRefresh()).toHaveProperty("temperature_sensor_select");
+        expect(found?.binding.encodeRefresh(false)).toHaveProperty("temperature_sensor_select");
       });
     });
     describe("With model TRV-ZBT and transport z2m", () => {
       it("returns the TRV-ZBT spec and binding", () => {
         const found = findProfile("TRV-ZBT", "z2m");
         expect(found?.spec).toBe(TRV_ZBT_SPEC);
-        expect(found?.binding.encodeRefresh()).toHaveProperty("schedule_active_group");
+        expect(found?.binding.encodeRefresh(false)).toHaveProperty("schedule_active_group");
       });
     });
     describe("With an unknown model, or a transport the profile has no binding for", () => {
@@ -37,12 +37,13 @@ describe("profiles index", () => {
   });
   describe("PROFILES", () => {
     describe("Always", () => {
-      it("every spec's schedule group is not captured and not readable, and its evidence is echoed for the TRVZB and none for the TRV-ZBT", () => {
+      it("every spec's schedule group is not captured; the TRVZB's is echoed and not readable, the TRV-ZBT's acked and readable", () => {
         for (const { spec } of ALL_SPECS) {
           const schedule = spec.groups.find((g) => g.group === "schedule");
+          const zbt = spec.profile === "sonoff_trv_zbt";
           expect(schedule?.capture).toBe(false);
-          expect(schedule?.readable).toBe(false);
-          expect(schedule?.evidence).toBe(spec.profile === "sonoff_trvzb" ? "echoed" : "none");
+          expect(schedule?.readable).toBe(zbt);
+          expect(schedule?.evidence).toBe(zbt ? "acked" : "echoed");
         }
       });
       it("every group of every spec but open_window has a maximum age of 24 h", () => {
@@ -65,13 +66,16 @@ describe("profiles index", () => {
       });
       it("encodeRefresh returns a payload exactly when the spec has a readable group", () => {
         for (const { profile, transport, spec } of ALL_SPECS) {
-          const refresh = profile.bindings[transport]?.encodeRefresh();
+          const refresh = profile.bindings[transport]?.encodeRefresh(false);
           expect(refresh !== undefined).toBe(spec.groups.some((g) => g.readable));
         }
       });
-      it("the specs equal what makeSpec builds", () => {
+      it("the specs equal what makeSpec builds, but for the TRV-ZBT's schedule group, which makeSpec keeps write-only", () => {
         expect(TRVZB_SPEC).toEqual(makeSpec("trvzb"));
-        expect(TRV_ZBT_SPEC).toEqual(makeSpec("trv_zbt"));
+        const writeOnly = TRV_ZBT_SPEC.groups.map((g) =>
+          g.group === "schedule" ? { ...g, evidence: "none", readable: false } : g,
+        );
+        expect({ ...TRV_ZBT_SPEC, groups: writeOnly }).toEqual(makeSpec("trv_zbt"));
       });
     });
   });

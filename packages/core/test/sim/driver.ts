@@ -431,7 +431,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
         );
         return;
       case "refresh": {
-        const payload = bindingOf(effect.valveId).encodeRefresh();
+        const payload = bindingOf(effect.valveId).encodeRefresh(effect.days);
         if (payload !== undefined) bridge.get(effect.valveId, payload, nowMs);
         sent(effect.valveId, "refresh");
         return;
@@ -717,8 +717,8 @@ export function desiredTexts(
 
 /**
  * A valve whose own settings are what Heatmaster wants: the room's days in the owned group, the
- * source external when the room has sensors, and the TRV-ZBT's active group 3. It reports only
- * when it is asked, written to or woken.
+ * source external when the room has sensors, and the TRV-ZBT's active group and edit group 3. It
+ * reports only when it is asked, written to or woken.
  */
 export function inSyncValve(
   config: Config,
@@ -737,7 +737,7 @@ export function inSyncValve(
     select,
     ...(model === "trvzb"
       ? { schedules: { 1: texts } }
-      : { schedules: { 3: texts }, activeGroup: 3 }),
+      : { schedules: { 3: texts }, activeGroup: 3, editGroup: 3 }),
   };
 }
 

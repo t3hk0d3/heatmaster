@@ -61,8 +61,10 @@ export const TRV_ZBT_THERMOSTAT: ThermostatAdapter = {
 
 /**
  * Sonoff TRV-ZBT: three schedule groups of 12 slots, of which Heatmaster owns the third. Its days
- * are write-only: Zigbee2MQTT shows the previous edit group's cached days in messages that already
- * name the new group, so nothing a message shows about days can be trusted.
+ * are read back on group 3 (M24): Heatmaster keeps the edit group on group 3, a `get` of one day
+ * is answered with group 3's week, and a message's days count only when it names edit group 3, is
+ * heard, and comes `EDIT_GROUP_SETTLE_MS` after a change of the edit group (Zigbee2MQTT shows the
+ * previous group's cached days for a moment after one, M4).
  */
 export const TRV_ZBT_SPEC: ValveSpec = {
   profile: "sonoff_trv_zbt",
@@ -75,7 +77,7 @@ export const TRV_ZBT_SPEC: ValveSpec = {
   slotCount: 12,
   scheduleGroup: OWNED_GROUP,
   groups: [
-    groupSpec({ group: "schedule", evidence: "none", capture: false, readable: false }),
+    groupSpec({ group: "schedule", evidence: "acked", capture: false, readable: true }),
     groupSpec({ group: "active_group", evidence: "acked", capture: true, readable: true }),
     groupSpec({ group: "sensor_source", evidence: "acked", capture: true, readable: true }),
     groupSpec({ group: "frost_protection", evidence: "acked", capture: true, readable: true }),
@@ -89,12 +91,13 @@ export const TRV_ZBT_SPEC: ValveSpec = {
 };
 
 export const TRV_ZBT_BINDING: Binding = {
-  // Day keys are never decoded; the edit group is kept for diagnostics only.
+  // Days are decoded only from a message that names group 3 as the one to edit: they are group 3's.
   decode(payload) {
-    const decoded = decodeCommon(payload, false);
+    const groupDays = parseGroup(payload[Z2M_KEYS.editGroup]) === OWNED_GROUP;
+    const decoded = decodeCommon(payload, groupDays);
     if (Object.hasOwn(payload, Z2M_KEYS.activeGroup))
       decoded.values.active_group = parseGroup(payload[Z2M_KEYS.activeGroup]) ?? null;
-    return decoded;
+    return { ...decoded, groupDays };
   },
   encode(values) {
     const days: Record<string, unknown> = {};
@@ -104,8 +107,10 @@ export const TRV_ZBT_BINDING: Binding = {
         days[Z2M_DAY_PAYLOAD[day]] = encodeDay(value, TRV_ZBT_SPEC.slotCount);
     }
     const message: Record<string, unknown> = {};
-    // The edit group comes first: the valve applies keys in order.
-    if (Object.keys(days).length > 0) message[Z2M_KEYS.editGroup] = String(OWNED_GROUP);
+    // The edit group comes first: the valve applies keys in order. Alone, it points the edit group
+    // back at group 3 (M24: after a Zigbee2MQTT restart the valve answers edit group 1).
+    if (Object.keys(days).length > 0 || Object.keys(values).length === 0)
+      message[Z2M_KEYS.editGroup] = String(OWNED_GROUP);
     Object.assign(message, days);
     if (values.active_group !== undefined)
       message[Z2M_KEYS.activeGroup] = String(checkGroup(values.active_group));
@@ -116,10 +121,12 @@ export const TRV_ZBT_BINDING: Binding = {
   },
   encodeSetpoint: (celsius) => ({ [Z2M_KEYS.setpoint]: celsius }),
   encodeTemperature: (celsius) => ({ [Z2M_KEYS.external]: celsius }),
-  encodeRefresh: () => ({
+  // A `get` of one day is answered with the edit group's whole week (M7, M24).
+  encodeRefresh: (days) => ({
     [Z2M_KEYS.activeGroup]: "",
     [Z2M_KEYS.select]: "",
     ...THERMOSTAT_REFRESH,
+    ...(days ? { [Z2M_KEYS.editGroup]: "", [Z2M_DAY_PAYLOAD.mon]: "" } : {}),
   }),
 };
 

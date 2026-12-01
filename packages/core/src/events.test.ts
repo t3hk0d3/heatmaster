@@ -56,10 +56,11 @@ const SPECS: ReadonlyMap<string, ValveSpec> = new Map([
   [OTHER, SPEC],
 ]);
 
-const DECODED: Decoded = { values: {}, readings: EMPTY_READINGS };
+const DECODED: Decoded = { values: {}, readings: EMPTY_READINGS, groupDays: false };
 const DECODED_RICH: Decoded = {
   values: { sensor_source: "external" },
   readings: { ...EMPTY_READINGS, setpoint: 21 },
+  groupDays: false,
 };
 
 /** A device heard at `heardAt` with a stored life token. */

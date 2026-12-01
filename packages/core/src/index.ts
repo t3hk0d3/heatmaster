@@ -117,6 +117,7 @@ export type {
   ValveSpec,
 } from "./settings.ts";
 export {
+  EDIT_GROUP_SETTLE_MS,
   VALVE_SILENT_AFTER_MS,
   countsAsHeard,
   liveness,

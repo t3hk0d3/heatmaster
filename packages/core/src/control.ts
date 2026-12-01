@@ -22,11 +22,11 @@ import { reconcile } from "./join.ts";
 import type { Pending } from "./join.ts";
 import { memberships, withoutRecord } from "./ledger.ts";
 import type { ConfigState, Ledger, Membership, StoredConfig, ValveRecord } from "./ledger.ts";
-import { mark, markByAge, markedReady, needsAsk, newValveMemory } from "./memory.ts";
-import type { Memory, RoomMemory, ValveMemory } from "./memory.ts";
+import { mark, markByAge, markedReady, needsAsk, newValveMemory, since } from "./memory.ts";
+import type { Mark, Memory, RoomMemory, ValveMemory } from "./memory.ts";
 import { WEEKDAYS, effectivePresets, sensorId, windowTargetCelsius } from "./model.ts";
 import type { Config, Room } from "./model.ts";
-import { VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
+import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
 import {
   charge,
@@ -42,7 +42,7 @@ import {
 } from "./pacing.ts";
 import { activePoint, resolveWeek } from "./schedule.ts";
 import type { FittedWeek, ResolvedWeek } from "./schedule.ts";
-import { groupOf, members, valueKey } from "./settings.ts";
+import { DAY_KEYS, groupOf, members, valueKey, valuesEqual } from "./settings.ts";
 import type {
   Group,
   Readings,
@@ -189,7 +189,7 @@ export type Effect =
   | Readonly<{ kind: "publish"; valveId: string; values: SettingValues }>
   | Readonly<{ kind: "publishSetpoint"; valveId: string; celsius: number }>
   | Readonly<{ kind: "pushTemperature"; valveId: string; celsius: number }>
-  | Readonly<{ kind: "refresh"; valveId: string }>
+  | Readonly<{ kind: "refresh"; valveId: string; days: boolean }>
   | Readonly<{ kind: "saveThermostats"; state: ThermostatState }>
   | Readonly<{ kind: "notifyWindowOpen"; roomId: string }>
   | Readonly<{ kind: "dismissWindowOpen"; roomId: string }>;
@@ -260,22 +260,100 @@ function writeOnly(spec: ValveSpec, group: Group): boolean {
   return spec.groups.some((gs) => gs.group === group && gs.evidence === "none");
 }
 
+/** The valve's days are read back from its own schedule group (the TRV-ZBT's group 3, M24). */
+function readBack(spec: ValveSpec): boolean {
+  return spec.groups.some((gs) => gs.group === "schedule" && gs.readable);
+}
+
 /**
- * The schedule has no mark and, when it is write-only, a write is recorded for its current
- * desired value. `vm` must already have noted that value.
+ * A valve whose days are read back, heard since the start, names an edit group other than its own
+ * schedule group (M24: after a Zigbee2MQTT restart it answers edit group 1). Its days are not its
+ * own group's until the edit group is written back.
  */
-function scheduleTrusted(vm: ValveMemory, spec: ValveSpec): boolean {
+function editGroupWrong(spec: ValveSpec, state: DeviceState | undefined): boolean {
+  const named = state?.readings.editGroup;
   return (
-    vm.groups.schedule?.mark === undefined &&
-    (!writeOnly(spec, "schedule") || !unwritten(vm, "schedule"))
+    readBack(spec) &&
+    spec.scheduleGroup !== undefined &&
+    state?.heardAt !== undefined &&
+    named !== undefined &&
+    named !== spec.scheduleGroup
   );
 }
 
 /**
- * Where the schedule is write-only, nothing shows that it took except a message heard after its
- * last write. Elsewhere the observed days already said so.
+ * Less than `EDIT_GROUP_SETTLE_MS` has passed since a write of the read-back schedule or a change
+ * of the edit group: an answer now may still carry the previous group's days or Zigbee2MQTT's
+ * cache, so no day is asked yet.
  */
-function scheduleHeard(vm: ValveMemory, spec: ValveSpec, state: DeviceState): boolean {
+function daysSettling(
+  spec: ValveSpec,
+  vm: ValveMemory,
+  state: DeviceState | undefined,
+  nowMs: number,
+): boolean {
+  if (!readBack(spec)) return false;
+  const recent = (at: number | undefined): boolean =>
+    at !== undefined && since(at, nowMs) < EDIT_GROUP_SETTLE_MS;
+  return recent(vm.groups.schedule?.mark?.writtenAt) || recent(state?.editGroupChangedAt);
+}
+
+/**
+ * Whether a refresh also asks for the days: for a managed valve whose days are read back, while its
+ * schedule is marked (a start, an age, a resend, or a day write waiting for its answer) or a day is
+ * unknown; never while the edit group is wrong or settling. A thermostat ask alone (R4) asks none.
+ */
+function asksDays(
+  spec: ValveSpec,
+  vm: ValveMemory,
+  state: DeviceState | undefined,
+  managed: boolean,
+  nowMs: number,
+): boolean {
+  if (!managed || !readBack(spec)) return false;
+  if (editGroupWrong(spec, state) || daysSettling(spec, vm, state, nowMs)) return false;
+  const unknown = members("schedule").some((key) => state?.values[key] === undefined);
+  return vm.groups.schedule?.mark !== undefined || unknown;
+}
+
+/** The valve shows every day of `days`, read back from its own schedule group. */
+function daysShown(spec: ValveSpec, state: DeviceState, days: ResolvedWeek): boolean {
+  if (editGroupWrong(spec, state)) return false;
+  return WEEKDAYS.every((weekday) => {
+    const key = DAY_KEYS[weekday];
+    const observed = state.values[key];
+    return observed !== undefined && valuesEqual(key, observed, days[weekday]);
+  });
+}
+
+/**
+ * The schedule has no mark and, when it is write-only, a write is recorded for its current
+ * desired value; when its days are read back, the valve shows every day of `days` (its fitted
+ * week). `vm` must already have noted that value.
+ */
+function scheduleTrusted(
+  vm: ValveMemory,
+  spec: ValveSpec,
+  state: DeviceState | undefined,
+  days: ResolvedWeek,
+): boolean {
+  if (vm.groups.schedule?.mark !== undefined) return false;
+  if (readBack(spec)) return state !== undefined && daysShown(spec, state, days);
+  return !writeOnly(spec, "schedule") || !unwritten(vm, "schedule");
+}
+
+/**
+ * Where the schedule is write-only, nothing shows that it took except a message heard after its
+ * last write. Where its days are read back, the valve shows every day of `days` (its fitted week).
+ * Elsewhere the observed days already said so.
+ */
+function scheduleHeard(
+  vm: ValveMemory,
+  spec: ValveSpec,
+  state: DeviceState,
+  days: ResolvedWeek,
+): boolean {
+  if (readBack(spec)) return daysShown(spec, state, days);
   if (!writeOnly(spec, "schedule")) return true;
   const writes = vm.groups.schedule?.writes ?? [];
   if (writes.length === 0 || state.heardAt === undefined) return false;
@@ -285,7 +363,9 @@ function scheduleHeard(vm: ValveMemory, spec: ValveSpec, state: DeviceState): bo
 /**
  * The week a valve is known to run (R23): its fitted week while the schedule is trusted and heard
  * and, on a model with a schedule group, while the valve shows that group active; otherwise
- * undefined. `vm` must already have noted this tick's desired schedule values.
+ * undefined. Where the days are read back, that is while the schedule is unmarked and every day
+ * the valve shows equals the fitted week's. `vm` must already have noted this tick's desired
+ * schedule values.
  */
 export function confirmedWeek(
   spec: ValveSpec,
@@ -293,7 +373,11 @@ export function confirmedWeek(
   state: DeviceState | undefined,
   fittedWeek: ResolvedWeek,
 ): ResolvedWeek | undefined {
-  if (state === undefined || !scheduleTrusted(vm, spec) || !scheduleHeard(vm, spec, state)) {
+  if (
+    state === undefined ||
+    !scheduleTrusted(vm, spec, state, fittedWeek) ||
+    !scheduleHeard(vm, spec, state, fittedWeek)
+  ) {
     return undefined;
   }
   if (spec.scheduleGroup !== undefined && state.values.active_group !== spec.scheduleGroup) {
@@ -306,7 +390,10 @@ export function confirmedWeek(
  * Groups in the spec's order; see the task's candidate rule. A marked group, and an atomic group
  * with a differing key, carry every desired member. Pacing is not considered. `thermostatMatches`
  * is the adapter's verdict for a managed valve (R24): when it is given, the `thermostat` group
- * differs exactly when it is false; undefined compares the group key by key (R25).
+ * differs exactly when it is false; undefined compares the group key by key (R25). A schedule whose
+ * days are read back is never sent whole: no day is selected while a day write waits for its
+ * answer (S12a), nor while the schedule is marked and a desired day is unknown; otherwise only the
+ * differing days are.
  */
 export function candidates(
   spec: ValveSpec,
@@ -321,6 +408,11 @@ export function candidates(
   for (const gs of spec.groups) {
     const keys = members(gs.group).filter((key) => desired[key] !== undefined);
     if (keys.length === 0) continue;
+    if (gs.group === "schedule" && gs.readable) {
+      const m = vm.groups.schedule?.mark;
+      if (m?.writtenAt !== undefined) continue;
+      if (m !== undefined && keys.some((key) => state.values[key] === undefined)) continue;
+    }
     // A write-only group's observed keys are never compared: it differs until a write is recorded.
     let diff: readonly SettingKey[];
     if (gs.evidence === "none") diff = unwritten(vm, gs.group) ? keys : [];
@@ -592,7 +684,10 @@ function judgeRooms(
       const expectation = state.valves.get(valveId);
       judged.push(judgedValve(valveId, spec, plan, view.state, vm, expectation, world.now));
       // Only a report heard after the schedule's last write tells that write did not land.
-      if (view.state !== undefined && scheduleHeard(vm, spec, view.state)) heardSince.add(valveId);
+      const days = fitted(plan.week, spec).days;
+      if (view.state !== undefined && scheduleHeard(vm, spec, view.state, days)) {
+        heardSince.add(valveId);
+      }
     }
     const limits = roomLimits(judged.map((j) => j.spec));
     if (plan.thermostat === undefined || limits === undefined) {
@@ -779,7 +874,8 @@ function managedFor(
   vm: ValveMemory,
 ): [Desired, ValveMemory] {
   const days = noteAll(vm, spec, managedDesired(spec, week, state, source, false));
-  const desired = managedDesired(spec, week, state, source, scheduleTrusted(days, spec));
+  const trusted = scheduleTrusted(days, spec, state, fitted(week, spec).days);
+  const desired = managedDesired(spec, week, state, source, trusted);
   return [desired, noteAll(days, spec, desired)];
 }
 
@@ -1063,7 +1159,8 @@ function runValve(
     nowMs,
   );
   vm = kind === "managed" ? { ...vm, equalSince: undefined } : { ...vm, nudgeDue: false };
-  // The valve still runs the week it ran before: its schedule is written again in full.
+  // The valve still runs the week it ran before: its schedule is written again in full, or, where
+  // its days are read back, asked for.
   if (thermostat?.resend === true) vm = mark(vm, ["schedule"], nowMs);
   const canRead = transportUsable(world, view, valveId) && live !== "silent";
   const canAct = canRead && !held;
@@ -1082,13 +1179,18 @@ function runValve(
     problems.push(problemReleaseStalled(valveId));
   }
 
-  const ask = (): Effect => {
+  // Only an ask for the days answers a read-back schedule's mark.
+  const ask = (days: boolean): Effect => {
+    const scheduleMark = vm.groups.schedule?.mark;
     vm = chargeAsk(vm, spec, nowMs);
-    return { kind: "refresh", valveId };
+    if (!days && readBack(spec)) vm = withMark(vm, "schedule", scheduleMark);
+    return { kind: "refresh", valveId, days };
   };
+  const managedDays = managedPlan !== undefined && week !== undefined;
 
   if (!isObservable(view) || state === undefined) {
-    const action = canRead && readable && mayAsk(vm, nowMs) ? ask() : undefined;
+    const days = asksDays(spec, vm, state, managedDays, nowMs);
+    const action = canRead && readable && mayAsk(vm, nowMs) ? ask(days) : undefined;
     const part =
       managedPlan === undefined || week === undefined
         ? undefined
@@ -1161,23 +1263,39 @@ function runValve(
   ) {
     vm = stopped(vm);
   }
-  // R4: one ask per write still unconfirmed a minute after it was sent.
+  // M24: an edit group other than the valve's own is written back alone, before any ask or day
+  // write; a re-assert, not a setting that failed to hold.
+  const wrongGroup = managedDays && editGroupWrong(spec, state);
+  if (canAct && wrongGroup && mayWrite(vm, "schedule", nowMs)) {
+    action = { kind: "publish", valveId, values: {} };
+    vm = awaitDays(charge(vm, "schedule", nowMs, true), nowMs);
+  }
+  // R4: one ask per write still unconfirmed a minute after it was sent. A read-back schedule's
+  // mark asks only once its days can be trusted to answer.
   const writeAsk =
     thermostat !== undefined && writeUnheard(thermostat.expectation, state.heardAt, vm.asks, nowMs);
-  if (canRead && readable && (needsAsk(vm, spec, state.heardAt) || writeAsk) && mayAsk(vm, nowMs)) {
-    action = ask();
+  const days = asksDays(spec, vm, state, managedDays, nowMs);
+  const holdDays = readBack(spec) && !days;
+  const asking = needsAsk(holdDays ? withoutMark(vm, "schedule") : vm, spec, state.heardAt);
+  if (action === undefined && canRead && readable && (asking || writeAsk) && mayAsk(vm, nowMs)) {
+    action = ask(days);
   }
   let published = false;
   let scheduleSent = false;
   if (canAct && action === undefined) {
     const pick = cands.find(
-      (s) => !(settling && s.group === "thermostat") && mayWrite(vm, s.group, nowMs),
+      (s) =>
+        !(settling && s.group === "thermostat") &&
+        !(wrongGroup && s.group === "schedule") &&
+        mayWrite(vm, s.group, nowMs),
     );
     if (pick !== undefined) {
       action = { kind: "publish", valveId, values: pick.values };
       vm = charge(vm, pick.group, nowMs, pick.marked);
       published = pick.group === "thermostat";
       scheduleSent = pick.group === "schedule";
+      // S12a: the days written are trusted only from the answer to a day ask after the settle.
+      if (scheduleSent && readBack(spec)) vm = awaitDays(vm, nowMs);
       if (
         kind === "managed" &&
         pick.group === "schedule" &&
@@ -1196,7 +1314,8 @@ function runValve(
     scheduled !== undefined &&
     !cands.some((s) => s.group === "schedule") &&
     vm.groups.schedule?.mark === undefined &&
-    scheduleHeard(vm, spec, state) &&
+    week !== undefined &&
+    scheduleHeard(vm, spec, state, week.days) &&
     mode === "auto" &&
     action === undefined &&
     maySpend(vm, nowMs)
@@ -1249,7 +1368,7 @@ function runValve(
       canRead &&
       mayAsk(vm, nowMs)
     ) {
-      action = ask();
+      action = ask(false);
     }
   }
 
@@ -1415,7 +1534,7 @@ function askPending(
   const canRead = transportUsable(world, view, valveId) && live !== "silent";
   const readable = spec.groups.some((g) => g.readable);
   if (!canRead || !readable || !mayAsk(vm, nowMs)) return { vm: old, action: undefined };
-  return { vm: chargeAsk(vm, spec, nowMs), action: { kind: "refresh", valveId } };
+  return { vm: chargeAsk(vm, spec, nowMs), action: { kind: "refresh", valveId, days: false } };
 }
 
 /** The control over a reconciled world; `clamped` says a release order was clamped to now. */
@@ -1623,10 +1742,20 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
 
 // Preview ----------------------------------------------------------------------------------------
 
-function withoutMark(vm: ValveMemory, group: Group): ValveMemory {
+/** The memory with the group's mark set to `m`; itself when it does not hold the group. */
+function withMark(vm: ValveMemory, group: Group, m: Mark | undefined): ValveMemory {
   const gm = vm.groups[group];
   if (gm === undefined) return vm;
-  return { ...vm, groups: { ...vm.groups, [group]: { ...gm, mark: undefined } } };
+  return { ...vm, groups: { ...vm.groups, [group]: { ...gm, mark: m } } };
+}
+
+function withoutMark(vm: ValveMemory, group: Group): ValveMemory {
+  return withMark(vm, group, undefined);
+}
+
+/** The schedule marked by a write at `nowMs`: its days wait for a day ask's answer (S12a). */
+function awaitDays(vm: ValveMemory, nowMs: number): ValveMemory {
+  return withMark(vm, "schedule", { at: nowMs, askedAt: undefined, writtenAt: nowMs });
 }
 
 function currentOf(state: DeviceState, values: SettingValues): SettingValues {
@@ -1640,9 +1769,10 @@ function currentOf(state: DeviceState, values: SettingValues): SettingValues {
 
 /**
  * The writes `tick` would make for every managed or releasing valve with a spec, ignoring
- * pacing, hold, links and liveness, with pushes assumed sent and each mark satisfied once. Room
- * states are the current ones after expiry, with the window step applied (nothing is saved); the
- * settle rule holds as in `tick`.
+ * pacing, hold, links and liveness, with pushes assumed sent and each mark satisfied once; days
+ * written to a valve that reads them back still wait for their answer. Room states are the current
+ * ones after expiry, with the window step applied (nothing is saved); the settle rule holds as in
+ * `tick`.
  */
 export function preview(world: World): readonly PlannedWrite[] {
   const nowMs = world.now.epochMilliseconds;
@@ -1701,8 +1831,14 @@ export function preview(world: World): readonly PlannedWrite[] {
       if (first === undefined) break;
       writes.push({ valveId, values: first.values, current: currentOf(state, first.values) });
       state = { ...state, values: { ...state.values, ...first.values } };
-      // The copy records the write, so a write-only group counts as written.
-      vm = withoutMark(charge(vm, first.group, nowMs, first.marked), first.group);
+      // The copy records the write, so a write-only group counts as written. Days read back wait
+      // for their answer, as in tick: the week stays unconfirmed (the valve takes its new point
+      // by itself, M1).
+      const charged = charge(vm, first.group, nowMs, first.marked);
+      vm =
+        first.group === "schedule" && readBack(spec)
+          ? awaitDays(charged, nowMs)
+          : withoutMark(charged, first.group);
     }
   }
   return writes;

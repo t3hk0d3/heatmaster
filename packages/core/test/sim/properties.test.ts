@@ -1157,12 +1157,12 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         ],
         turn: { valve: 0, clicks: -30 },
       };
+      // With the TRV-ZBT's days read back (plan 3c), its requests come in another order and this
+      // plan no longer moves it while a write is in flight; it stays as a plan that holds.
       it(
-        "P-own leaves it out (a late write's known limit) and every other property holds",
+        "every property holds",
         () => {
-          const { report, rig } = execute(plan);
-          expect(rig.writeMovedInFlight()).toBe(true);
-          nothingBroken(report);
+          nothingBroken(execute(plan).report);
         },
         PLAN_MS,
       );
@@ -1186,12 +1186,12 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         ],
         turn: { valve: 0, clicks: 1 },
       };
+      // With the TRV-ZBT's days read back (plan 3c), a lost day write is asked for and written
+      // again, and this plan no longer loses two weeks in a row; it stays as a plan that holds.
       it(
-        "P-own leaves it out (the documented residual limit) and every other property holds",
+        "every property holds",
         () => {
-          const { report, rig } = execute(plan);
-          expect(weeksMissedInRow(rig.zbtWeekWrites())).toBe(true);
-          nothingBroken(report);
+          nothingBroken(execute(plan).report);
         },
         PLAN_MS,
       );

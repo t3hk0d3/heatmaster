@@ -7,16 +7,19 @@ import type { SettingValues, ValveSpec } from "../settings.ts";
  *
  * - `decode` never throws. A key that is present but cannot be understood maps to `null`; a key
  *   that is not in the payload is left out.
- * - `encode` is one transport message that writes those settings.
+ * - `encode` is one transport message that writes those settings. With no settings at all it
+ *   selects the valve's own schedule group for editing, on a model that has one (the TRV-ZBT's
+ *   `schedule_group_to_edit` alone).
  * - `encodeRefresh` asks the valve to report the settings of the spec's readable groups; it is
- *   `undefined` when the spec has none.
+ *   `undefined` when the spec has none. `days` also asks for the days where they can be read (the
+ *   TRV-ZBT's); a model whose days cannot be read ignores it.
  */
 export type Binding = Readonly<{
   decode: (payload: Readonly<Record<string, unknown>>) => Decoded;
   encode: (values: SettingValues) => Record<string, unknown>;
   encodeSetpoint: (celsius: number) => Record<string, unknown>;
   encodeTemperature: (celsius: number) => Record<string, unknown>;
-  encodeRefresh: () => Record<string, unknown> | undefined;
+  encodeRefresh: (days: boolean) => Record<string, unknown> | undefined;
 }>;
 
 /** Both mappings are keyed by transport key. Every spec's `profile` holds its profile's `key`. */
