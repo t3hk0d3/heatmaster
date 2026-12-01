@@ -5107,6 +5107,31 @@ describe("control", () => {
       });
     });
 
+    describe("With a day write, then a heard group-3 message at +1 s showing the new day and the previous week's point", () => {
+      // The saved week is the desired builder week (17 and 20); a week of OTHER_DAY (21 at noon)
+      // was written before it and never confirmed. The valve shows Tuesday differing, so Tuesday
+      // is written and the OTHER_DAY week becomes the previous one. A second later the valve shows
+      // the written Tuesday and the previous week's 21: the room resends (R23).
+      const base = readWorld();
+      const written = savedWeekOf(withWeekDay(base, OTHER_DAY), ZBT_READ);
+      const expectation = makeExpectation({ week: savedWeekOf(base, ZBT_READ), written });
+      const world = withValues(withExpectation(base, expectation), { day_tue: OTHER_DAY });
+      const t = nowOf(world);
+      const wrote = tick(world);
+      const heard = deliver(
+        next(world, wrote, 0),
+        groupThree({ ...EQUAL_ZBT, system_mode: "auto", setpoint: 21 }),
+        t + SECOND_MS,
+      );
+      const [, effects] = quiet(later(heard, SECOND_MS), t + EDIT_GROUP_SETTLE_MS - SECOND_MS);
+      it("publishes the day write", () => {
+        expect(dayWrites(wrote.effects)).toHaveLength(1);
+      });
+      it("publishes no refresh with days before +15 s", () => {
+        expect(dayAsks(effects)).toEqual([]);
+      });
+    });
+
     describe("With a TRV-ZBT reporting edit group 1 after a Zigbee2MQTT restart", () => {
       const base = readWorld();
       const t = nowOf(base);

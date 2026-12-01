@@ -284,7 +284,8 @@ function editGroupWrong(spec: ValveSpec, state: DeviceState | undefined): boolea
 /**
  * Less than `EDIT_GROUP_SETTLE_MS` has passed since a write of the read-back schedule or a change
  * of the edit group: an answer now may still carry the previous group's days or Zigbee2MQTT's
- * cache, so no day is asked yet.
+ * cache, so no day is asked yet. The write's time is the last recorded schedule write, or the
+ * mark's, so a fresh mark (a resend) does not cut the settle short.
  */
 function daysSettling(
   spec: ValveSpec,
@@ -295,7 +296,11 @@ function daysSettling(
   if (!readBack(spec)) return false;
   const recent = (at: number | undefined): boolean =>
     at !== undefined && since(at, nowMs) < EDIT_GROUP_SETTLE_MS;
-  return recent(vm.groups.schedule?.mark?.writtenAt) || recent(state?.editGroupChangedAt);
+  const schedule = vm.groups.schedule;
+  const writes = (schedule?.writes ?? []).map((w) => w.at);
+  return (
+    writes.some(recent) || recent(schedule?.mark?.writtenAt) || recent(state?.editGroupChangedAt)
+  );
 }
 
 /**
@@ -344,8 +349,10 @@ function scheduleTrusted(
 
 /**
  * Where the schedule is write-only, nothing shows that it took except a message heard after its
- * last write. Where its days are read back, the valve shows every day of `days` (its fitted week).
- * Elsewhere the observed days already said so.
+ * last write. Where its days are read back, the valve shows every day of `days` (its fitted week)
+ * and no day write waits for its answer: until the answer to a day ask after the settle, a
+ * message's days do not tell whether the write landed (S12a, M24 e). Elsewhere the observed days
+ * already said so.
  */
 function scheduleHeard(
   vm: ValveMemory,
@@ -353,7 +360,9 @@ function scheduleHeard(
   state: DeviceState,
   days: ResolvedWeek,
 ): boolean {
-  if (readBack(spec)) return daysShown(spec, state, days);
+  if (readBack(spec)) {
+    return vm.groups.schedule?.mark?.writtenAt === undefined && daysShown(spec, state, days);
+  }
   if (!writeOnly(spec, "schedule")) return true;
   const writes = vm.groups.schedule?.writes ?? [];
   if (writes.length === 0 || state.heardAt === undefined) return false;
