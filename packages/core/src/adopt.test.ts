@@ -563,6 +563,66 @@ describe("adopt", () => {
           expect(expectationOf(result)).toEqual(expectation);
         });
       });
+      // The same pass-through while its desired week is unconfirmed (a day write not yet read
+      // back): the value it shows is in force in a week it is known to run, the week it ran
+      // before or the week just written (final review I1, seed 174623252).
+      describe("With a TRV-ZBT confirmed heat 7, sent [auto scheduled from heat 7] at 09:58:30, its week unconfirmed", () => {
+        const expectation = makeExpectation({
+          confirmed: heat(7),
+          sent: [sent(AUTO, at("09:58:30"), seen("heat", 7))],
+        });
+        const report = (
+          shows: ThermostatSeen,
+          heardAt: number,
+          points: { previousPoints?: readonly number[]; writtenPoints?: readonly number[] },
+        ) =>
+          adopt(
+            input([
+              valve({
+                model: "trv_zbt",
+                shows,
+                heardAt,
+                expectation,
+                ctx: NO_WEEK,
+                ...points,
+              }),
+            ]),
+          );
+        describe("and a report heat 18, a point of the week it ran before, heard 1 s later (M14)", () => {
+          const result = report(seen("heat", 18), at("09:58:31"), { previousPoints: [18] });
+          it("nothing is adopted", () => {
+            expect(result.thermostat).toBe(SCHEDULE);
+          });
+          it("its expectation is unchanged", () => {
+            expect(expectationOf(result)).toEqual(expectation);
+          });
+          it("the schedule group is not written again", () => {
+            expect(result.resend).toEqual(new Set());
+          });
+        });
+        describe("and a report heat 18, a point of the week just written, heard 1 s later (M14)", () => {
+          it("nothing is adopted", () => {
+            const result = report(seen("heat", 18), at("09:58:31"), { writtenPoints: [18] });
+            expect(result.thermostat).toBe(SCHEDULE);
+            expect(expectationOf(result)).toEqual(expectation);
+          });
+        });
+        describe("and a report heat 24, a point of none of its weeks, heard 1 s later", () => {
+          it("an override at 24", () => {
+            const result = report(seen("heat", 24), at("09:58:31"), {
+              previousPoints: [18],
+              writtenPoints: [20],
+            });
+            expect(result.thermostat).toEqual(byValve(24));
+          });
+        });
+        describe("and a report heat 18, a point of the week it ran before, heard 70 s later", () => {
+          it("an override at 18", () => {
+            const result = report(seen("heat", 18), at("09:59:40"), { previousPoints: [18] });
+            expect(result.thermostat).toEqual(byValve(18));
+          });
+        });
+      });
     });
 
     describe("a person's change", () => {

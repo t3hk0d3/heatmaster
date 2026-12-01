@@ -1424,6 +1424,35 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       );
     });
 
+    describe("With the TRV-ZBT's window ending while its edited week is unconfirmed, its day writes queued (seed 174623252)", () => {
+      // The window's end writes `auto`; the TRV-ZBT passes through `heat` at the value of the
+      // week it still runs (M14). That half-applied report is Heatmaster's write landing, not a
+      // person's change (final review I1).
+      const plan: FaultPlan = {
+        initial: { ...initial, intervalMin: 1 },
+        steps: [
+          { k: "restart" },
+          { k: "wait", seconds: 14400 },
+          { k: "fate", valve: 1, on: "any", fate: "lose", delaySeconds: 0, count: 3 },
+          { k: "sensor", room: "b", delta: -2 },
+          { k: "rejoin", valve: 1 },
+          { k: "fate", valve: 1, on: "any", fate: "queue", delaySeconds: 0, count: 6 },
+          { k: "edit", schedule: "alt", variant: 0 },
+          { k: "wait", seconds: 7200 },
+          { k: "loseStore", config: "keep", ledger: "keep" },
+          { k: "place", valve: 0, room: "a" },
+        ],
+        turn: { valve: 0, clicks: -1 },
+      };
+      it(
+        "every property holds",
+        () => {
+          nothingBroken(execute(plan).report);
+        },
+        PLAN_MS,
+      );
+    });
+
     describe("With the writes of two weeks in a row to the TRV-ZBT lost after it moved rooms (seed 1838578502, second counterexample)", () => {
       const plan: FaultPlan = {
         initial: { ...initial, intervalMin: 1 },

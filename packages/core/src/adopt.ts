@@ -200,19 +200,25 @@ function within(write: SentWrite, heardAt: number | undefined): boolean {
 
 /**
  * The write is still landing (R4.5a): heard within its minute and showing it in one key, or, for
- * a scheduled `auto` write, showing a value of the valve's week in any mode (a TRV-ZBT passes
- * through `heat` at its schedule's value, M14).
+ * a scheduled `auto` write, showing in any mode a value of a week the valve may be running: a
+ * value of its confirmed or saved week (`ctx.weekValues`), or a value in force near `heardAt` in
+ * the week it ran before (`previousPoints`) or the week just written (`writtenPoints`). A TRV-ZBT
+ * passes through `heat` at its running week's value on its way to `auto` (M14), and while its
+ * desired week is unconfirmed (a day write not yet read back) only those two weeks explain it.
  */
 function landing(write: SentWrite, valve: JudgedValve): boolean {
   if (!within(write, valve.heardAt)) return false;
   const { seen } = valve;
   const { wanted } = write;
   if (seen.mode === wanted.mode) return true;
-  if (seen.setpoint !== undefined && seen.setpoint === wanted.setpoint) return true;
+  const setpoint = seen.setpoint;
+  if (setpoint !== undefined && setpoint === wanted.setpoint) return true;
   return (
     scheduledAuto(wanted) &&
-    seen.setpoint !== undefined &&
-    valve.ctx.weekValues?.has(seen.setpoint) === true
+    setpoint !== undefined &&
+    (valve.ctx.weekValues?.has(setpoint) === true ||
+      valve.previousPoints?.has(setpoint) === true ||
+      valve.writtenPoints?.has(setpoint) === true)
   );
 }
 
