@@ -11,12 +11,16 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Open windows](https://github.com/t3hk0d3/heatmaster#open-windows): contacts, the
   `heatmaster_window_sensor` label, detection by a fall of the temperature, the limit and its
   notification, a person's change during an opening, the valves' own detection and the settings
+- [Seasons](https://github.com/t3hk0d3/heatmaster#seasons): date ranges, a schedule's week per
+  season, days written ahead and the TRV-ZBT read-back, forcing a season, the outdoor gate, heating
+  off in Summer and the settings of that hold, the entities
 - [Install as an app](https://github.com/t3hk0d3/heatmaster#install-as-an-app)
 - [First run](https://github.com/t3hk0d3/heatmaster#first-run)
 - [Labels](https://github.com/t3hk0d3/heatmaster#labels)
 - [Upgrading from 0.1](https://github.com/t3hk0d3/heatmaster#upgrading-from-01)
 - [Upgrading to 0.3.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-030)
 - [Upgrading to 0.4.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-040)
+- [Upgrading to 0.5.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-050)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
@@ -34,6 +38,13 @@ temperature) is held at freeze protection and goes back to its thermostat when t
 On upgrade, detection by temperature is on and the valves' own window detection is switched off in
 every room with a sensor. `state.json` moves to version 2, so **a downgrade to 0.3.x needs the app's
 backup restored**.
+
+**Seasons.** From 0.5.0 each schedule can run a different week in Winter, Autumn/Spring and Summer
+(1 Dec, 1 Mar, 1 Jun and 1 Sep by default), and **Summer is off unless a schedule opts in**: from 1
+June every room is held off at freeze protection. In Autumn/Spring a warm spell, read from an outdoor
+source you choose, turns heating off too. The TRV-ZBT's days are read back, so a factory-fresh one
+takes about 1.5 hours to join. `state.json` moves to version 3, so **there is no downgrade to 0.4.x
+without Start over**.
 
 **Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
 `panel_admin` to every other user.

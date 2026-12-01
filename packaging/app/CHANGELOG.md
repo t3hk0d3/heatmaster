@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.0
+
+- The heating follows the season: `winter`, `autumn_spring` and `summer`, by date ranges (1 Dec, 1 Mar,
+  1 Jun and 1 Sep by default, `settings.seasons.starts`), changing at 00:00 in the house time zone.
+  Each schedule sets, per season, `default` (its week), `off` or a week of its own (`seasons` on the
+  schedule). A week of its own opts the schedule in: in Summer such rooms heat to it. Missing: Summer
+  is `off`.
+- Days are written ahead: each weekday of a valve holds the day of the season in force on that
+  weekday's next date, so a season changes in the middle of a week with no write at midnight. Only the
+  days that differ from the valve's are written.
+- The TRV-ZBT's days are read back from Zigbee2MQTT (schedule edit group 3), and compared day by day.
+  A valve that reports another edit group is given group 3 again. A factory-fresh TRV-ZBT now takes
+  about 1.5 hours to join.
+- A season can be forced until the next date boundary, from Home Assistant (the select "Season") or
+  `POST /api/season` with `{"season": "auto"|"winter"|"autumn_spring"|"summer"}`. `auto` clears it.
+- In Autumn/Spring an outdoor gate turns heating off when it is warm outside: `settings.seasons.outdoor`
+  with a `weather` or `sensor` source, the aggregate (`average` or `min`) over `window_h` hours,
+  `threshold_c` and `hysteresis_c` (10 and 2 °C by default) and `fallback` (`on`, `off`, `keep`) for no
+  data. The gate is tracked all year and applied only in Autumn/Spring. At each Home Assistant load
+  the last window is read from the recorder; if it answers nothing the gate starts from the current
+  value. The problems `outdoor_unavailable` and `outdoor_source_missing`.
+- A room held off by the season is written by `season_off` (house and room): `action` (`frost_heat`,
+  default, or `off`), `target` and `manual_change`. A running override keeps heating until its own end
+  rule. `resume_heating` (default) counts a person's change; `ignore` gives the valve the hold again.
+  With `action: off` a TRVZB's knob does nothing.
+- Home Assistant: "Season" (select), "Active season", "Heating allowed" and "Outdoor temperature" on
+  the Heatmaster device; per room the selects "Season off action" and "Change while season off" and the
+  attribute `season_hold` on the climate entity. The page shows the season, the gate and each room's
+  hold.
+- **Upgrade:** every schedule is `off` in Summer, so **rooms are held off from 1 June** unless their
+  schedule has a Summer week; there is no outdoor source, so Autumn/Spring acts as Winter. The config
+  stays at version 3. `state.json` moves to version 3 by itself. **A downgrade to 0.4.x needs Start
+  over:** 0.4.x cannot read `state.json` version 3.
+- Known limits: the weather entities report the nearest station; forcing a season writes up to seven
+  days to each valve; a TRV-ZBT knob heard in the same tick as a day write at 00:02 is put back; a lost
+  TRV-ZBT day write whose echo entered Zigbee2MQTT's cache looks written until the 24-hour ask.
+
 ## 0.4.0
 
 - A room drops into open-window mode while a window is open: its valves are held in `heat` at the `frost` preset

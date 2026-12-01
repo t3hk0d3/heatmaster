@@ -20,16 +20,10 @@ Known follow-ups left after plans 1 and 2 (0.2.0). None blocks daily use. Each l
   (`valve_not_observed`) before the membership drops it.
 - **TRVZB timer mode for timed overrides, see M10.** The TRVZB's own timer (`temporary_mode_select: timer`) holds a
   temperature in `auto` and ends by itself; it could carry timed overrides instead of Heatmaster's own end time.
-- **TRV-ZBT knob at the previous week's value (plan 3a).** A lost, queued or late TRV-ZBT day write is now detected:
-  the valve's expectation keeps the week Heatmaster wrote before (recorded when a schedule write is sent) until the
-  valve shows a point of the new one, a point of that week is not adopted, and the schedule group is written again.
-  The residual: until the new week is evidenced, a person turning the TRV-ZBT to a value the previous week had in
-  force within ±2 minutes of the report (any time of day, and not in the new week) is not seen (and the week is
-  re-sent). If the write before was lost too, if a valve's first week write is missed after a release, or if a valve
-  with no recorded week (new, taken over after Start over or lost state) misses its first schedule write, nothing
-  explains the old week's points and nothing re-sends the schedule: the false override returns at each old-week point
-  whose value is not in the new week, until the 24 h schedule re-assert. The simulator's P-own leaves these out (`zbtResidual` in
-  `packages/core/test/sim/faults.ts`). Reading the valve's days back would end both, if a firmware ever reports them.
+- **TRV-ZBT cache residual (plan 3a, reduced in 3c).** The valve's days are now read back (variant A), and
+  the simulator's `zbtResidual` is retired: P-own holds without it. What remains is a day write that was lost
+  but whose echo entered Zigbee2MQTT's cache: it looks written, and the valve stays on the old day (with a false
+  override at an old-week point) until the 24 h ask.
 
 ## Windows (plan 3b)
 
@@ -63,6 +57,29 @@ Known follow-ups left after 0.4.0.
 - **Tests.** The simulator's scenes generate no contacts; the config's window settings have no property test; no
   live-restart test with an open contact keeping `startedAt`; no test that a notice is not repeated on the next tick;
   the `ignore` knob-back test does not assert the republish after the settle.
+
+## Seasons (plan 3c)
+
+Known follow-ups left after 0.5.0.
+
+- **Weather station distance.** A `weather` entity reports the nearest station, not the house; the threshold is
+  the only correction.
+- **Mode writes at hold starts.** When a hold starts or ends (1 June, 1 September, the gate turning) every held
+  valve gets a mode write. Pacing spreads them; accepted.
+- **Seven-day force writes spend tokens.** Forcing a season can write up to seven days to each valve, and a
+  TRV-ZBT takes minutes per week write.
+- **S3's seventh-day look-ahead.** `activePoint`'s seventh-day look-ahead may name the old season's point
+  (display only). A look back from an older `heardAt` (`temperaturesNear`, `savedPointValues`) can reach a slot
+  rewritten since; the previous and written weeks mostly explain such a report.
+- **A knob at the date-change write.** A TRV-ZBT knob heard in the same tick as a date-change slot write
+  (00:02) is not adopted and is reverted, because the desired week is unconfirmed until the read-back
+  answers. With seasons this window opens every day at 00:02 in the six days before a change.
+- **Season state after an unreadable config.** HA keeps the last retained season state (Heatmaster publishes
+  none then).
+- **Second outdoor source's history.** If its history also fails in the same HA load, nothing is logged (one
+  warning per load).
+- **A TRV-ZBT that never takes edit group 3** is re-asserted forever and no problem is raised.
+- **The simulator's dev profile** (100 runs) can exceed the 120 s per-property budget on a slow machine.
 
 ## Release process
 

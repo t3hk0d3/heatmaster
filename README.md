@@ -10,6 +10,9 @@ Heatmaster runs the week's schedule on each valve itself (onboard) and feeds eac
 room temperature taken from the room's sensors in Home Assistant. Since 0.3.0 each room is also one
 thermostat, and Heatmaster sets the valves' mode (see [The room thermostat](#the-room-thermostat)).
 Since 0.4.0 a room drops to freeze protection while a window is open (see [Open windows](#open-windows)).
+Since 0.5.0 the heating follows the season: a schedule can run a week of its own in each season, Summer
+is off unless a schedule opts in, and a warm spell in Autumn/Spring turns heating off (see
+[Seasons](#seasons)).
 Every problem it detects is shown on its page and as Home Assistant entities. It runs as a Home
 Assistant app (add-on) or as a plain container.
 
@@ -227,18 +230,13 @@ schedule write, which says what ends it.
   not seen.
 - A combined write whose setpoint is lost just as the valve passes a schedule point is taken for a
   person's change.
-- **A lost, queued or late TRV-ZBT schedule write.** The valve's days cannot be read back, so a write
-  that is lost or late while the valve still reports counts as confirmed, and the valve stays on its
-  old week. Heatmaster keeps the week it wrote before until the valve shows a point of the new one: a
-  point of that week is not taken for a person's change, and the week is written again. Until the
-  valve shows the new week, a TRV-ZBT turned to a value the old week had in force within two minutes
-  of the change, at any time of day, is not seen; this only hides a change to a value that is not in
-  the new week. If the write before was lost too, if a valve's first week write is missed after it
-  was released and managed again, or if a valve with no recorded week (newly added, or taken over
-  after Start over or a lost saved state) misses its very first schedule write, nothing explains
-  the old week's points and the week is not written again. The room then shows a false override at
-  each old-week point whose value is not in the new week. Resuming the schedule clears it only
-  until the next such point; the daily schedule write puts it right.
+- **A lost, queued or late TRV-ZBT schedule write.** Since 0.5.0 the valve's days are read back from
+  Zigbee2MQTT (see [Days are written ahead](#days-are-written-ahead)), so a day that did not arrive is
+  seen and written again. Until a day is confirmed, Heatmaster still keeps the week it wrote before,
+  and a point of that week is not taken for a person's change. The residual: a lost write whose echo
+  entered Zigbee2MQTT's cache looks written; the valve stays on the old day until the 24-hour ask, and
+  shows a false override at an old point whose value is not in the new week. Resuming the schedule
+  clears it only until the next such point.
 - Heatmaster cannot tell a knob from a write sent through Zigbee2MQTT or Home Assistant. Both show
   as a change made on that valve.
 
@@ -259,8 +257,9 @@ Heatmaster writes each managed valve's `frost_protection_temperature`: the room'
 
 The room states, and for each valve the state Heatmaster saw it confirm and the writes sent since,
 are kept in `state.json` in `/data`. A missing file means every room is on its schedule and every
-valve is taken over. Since 0.4.0 the file is version 2 and also holds each room's open window (see
-[Open windows](#open-windows)). A change made on a valve is saved before any valve is written for it, so a
+valve is taken over. Since 0.4.0 the file also holds each room's open window (see
+[Open windows](#open-windows)), and since 0.5.0 the forced season, the outdoor gate and each room's
+season hold (see [Seasons](#seasons)); it is version 3. A change made on a valve is saved before any valve is written for it, so a
 failed save is tried again with the same report on the next tick, and meanwhile no mode or setpoint
 is written; schedules, temperature pushes and frost protection go on.
 
@@ -448,7 +447,7 @@ one, none ended by a contact. The limit and the `fixed` end still run on the clo
 before any window write at a start. A saved opening whose contacts are now closed ends through the
 debounce; one still open continues with its saved start.
 
-The openings are kept in `state.json`, which is at version 2 since 0.4.0.
+The openings are kept in `state.json`, which is at version 3 since 0.5.0.
 
 Known limits of windows:
 
@@ -458,6 +457,227 @@ Known limits of windows:
   to 30 minutes.
 - The drop rule is tuned on one room's sensor; others may report differently. The values are settings.
 - The valves' own window detection in rooms Heatmaster does not watch stays on (see above).
+
+## Seasons
+
+Since 0.5.0 the heating follows the time of year. There are three seasons: `winter`, `autumn_spring`
+and `summer`. Each schedule says, for each season, what it does: run the default week, run a week of
+its own, or heat nothing. In Autumn/Spring a warm spell also turns heating off (see
+[The outdoor gate](#the-outdoor-gate)).
+
+### Date ranges
+
+The seasons come from a list of start dates, each running until the next one, over the year end. The
+defaults:
+
+| From  | Season          |
+| ----- | --------------- |
+| 1 Dec | `winter`        |
+| 1 Mar | `autumn_spring` |
+| 1 Jun | `summer`        |
+| 1 Sep | `autumn_spring` |
+
+A season changes at 00:00 in the house time zone (`settings.timezone`). Change the dates with
+`settings.seasons.starts`, a list of `from: "MM-DD"` and `season`. At least one entry and at most 24;
+a date cannot start two seasons; `02-29` is refused; a season may appear twice or not at all.
+
+```yaml
+settings:
+  seasons:
+    starts:
+      - { from: "11-15", season: winter }
+      - { from: "03-20", season: autumn_spring }
+      - { from: "06-01", season: summer }
+      - { from: "09-15", season: autumn_spring }
+```
+
+### What a schedule does in a season
+
+A schedule has an optional `seasons` key. Each season in it is `default` (the schedule's `week`), `off`
+(no heating) or a list of blocks, like `week`, with a week of its own (at most 6 points a day, as in
+`week`). A season left out is `default` in Winter and Autumn/Spring and `off` in Summer. A season given
+a week of its own **opts the schedule in** for that season: in Summer its rooms heat to that week.
+
+```yaml
+schedules:
+  - id: main
+    name: Main
+    week:
+      - days: all
+        temperature:
+          "00:00": 16
+          "06:30": 20
+          "22:00": 16
+    seasons:
+      summer:
+        - days: all
+          temperature:
+            "00:00": 15
+            "07:00": 18
+            "21:00": 15
+      autumn_spring: default
+  - id: away
+    name: Away
+    week:
+      - days: all
+        temperature:
+          "00:00": 14
+```
+
+Here the rooms on `main` heat in Summer to the 15 to 18 °C week; the rooms on `away` are held off in
+Summer (see [Heating off](#heating-off-summer-and-the-closed-gate)). The season weeks are edited in the
+config editor, as the page has no week editor yet.
+
+### Days are written ahead
+
+A valve runs its week on its own, so a season that changes in the middle of a week needs the right
+day already on the valve at midnight. Heatmaster gives each weekday of a valve the day of the season
+in force on that weekday's **next date** (today included). In the six days before a change one
+weekday per day takes the new season's day, right after its last use in the old season, and the valve
+switches by itself at midnight. Nothing is written at midnight, and a valve runs the right season's
+day even while Heatmaster or Home Assistant is down.
+
+Only the days that differ from what the valve holds are written, never the whole week. The room's
+status, the climate entity and the end rules (`next_change`) use the same week.
+
+- **TRVZB.** The valve reports its days and they are compared day by day.
+- **TRV-ZBT.** Since 0.5.0 Heatmaster reads the days back from Zigbee2MQTT (schedule edit group 3).
+  A message counts only when it names edit group 3 and is fresh, and a day write is trusted when the
+  answer to a later ask shows it. If the valve reports another edit group (after a Zigbee2MQTT
+  restart it answers group 1), Heatmaster writes `schedule_group_to_edit: 3` alone, and trusts the
+  days after the next fresh message. **A factory-fresh TRV-ZBT takes about 1.5 hours to join**: its
+  days are confirmed by read-back before it counts as in sync. See `docs/device-notes.md` (M24).
+
+Forcing a season (below) can change several days at once: up to seven day writes for each valve, each
+spending a token of its budget, and a TRV-ZBT takes minutes to write a week. If today's slot changes,
+the valve in `auto` moves to the new point at once.
+
+### Forcing a season
+
+The select "Season" in Home Assistant (`Auto`, `Winter`, `Autumn/Spring`, `Summer`) or
+`POST /api/season` with `{"season": "auto"|"winter"|"autumn_spring"|"summer"}` (answers 204) forces a
+season. A forced season lasts until the next start date after the moment of forcing; `auto` clears it.
+Forcing the season the dates already give is accepted and does nothing until that boundary. The force
+and its end are saved in `state.json`. A running override is handled as when a schedule changes.
+
+### The outdoor gate
+
+In Autumn/Spring, heating is on while the **gate** is open and off while it is closed. The gate follows
+the outdoor temperature all year, so its state at 00:00 on 1 March or 1 September is already settled
+and a warm night does not flap every room at midnight; it is applied only in Autumn/Spring.
+
+All the keys are in `settings.seasons.outdoor`:
+
+| Key            | Values                                             | Default   |
+| -------------- | -------------------------------------------------- | --------- |
+| `source`       | `ha:weather.<id>` or `ha:sensor.<id>`              | none      |
+| `threshold_c`  | -10 to 25, step 0.1                                | 10        |
+| `hysteresis_c` | 0.5 to 10, step 0.1                                | 2         |
+| `window_h`     | whole hours, 1 to 72                               | 24        |
+| `method`       | `average` (time-weighted), `min`                   | `average` |
+| `fallback`     | `on`, `off`, `keep`: what no data does to the gate | `on`      |
+
+- **Source.** A `weather` entity gives its `temperature` attribute (unit from `temperature_unit`), a
+  `sensor` its state (unit from `unit_of_measurement`); °F is converted. There is no default: pick
+  one. A weather entity reports the nearest station, not your house, so tune the threshold to it.
+- **Aggregate.** The `method` over the last `window_h` hours of the source's values (the value in
+  force at the window's start counts from there).
+- **Rule.** An open gate closes when the aggregate rises above `threshold_c + hysteresis_c` (12 °C by
+  default); a closed gate opens when it falls below `threshold_c` (10 °C). It is judged on every new
+  value and once a minute, so a day hovering around the threshold does not flap it.
+- **History at a start.** At each Home Assistant load, and when the source or `window_h` changes,
+  Heatmaster reads the last window from Home Assistant's recorder (websocket
+  `history/history_during_period`). If the recorder answers nothing, the gate starts from the
+  current value. Samples are not saved.
+- **No data.** While the source is unavailable the values still in the window are used. After 60
+  minutes the problem `outdoor_unavailable` is shown (`outdoor_source_missing` for an entity that
+  does not exist or has no temperature). When the window holds no value at all, `fallback` decides
+  until a value arrives: `on` opens the gate (heating on), `off` closes it, `keep` leaves it. The
+  reason is then `no_data`.
+- **No source.** The gate stays open, so Autumn/Spring acts as Winter, and the page says "no
+  outdoor source". With no saved gate state it starts open.
+
+### Heating off: Summer and the closed gate
+
+A room whose thermostat is not `off` is **held off by the season** while either its schedule's
+setting for the active season is `off`, or the season is Autumn/Spring and the gate is closed. What
+the hold writes and what a person's change does are settings (`season_off`), a house default in
+`settings.season_off` and an optional value in the room's entry; the room's wins.
+
+| Key             | Values                                     | Default          | HA     |
+| --------------- | ------------------------------------------ | ---------------- | ------ |
+| `action`        | `frost_heat` (`heat` at the target), `off` | `frost_heat`     | select |
+| `target`        | a preset name, or °C (4 to 35)             | `frost`          |        |
+| `manual_change` | `resume_heating`, `ignore`                 | `resume_heating` | select |
+
+```yaml
+settings:
+  season_off:
+    action: off
+rooms:
+  bedroom:
+    season_off:
+      manual_change: ignore
+```
+
+- **A running override keeps heating** through a hold until its own end rule ends it, "until
+  cancelled" included; then the room is held. An override that starts during the hold, under
+  `resume_heating`, heats the same way. Under `ignore` it is not allowed: the valve is given the hold
+  again after the 10-second settle, and the status says the change was dropped because heating is off
+  for the season. A change during a running override is dropped too.
+- **`resume_heating`.** A person's change on a valve, in the climate entity or through the API is
+  taken as in [Changes made on a valve](#changes-made-on-a-valve); the override heats until it ends,
+  and the room is held off again.
+- **`ignore`.** A change on a valve is not adopted. A command from Home Assistant or the page waits
+  until the hold ends.
+- **With `action: off` a TRVZB's knob does nothing**, so `resume_heating` works there only from Home
+  Assistant or the page. That is why the default action is `frost_heat`.
+- Precedence, highest first: the thermostat's `off`; an open window; the season hold; an override; the
+  schedule. When a window closes in a held room it stays held; when the hold ends the valves get what
+  the thermostat says then.
+- The hold's writes are paced like any write and never taken for a person's change. Every held valve
+  gets a mode write when a hold starts or ends (on 1 June or when the gate turns), spread by the
+  budget. If Heatmaster is down at the start of Summer, the valves keep heating to their week until it
+  is back.
+
+### In Home Assistant and on the page
+
+The "Heatmaster" device gets:
+
+- **`select.heatmaster_season`** ("Season" / "Сезон"): `Auto` unless forced. Choosing a season forces it.
+- **`sensor.heatmaster_active_season`** ("Active season" / "Активный сезон"): `winter`, `autumn_spring`
+  or `summer`. Attributes: `forced`, `forced_until`, `next_change`, `next_season`.
+- **`binary_sensor.heatmaster_heating_allowed`** ("Heating allowed" / "Отопление разрешено"): `on` in
+  Winter, `off` in Summer, the gate's state in Autumn/Spring. Rooms on a schedule that opts into Summer
+  heat still heat while it is `off`; it does not list them. Attributes: `since`, `reason` (`winter`,
+  `summer`, `cold`, `warm`, `no_source`, `no_data`) and `gate` (`open` or `closed`, all year).
+- **`sensor.heatmaster_outdoor_temperature`** ("Outdoor temperature" / "Уличная температура"): the
+  aggregate, in °C. Attributes: `method`, `window`, `samples`, `source`.
+
+Each room's device gets the selects "Season off action" / "Действие вне сезона" (`Frost heat`,
+`Valves off`) and "Change while season off" / "Ручное изменение вне сезона" (`Resume heating`,
+`Ignore`), each a config change like "Override ends". The room's `climate` entity has `hvac_action:
+off` while it is held and the attribute `season_hold`: the season's name (`summer`, ...) for a hold by
+an `off` setting, `warm` for a closed gate, `resumed`, `ignored` or none. There is no `set_season`
+service: the select does it, and any Home Assistant user can change it.
+
+The page header shows the season, the gate and the outdoor value; a room's status line gives the hold:
+"Summer: heating off", "Warm outside (13.1 °C): heating off", "Summer: heating on by request".
+
+### Config and state
+
+The config stays at document version 3; the season keys are optional additions and a config without
+them behaves as above (Summer off, no outdoor source). `state.json` moves to **version 3**: it also
+holds the forced season and its end, the gate's state and each room's hold. See [`state.json` and
+Start over](#statejson-and-start-over).
+
+Known limits of seasons:
+
+- The weather entities report the nearest station, not the house.
+- A forced season writes up to seven days to each valve and spends its tokens.
+- A TRV-ZBT knob heard in the same tick as a date-change day write (at 00:02) is not adopted and is
+  put back, since the desired week is not confirmed until the read-back answers.
+- A lost TRV-ZBT day write whose echo entered Zigbee2MQTT's cache looks written, until the 24-hour ask.
 
 ## Example config
 
@@ -679,6 +899,22 @@ leave` to keep it as it is.
   config; it would show `state.json` as unreadable. Take a backup before upgrading.
 - Labels: Heatmaster now also owns `heatmaster_window_sensor`.
 
+## Upgrading to 0.5.0
+
+- Every schedule gets the default season settings: `default` in Winter and Autumn/Spring, `off` in
+  **Summer**. **From 1 June every room is held off** (`frost_heat` at the `frost` preset) unless its
+  schedule has a Summer week of its own. Add one under `seasons.summer` to keep heating in Summer.
+- There is no outdoor source, so the gate stays open and Autumn/Spring acts as Winter. Set
+  `settings.seasons.outdoor.source` to turn the gate on.
+- The config stays at version 3; an older config needs no change.
+- The TRV-ZBT's days are read back from Zigbee2MQTT. A factory-fresh TRV-ZBT takes about 1.5 hours to
+  join.
+- `state.json` moves to version 3 by itself. **There is no downgrade to 0.4.x without Start over**:
+  0.4.x cannot read a version 3 file and shows it as unreadable; Start over sets it aside and puts
+  every room back on its schedule. Take a backup before upgrading.
+- New entities: the "Heatmaster" device gets "Season", "Active season", "Heating allowed" and "Outdoor
+  temperature"; each room gets "Season off action" and "Change while season off".
+
 ## Pending valves
 
 A valve that is in a room but fails a join check is listed under "Valves waiting to join a room"
@@ -708,7 +944,10 @@ Heatmaster was stopped is seen at once. If that file cannot be read, every valve
 empty bucket and no free ask for 30 minutes, and the page shows a problem.
 
 TRV-ZBT: Heatmaster uses schedule group 3 and does not save what it held. A valve whose active
-group is already 3 can join; its group 3 is overwritten. After a release the active group is back;
+group is already 3 can join; its group 3 is overwritten. Since 0.5.0 its days are read back from
+Zigbee2MQTT and compared day by day; if the valve reports another edit group, group 3 is asserted
+alone. A factory-fresh TRV-ZBT takes about 1.5 hours to join, because its days are confirmed by
+read-back before it counts as in sync. After a release the active group is back;
 Zigbee2MQTT's "group to edit" stays 3.
 
 ## Rollback
