@@ -652,10 +652,21 @@ export function makeConfig(
 }
 
 /**
+ * The thermostat state a builder world starts with: every room on its schedule, no valve
+ * expectation, no opening, no hold, no force, and the outdoor gate saved open (no source) a day
+ * before `BUILDER_NOW`, as any first tick leaves it, so a tick has no gate to save.
+ */
+export const BUILDER_THERMOSTATS: ThermostatState = {
+  ...EMPTY_THERMOSTAT_STATE,
+  season: { forced: undefined, gate: { state: "open", since: BUILDER_NOW_MS - 24 * HOUR_MS } },
+};
+
+/**
  * Config state `ok` (revision 1, nothing releasing), an empty ledger, `z2m` up, no faults, `z2m`'s
- * device list holding the given devices, every room on its schedule with no valve expectation, and
- * a live house with no room. With `rooms`, the config's entries and the live house come from them.
- * The saved membership is the house's (none when unlinked), so the tick has no membership to save.
+ * device list holding the given devices, the thermostat state `BUILDER_THERMOSTATS`, no outdoor
+ * reading, and a live house with no room. With `rooms`, the config's entries and the live house
+ * come from them. The saved membership is the house's (none when unlinked), so the tick has no
+ * membership to save.
  */
 export function makeWorld(
   options: Partial<World> & { config?: Config; rooms?: readonly Room[] } = {},
@@ -683,7 +694,8 @@ export function makeWorld(
     memory: EMPTY_MEMORY,
     buckets: undefined,
     now: BUILDER_NOW,
-    thermostats: EMPTY_THERMOSTAT_STATE,
+    thermostats: BUILDER_THERMOSTATS,
+    outdoor: undefined,
     ...rest,
   };
 }

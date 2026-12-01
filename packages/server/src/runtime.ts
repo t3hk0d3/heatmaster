@@ -1164,6 +1164,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       buckets,
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),
       thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
+      // The outdoor source's reading comes with plan 3c's Task 9.
+      outdoor: undefined,
     };
   }
 

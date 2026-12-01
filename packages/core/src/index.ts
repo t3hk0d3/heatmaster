@@ -293,6 +293,7 @@ export type {
   Problem,
   ProblemKind,
   RoomStatus,
+  SeasonStatus,
   Severity,
   Subject,
   SubjectKind,
@@ -471,6 +472,20 @@ export {
   outdoorProblems,
 } from "./outdoor.ts";
 export type { GateReason, HeatingReason, OutdoorReading, OutdoorSample } from "./outdoor.ts";
+export {
+  heldReason,
+  holdDropSettles,
+  holdExempt,
+  pruneHolds,
+  seasonHoldStep,
+  seasonHoldValue,
+} from "./season-hold.ts";
+export type {
+  HoldReason,
+  SeasonHoldInput,
+  SeasonHoldStatus,
+  SeasonHoldStep,
+} from "./season-hold.ts";
 export { commonMatch } from "./thermostat-adapter.ts";
 export type { AdapterContext, ThermostatAdapter } from "./thermostat-adapter.ts";
 export { decodeDay, encodeDay } from "./profiles/sonoff-codec.ts";

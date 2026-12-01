@@ -52,6 +52,7 @@ import {
 import type { Membership } from "./ledger.ts";
 import type { Room } from "./model.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
+import type { SeasonHoldStatus } from "./season-hold.ts";
 
 const V1 = "z2m:0x00124b0012345678";
 const SENSOR = "ha:sensor.living";
@@ -102,7 +103,18 @@ function valve(over: Partial<ValveStatus> = {}): ValveStatus {
 
 /** The room's status while the state file is unreadable, so its mode is the valves'. */
 function status(valves: readonly ValveStatus[], fresh: Freshness = "fresh") {
-  return roomStatus(ROOM, WEEK, TEMPERATURE, fresh, valves, NOW, undefined, undefined, undefined);
+  return roomStatus(
+    ROOM,
+    WEEK,
+    TEMPERATURE,
+    fresh,
+    valves,
+    NOW,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  );
 }
 
 describe("status", () => {
@@ -213,12 +225,45 @@ describe("status", () => {
         undefined,
         undefined,
         window,
+        undefined,
       );
       it("heating is false", () => {
         expect(held.heating).toBe(false);
       });
       it("window is the window's status", () => {
         expect(held.window).toEqual(window);
+      });
+    });
+    describe("With a season hold holding the room's valves and a valve running", () => {
+      const season: SeasonHoldStatus = {
+        state: "held",
+        reason: "season_off",
+        season: "summer",
+        since: NOW.epochMilliseconds,
+        holdsValves: true,
+      };
+      const held = roomStatus(
+        ROOM,
+        WEEK,
+        TEMPERATURE,
+        "fresh",
+        [valve({ running: true })],
+        NOW,
+        undefined,
+        undefined,
+        undefined,
+        season,
+      );
+      it("heating is false", () => {
+        expect(held.heating).toBe(false);
+      });
+      it("season is the hold's status", () => {
+        expect(held.season).toEqual(season);
+      });
+    });
+    describe("With no season hold", () => {
+      it("season is undefined", () => {
+        expect(status([valve()]).season).toBeUndefined();
       });
     });
     describe("With no window", () => {

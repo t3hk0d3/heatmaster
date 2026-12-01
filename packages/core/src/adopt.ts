@@ -14,6 +14,7 @@ import {
 import type {
   RoomLimits,
   SavedWeek,
+  SeasonState,
   SentWrite,
   Thermostat,
   ThermostatSeen,
@@ -386,8 +387,10 @@ export function personThermostat(
 }
 
 /**
- * The state with every sent write's `at`, every thermostat's `since` and every opening's instant
- * later than `nowMs` (the clock went back) set to `nowMs`; `state` itself when there is none.
+ * The state with every sent write's `at`, every thermostat's `since`, every opening's instant, the
+ * force's `at`, the gate's `since` and every hold's instant later than `nowMs` (the clock went
+ * back) set to `nowMs`; `state` itself when there is none. A force's `until` is a date's start
+ * ahead by design and is kept.
  */
 export function clampThermostatState(state: ThermostatState, nowMs: number): ThermostatState {
   let changed = false;
@@ -411,7 +414,30 @@ export function clampThermostatState(state: ThermostatState, nowMs: number): The
     windows.set(roomId, clamped);
     changed = true;
   }
-  return changed ? { ...state, rooms, valves, windows } : state;
+  const season = clampSeason(state.season, nowMs);
+  if (season !== state.season) changed = true;
+  const holds = new Map(state.holds);
+  for (const [roomId, hold] of state.holds) {
+    if (hold.since <= nowMs && (hold.droppedAt ?? nowMs) <= nowMs) continue;
+    holds.set(roomId, {
+      since: Math.min(hold.since, nowMs),
+      droppedAt: hold.droppedAt === undefined ? undefined : Math.min(hold.droppedAt, nowMs),
+    });
+    changed = true;
+  }
+  return changed ? { ...state, rooms, valves, windows, season, holds } : state;
+}
+
+/** The season state with the force's `at` and the gate's `since` not after `nowMs`; itself if so. */
+function clampSeason(season: SeasonState, nowMs: number): SeasonState {
+  const { forced, gate } = season;
+  const forcedLate = forced !== undefined && forced.at > nowMs;
+  const gateLate = gate !== undefined && gate.since > nowMs;
+  if (!forcedLate && !gateLate) return season;
+  return {
+    forced: forcedLate ? { ...forced, at: nowMs } : forced,
+    gate: gateLate ? { ...gate, since: nowMs } : gate,
+  };
 }
 
 /** The opening with every instant later than `nowMs` set to `nowMs`; itself when there is none. */

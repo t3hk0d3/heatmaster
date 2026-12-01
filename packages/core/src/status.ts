@@ -2,12 +2,15 @@ import { activePoint } from "./schedule.ts";
 import type { Pending } from "./join.ts";
 import type { LabelOp } from "./labels.ts";
 import type { Membership } from "./ledger.ts";
-import type { EndRule, Room } from "./model.ts";
+import type { EndRule, OutdoorMethod, Room, Season } from "./model.ts";
 import type { Liveness } from "./observation.ts";
+import type { HeatingReason, OutdoorReading } from "./outdoor.ts";
 import type { ResolvedWeek } from "./schedule.ts";
+import type { ForcedSeason } from "./season.ts";
+import type { SeasonHoldStatus } from "./season-hold.ts";
 import type { Group, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
-import type { RoomLimits, Thermostat } from "./thermostat.ts";
+import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
 
 /** `area` is a Home Assistant area by its id; `label` is a Home Assistant label by its id. */
 export type SubjectKind = "system" | "room" | "valve" | "sensor" | "area" | "label";
@@ -107,7 +110,8 @@ export type WindowStatus = Readonly<{
  * while the state is unreadable, and undefined when the room is off. `mode` is the thermostat's
  * (R15), or the valves' while the state is unreadable. `limits` undefined: no managed valve has a
  * spec. `overrideEnd` and `overrideDurationMs` are the room's end settings. `window` undefined: the
- * room has no active opening. `heating` is false while an opening holds the valves.
+ * room has no active opening. `season` undefined: the room is not held by the season (plan 3c).
+ * `heating` is false while an opening or the season's hold holds the valves.
  */
 export type RoomStatus = Readonly<{
   roomId: string;
@@ -124,7 +128,31 @@ export type RoomStatus = Readonly<{
   overrideEnd: EndRule;
   overrideDurationMs: number;
   window: WindowStatus | undefined;
+  season: SeasonHoldStatus | undefined;
   valves: readonly ValveStatus[];
+}>;
+
+/**
+ * The house's season (plan 3c). `forced` is the force while it applies (`now < until`, S4);
+ * `nextChange` the first later date whose season differs; `heating` the house-wide verdict (S10).
+ * `gate` undefined: no gate is tracked (the state file is unreadable). `outdoor` is the aggregate
+ * over the window with the count of the samples that count; `state` is the source's (undefined: no
+ * reading).
+ */
+export type SeasonStatus = Readonly<{
+  season: Season;
+  forced: ForcedSeason | undefined;
+  nextChange: Readonly<{ at: number; season: Season }> | undefined;
+  heating: Readonly<{ allowed: boolean; reason: HeatingReason; since: number }>;
+  gate: GateState | undefined;
+  outdoor: Readonly<{
+    source: string | undefined;
+    celsius: number | undefined;
+    samples: number;
+    method: OutdoorMethod;
+    windowMs: number;
+    state: OutdoorReading["state"] | undefined;
+  }>;
 }>;
 
 /** The subject id of system problems, except `transport_unusable` and `link_down`. */
@@ -185,7 +213,10 @@ function roomHeating(valves: readonly ValveStatus[]): boolean | undefined {
   return valves.some((v) => v.running === false) ? false : undefined;
 }
 
-/** `thermostat` undefined: the state file is unreadable; `window` undefined: no active opening. */
+/**
+ * `thermostat` undefined: the state file is unreadable; `window` undefined: no active opening;
+ * `season` undefined: no season hold.
+ */
 export function roomStatus(
   room: Room,
   week: ResolvedWeek,
@@ -196,6 +227,7 @@ export function roomStatus(
   thermostat: Thermostat | undefined,
   limits: RoomLimits | undefined,
   window: WindowStatus | undefined,
+  season: SeasonHoldStatus | undefined,
 ): RoomStatus {
   const point = activePoint(week, now);
   let target: number | undefined = point.temperature;
@@ -208,7 +240,8 @@ export function roomStatus(
     nextChangeAt: point.nextChangeAt,
     nextTarget: point.nextTemperature,
     mode: thermostat === undefined ? valvesMode(valves) : THERMOSTAT_MODE[thermostat.kind],
-    heating: window?.holdsValves === true ? false : roomHeating(valves),
+    heating:
+      window?.holdsValves === true || season?.holdsValves === true ? false : roomHeating(valves),
     sync: worstSync(valves),
     degraded: fresh === "stale" || fresh === "no_sensors",
     thermostat,
@@ -216,6 +249,7 @@ export function roomStatus(
     overrideEnd: room.overrideEnd,
     overrideDurationMs: room.overrideDurationMs,
     window,
+    season,
     valves,
   };
 }

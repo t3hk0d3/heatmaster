@@ -341,6 +341,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       buckets: undefined,
       now: nowZoned(),
       thermostats,
+      outdoor: undefined,
     };
   };
 

@@ -15,8 +15,11 @@ import {
   makeExpectation,
   makeManaged,
   makeMembership,
+  BUILDER_OUTDOOR_SOURCE,
   makeOpening,
   makeOriginals,
+  makeOutdoorReading,
+  makeOutdoorSettings,
   makeSpec,
   makeState,
   makeThermostat,
@@ -66,6 +69,7 @@ import type {
   RoomEntry,
   Schedule,
   Season,
+  SeasonOffSettings,
   SensorRef,
   SetPoint,
   Week,
@@ -99,12 +103,14 @@ import {
   thermostatCommand,
 } from "./thermostat.ts";
 import type {
+  GateState,
   Thermostat,
   ThermostatState,
   ThermostatWanted,
   ValveExpectation,
 } from "./thermostat.ts";
 import type { ContactReading, WindowOpening } from "./window.ts";
+import type { OutdoorReading } from "./outdoor.ts";
 import {
   createSimDriver,
   inSyncValve,
@@ -716,6 +722,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           buckets: undefined,
           now: BUILDER_NOW,
           thermostats: EMPTY_THERMOSTAT_STATE,
+          outdoor: undefined,
         };
         return { world, steps: r.steps };
       });
@@ -5658,6 +5665,494 @@ describe("control", () => {
         const world = seasonWorld("trvzb", "2026-11-30T21:00", "2026-11-30T22:00");
         const room = tick(world).rooms.get(BUILDER_ROOM);
         expect([room?.nextChangeAt, room?.nextTarget]).toEqual([msOf("2026-12-01T00:00"), 15]);
+      });
+    });
+  });
+
+  // The season hold in the tick (plan 3c, Task 7) ----------------------------------------------
+
+  /** Heat at the frost preset (7): the hold's wanted state under `frost_heat`. */
+  const FROST_HEAT: SettingValues = { system_mode: "heat", setpoint: 7 };
+
+  /**
+   * The builder room holding the TRVZB `V` and the TRV-ZBT `V2` in `auto` on the builder week, its
+   * season-off settings changed as given, settled from `from` and returned at `at`.
+   */
+  function pairOn(from: string, at: string, seasonOff: Partial<SeasonOffSettings> = {}): World {
+    const start = wall(from);
+    const nowMs = start.epochMilliseconds;
+    const base: World = {
+      ...makeManaged({ state: makeState({ values: EQUAL, nowMs }) }),
+      now: start,
+    };
+    const placed = withRooms(base, (rooms) =>
+      rooms.map((room) => ({
+        ...room,
+        valves: [...room.valves, { valveId: V2 }],
+        seasonOff: { ...room.seasonOff, ...seasonOff },
+      })),
+    );
+    const ledger = withRecord(placed.ledger ?? EMPTY_LEDGER, {
+      valveId: V2,
+      profile: "sonoff_trv_zbt",
+      adoptedAt: nowMs - 24 * HOUR_MS,
+      originals: makeOriginals("trv_zbt"),
+    });
+    const world = withView(
+      { ...placed, ledger },
+      {
+        name: "second",
+        spec: makeSpec("trv_zbt"),
+        usable: true,
+        state: makeState({ values: EQUAL_ZBT, nowMs }),
+      },
+      V2,
+    );
+    const done = settled(world);
+    if (nowOf(done) > msOf(at)) throw new Error(`settled after ${at}`);
+    return { ...done, now: wall(at) };
+  }
+
+  /** The world with the room's hold saved. */
+  function withHold(world: World, since: number, roomId = BUILDER_ROOM): World {
+    const state = world.thermostats ?? EMPTY_THERMOSTAT_STATE;
+    const holds = new Map(state.holds);
+    holds.set(roomId, { since, droppedAt: undefined });
+    return { ...world, thermostats: { ...state, holds } };
+  }
+
+  /** The world with the season state's gate saved. */
+  function withGate(world: World, gate: GateState): World {
+    const state = world.thermostats ?? EMPTY_THERMOSTAT_STATE;
+    return { ...world, thermostats: { ...state, season: { ...state.season, gate } } };
+  }
+
+  /** The world with an outdoor source configured (the builders' rule) and its reading. */
+  function withOutdoor(world: World, reading: OutdoorReading): World {
+    const stored = storedOf(world);
+    const settings = stored.config.settings;
+    const seasons = { ...settings.seasons, outdoor: makeOutdoorSettings() };
+    const config = { ...stored.config, settings: { ...settings, seasons } };
+    return { ...world, stored: { ...stored, config }, outdoor: reading };
+  }
+
+  /** One sample of `celsius` from 25 h before the world's now: the whole window's value. */
+  function steadyOutdoor(world: World, celsius: number): OutdoorReading {
+    return makeOutdoorReading({
+      samples: [{ celsius, at: nowOf(world) - 25 * HOUR_MS }],
+      watchedAt: nowOf(world) - 48 * HOUR_MS,
+    });
+  }
+
+  /**
+   * The pair held in summer at `at`: settled from an hour before (the hold written then), both
+   * valves at heat 7 and confirmed there, the hold saved since 2026-06-01 00:00.
+   */
+  function heldPair(at: string, seasonOff: Partial<SeasonOffSettings> = {}): World {
+    const from = wall(at).subtract({ hours: 1 }).toPlainDateTime().toString();
+    let world = pairOn(from, at, seasonOff);
+    for (const id of [V, V2]) {
+      world = confirmedAt(withValues(world, FROST_HEAT, id), HEAT_7, id);
+    }
+    return withHold(world, msOf("2026-06-01T00:00"));
+  }
+
+  /** The world after `result`, each publish answered a second later by the valve it went to. */
+  function answeredAll(world: World, result: TickResult): World {
+    let current = next(world, result, 0);
+    for (const effect of result.effects) {
+      if (effect.kind === "publish") {
+        current = hear(current, effect.values, nowOf(world) + SECOND_MS, effect.valveId);
+      }
+    }
+    return current;
+  }
+
+  describe("tick — the season hold", () => {
+    describe("With a room on summer off on 2026-06-01 00:00", () => {
+      const base = pairOn("2026-05-31T23:00", "2026-06-01T00:00");
+      const world = withState(base, {
+        ...stateOf(base),
+        readings: { ...stateOf(base).readings, running: true },
+      });
+      const result = tick(world);
+      it("saves a hold since now", () => {
+        expect(savedState(result).holds.get(BUILDER_ROOM)).toEqual({
+          since: nowOf(world),
+          droppedAt: undefined,
+        });
+      });
+      it("publishes heat at the frost preset to every managed valve", () => {
+        expect(publishes(valveEffects(result, V))).toEqual([FROST_HEAT]);
+        expect(publishes(valveEffects(result, V2))).toEqual([FROST_HEAT]);
+      });
+      it("keeps the room's thermostat on its schedule", () => {
+        expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(result.rooms.get(BUILDER_ROOM)?.thermostat).toEqual(SCHEDULE);
+      });
+      it("reports heating false", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.heating).toBe(false);
+      });
+    });
+
+    describe("With season_off action off", () => {
+      it("publishes off", () => {
+        const world = pairOn("2026-05-31T23:00", "2026-06-01T00:00", { action: "off" });
+        expect(publishes(valveEffects(tick(world), V))).toEqual([{ system_mode: "off" }]);
+      });
+    });
+
+    describe("With a schedule opting into summer", () => {
+      it("publishes auto on its summer week", () => {
+        const summerDay = points("00:00/15");
+        const held = heldPair("2026-06-10T12:00");
+        const stored = storedOf(held);
+        const summerWeek = weekOf(summerDay.map((p) => ({ ...p, preset: undefined })));
+        const schedules = stored.config.schedules.map((s) => ({
+          ...s,
+          seasons: { summer: { kind: "week", week: summerWeek } } as const,
+        }));
+        const world = { ...held, stored: { ...stored, config: { ...stored.config, schedules } } };
+        const [, effects] = drive(world, 6, 5 * SECOND_MS);
+        const own = effects.filter((e) => "valveId" in e && e.valveId === V);
+        // The summer week's value in force (15) comes with the mode.
+        expect(publishes(thermostatWrites(own))).toContainEqual({
+          system_mode: "auto",
+          setpoint: 15,
+        });
+        const summer = fitted(everyDay(summerDay), TRVZB).days.mon;
+        expect(publishes(dayWrites(own))).toContainEqual(
+          expect.objectContaining({ day_mon: summer }),
+        );
+      });
+    });
+
+    describe("In autumn_spring with the outdoor aggregate rising to 12.1 °C", () => {
+      const base = withGate(pairWorld(), { state: "open", since: NOW_MS - 2 * HOUR_MS });
+      const world = withOutdoor(base, steadyOutdoor(base, 12.1));
+      const result = tick(world);
+      it("saves the gate closed", () => {
+        expect(savedState(result).season.gate).toEqual({ state: "closed", since: nowOf(world) });
+      });
+      it("holds every room on a schedule that is not off, reason warm", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.season).toMatchObject({
+          reason: "warm",
+          season: "autumn_spring",
+          holdsValves: true,
+        });
+        expect(publishes(valveEffects(result, V))).toEqual([FROST_HEAT]);
+        expect(publishes(valveEffects(result, V2))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("In winter with the gate closed", () => {
+      const base = pairOn("2026-12-02T10:00", "2026-12-02T11:00");
+      const closed = withGate(base, { state: "closed", since: msOf("2026-11-30T12:00") });
+      const world = withOutdoor(closed, steadyOutdoor(closed, 15));
+      const result = tick(world);
+      it("holds no room", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.season).toBeUndefined();
+        expect(thermostatWrites(result.effects)).toEqual([]);
+      });
+      it("reports heating allowed with reason winter", () => {
+        expect(result.season?.heating).toEqual({
+          allowed: true,
+          reason: "winter",
+          since: msOf("2026-12-01T00:00"),
+        });
+      });
+    });
+
+    describe("With a timed override running when summer begins", () => {
+      const base = pairOn("2026-05-31T23:00", "2026-06-01T00:00:30");
+      const world = withThermostat(
+        base,
+        makeThermostat({
+          rule: "timer",
+          since: msOf("2026-05-31T23:59:50"),
+          endsAt: msOf("2026-06-01T00:30"),
+          origin: { source: "climate", valveId: undefined },
+        }),
+      );
+      const first = tick(world);
+      it("publishes the override until its end", () => {
+        expect(publishes(valveEffects(first, V))).toEqual([{ system_mode: "heat", setpoint: 22 }]);
+        const shown = answeredAll(world, first);
+        const confirm = tick(later(shown, 2 * SECOND_MS));
+        const before = tick(later(next(shown, confirm, 2 * SECOND_MS), 29 * MINUTE_MS));
+        expect(thermostatWrites(before.effects)).toEqual([]);
+      });
+      it("publishes freeze protection after it ends", () => {
+        const shown = answeredAll(world, first);
+        const confirm = tick(later(shown, 2 * SECOND_MS));
+        const after = tick(next(later(shown, 2 * SECOND_MS), confirm, 30 * MINUTE_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("With a knob turned during a hold under resume_heating", () => {
+      const turned = hear(heldPair("2026-06-10T12:00"), { system_mode: "heat", setpoint: 22 });
+      const first = tick(turned);
+      it("adopts the override", () => {
+        expect(stateAfter(first).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 22,
+          origin: { source: "valve", valveId: V },
+        });
+      });
+      it("publishes nothing to the turned valve", () => {
+        expect(thermostatWrites(first.effects, V)).toEqual([]);
+      });
+      it("publishes the override to the room's other valves after the settle", () => {
+        expect(thermostatWrites(first.effects, V2)).toEqual([]);
+        const second = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(second, V2))).toEqual([
+          { system_mode: "heat", setpoint: 22 },
+        ]);
+      });
+    });
+
+    describe("With a knob turned during a hold under ignore", () => {
+      const turned = hear(heldPair("2026-06-10T12:00", { manualChange: "ignore" }), {
+        system_mode: "heat",
+        setpoint: 22,
+      });
+      const first = tick(turned);
+      it("keeps the room's thermostat", () => {
+        expect(stateAfter(first).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("publishes nothing within 10 s", () => {
+        expect(thermostatWrites(first.effects)).toEqual([]);
+        const soon = tick(next(turned, first, 5 * SECOND_MS));
+        expect(thermostatWrites(soon.effects)).toEqual([]);
+      });
+      it("publishes freeze protection to the turned valve after 10 s", () => {
+        const after = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("With the hold just written and the valve's half-applied report (TRVZB heat 7 echo, TRV-ZBT off 17)", () => {
+      it("adopts nothing", () => {
+        const heat = pairOn("2026-05-31T23:00", "2026-06-01T00:00");
+        const wroteHeat = tick(heat);
+        expect(publishes(valveEffects(wroteHeat, V))).toEqual([FROST_HEAT]);
+        const echoed = hear(next(heat, wroteHeat, 0), FROST_HEAT, nowOf(heat) + SECOND_MS);
+        expect(stateAfter(tick(later(echoed, 2 * SECOND_MS))).rooms.has(BUILDER_ROOM)).toBe(false);
+
+        const off = pairOn("2026-05-31T23:00", "2026-06-01T00:00", { action: "off" });
+        const wroteOff = tick(off);
+        expect(publishes(valveEffects(wroteOff, V2))).toEqual([{ system_mode: "off" }]);
+        const half = hear(
+          next(off, wroteOff, 0),
+          { system_mode: "off", setpoint: 17 },
+          nowOf(off) + SECOND_MS,
+          V2,
+        );
+        expect(stateAfter(tick(later(half, 2 * SECOND_MS))).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With a climate command during a hold under ignore", () => {
+      const world = withHold(
+        pairOn("2026-05-31T23:00", "2026-06-01T00:00:30", { manualChange: "ignore" }),
+        msOf("2026-06-01T00:00"),
+      );
+      const effects = thermostatCommand(
+        world,
+        BUILDER_ROOM,
+        { kind: "set_target", celsius: 22, end: undefined },
+        { source: "climate", valveId: undefined },
+      );
+      const [save] = effects;
+      if (save?.kind !== "saveThermostats") throw new Error("expected saveThermostats");
+      it("saves the override", () => {
+        expect(save.state.rooms.get(BUILDER_ROOM)).toMatchObject({ kind: "override", target: 22 });
+      });
+      it("keeps publishing freeze protection", () => {
+        const result = tick({ ...world, thermostats: save.state });
+        expect(publishes(valveEffects(result, V))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("With a window opening in a held room that then closes", () => {
+      it("publishes the window's wanted state while it holds", () => {
+        const base = withWindow(heldPair("2026-06-10T12:00"), { action: "off" });
+        const world = withContact(base, contactAt(base, true, 31 * SECOND_MS));
+        expect(publishes(valveEffects(tick(world), V))).toEqual([{ system_mode: "off" }]);
+      });
+      it("publishes the hold's wanted state after it closes", () => {
+        let base = withWindow(heldPair("2026-06-10T12:00"), { action: "off" });
+        for (const id of [V, V2]) {
+          base = confirmedAt(withValues(base, { system_mode: "off" }, id), OFF_WANTED, id);
+        }
+        const opened = withOpening(base, makeOpening({ startedAt: nowOf(base) - 10 * MINUTE_MS }));
+        const world = withContact(opened, contactAt(opened, false, 61 * SECOND_MS));
+        expect(publishes(valveEffects(tick(world), V))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("When the hold ends at 2026-09-01 00:00", () => {
+      const world = heldPair("2026-09-01T00:00");
+      const result = tick(world);
+      it("drops the hold", () => {
+        expect(savedState(result).holds.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("publishes the thermostat's wanted state", () => {
+        expect(publishes(valveEffects(result, V))).toEqual([{ system_mode: "auto" }]);
+      });
+    });
+
+    describe("After a restart, a hold since 06-01 and a manual override from 05-31 under ignore", () => {
+      const override = makeThermostat({
+        rule: "manual",
+        endsAt: undefined,
+        since: msOf("2026-05-31T20:00"),
+      });
+      const world = restarted(
+        withThermostat(heldPair("2026-06-10T12:00", { manualChange: "ignore" }), override),
+      );
+      const [last, effects] = drive(world, 8, 5 * SECOND_MS);
+      it("keeps the hold's since", () => {
+        expect(last.thermostats?.holds.get(BUILDER_ROOM)?.since).toBe(msOf("2026-06-01T00:00"));
+      });
+      it("keeps the override exempt (publishes it)", () => {
+        expect(publishes(thermostatWrites(effects, V))).toContainEqual({
+          system_mode: "heat",
+          setpoint: 22,
+        });
+      });
+    });
+
+    describe("After a restart, a hold since 06-01 and an override made on 06-02 by a command under ignore", () => {
+      it("holds the valves", () => {
+        const override = makeThermostat({
+          rule: "manual",
+          endsAt: undefined,
+          since: msOf("2026-06-02T09:00"),
+        });
+        const world = restarted(
+          withThermostat(heldPair("2026-06-10T12:00", { manualChange: "ignore" }), override),
+        );
+        expect(tick(world).rooms.get(BUILDER_ROOM)?.season?.holdsValves).toBe(true);
+        const [, effects] = drive(world, 8, 5 * SECOND_MS);
+        expect(publishes(thermostatWrites(effects))).not.toContainEqual({
+          system_mode: "heat",
+          setpoint: 22,
+        });
+      });
+    });
+
+    describe("With a manual (until cancelled) override running when summer begins, under ignore", () => {
+      const base = pairOn("2026-05-31T23:00", "2026-06-01T00:00:30", { manualChange: "ignore" });
+      const world = withThermostat(
+        base,
+        makeThermostat({ rule: "manual", endsAt: undefined, since: msOf("2026-05-31T23:59:50") }),
+      );
+      const first = tick(world);
+      it("publishes the override all summer", () => {
+        expect(publishes(valveEffects(first, V))).toEqual([{ system_mode: "heat", setpoint: 22 }]);
+        const shown = answeredAll(world, first);
+        const confirmed = tick(later(shown, 2 * SECOND_MS));
+        let late: World = { ...next(shown, confirmed, 0), now: wall("2026-08-31T23:00") };
+        for (const id of [V, V2])
+          late = hear(late, { system_mode: "heat", setpoint: 22 }, nowOf(late), id);
+        const result = tick(later(late, SECOND_MS));
+        expect(thermostatWrites(result.effects)).toEqual([]);
+        expect(statusOf(result, V).target).toBe(22);
+      });
+      it("shows resumed", () => {
+        expect(first.rooms.get(BUILDER_ROOM)?.season?.state).toBe("resumed");
+      });
+    });
+
+    describe("With the state file unreadable", () => {
+      const base = pairOn("2026-05-31T23:00", "2026-06-01T00:00");
+      const result = tick({ ...base, thermostats: undefined });
+      it("holds no room", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.season).toBeUndefined();
+        expect(thermostatWrites(result.effects)).toEqual([]);
+      });
+      it("tracks no gate", () => {
+        expect(result.season).toMatchObject({ season: "summer", gate: undefined });
+      });
+    });
+
+    describe("With a hold of a room resolved no more (house live)", () => {
+      it("prunes it", () => {
+        const world = withHold(pairWorld(), NOW_MS - HOUR_MS, "gone");
+        expect(savedState(tick(world)).holds.has("gone")).toBe(false);
+      });
+    });
+
+    describe("With the outdoor source unavailable for 61 min", () => {
+      it("raises outdoor_unavailable", () => {
+        const base = pairWorld();
+        const world = withOutdoor(
+          base,
+          makeOutdoorReading({ state: "unavailable", since: nowOf(base) - 61 * MINUTE_MS }),
+        );
+        expect(problemsOf(tick(world), "outdoor_unavailable")).toEqual([
+          {
+            kind: "outdoor_unavailable",
+            subject: { kind: "sensor", id: BUILDER_OUTDOOR_SOURCE },
+            severity: "warning",
+            data: {},
+          },
+        ]);
+      });
+    });
+
+    describe("For the house", () => {
+      it("reports the season, the force, the next change, heating allowed, the gate and the outdoor aggregate", () => {
+        const base = pairWorld();
+        const forced: ForcedSeason = {
+          season: "winter",
+          at: NOW_MS - 2 * HOUR_MS,
+          until: msOf("2026-12-01T00:00"),
+        };
+        const gate: GateState = { state: "open", since: NOW_MS - 30 * HOUR_MS };
+        const state = base.thermostats ?? EMPTY_THERMOSTAT_STATE;
+        const world = withOutdoor(
+          { ...base, thermostats: { ...state, season: { forced, gate } } },
+          steadyOutdoor(base, 8),
+        );
+        expect(tick(world).season).toEqual({
+          season: "winter",
+          forced,
+          nextChange: { at: msOf("2027-03-01T00:00"), season: "autumn_spring" },
+          heating: { allowed: true, reason: "winter", since: forced.at },
+          gate,
+          outdoor: {
+            source: BUILDER_OUTDOOR_SOURCE,
+            celsius: 8,
+            samples: 1,
+            method: "average",
+            windowMs: 24 * HOUR_MS,
+            state: "available",
+          },
+        });
+      });
+      it("shows the season from the dates and no force at 00:00:30 after summer forced until 2026-12-01 00:00", () => {
+        const world = seasonWorld(
+          "trvzb",
+          "2026-11-30T23:00",
+          "2026-12-01T00:00:30",
+          SUMMER_FORCED,
+        );
+        expect(tick(world).season).toMatchObject({ season: "winter", forced: undefined });
+      });
+    });
+  });
+
+  describe("preview — the season hold", () => {
+    describe("With a room held", () => {
+      it("plans the hold's wanted state for its valves", () => {
+        const world = pairOn("2026-05-31T23:00", "2026-06-01T00:00");
+        const planned = preview(world)
+          .filter((w) => w.valveId === V)
+          .map((w) => w.values);
+        expect(planned).toContainEqual(FROST_HEAT);
       });
     });
   });

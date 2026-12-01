@@ -1431,6 +1431,33 @@ describe("adopt", () => {
         });
       });
     });
+    describe("With a force, a gate and a hold whose instants are later than now", () => {
+      it("each of them becomes now, and the force's end is kept", () => {
+        const until = nowMs + 2 * DAY_MS;
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          season: {
+            forced: { season: "summer", at: nowMs + DAY_MS, until },
+            gate: { state: "closed", since: nowMs + DAY_MS },
+          },
+          holds: new Map([
+            [BUILDER_ROOM, { since: nowMs + DAY_MS, droppedAt: nowMs + DAY_MS }],
+            ["other", { since: nowMs - MINUTE_MS, droppedAt: undefined }],
+          ]),
+        };
+        const clamped = clampThermostatState(state, nowMs);
+        expect(clamped.season).toEqual({
+          forced: { season: "summer", at: nowMs, until },
+          gate: { state: "closed", since: nowMs },
+        });
+        expect(clamped.holds).toEqual(
+          new Map([
+            [BUILDER_ROOM, { since: nowMs, droppedAt: nowMs }],
+            ["other", { since: nowMs - MINUTE_MS, droppedAt: undefined }],
+          ]),
+        );
+      });
+    });
     describe("With nothing later than now", () => {
       it("returns the same state", () => {
         const state: ThermostatState = {

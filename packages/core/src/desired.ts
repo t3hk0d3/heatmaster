@@ -1,5 +1,5 @@
 import { WEEKDAYS } from "./model.ts";
-import type { ValveDetection, Weekday, WindowAction } from "./model.ts";
+import type { SeasonOffAction, ValveDetection, Weekday, WindowAction } from "./model.ts";
 import { roundHalfUp } from "./rounding.ts";
 import { activePoint, fitWeek, normalizeDay } from "./schedule.ts";
 import { DAY_KEYS, SETTING_KEYS, members, valuesEqual } from "./settings.ts";
@@ -285,12 +285,13 @@ export function frostDesired(spec: ValveSpec, frostPreset: number): Desired {
 }
 
 /**
- * What an open window holds a valve at (W3), whatever its model: `frost_heat` is `heat` at
- * `celsius`, held in the valve's range and rounded to its step; `off` is `off`. Never scheduled.
+ * What an open window (W3) or the season's hold (S7) holds a valve at, whatever its model:
+ * `frost_heat` is `heat` at `celsius`, held in the valve's range and rounded to its step; `off` is
+ * `off`. Never scheduled.
  */
 export function windowWanted(
   spec: ValveSpec,
-  action: WindowAction,
+  action: WindowAction | SeasonOffAction,
   celsius: number,
 ): ThermostatWanted {
   return action === "off"
