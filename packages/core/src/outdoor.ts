@@ -72,9 +72,10 @@ const FALLBACK_STATE: Readonly<Record<"on" | "off", GateState["state"]>> = {
 };
 
 /**
- * One step of the gate's hysteresis rule. Without data, a saved gate is kept until the source has
- * been watched for a whole window (`watchedAt` undefined counts as watched that long), then the
- * fallback decides. Returns the given gate object when its state does not change.
+ * One step of the gate's hysteresis rule. Without data, the gate is kept until the source has been
+ * watched for a whole window (`watchedAt` undefined counts as watched that long), then the fallback
+ * decides; with no saved gate it is kept open, as it starts. Returns the given gate object when its
+ * state does not change.
  */
 export function gateStep(
   gate: GateState | undefined,
@@ -89,7 +90,7 @@ export function gateStep(
   if (settings.source === undefined) return { gate: turned("open"), reason: "no_source" };
   if (celsius === undefined) {
     const watching = watchedAt !== undefined && nowMs - watchedAt < settings.windowMs;
-    if (gate !== undefined && watching) return { gate: current, reason: "no_data" };
+    if (watching) return { gate: current, reason: "no_data" };
     const want = settings.fallback === "keep" ? current.state : FALLBACK_STATE[settings.fallback];
     return { gate: turned(want), reason: "no_data" };
   }

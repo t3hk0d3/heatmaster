@@ -210,6 +210,38 @@ describe("outdoor", () => {
       });
     });
 
+    describe("With no saved gate, no data, fallback off and the source watched since 1 h ago (a first start, Home Assistant loading)", () => {
+      const off = makeOutdoorSettings({ fallback: "off" });
+      const watchedAt = NOW - HOUR_MS;
+      it("is open since now, reason no_data, until a whole window has been watched", () => {
+        expect(gateStep(undefined, undefined, off, watchedAt, NOW)).toEqual({
+          gate: { state: "open", since: NOW },
+          reason: "no_data",
+        });
+        const last = watchedAt + DAY_MS - 1;
+        expect(gateStep(undefined, undefined, off, watchedAt, last).gate).toEqual({
+          state: "open",
+          since: last,
+        });
+      });
+      it("is closed once a whole window has been watched", () => {
+        const end = watchedAt + DAY_MS;
+        expect(gateStep(undefined, undefined, off, watchedAt, end).gate).toEqual({
+          state: "closed",
+          since: end,
+        });
+      });
+    });
+
+    describe("With a gate saved closed, no reading at all (no Home Assistant link) and fallback on", () => {
+      it("opens at once (C9)", () => {
+        expect(gateStep(CLOSED, undefined, SETTINGS, undefined, NOW)).toEqual({
+          gate: { state: "open", since: NOW },
+          reason: "no_data",
+        });
+      });
+    });
+
     describe("With no data, fallback keep and the gate closed", () => {
       it("stays closed", () => {
         const keep = makeOutdoorSettings({ fallback: "keep" });

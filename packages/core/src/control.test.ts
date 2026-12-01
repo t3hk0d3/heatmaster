@@ -65,6 +65,7 @@ import {
 } from "./model.ts";
 import type {
   Config,
+  OutdoorSettings,
   Room,
   RoomEntry,
   Schedule,
@@ -5728,10 +5729,14 @@ describe("control", () => {
   }
 
   /** The world with an outdoor source configured (the builders' rule) and its reading. */
-  function withOutdoor(world: World, reading: OutdoorReading): World {
+  function withOutdoor(
+    world: World,
+    reading: OutdoorReading,
+    outdoor: Partial<OutdoorSettings> = {},
+  ): World {
     const stored = storedOf(world);
     const settings = stored.config.settings;
-    const seasons = { ...settings.seasons, outdoor: makeOutdoorSettings() };
+    const seasons = { ...settings.seasons, outdoor: makeOutdoorSettings(outdoor) };
     const config = { ...stored.config, settings: { ...settings, seasons } };
     return { ...world, stored: { ...stored, config }, outdoor: reading };
   }
@@ -5842,6 +5847,32 @@ describe("control", () => {
         });
         expect(publishes(valveEffects(result, V))).toEqual([FROST_HEAT]);
         expect(publishes(valveEffects(result, V2))).toEqual([FROST_HEAT]);
+      });
+    });
+
+    describe("On a first start in autumn_spring with no saved gate, fallback off, and Home Assistant still loading", () => {
+      const base = pairWorld();
+      const state = base.thermostats ?? EMPTY_THERMOSTAT_STATE;
+      const fresh = {
+        ...base,
+        thermostats: { ...state, season: { ...state.season, gate: undefined } },
+      };
+      const loading = makeOutdoorReading({
+        state: "unknown",
+        since: nowOf(fresh),
+        watchedAt: nowOf(fresh),
+      });
+      const world = withOutdoor(fresh, loading, { fallback: "off" });
+      const result = tick(world);
+      it("saves the gate open since now", () => {
+        expect(savedState(result).season.gate).toEqual({ state: "open", since: nowOf(world) });
+      });
+      it("reports heating allowed with reason no_data", () => {
+        expect(result.season?.heating).toMatchObject({ allowed: true, reason: "no_data" });
+      });
+      it("holds no room", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.season).toBeUndefined();
+        expect(publishes(valveEffects(result, V))).not.toContainEqual(FROST_HEAT);
       });
     });
 
