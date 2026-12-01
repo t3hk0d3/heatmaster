@@ -53,6 +53,7 @@ import type {
   SeasonOffSettings,
   SeasonSetting,
   SeasonSettings,
+  SeasonStart,
   SensorRef,
   SetPoint,
   SettingValues,
@@ -238,25 +239,28 @@ export const arbWindowPatch: fc.Arbitrary<WindowPatch> = fc.record({
 
 const seasonName = fc.constantFrom<Season>("winter", "autumn_spring", "summer");
 
+/** Any valid season start dates: 1 to 6 unique dates (never 29 February), any seasons. */
+export const arbSeasonStarts: fc.Arbitrary<readonly SeasonStart[]> = fc
+  .uniqueArray(
+    fc.record({ month: fc.integer({ min: 1, max: 12 }), day: fc.integer({ min: 1, max: 28 }) }),
+    {
+      minLength: 1,
+      maxLength: 6,
+      selector: (d) => `${String(d.month)}-${String(d.day)}`,
+    },
+  )
+  .chain((dates) =>
+    fc.array(seasonName, { minLength: dates.length, maxLength: dates.length }).map((seasons) =>
+      dates.map((date, i) => ({
+        from: Temporal.PlainMonthDay.from(date),
+        season: seasons[i] ?? "winter",
+      })),
+    ),
+  );
+
 /** Any valid season settings: unique start dates (never 29 February), an outdoor gate. */
 const arbSeasonSettings: fc.Arbitrary<SeasonSettings> = fc.record({
-  starts: fc
-    .uniqueArray(
-      fc.record({ month: fc.integer({ min: 1, max: 12 }), day: fc.integer({ min: 1, max: 28 }) }),
-      {
-        minLength: 1,
-        maxLength: 6,
-        selector: (d) => `${String(d.month)}-${String(d.day)}`,
-      },
-    )
-    .chain((dates) =>
-      fc.array(seasonName, { minLength: dates.length, maxLength: dates.length }).map((seasons) =>
-        dates.map((date, i) => ({
-          from: Temporal.PlainMonthDay.from(date),
-          season: seasons[i] ?? "winter",
-        })),
-      ),
-    ),
+  starts: arbSeasonStarts,
   outdoor: fc.record({
     source: fc.option(fc.stringMatching(/^ha:(weather|sensor)\.[a-z0-9_]{1,8}$/), {
       nil: undefined,
@@ -526,6 +530,41 @@ const BUILDER_WEEK_DAY: readonly SetPoint[] = [
   presetPoint("06:30", "comfort"),
   presetPoint("22:00", "eco"),
 ];
+
+/** Reads `"12-01 winter"` entries as season starts. */
+export function startsOf(...entries: readonly string[]): readonly SeasonStart[] {
+  return entries.map((entry) => {
+    const [from = "", season = ""] = entry.split(" ");
+    return { from: Temporal.PlainMonthDay.from(`--${from}`), season: season as Season };
+  });
+}
+
+/**
+ * A week whose every day is told apart: weekday `i` (Monday 0) holds one point at 00:00 of
+ * `base + i` °C. Season weeks built with different bases never share a day.
+ */
+export function markedWeek(base: number): Week {
+  const day = (i: number): readonly SetPoint[] => [
+    { time: Temporal.PlainTime.from("00:00"), preset: undefined, temperature: base + i },
+  ];
+  return {
+    mon: day(0),
+    tue: day(1),
+    wed: day(2),
+    thu: day(3),
+    fri: day(4),
+    sat: day(5),
+    sun: day(6),
+  };
+}
+
+/** `BUILDER_SCHEDULE` with the given season settings and default week (`markedWeek(0)`). */
+export function seasonSchedule(
+  seasons: Schedule["seasons"],
+  defaultWeek: Week = markedWeek(0),
+): Schedule {
+  return { id: BUILDER_SCHEDULE, name: "Default", defaultWeek, seasons };
+}
 
 /** The same day on all seven weekdays. */
 export function weekOf(day: readonly SetPoint[]): Week {

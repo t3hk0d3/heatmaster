@@ -95,6 +95,17 @@ export type {
   RawWindow,
   RawWindowTemperature,
 } from "./validation.ts";
+export {
+  activeForce,
+  forcedUntil,
+  nextSeasonChange,
+  seasonByDates,
+  seasonOf,
+  seasonSetting,
+  seasonSince,
+  seasonWeek,
+} from "./season.ts";
+export type { ForcedSeason } from "./season.ts";
 export { aggregate, freshness } from "./temperature.ts";
 export type { Freshness, RoomTemperature, SensorReading } from "./temperature.ts";
 export {
