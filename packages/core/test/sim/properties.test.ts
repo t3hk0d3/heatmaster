@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   BUCKET,
   SCHEDULE,
+  SCHEDULE_SKEW_MS,
+  TRVZB_SPEC,
+  TRV_ZBT_SPEC,
   WEEKDAYS,
   activeForce,
   configToRaw,
@@ -10,20 +13,24 @@ import {
   GROUPS,
   clampTarget,
   confirmedWeek,
+  effectivePresets,
+  encodeDay,
   findProfile,
   fitted,
   groupOf,
   reconcile,
   resolveRooms,
+  resolveWeek,
   roomLimits,
   roomWeek,
   sensorId,
   weekKey,
 } from "../../src/index.ts";
-import { Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
+import { Z2M_DAY_PAYLOAD, Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
 import {
   HOUR_MS,
   MINUTE_MS,
+  SIM_START_MS,
   createSimDriver,
   desiredTexts,
   inSyncValve,
@@ -47,17 +54,23 @@ import {
   sensorOf,
   weekMissedAfterRelease,
   weeksMissedInRow,
-  zbtResidual,
 } from "./faults.ts";
+import { BUILDER_NOW } from "../builders.ts";
 import { factoryWeek, reported } from "./valve.ts";
 import type {
+  Config,
   Effect,
+  ForcedSeason,
   Ledger,
   Room,
+  Season,
+  SeasonStart,
   SettingKey,
   SettingValue,
   Thermostat,
   ValveRecord,
+  Week,
+  Weekday,
   World,
 } from "../../src/index.ts";
 import type {
@@ -73,7 +86,7 @@ import type {
   Variant,
 } from "./faults.ts";
 import type { SimDriver } from "./driver.ts";
-import type { SimValve } from "./valve.ts";
+import type { DayTexts, SimValve } from "./valve.ts";
 
 // What one plan produces -----------------------------------------------------------------------
 
@@ -82,6 +95,7 @@ const IDS = [
   "convergence.values",
   "convergence.zbtDays",
   "convergence.releasing",
+  "convergence.composite",
   "budget.perValve",
   "budget.perGroup",
   "budget.refreshBackoff",
@@ -102,6 +116,9 @@ const IDS = [
   "own.schedule",
   "one.matches",
   "keep.value",
+  "season.slots",
+  "season.writes.held",
+  "season.writes.dateChange",
 ] as const;
 type Id = (typeof IDS)[number];
 
@@ -464,10 +481,9 @@ function converge(rig: Rig, found: (id: Id, text: string) => void): void {
     const days = truth.schedules[model === "trvzb" ? 1 : 3];
     const text = JSON.stringify(days);
     if (text !== JSON.stringify(wanted)) {
-      found(
-        model === "trvzb" ? "convergence.values" : "convergence.zbtDays",
-        `${valveId} in ${room.id}: days ${text}, wanted ${JSON.stringify(wanted)}`,
-      );
+      const message = `${valveId} in ${room.id}: days ${text}, wanted ${JSON.stringify(wanted)}`;
+      found(model === "trvzb" ? "convergence.values" : "convergence.zbtDays", message);
+      found("convergence.composite", message);
     }
     if (model === "trv_zbt" && truth.activeGroup !== 3) {
       found("convergence.values", `${valveId}: active group ${String(truth.activeGroup)}`);
@@ -486,6 +502,191 @@ function converge(rig: Rig, found: (id: Id, text: string) => void): void {
       );
     }
   }
+}
+
+// Seasons (plan 3c) ------------------------------------------------------------------------------
+
+/** The schedule group whose days a valve runs: the TRVZB's only one, the TRV-ZBT's group 3. */
+function slotsOf(sim: SimDriver, valveId: string): DayTexts | undefined {
+  const valve = sim.valve(valveId);
+  return valve.truth().schedules[valve.model === "trvzb" ? 1 : 3];
+}
+
+/** A start's date as one comparable number: 17 November is 1117. */
+function startDay(start: SeasonStart): number {
+  return Number(start.from.monthCode.slice(1)) * 100 + start.from.day;
+}
+
+/**
+ * The test's own reading of S4 and the season dates: the force while it still steers the week
+ * (until two minutes after its end) on the dates from the one it was made on that begin before its
+ * end; otherwise the season of the latest start on or before the date, or the year's last start.
+ */
+function seasonOfDate(
+  config: Config,
+  forced: ForcedSeason | undefined,
+  date: Temporal.PlainDate,
+  zone: string,
+  nowMs: number,
+): Season {
+  if (forced !== undefined && nowMs < forced.until + SCHEDULE_SKEW_MS) {
+    const madeOn = Temporal.Instant.fromEpochMilliseconds(forced.at)
+      .toZonedDateTimeISO(zone)
+      .toPlainDate();
+    const begins = date.toZonedDateTime({ timeZone: zone }).startOfDay().epochMilliseconds;
+    if (Temporal.PlainDate.compare(madeOn, date) <= 0 && begins < forced.until) {
+      return forced.season;
+    }
+  }
+  const starts = [...config.settings.seasons.starts].sort((a, b) => startDay(a) - startDay(b));
+  const today = date.month * 100 + date.day;
+  const latest = starts.at(-1);
+  if (latest === undefined) throw new Error("no season start");
+  return (starts.filter((start) => startDay(start) <= today).at(-1) ?? latest).season;
+}
+
+/**
+ * The days a valve of the room should hold at `nowMs` by S3, computed apart from the core: slot
+ * `d` holds the day of the season in force on the first date, from the date of
+ * `nowMs − SCHEDULE_SKEW_MS`, whose weekday is `d`; a season run as `default` or `off` gives the
+ * default week's day.
+ */
+function seasonSlots(
+  config: Config,
+  room: Room,
+  valveId: string,
+  forced: ForcedSeason | undefined,
+  nowMs: number,
+  zone: string,
+): DayTexts {
+  const schedule = config.schedules.find((s) => s.id === room.scheduleId);
+  if (schedule === undefined) throw new Error(`no schedule ${room.scheduleId}`);
+  const anchor = Temporal.Instant.fromEpochMilliseconds(nowMs - SCHEDULE_SKEW_MS)
+    .toZonedDateTimeISO(zone)
+    .toPlainDate();
+  const week = { ...schedule.defaultWeek } as Record<Weekday, Week[Weekday]>;
+  for (let i = 0; i < WEEKDAYS.length; i++) {
+    const date = anchor.add({ days: i });
+    const day = WEEKDAYS[date.dayOfWeek - 1] ?? "mon";
+    const season = seasonOfDate(config, forced, date, zone, nowMs);
+    const setting = schedule.seasons[season] ?? { kind: season === "summer" ? "off" : "default" };
+    week[day] = setting.kind === "week" ? setting.week[day] : schedule.defaultWeek[day];
+  }
+  const spec = slotOf(valveId) === 0 ? TRVZB_SPEC : TRV_ZBT_SPEC;
+  const days = fitted(resolveWeek(week, effectivePresets(config, room)), spec).days;
+  const texts = {} as Record<Weekday, string>;
+  for (const day of WEEKDAYS) texts[day] = encodeDay(days[day], spec.slotCount);
+  return texts;
+}
+
+/**
+ * season.slots at this moment: with writes not held and both stores readable, each managed valve
+ * in a room holds `seasonSlots`.
+ */
+function checkSlots(sim: SimDriver, found: (id: Id, text: string) => void): void {
+  const world = sim.world();
+  const config = world.stored?.config;
+  if (
+    world.configState !== "ok" ||
+    config === undefined ||
+    world.ledger === undefined ||
+    config.settings.holdWrites
+  ) {
+    return;
+  }
+  const kinds = kindsOf(world);
+  const nowMs = world.now.epochMilliseconds;
+  for (const room of resolvedRooms(world)) {
+    for (const { valveId } of room.valves) {
+      if (kinds.get(valveId) !== "managed") continue;
+      const wanted = seasonSlots(
+        config,
+        room,
+        valveId,
+        world.thermostats?.season.forced,
+        nowMs,
+        world.now.timeZoneId,
+      );
+      const held = slotsOf(sim, valveId);
+      if (JSON.stringify(held) !== JSON.stringify(wanted)) {
+        const at = world.now.toPlainDateTime().toString();
+        found(
+          "season.slots",
+          `${valveId} in ${room.id} at ${at}: days ${JSON.stringify(held)}, wanted ${JSON.stringify(wanted)}`,
+        );
+      }
+    }
+  }
+}
+
+/** The day texts a publish carries, by weekday, as the valve's binding sends them. */
+function daysWritten(valveId: string, effect: Effect): Partial<Record<Weekday, string>> {
+  if (effect.kind !== "publish") return {};
+  const payload = bindingFor(valveId).encode(effect.values);
+  const days: Partial<Record<Weekday, string>> = {};
+  for (const day of WEEKDAYS) {
+    const text = payload[Z2M_DAY_PAYLOAD[day]];
+    if (typeof text === "string") days[day] = text;
+  }
+  return days;
+}
+
+/**
+ * season.writes: in a plan without a fate or compete fault, at every tick, for each valve:
+ * - held: no unmarked day write carries a day the valve's slot held just before the tick;
+ * - dateChange: when the valve held the room's whole week of the tick before, and the week now
+ *   differs from it only because time moved (the same config and saved force, read at both
+ *   instants), the tick writes at most one slot to it.
+ * A write is marked when its record in the tick's memory says so (a start or a 24 h re-assert).
+ */
+function watchSeasonWrites(rig: Rig, found: (id: Id, text: string) => void): void {
+  const { sim } = rig;
+  let before = new Map<string, DayTexts | undefined>();
+  let previousMs: number | undefined;
+  sim.beforeTick(() => {
+    before = new Map(VALVE_IDS.map((valveId) => [valveId, slotsOf(sim, valveId)]));
+  });
+  /** The valve held the room's whole week of `lastMs`, which time alone changed by `nowMs`. */
+  const dateAlone = (world: World, valveId: string, lastMs: number): boolean => {
+    const nowMs = world.now.epochMilliseconds;
+    const reconciled = reconcile(world);
+    const config = reconciled.stored?.config;
+    const kinds = kindsOf({ ...world, stored: reconciled.stored, ledger: reconciled.ledger });
+    const rooms = resolvedRooms({ ...world, stored: reconciled.stored });
+    const room = rooms.find((r) => r.valves.some((v) => v.valveId === valveId));
+    if (config === undefined || room === undefined || kinds.get(valveId) !== "managed") {
+      return false;
+    }
+    const saved = world.thermostats?.season.forced;
+    const model = MODELS[slotOf(valveId)];
+    const was = desiredTexts(config, rooms, room.id, model, activeForce(saved, lastMs), lastMs);
+    const now = desiredTexts(config, rooms, room.id, model, activeForce(saved, nowMs), nowMs);
+    const held = JSON.stringify(before.get(valveId));
+    return JSON.stringify(was) !== JSON.stringify(now) && held === JSON.stringify(was);
+  };
+  rig.onStep(({ world, effects, result }) => {
+    const lastMs = previousMs;
+    previousMs = world.now.epochMilliseconds;
+    for (const valveId of VALVE_IDS) {
+      const held = before.get(valveId);
+      const records = result.memory.valves.get(valveId)?.groups.schedule?.writes ?? [];
+      const tag = `${valveId} at ${world.now.toPlainDateTime().toString()}`;
+      let slots = 0;
+      for (const { at, effect } of effects) {
+        if (valveOf(effect) !== valveId || records.some((r) => r.at === at && r.marked)) continue;
+        const written = daysWritten(valveId, effect);
+        slots += Object.keys(written).length;
+        for (const [day, text] of Object.entries(written)) {
+          if (held?.[day as Weekday] === text) {
+            found("season.writes.held", `${tag}: wrote ${day} ${text}, which it held`);
+          }
+        }
+      }
+      if (slots > 1 && lastMs !== undefined && dateAlone(world, valveId, lastMs)) {
+        found("season.writes.dateChange", `${tag}: ${String(slots)} slots for a date change`);
+      }
+    }
+  });
 }
 
 // The room thermostat (plan 3a, Task 6) --------------------------------------------------------
@@ -585,9 +786,10 @@ function expectedAfter(sim: SimDriver, turn: TurnMade): Thermostat | undefined {
 /**
  * Watches the plan for P-own and P-keep until `stop`:
  * - P-own: in a plan with nothing done by hand at a valve, no competing writer and no battery
- *   swap, every room stays on its schedule, until the documented residual limit of a lost TRV-ZBT
- *   week is reached (`zbtResidual`), or a valve moves rooms while a thermostat write to it is in
- *   flight (`writeMovedInFlight`, a late write's known limit).
+ *   swap, every room stays on its schedule, until a valve moves rooms while a thermostat write to
+ *   it is in flight (`writeMovedInFlight`, a late write's known limit). A lost TRV-ZBT week is no
+ *   longer left out: its days are read back (plan 3c), so a week that did not land is asked for
+ *   and written again, never confirmed from Zigbee2MQTT's echo.
  * - P-keep: in a plan with one turn and, after it, only faults P-own covers and no change of
  *   rooms or stores, the room's thermostat holds what the turn left until it ends, and it is adopted
  *   unless the valve stopped showing it before Heatmaster heard it.
@@ -610,9 +812,9 @@ function watchThermostats(
   const elapsed = (): string => `${String(Math.round(sim.elapsed() / 1000))}s`;
   rig.onStep(() => {
     if (!watching) return;
-    // The documented residual limit of a lost TRV-ZBT week (`zbtResidual`), and a write in flight
-    // across a room move (`writeMovedInFlight`).
-    if (own && !zbtResidual(rig.zbtWeekWrites()) && !rig.writeMovedInFlight()) {
+    // A thermostat write in flight across a room move (`writeMovedInFlight`): the room thermostat's
+    // known limit, a Heatmaster write that lands late may be taken for a person's change.
+    if (own && !rig.writeMovedInFlight()) {
       for (const [roomId, t] of sim.thermostats().rooms) {
         found("own.schedule", `${roomId} is ${describeState(t)} at ${elapsed()}`);
       }
@@ -678,10 +880,12 @@ function oneTurn(
   slot: Slot,
   clicks: number,
   found: (id: Id, text: string) => void,
+  idle: () => void = () => undefined,
 ): void {
   const { sim } = rig;
   const valveId = VALVE_IDS[slot];
   rig.advance(3 * HOUR_MS, MINUTE_MS);
+  idle();
   const placed = managedRoom(sim, valveId);
   // As for convergence: writes must not be held and both stores readable.
   const { configState, stored } = sim.config();
@@ -712,9 +916,18 @@ function oneTurn(
 
 // Running a plan ---------------------------------------------------------------------------------
 
+/** The faults season.writes leaves out: a request's fate and a competing writer. */
+const FATED: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
+
 const memo = new Map<string, Report>();
 
-function execute(plan: FaultPlan): Readonly<{ report: Map<Id, string[]>; rig: Rig }> {
+/**
+ * `watch` is given the rig before the plan runs, to look at every step, and the report's `found`.
+ */
+function execute(
+  plan: FaultPlan,
+  watch: (rig: Rig, found: (id: Id, text: string) => void) => void = () => undefined,
+): Readonly<{ report: Map<Id, string[]>; rig: Rig }> {
   const found = new Map<Id, string[]>();
   const add = (id: Id, text: string): void => {
     const list = found.get(id) ?? [];
@@ -727,12 +940,24 @@ function execute(plan: FaultPlan): Readonly<{ report: Map<Id, string[]>; rig: Ri
     plan.steps.some((s) => s.k === "swap"),
     add,
   );
-  const watch = watchThermostats(rig, plan, add);
+  const thermostats = watchThermostats(rig, plan, add);
+  if (!plan.steps.some((s) => FATED.has(s.k))) watchSeasonWrites(rig, add);
+  watch(rig, add);
+  // season.slots: at quiesce, and at every step of the idle hours before P-one's turn.
+  let quiesced = false;
+  rig.onStep(() => {
+    if (quiesced) checkSlots(rig.sim, add);
+  });
   rig.run(plan);
   quiesce(rig.sim);
   converge(rig, add);
-  watch.stop();
-  if (plan.turn !== undefined) oneTurn(rig, plan.turn.valve, plan.turn.clicks, add);
+  checkSlots(rig.sim, add);
+  thermostats.stop();
+  quiesced = true;
+  const idle = (): void => {
+    quiesced = false;
+  };
+  if (plan.turn !== undefined) oneTurn(rig, plan.turn.valve, plan.turn.clicks, add, idle);
   return { report: found, rig };
 }
 
@@ -762,9 +987,10 @@ function holds(arbitrary: fc.Arbitrary<FaultPlan>, ids: readonly Id[]): void {
 }
 
 /**
- * Per-test timeouts. Measured under `FC_PROFILE=ci` (50 runs): the fast-check properties take up to
- * 20 s, so their budget is 6x that, which also covers the dev profile's 100 capped runs. The fixed
- * plans below take up to 1.6 s, so their budget is about 12x that.
+ * Per-test timeouts. The first property over each kind of plan runs the plans; the others read the
+ * memo. Measured under `FC_PROFILE=ci` (50 runs, plan 3c): those first properties take up to 71 s,
+ * the fixed plans below up to 4 s. The dev profile's 100 capped runs take about twice as long and
+ * may exceed the budget on a slow machine.
  */
 const SLOW_MS = 120 * 1000;
 const PLAN_MS = 20 * 1000;
@@ -795,6 +1021,28 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       ]);
       propertyTest("no valve is left in releasing unless it is unreachable", [
         "convergence.releasing",
+      ]);
+      propertyTest("every valve's slots equal the composite week at quiesce", [
+        "convergence.composite",
+      ]);
+    });
+  });
+
+  describe("season.slots", () => {
+    describe("At every quiesced moment", () => {
+      propertyTest("each valve's slot d holds the day of the season of the next date that is a d", [
+        "season.slots",
+      ]);
+    });
+  });
+
+  describe("season.writes", () => {
+    describe("Without a fate or compete fault", () => {
+      propertyTest("no unmarked day write carries a day the valve's slot already holds", [
+        "season.writes.held",
+      ]);
+      propertyTest("no tick writes more than one slot per valve for a date change alone", [
+        "season.writes.dateChange",
       ]);
     });
   });
@@ -1082,17 +1330,18 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         "the week is sent at least once and at most 7 times in 24 h, and every property holds",
         () => {
           const { report, rig } = execute(plan);
-          // One week, lost however often it is sent: P-own covers it.
-          expect(zbtResidual(rig.zbtWeekWrites())).toBe(false);
           nothingBroken(report);
-          const weeks = rig.sim
-            .effectsOf(VALVE_IDS[1], "publish")
-            .filter((e) => e.at > 6 * 60 * 1000 && e.at <= 24 * HOUR_MS + 6 * 60 * 1000)
-            .filter(
-              (e) => e.effect.kind === "publish" && Object.hasOwn(e.effect.values, "day_mon"),
-            );
-          expect(weeks.length).toBeGreaterThanOrEqual(1);
-          expect(weeks.length).toBeLessThanOrEqual(7);
+          // The change midnight gives Monday's slot a new desired day at 00:02, whose writes count
+          // apart, as budget.perGroup counts each desired value apart.
+          const sent = new Map<string, number>();
+          for (const e of rig.sim.effectsOf(VALVE_IDS[1], "publish")) {
+            if (e.at <= 6 * 60 * 1000 || e.at > 24 * HOUR_MS + 6 * 60 * 1000) continue;
+            if (e.effect.kind !== "publish" || !Object.hasOwn(e.effect.values, "day_mon")) continue;
+            const monday = JSON.stringify(e.effect.values.day_mon);
+            sent.set(monday, (sent.get(monday) ?? 0) + 1);
+          }
+          expect(sent.size).toBeGreaterThanOrEqual(1);
+          for (const count of sent.values()) expect(count).toBeLessThanOrEqual(7);
         },
         PLAN_MS,
       );
@@ -1136,7 +1385,7 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         turn: { valve: 0, clicks: 1 },
       };
       it(
-        "P-own leaves it out (the documented residual limit) and every other property holds",
+        "P-own covers it now that the TRV-ZBT's days are read back, and every property holds",
         () => {
           const { report, rig } = execute(plan);
           expect(weekMissedAfterRelease(rig.zbtWeekWrites())).toBe(true);
@@ -1222,8 +1471,300 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         "P-own covers it (one missed write) and every property holds",
         () => {
           const { report, rig } = execute(plan);
-          expect(zbtResidual(rig.zbtWeekWrites())).toBe(false);
+          expect(weeksMissedInRow(rig.zbtWeekWrites())).toBe(false);
           nothingBroken(report);
+        },
+        PLAN_MS,
+      );
+    });
+
+    /** The plan's steps start at 12:06 on Monday 16 November, once the prelude joined the valves. */
+    const STEPS_START_MS = SIM_START_MS + 6 * MINUTE_MS;
+    const zone = BUILDER_NOW.timeZoneId;
+    /** A wall time in the house's zone, `"2026-11-17T00:02"`. */
+    const msOf = (text: string): number =>
+      Temporal.PlainDateTime.from(text).toZonedDateTime(zone).epochMilliseconds;
+    /** A wait from where the steps before it end (`fromMs`) until the wall time `to`. */
+    const waitTo = (fromMs: number, to: string): Fault => ({
+      k: "wait",
+      seconds: (msOf(to) - fromMs) / 1000,
+    });
+    /** The day texts of the publishes to a valve made from `fromMs` to `toMs`, with their times. */
+    const dayWrites = (
+      rig: Rig,
+      valveId: string,
+      fromMs: number,
+      toMs: number,
+    ): readonly Readonly<{ at: number; days: Partial<Record<Weekday, string>> }>[] =>
+      rig.sim
+        .log()
+        .filter(({ at }) => at >= fromMs && at <= toMs)
+        .flatMap(({ at, effect }) => {
+          if (valveOf(effect) !== valveId) return [];
+          const days = daysWritten(valveId, effect);
+          return Object.keys(days).length === 0 ? [] : [{ at, days }];
+        });
+    /** The texts a valve of the room should hold at `nowMs` under `forced`, in the rig's config. */
+    const textsAt = (
+      rig: Rig,
+      roomId: RoomName,
+      slot: Slot,
+      forced: ForcedSeason | undefined,
+      nowMs: number,
+    ): DayTexts => {
+      const config = rig.model();
+      const rooms = resolveRooms(config, modelMembership(["a", "b"])).rooms;
+      return desiredTexts(config, rooms, roomId, MODELS[slot], forced, nowMs);
+    };
+    const ROOM_OF: Readonly<Record<Slot, RoomName>> = { 0: "a", 1: "b" };
+    /**
+     * season.slots at every step from `from` to `to`: these plans are quiet there (no fault, both
+     * valves joined by about 14:30), so every moment in it is a quiesced moment, the change
+     * midnight included.
+     */
+    const slotsFrom = (
+      rig: Rig,
+      found: (id: Id, text: string) => void,
+      from: string,
+      to: string,
+    ): void => {
+      rig.onStep(() => {
+        const nowMs = rig.sim.now();
+        if (nowMs >= msOf(from) && nowMs <= msOf(to)) checkSlots(rig.sim, found);
+      });
+    };
+    /** Runs the plan once, on the first test that asks for it. */
+    const lazily = <T>(make: () => T): (() => T) => {
+      let made: { value: T } | undefined;
+      return () => {
+        made ??= { value: make() };
+        return made.value;
+      };
+    };
+
+    describe("With a change on Tuesday, a restart at 23:59 and the HA link down until 00:05 (restart across the change midnight)", () => {
+      const restartAt = msOf("2026-11-16T23:59");
+      const endAt = msOf("2026-11-17T01:05");
+      const plan: FaultPlan = {
+        initial,
+        steps: [
+          waitTo(STEPS_START_MS, "2026-11-16T23:59"),
+          { k: "link", name: "ha", up: false },
+          { k: "restart" },
+          waitTo(restartAt, "2026-11-17T00:05"),
+          { k: "link", name: "ha", up: true },
+          waitTo(msOf("2026-11-17T00:05"), "2026-11-17T01:05"),
+        ],
+      };
+      /** Per valve, the Tuesday each step from 00:00 to 01:05 found it running, when not winter's. */
+      const notWinter: string[] = [];
+      /** When the TRVZB was sent a marked schedule write after the restart. */
+      const marked: number[] = [];
+      const run = lazily(() =>
+        execute(plan, (watched, found) => {
+          slotsFrom(watched, found, "2026-11-16T15:00", "2026-11-17T01:05");
+          watched.onStep(({ world, result }) => {
+            const records = result.memory.valves.get(VALVE_IDS[0])?.groups.schedule?.writes ?? [];
+            const nowMs = world.now.epochMilliseconds;
+            if (
+              nowMs > restartAt &&
+              nowMs <= endAt &&
+              records.some((r) => r.at === nowMs && r.marked)
+            ) {
+              marked.push(nowMs);
+            }
+            if (nowMs < msOf("2026-11-17T00:00") || nowMs > endAt) return;
+            for (const slot of SLOTS) {
+              const valve = watched.sim.valve(VALVE_IDS[slot]);
+              const truth = valve.truth();
+              const winter = textsAt(
+                watched,
+                ROOM_OF[slot],
+                slot,
+                undefined,
+                msOf("2026-11-17T12:00"),
+              );
+              const running = truth.schedules[slot === 0 ? 1 : truth.activeGroup]?.tue;
+              if (running !== winter.tue) {
+                notWinter.push(
+                  `${VALVE_IDS[slot]} at ${world.now.toPlainTime().toString()}: ${String(running)}`,
+                );
+              }
+            }
+          });
+        }),
+      );
+      it(
+        "the valves run the winter days from 00:00",
+        () => {
+          nothingBroken(run().report);
+          expect(notWinter).toEqual([]);
+        },
+        PLAN_MS,
+      );
+      it(
+        "no write burst follows the restart",
+        () => {
+          const { rig } = run();
+          const winterMonday = (slot: Slot): string =>
+            textsAt(rig, ROOM_OF[slot], slot, undefined, msOf("2026-11-17T12:00")).mon;
+          // The TRVZB: only its marked whole week, as at every start; with Home Assistant down it is
+          // sent at 00:02, so it already carries the winter Monday. The TRV-ZBT, whose days are read
+          // back and were written ahead: Monday's slot at 00:02 alone.
+          const winter = textsAt(rig, "a", 0, undefined, msOf("2026-11-17T12:00"));
+          expect(dayWrites(rig, VALVE_IDS[0], restartAt, endAt)).toEqual([
+            { at: msOf("2026-11-17T00:02"), days: winter },
+          ]);
+          expect(marked).toEqual([msOf("2026-11-17T00:02")]);
+          expect(dayWrites(rig, VALVE_IDS[1], restartAt, endAt)).toEqual([
+            { at: msOf("2026-11-17T00:02"), days: { mon: winterMonday(1) } },
+          ]);
+        },
+        PLAN_MS,
+      );
+    });
+
+    // At 18:00 rather than at 12:00: the rig's factory TRV-ZBT is still joining until about 14:30.
+    describe("With summer forced at 18:00, then the next start", () => {
+      const forcedAt = msOf("2026-11-16T18:00");
+      const plan: FaultPlan = {
+        initial,
+        steps: [
+          waitTo(STEPS_START_MS, "2026-11-16T18:00"),
+          { k: "force", season: "summer" },
+          waitTo(forcedAt, "2026-11-17T00:10"),
+        ],
+      };
+      const forced: ForcedSeason = {
+        season: "summer",
+        at: forcedAt,
+        until: msOf("2026-11-17T00:00"),
+      };
+      /** Per step around the start: the saved force and the one the status shows. */
+      const seen: { at: number; saved: boolean; shown: boolean }[] = [];
+      const run = lazily(() =>
+        execute(plan, (watched, found) => {
+          slotsFrom(watched, found, "2026-11-16T18:01", "2026-11-17T00:10");
+          watched.onStep(({ result }) => {
+            const nowMs = watched.sim.now();
+            if (nowMs < msOf("2026-11-16T23:59") || nowMs > msOf("2026-11-17T00:03")) return;
+            seen.push({
+              at: nowMs,
+              saved: watched.sim.thermostats().season.forced !== undefined,
+              shown: result.season?.forced !== undefined,
+            });
+          });
+        }),
+      );
+      it(
+        "today's slot is written at once",
+        () => {
+          const { report, rig } = run();
+          nothingBroken(report);
+          for (const slot of SLOTS) {
+            const summer = textsAt(rig, ROOM_OF[slot], slot, forced, forcedAt).mon;
+            const writes = dayWrites(rig, VALVE_IDS[slot], forcedAt, forcedAt + 30 * 1000);
+            expect(
+              writes.map((w) => w.days.mon),
+              VALVE_IDS[slot],
+            ).toEqual([summer]);
+          }
+        },
+        PLAN_MS,
+      );
+      it(
+        "the force ends at the start",
+        () => {
+          const { rig } = run();
+          const at = (text: string) => seen.find((s) => s.at === msOf(text));
+          expect(at("2026-11-16T23:59:30")).toMatchObject({ saved: true, shown: true });
+          expect(at("2026-11-17T00:00")).toMatchObject({ saved: true, shown: false });
+          expect(at("2026-11-17T00:01:30")).toMatchObject({ saved: true, shown: false });
+          expect(at("2026-11-17T00:02")).toMatchObject({ saved: false, shown: false });
+          for (const slot of SLOTS) {
+            const winter = textsAt(rig, ROOM_OF[slot], slot, undefined, msOf("2026-11-17T12:00"));
+            const after = dayWrites(
+              rig,
+              VALVE_IDS[slot],
+              msOf("2026-11-17T00:00"),
+              msOf("2026-11-17T00:10"),
+            );
+            expect(
+              after.map((w) => w.days),
+              VALVE_IDS[slot],
+            ).toEqual([{ mon: winter.mon }]);
+          }
+        },
+        PLAN_MS,
+      );
+    });
+
+    describe("With a TRV-ZBT knob hold through a written-ahead day (knob hold through a written-ahead day)", () => {
+      const knobAt = msOf("2026-11-17T00:00:30");
+      const endAt = msOf("2026-11-17T01:00");
+      const plan: FaultPlan = {
+        initial,
+        steps: [
+          waitTo(STEPS_START_MS, "2026-11-17T00:00:30"),
+          { k: "knob", valve: 1, clicks: 3 },
+          waitTo(knobAt, "2026-11-17T01:00"),
+        ],
+      };
+      /** Room b's thermostat at every step from the knob turn to 01:00. */
+      const states: Thermostat[] = [];
+      /** What the TRV-ZBT shows at 01:00. */
+      let shown: Readonly<{ mode: string; setpoint: number }> | undefined;
+      const run = lazily(() =>
+        execute(plan, (watched, found) => {
+          slotsFrom(watched, found, "2026-11-16T15:00", "2026-11-17T01:00");
+          watched.onStep(() => {
+            const nowMs = watched.sim.now();
+            if (nowMs > knobAt && nowMs <= endAt) states.push(thermostatOf(watched.sim, "b"));
+            if (nowMs === endAt) shown = watched.sim.valve(VALVE_IDS[1]).truth();
+          });
+        }),
+      );
+      it(
+        "the override is kept",
+        () => {
+          const { report, rig } = run();
+          nothingBroken(report);
+          // The day written ahead during the hold: Monday's slot at 00:02.
+          expect(dayWrites(rig, VALVE_IDS[1], knobAt, endAt).map((w) => w.at)).toEqual([
+            msOf("2026-11-17T00:02"),
+          ]);
+          // Adopted from the knob's 17.5 at the next step, then the same override until 01:00.
+          const adopted = states.findIndex((t) => t.kind === "override");
+          expect(adopted).toBeGreaterThanOrEqual(0);
+          expect(adopted).toBeLessThanOrEqual(1);
+          expect(new Set(states.slice(adopted).map(describeState))).toEqual(
+            new Set(["override 17.5"]),
+          );
+          expect(shown).toMatchObject({ mode: "heat", setpoint: 17.5 });
+        },
+        PLAN_MS,
+      );
+      it(
+        "no thermostat write is sent",
+        () => {
+          const { rig } = run();
+          // From the day write on: before it, the override's own write took the hold to `heat`.
+          const dayAt = msOf("2026-11-17T00:02");
+          const writes = rig.sim
+            .log()
+            .filter(
+              ({ at, effect }) => at >= dayAt && at <= endAt && valveOf(effect) === VALVE_IDS[1],
+            )
+            .filter(({ effect }) => {
+              const payload = payloadOf(rig.sim, VALVE_IDS[1], effect);
+              return (
+                effect.kind === "publishSetpoint" ||
+                (payload !== undefined &&
+                  (Object.hasOwn(payload, Z2M_KEYS.mode) ||
+                    Object.hasOwn(payload, Z2M_KEYS.setpoint)))
+              );
+            });
+          expect(writes).toEqual([]);
         },
         PLAN_MS,
       );

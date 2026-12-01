@@ -12,6 +12,8 @@ import type {
   PresetName,
   Room,
   Schedule,
+  SeasonChoice,
+  SeasonStart,
   SetPoint,
   SettingKey,
   SettingValue,
@@ -73,8 +75,33 @@ const VARIANTS: readonly (readonly SetPoint[])[] = [
 export type Variant = 0 | 1 | 2;
 export type Placement = readonly [RoomName | null, RoomName | null];
 
+/**
+ * The seasons of the plans: Autumn/Spring from 10 November, Winter from 17 November. A plan starts
+ * on Monday 16 November at noon (`SIM_START_MS`), so every plan that runs past Tuesday 17 November
+ * 00:00 crosses a change; every quiesce does.
+ */
+export const SIM_SEASON_STARTS: readonly SeasonStart[] = [
+  { from: Temporal.PlainMonthDay.from("11-10"), season: "autumn_spring" },
+  { from: Temporal.PlainMonthDay.from("11-17"), season: "winter" },
+];
+
+/**
+ * A schedule of the variant `v`: Autumn/Spring runs its default week, `VARIANTS[v]`; Winter its own
+ * week, the next variant; Summer its own week, the one after. So the three seasons differ on every
+ * day, and a forced season changes every slot that holds another season's day.
+ */
 function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
-  return { id, name: id, defaultWeek: weekOf(VARIANTS[variant] ?? []), seasons: {} };
+  const week = (shift: number) => weekOf(VARIANTS[(variant + shift) % VARIANTS.length] ?? []);
+  return {
+    id,
+    name: id,
+    defaultWeek: week(0),
+    seasons: {
+      autumn_spring: { kind: "default" },
+      winter: { kind: "week", week: week(1) },
+      summer: { kind: "week", week: week(2) },
+    },
+  };
 }
 
 // Fault plans ----------------------------------------------------------------------------------------
@@ -114,6 +141,7 @@ export type Fault =
     }>
   | Readonly<{ k: "place"; valve: Slot; room: RoomName | null }>
   | Readonly<{ k: "edit"; schedule: ScheduleName; variant: Variant }>
+  | Readonly<{ k: "force"; season: SeasonChoice }>
   | Readonly<{ k: "hold"; on: boolean }>
   | Readonly<{
       k: "loseStore";
@@ -156,9 +184,8 @@ export const NOT_OWN: ReadonlySet<Fault["k"]> = new Set([...BY_HAND, "compete", 
 
 /**
  * A fault P-own covers. That includes a lost, late or queued day write to the TRV-ZBT: its days
- * are write-only, so the new week counts as confirmed once the valve speaks, and the points of the
- * week it still runs are explained by the week written before, which has its schedule written
- * again. The documented residual is left out at run time (`zbtResidual`).
+ * are read back (plan 3c), so a day that did not land stays unconfirmed and is asked for and
+ * written again.
  */
 export function ownFault(fault: Fault): boolean {
   return !NOT_OWN.has(fault.k);
@@ -173,9 +200,9 @@ export type ZbtWeekWrite = Readonly<{ week: string; missed: boolean; afterReleas
 
 /**
  * Writes of two or more different weeks to the TRV-ZBT missed in a row, with none landing between
- * them. The valve may then still run a week older than the one written before the last, or one
- * Heatmaster never knew, and one of its points can be adopted. A single missed week stays covered,
- * however often it is sent again.
+ * them: the valve may then still run a week older than the one written before the last. While its
+ * days were write-only (before plan 3c) one of its points could be adopted; the plans that pin it
+ * use this as their precondition.
  */
 export function weeksMissedInRow(writes: readonly ZbtWeekWrite[]): boolean {
   let missed = new Set<string>();
@@ -188,21 +215,12 @@ export function weeksMissedInRow(writes: readonly ZbtWeekWrite[]): boolean {
 }
 
 /**
- * The first schedule write to the TRV-ZBT after it was released and managed again missed. It is
- * taken over like a join, with no record of the weeks written before the release, so a point of
- * the week it still runs can be adopted.
+ * The first schedule write to the TRV-ZBT after it was released and managed again missed: it is
+ * taken over like a join, with no record of the weeks written before the release. While its days
+ * were write-only a point of the week it still ran could be adopted; a plan pins it.
  */
 export function weekMissedAfterRelease(writes: readonly ZbtWeekWrite[]): boolean {
   return writes.some((w) => w.missed && w.afterRelease);
-}
-
-/**
- * The documented residual limit of a lost TRV-ZBT week (see "TRV-ZBT knob at the previous week's
- * value" in `docs/backlog.md`): `weeksMissedInRow` or `weekMissedAfterRelease`. P-own leaves a plan
- * out from that moment.
- */
-export function zbtResidual(writes: readonly ZbtWeekWrite[]): boolean {
-  return weeksMissedInRow(writes) || weekMissedAfterRelease(writes);
 }
 
 /**
@@ -348,6 +366,12 @@ function faultArbitrary(crashy: boolean): fc.Arbitrary<Fault> {
           variant: fc.constantFrom<Variant>(0, 1, 2),
         })
         .map((r): Fault => ({ k: "edit", ...r })),
+    },
+    {
+      weight: 2,
+      arbitrary: fc
+        .constantFrom<SeasonChoice>("winter", "autumn_spring", "summer", "auto")
+        .map((season): Fault => ({ k: "force", season })),
     },
     { weight: 1, arbitrary: fc.boolean().map((on): Fault => ({ k: "hold", on })) },
     {
@@ -524,17 +548,22 @@ function modelRooms(placement: Placement): readonly Room[] {
   ).map((r) => ({ ...r, scheduleId: r.id === "b" ? "alt" : "default" }));
 }
 
-/** The document the user asks for: an entry for each of `a`, `b` and `c`, `b` on `alt`. */
+/**
+ * The document the user asks for: an entry for each of `a`, `b` and `c`, `b` on `alt`, each
+ * schedule with its season weeks (`scheduleOf`), and the plans' season starts.
+ */
 export function modelConfig(
   schedules: Readonly<Record<ScheduleName, Variant>>,
   hold: boolean,
   intervalMs?: number,
 ): Config {
-  const config = makeConfig({
+  const made = makeConfig({
     rooms: modelRooms([null, null]),
     holdWrites: hold,
     schedules: [scheduleOf("default", schedules.default), scheduleOf("alt", schedules.alt)],
   });
+  const seasons = { ...made.settings.seasons, starts: SIM_SEASON_STARTS };
+  const config = { ...made, settings: { ...made.settings, seasons } };
   return intervalMs === undefined
     ? config
     : { ...config, settings: { ...config.settings, externalWriteIntervalMs: intervalMs } };
@@ -881,6 +910,10 @@ export function createRig(start: Initial): Rig {
         );
         return;
       }
+      case "force":
+        // Forcing a season is state, not config (S13): a refusal leaves nothing to undo.
+        sim.force(fault.season);
+        return;
       case "hold": {
         const old = hold;
         change(

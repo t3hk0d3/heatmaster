@@ -215,6 +215,45 @@ describe("season", () => {
         expect(nextSeasonChange(starts, undefined, at("2026-11-30T12:00"))).toBeUndefined();
       });
     });
+    describe("For any instant, starts and force", () => {
+      fcTest.prop([
+        fc.integer({ min: ms("2020-01-01T00:00"), max: ms("2032-12-31T00:00") }),
+        fc.constantFrom(AMS, "America/Santiago", "UTC", "Australia/Lord_Howe"),
+        arbSeasonStarts,
+        fc.option(
+          fc.record({
+            season: fc.constantFrom(...SEASONS),
+            agoMs: fc.integer({ min: -2 * 24 * 60, max: 400 * 24 * 60 }).map((m) => m * MINUTE_MS),
+          }),
+          { nil: undefined },
+        ),
+      ])(
+        "returns the first date after today, within 367 days, whose season differs from today's (property)",
+        (nowMs, zone, starts, force) => {
+          const forced: ForcedSeason | undefined =
+            force === undefined
+              ? undefined
+              : {
+                  season: force.season,
+                  at: nowMs - force.agoMs,
+                  until: forcedUntil(starts, nowMs - force.agoMs, zone),
+                };
+          const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone);
+          const today = now.toPlainDate();
+          const current = seasonOf(today, starts, forced, zone);
+          let expected: Readonly<{ at: number; season: Season }> | undefined;
+          for (let n = 1; n <= 367 && expected === undefined; n++) {
+            const day = today.add({ days: n });
+            const season = seasonOf(day, starts, forced, zone);
+            if (season !== current) {
+              const begins = day.toZonedDateTime({ timeZone: zone }).startOfDay();
+              expected = { at: begins.epochMilliseconds, season };
+            }
+          }
+          expect(nextSeasonChange(starts, forced, now)).toEqual(expected);
+        },
+      );
+    });
   });
 
   describe("seasonSetting", () => {

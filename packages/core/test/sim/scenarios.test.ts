@@ -16,6 +16,7 @@ import { entriesOf, makeConfig, membershipOf, weekOf } from "../builders.ts";
 import {
   HOUR_MS,
   MINUTE_MS,
+  SIM_START_MS,
   STEP_MS,
   createSimDriver,
   desiredTexts,
@@ -26,7 +27,7 @@ import {
   simRoom,
   valveIdOf,
 } from "./driver.ts";
-import { weekMissedAfterRelease, weeksMissedInRow } from "./faults.ts";
+import { modelConfig, weekMissedAfterRelease, weeksMissedInRow } from "./faults.ts";
 import {
   TRVZB_AUTO_TAKE_MS,
   TRVZB_WEEK_TAKE_MS,
@@ -1867,6 +1868,43 @@ describe("scenarios", () => {
       });
       it("is true when the first write after a release missed", () => {
         expect(weekMissedAfterRelease(writes("Al rBm Bl"))).toBe(true);
+      });
+    });
+
+    describe("force", () => {
+      /** The plans' config, with no valve: Winter starts on Tuesday 17 November. */
+      const forcing = (): SimDriver =>
+        createSimDriver({
+          config: modelConfig({ default: 0, alt: 1 }, false),
+          ledger: undefined,
+          valves: [],
+          sensors: [],
+        });
+      const winterStart =
+        Temporal.PlainDateTime.from("2026-11-17T00:00").toZonedDateTime(
+          "Europe/Amsterdam",
+        ).epochMilliseconds;
+      it("saves the season forced until the next start date", () => {
+        const sim = forcing();
+        expect(sim.force("summer")).toBe(true);
+        expect(sim.thermostats().season.forced).toEqual({
+          season: "summer",
+          at: SIM_START_MS,
+          until: winterStart,
+        });
+      });
+      it("clears it with auto", () => {
+        const sim = forcing();
+        sim.force("summer");
+        expect(sim.force("auto")).toBe(true);
+        expect(sim.thermostats().season.forced).toBeUndefined();
+      });
+      it("is refused while the config is unreadable", () => {
+        const sim = forcing();
+        sim.loseConfig("corrupt");
+        sim.restart();
+        expect(sim.force("winter")).toBe(false);
+        expect(sim.thermostats().season.forced).toBeUndefined();
       });
     });
 

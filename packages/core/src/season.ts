@@ -114,7 +114,11 @@ export function seasonSince(
   return startOfDay(first, timeZone);
 }
 
-/** The first date after today whose season differs from today's, within 367 days. */
+/**
+ * The first date after today whose season differs from today's, within 367 days. A date's season
+ * can differ from the day before's only on a start date or where the force begins or ends, so only
+ * those dates are looked at (the tick asks this every time).
+ */
 export function nextSeasonChange(
   starts: readonly SeasonStart[],
   forced: ForcedSeason | undefined,
@@ -123,12 +127,40 @@ export function nextSeasonChange(
   const timeZone = now.timeZoneId;
   const today = now.toPlainDate();
   const current = seasonOf(today, starts, forced, timeZone);
-  for (let n = 1; n <= LOOK_AHEAD_DAYS; n++) {
-    const date = today.add({ days: n });
+  for (const date of boundaries(starts, forced, today, timeZone)) {
     const season = seasonOf(date, starts, forced, timeZone);
     if (season !== current) return { at: startOfDay(date, timeZone), season };
   }
   return undefined;
+}
+
+/**
+ * The dates after `today`, within 367 days and in order, on which a date's season may differ from
+ * the day before's: every start date, the date the force was made, and the dates around its end.
+ */
+function boundaries(
+  starts: readonly SeasonStart[],
+  forced: ForcedSeason | undefined,
+  today: Temporal.PlainDate,
+  timeZone: string,
+): readonly Temporal.PlainDate[] {
+  const last = today.add({ days: LOOK_AHEAD_DAYS });
+  const dates: Temporal.PlainDate[] = [];
+  for (const start of starts) {
+    for (let year = today.year; year <= last.year; year++) {
+      dates.push(start.from.toPlainDate({ year }));
+    }
+  }
+  if (forced !== undefined) {
+    const end = dateOf(forced.until, timeZone);
+    dates.push(dateOf(forced.at, timeZone), end, end.add({ days: 1 }));
+  }
+  return dates
+    .filter(
+      (date) =>
+        Temporal.PlainDate.compare(date, today) > 0 && Temporal.PlainDate.compare(date, last) <= 0,
+    )
+    .sort((a, b) => Temporal.PlainDate.compare(a, b));
 }
 
 /** A schedule's setting for a season (S5): missing is `off` in summer and `default` otherwise. */

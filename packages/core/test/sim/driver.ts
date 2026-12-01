@@ -19,6 +19,7 @@ import {
   restoreValve,
   roomWeek,
   roomsOf,
+  seasonCommand,
   thermostatCommand,
   tick,
   validateConfig,
@@ -49,6 +50,7 @@ import type {
   Room,
   RoomChoice,
   ContactInfo,
+  SeasonChoice,
   SensorInfo,
   SensorReading,
   StoredConfig,
@@ -193,6 +195,11 @@ export type SimDriver = Readonly<{
   command: (roomId: string, command: ThermostatCommand, origin?: Origin) => void;
   /** A choice on a room's Home Assistant select (R13), saved as a Home Assistant change. */
   choose: (roomId: string, choice: RoomChoice) => void;
+  /**
+   * A season forced, or `auto`, from Home Assistant or the API (`seasonCommand`): its effects run
+   * as the runtime runs them; false when it is refused.
+   */
+  force: (choice: SeasonChoice) => boolean;
   restoreValve: (valveId: string) => void;
   forgetValve: (valveId: string) => void;
   /** The effects of one valve, optionally of one kind, with the time since the start. */
@@ -637,6 +644,16 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       if (stored === undefined) throw new Error("the config is not readable");
       const next = withRoomChoice(stored, roomId, choice, nowMs);
       if (next !== stored) executeAll([{ kind: "saveConfig", stored: next }]);
+    },
+    force(choice) {
+      deliver();
+      try {
+        executeAll(seasonCommand(buildWorld(), choice));
+        return true;
+      } catch (error) {
+        if (!(error instanceof ChangeRefused)) throw error;
+        return false;
+      }
     },
     restoreValve(valveId) {
       executeAll(restoreValve(buildWorld(), valveId));
