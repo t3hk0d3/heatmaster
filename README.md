@@ -591,9 +591,11 @@ All the keys are in `settings.seasons.outdoor`:
   current value. Samples are not saved.
 - **No data.** While the source is unavailable the values still in the window are used. After 60
   minutes the problem `outdoor_unavailable` is shown (`outdoor_source_missing` for an entity that
-  does not exist or has no temperature). When the window holds no value at all, `fallback` decides
-  until a value arrives: `on` opens the gate (heating on), `off` closes it, `keep` leaves it. The
-  reason is then `no_data`.
+  does not exist or has no temperature). When the window holds no value at all, the gate is kept as
+  it is (saved, or open on a first start) until the source has been watched for a whole window
+  (`window_h` since the start or the last change of the source), so a start with Home Assistant down
+  does not turn it. Then `fallback` decides until a value arrives: `on` opens the gate (heating on),
+  `off` closes it, `keep` leaves it. The reason is then `no_data`.
 - **No source.** The gate stays open, so Autumn/Spring acts as Winter, and the page says "no
   outdoor source". With no saved gate state it starts open.
 
@@ -622,14 +624,18 @@ rooms:
 
 - **A running override keeps heating** through a hold until its own end rule ends it, "until
   cancelled" included; then the room is held. An override that starts during the hold, under
-  `resume_heating`, heats the same way. Under `ignore` it is not allowed: the valve is given the hold
-  again after the 10-second settle, and the status says the change was dropped because heating is off
-  for the season. A change during a running override is dropped too.
+  `resume_heating`, heats the same way.
 - **`resume_heating`.** A person's change on a valve, in the climate entity or through the API is
   taken as in [Changes made on a valve](#changes-made-on-a-valve); the override heats until it ends,
   and the room is held off again.
-- **`ignore`.** A change on a valve is not adopted. A command from Home Assistant or the page waits
-  until the hold ends.
+- **`ignore`.** A change made during the hold does not heat, and there are two cases:
+  - **A change on a valve is dropped.** It is not adopted; the valve is given the hold again after the
+    10-second settle, and the status says "the change was dropped". A change on a valve during a
+    running override is dropped too.
+  - **A command from Home Assistant or the page is kept.** The room's thermostat takes it, its valves
+    stay held, and it is applied when the hold ends, unless its own end rule ends it first: one
+    until cancelled (`manual`) always waits that long. The status says "the change waits until
+    heating is back".
 - **With `action: off` a TRVZB's knob does nothing**, so `resume_heating` works there only from Home
   Assistant or the page. That is why the default action is `frost_heat`.
 - Precedence, highest first: the thermostat's `off`; an open window; the season hold; an override; the
@@ -662,7 +668,9 @@ an `off` setting, `warm` for a closed gate, `resumed`, `ignored` or none. There 
 service: the select does it, and any Home Assistant user can change it.
 
 The page header shows the season, the gate and the outdoor value; a room's status line gives the hold:
-"Summer: heating off", "Warm outside (13.1 °C): heating off", "Summer: heating on by request".
+"Summer: heating off", "Warm outside (13.1 °C): heating off", "Summer: heating on by request",
+"Summer: heating off, the change was dropped", "Summer: heating off, the change waits until heating
+is back".
 
 ### Config and state
 
