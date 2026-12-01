@@ -128,3 +128,41 @@ A Zigbee2MQTT `/set` stood in for the knob.
   with the contact gone from the room.
 - Not run: the 2 h limit and its notification (optional), and a faked temperature drop (the real
   one above covered the rule). No notification was raised; there were no problems at the end.
+
+## Plan 3c (0.5.0): seasons, room Кабинет (2026-12-01)
+
+Times are UTC. A Zigbee2MQTT `/set` stood in for the knob. A recorder on `zigbee2mqtt/heating/mancave`
+and its `/set` topic logged every message.
+
+- Install (19:15): the tag's release built the image; the app updated in place from 0.4.0 (no
+  backup). Heatmaster's device had "Season", "Active season", "Heating allowed" and "Outdoor
+  temperature", and Кабинет had "Season off action" and "Change while season off". Active season
+  `winter` since 1 Dec, next change `autumn_spring` on 1 Mar; gate open, reason `winter`. Кабинет
+  stayed `in_sync` (valve `auto` 22), no problems. The saved state loaded without a problem;
+  `state.json` itself was not opened.
+- Outdoor source (19:21, revision 9): `seasons.outdoor.source: ha:weather.weer_home`. The backfill
+  read 149 samples at once: every `temperature` of the last 24 h in Home Assistant's history (150
+  states, one `unavailable`). The value was 5.85 against a plain mean of 5.88 (range 4.2–7.8). The
+  gate stayed open, reason `winter`.
+- Days ahead (19:30, revisions 10 and 11): a winter week for Mancave equal to its default but for
+  Thursday 07:00 at 21. One `/set` carried `weekly_schedule_thursday` alone; the valve echoed it
+  1.7 s later and stayed `auto` 22, `in_sync`. Removing the winter week wrote Thursday back the same
+  way, one message.
+- Forced Summer (19:37:48): the season entities changed at once (`summer`, forced until 1 Mar,
+  heating allowed off with reason `summer`), and the climate showed `season_hold: summer`,
+  `hvac_action: off`. The valve's write waited for its token (the two day writes had left 0.5) and
+  went out at 19:45:53 as `heat` 7, echoed in 1 s. No days were written (Summer is `off` for Mancave).
+- Person's change in Summer: setpoint 21 by `/set` at 19:47:52. The room became an override at 21
+  (origin the valve, ending at the next change, 22:00) with `season_hold: resumed`. Heatmaster
+  wrote nothing back.
+- Back (19:48): "Auto" first, then resume the schedule, so that one write would do. The room went to
+  `auto` 22 at once, `pending` until the token.
+- Gate (19:57, revision 12): `threshold_c` 3.5 (the average, 5.83, above 3.5 + 2) and Autumn/Spring
+  forced. The gate closed at once, reason `warm`, and the climate showed `season_hold: warm`. The
+  pending write took the new target with no extra write: `heat` 7 at 20:15:53, echoed in 0.7 s.
+  Revision 13 put the threshold back to 10 (gate open at once, reason `cold`), and "Auto" back to
+  winter. The valve went back to `auto` 22 at 20:45:53 (one `/set` of `system_mode`), `in_sync`, no
+  problems.
+- Seen: every valve write after the first waited for a token (one per 30 min), so a forced season or
+  a closed gate reaches a valve up to 30 min late when the valve has just been written. The room's
+  entities show the hold at once.
