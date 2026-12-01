@@ -9,6 +9,7 @@ import type {
   PendingReason,
   ProblemKind,
   SettingKey,
+  Season,
   Severity,
   SyncState,
   UnplacedReason,
@@ -58,7 +59,8 @@ type CodedKey =
   | `severity.${Severity}`
   | `setting.${SettingKey}`
   | `evidence.${Evidence}`
-  | `room.window.note.${WindowNote}`;
+  | `room.window.note.${WindowNote}`
+  | `season.${Season}`;
 
 type ErrorCode =
   | ChangeRefusedCode
@@ -157,6 +159,23 @@ export const en = {
     "The valves are off for the window, and a TRVZB's knob does nothing while it is off",
   "room.window.note.command_waits":
     "The room's change is kept, and its valves stay in open-window mode until the window closes",
+  "season.winter": "Winter",
+  "season.autumn_spring": "Autumn/Spring",
+  "season.summer": "Summer",
+  "header.season.forced": "{season} (forced until {until})",
+  "header.season.forced_open": "{season} (forced)",
+  "header.season.allowed": "heating allowed",
+  "header.season.off": "heating off",
+  "header.season.warm": "warm outside: heating off since {since}",
+  "header.season.outdoor": "outdoor {value} ({method})",
+  "header.season.method.average": "{window} average",
+  "header.season.method.min": "{window} minimum",
+  "header.season.no_source": "no outdoor source",
+  "header.season.no_data": "no outdoor data",
+  "room.season.warm": "Warm outside",
+  "room.season.held": "{prefix}: heating off",
+  "room.season.resumed": "{prefix}: heating on by request",
+  "room.season.ignored": "{prefix}: heating off, the change was dropped",
   "room.window.hours": "{n} h",
   "room.window.minutes": "{n} min",
   "room.state.origin": "Changed on {origin}",

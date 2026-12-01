@@ -4,6 +4,7 @@ import type {
   PlanView,
   ProblemView,
   RoomView,
+  SeasonView,
   StateView,
   UnassignedValveView,
   ValveView,
@@ -120,6 +121,42 @@ function hidesDays(modelId: string | undefined): boolean {
   return modelId === WRITE_ONLY_DAYS_MODEL;
 }
 
+/** The header's season line: the season, whether heating is allowed, and the outdoor value. */
+function seasonText(season: SeasonView, language: Language, t: Translate): string {
+  const name = t(`season.${season.season}`);
+  const head = !season.forced
+    ? name
+    : season.forcedUntil === undefined
+      ? t("header.season.forced_open", { season: name })
+      : t("header.season.forced", {
+          season: name,
+          until: new Intl.DateTimeFormat(language, { day: "numeric", month: "short" }).format(
+            new Date(season.forcedUntil),
+          ),
+        });
+  const parts = [head];
+  if (season.reason === "warm" && !season.heatingAllowed) {
+    parts.push(t("header.season.warm", { since: formatClock(season.since, language) }));
+  } else {
+    parts.push(t(season.heatingAllowed ? "header.season.allowed" : "header.season.off"));
+    if (season.reason !== "summer") parts.push(outdoorText(season.outdoor, language, t));
+  }
+  return parts.join(" · ");
+}
+
+function outdoorText(outdoor: SeasonView["outdoor"], language: Language, t: Translate): string {
+  if (outdoor.celsius === undefined) {
+    return t(outdoor.source === undefined ? "header.season.no_source" : "header.season.no_data");
+  }
+  const method = t(`header.season.method.${outdoor.method}`, {
+    window: formatLimit(outdoor.windowMs, t),
+  });
+  return t("header.season.outdoor", {
+    value: formatTemperature(outdoor.celsius, language),
+    method,
+  });
+}
+
 export function renderHeader(
   state: StateView | undefined,
   status: ConnectionStatus,
@@ -140,6 +177,9 @@ export function renderHeader(
     }
     header.append(links);
 
+    if (state.season !== undefined) {
+      header.append(textElement("p", seasonText(state.season, language, t), { class: "season" }));
+    }
     header.append(
       textElement("p", state.held ? t("header.held") : t("header.not_held"), { class: "held" }),
     );
@@ -294,6 +334,23 @@ function renderRoomWindow(
   return textElement("p", [line, ...notes].join(". "), { class: "room-window" });
 }
 
+/** The season hold line: why heating is off in the room, or that it is on by request. */
+function renderRoomSeason(
+  room: RoomView,
+  state: StateView,
+  language: Language,
+  t: Translate,
+): HTMLElement | undefined {
+  const hold = room.season;
+  if (hold === undefined) return undefined;
+  let prefix = t("room.season.warm");
+  if (hold.reason === "season_off") prefix = t(`season.${hold.season}`);
+  else if (hold.state === "held" && state.season?.outdoor.celsius !== undefined) {
+    prefix = `${prefix} (${formatTemperature(state.season.outdoor.celsius, language)})`;
+  }
+  return textElement("p", t(`room.season.${hold.state}`, { prefix }), { class: "room-season" });
+}
+
 function renderRoomState(
   room: RoomView,
   state: StateView,
@@ -359,6 +416,8 @@ function renderRoom(
   if (stateLine !== undefined) article.append(stateLine);
   const windowLine = renderRoomWindow(room, language, t);
   if (windowLine !== undefined) article.append(windowLine);
+  const seasonLine = renderRoomSeason(room, state, language, t);
+  if (seasonLine !== undefined) article.append(seasonLine);
   if (room.thermostat !== undefined && room.thermostat.kind !== "schedule") {
     article.append(button(t("room.resume"), "resume", { "data-room-id": room.roomId }));
   }

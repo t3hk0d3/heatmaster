@@ -1,6 +1,8 @@
 import type {
   PendingReason,
   RoomView,
+  SeasonHoldView,
+  SeasonView,
   SettingKey,
   StateView,
   WindowSettingsView,
@@ -1386,6 +1388,172 @@ describe("render", () => {
         );
         const applied = { ...clean(), appliedRevision: 5 };
         expect(text(renderEditorControls(applied, undefined, false, t))).toContain("revision 5");
+      });
+    });
+  });
+
+  describe("renderHeader season line", () => {
+    const outdoor = { samples: 40, method: "average", windowMs: 86_400_000 } as const;
+    const seasonOf = (over: Partial<SeasonView>): SeasonView => ({
+      season: "winter",
+      forced: false,
+      heatingAllowed: true,
+      reason: "winter",
+      since: 0,
+      outdoor,
+      ...over,
+    });
+    const lineOf = (season: SeasonView | undefined, language: "en" | "ru" = "en") =>
+      renderHeader(
+        stateView(season === undefined ? {} : { season }),
+        "live",
+        language,
+        translator(language),
+      ).querySelector(".season")?.textContent;
+    describe("With winter, heating allowed, outdoor 6.6 °C", () => {
+      it('shows "Winter · heating allowed · outdoor 6.6 °C (24 h average)"', () => {
+        expect(lineOf(seasonOf({ outdoor: { ...outdoor, celsius: 6.6 } }))).toBe(
+          "Winter · heating allowed · outdoor 6.6 °C (24 h average)",
+        );
+      });
+    });
+    describe("With the minimum as the method", () => {
+      it("names the method", () => {
+        expect(
+          lineOf(seasonOf({ outdoor: { ...outdoor, method: "min", celsius: 6.6 } })),
+        ).toContain("(24 h minimum)");
+      });
+    });
+    describe("With the same line in Russian", () => {
+      it("shows the Russian words", () => {
+        expect(lineOf(seasonOf({ outdoor: { ...outdoor, celsius: 6.6 } }), "ru")).toBe(
+          "Зима · отопление разрешено · на улице 6,6 °C (среднее за 24 ч)",
+        );
+      });
+    });
+    describe("With summer forced until 2026-12-01", () => {
+      it('shows "Summer (forced until Dec 1) · heating off"', () => {
+        expect(
+          lineOf(
+            seasonOf({
+              season: "summer",
+              forced: true,
+              forcedUntil: new Date(2026, 11, 1).getTime(),
+              heatingAllowed: false,
+              reason: "summer",
+            }),
+          ),
+        ).toBe("Summer (forced until Dec 1) · heating off");
+      });
+    });
+    describe("With autumn_spring and the gate closed since 14:20", () => {
+      it("shows the warm text with the time", () => {
+        expect(
+          lineOf(
+            seasonOf({
+              season: "autumn_spring",
+              heatingAllowed: false,
+              reason: "warm",
+              gate: "closed",
+              since: new Date(2026, 10, 23, 14, 20).getTime(),
+              outdoor: { ...outdoor, celsius: 13.1 },
+            }),
+          ),
+        ).toMatch(/^Autumn\/Spring · warm outside: heating off since (14:20|2:20 PM)$/);
+      });
+    });
+    describe("With no source", () => {
+      it('shows "no outdoor source"', () => {
+        expect(lineOf(seasonOf({ reason: "no_source" }))).toBe(
+          "Winter · heating allowed · no outdoor source",
+        );
+      });
+    });
+    describe("With a source but no aggregate", () => {
+      it('shows "no outdoor data"', () => {
+        expect(lineOf(seasonOf({ outdoor: { ...outdoor, source: "ha:sensor.out" } }))).toBe(
+          "Winter · heating allowed · no outdoor data",
+        );
+      });
+    });
+    describe("With no season", () => {
+      it("shows no season line", () => {
+        expect(lineOf(undefined)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("renderRooms season line", () => {
+    const hold = (over: Partial<SeasonHoldView>): SeasonHoldView => ({
+      state: "held",
+      reason: "season_off",
+      season: "summer",
+      since: 0,
+      holdsValves: true,
+      ...over,
+    });
+    const lineOf = (season: SeasonHoldView | undefined, celsius?: number) =>
+      renderRooms(
+        stateView({
+          rooms: [roomView(season === undefined ? {} : { season })],
+          season: {
+            season: "autumn_spring",
+            forced: false,
+            heatingAllowed: false,
+            reason: "warm",
+            since: 0,
+            outdoor: {
+              samples: 1,
+              method: "average",
+              windowMs: 86_400_000,
+              ...(celsius === undefined ? {} : { celsius }),
+            },
+          },
+        }),
+        "en",
+        t,
+      ).querySelector(".room-season")?.textContent;
+    describe("With a room held in summer", () => {
+      it('shows "Summer: heating off"', () => {
+        expect(lineOf(hold({}))).toBe("Summer: heating off");
+      });
+    });
+    describe("With a room held by the gate and outdoor 13.1 °C", () => {
+      it('shows "Warm outside (13.1 °C): heating off"', () => {
+        expect(lineOf(hold({ reason: "warm", season: "autumn_spring" }), 13.1)).toBe(
+          "Warm outside (13.1 °C): heating off",
+        );
+      });
+    });
+    describe("With a warm hold and no outdoor value", () => {
+      it("leaves out the parenthesis", () => {
+        expect(lineOf(hold({ reason: "warm", season: "autumn_spring" }))).toBe(
+          "Warm outside: heating off",
+        );
+      });
+    });
+    describe("With an override heating through the hold", () => {
+      it('shows "Summer: heating on by request"', () => {
+        expect(lineOf(hold({ state: "resumed" }))).toBe("Summer: heating on by request");
+      });
+    });
+    describe("With an override heating through a warm hold", () => {
+      it('shows "Warm outside: heating on by request"', () => {
+        expect(lineOf(hold({ state: "resumed", reason: "warm" }))).toBe(
+          "Warm outside: heating on by request",
+        );
+      });
+    });
+    describe("With a dropped change", () => {
+      it("shows the dropped text", () => {
+        expect(lineOf(hold({ state: "ignored" }))).toBe(
+          "Summer: heating off, the change was dropped",
+        );
+      });
+    });
+    describe("With no hold", () => {
+      it("shows no season line", () => {
+        expect(lineOf(undefined)).toBeUndefined();
       });
     });
   });
