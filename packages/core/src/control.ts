@@ -42,6 +42,8 @@ import {
 } from "./pacing.ts";
 import { activePoint, resolveWeek } from "./schedule.ts";
 import type { FittedWeek, ResolvedWeek } from "./schedule.ts";
+import { activeForce, seasonWeek } from "./season.ts";
+import type { ForcedSeason } from "./season.ts";
 import { DAY_KEYS, groupOf, members, valueKey, valuesEqual } from "./settings.ts";
 import type {
   Group,
@@ -486,14 +488,21 @@ type RoomPlan = Readonly<{
 }>;
 
 /**
- * The room's week with its presets resolved, or undefined when the room has no plan: its schedule
- * does not exist or has an empty day.
+ * The room's week at `now`: its schedule's composite week (`seasonWeek`, S3) under `forced`, the
+ * state's active force (`activeForce`), with the room's presets resolved. Undefined when the room
+ * has no plan: its schedule does not exist or a day of the composite is empty.
  */
-export function roomWeek(config: Config, room: Room): ResolvedWeek | undefined {
+export function roomWeek(
+  config: Config,
+  room: Room,
+  forced: ForcedSeason | undefined,
+  now: Temporal.ZonedDateTime,
+): ResolvedWeek | undefined {
   const schedule = config.schedules.find((s) => s.id === room.scheduleId);
   if (schedule === undefined) return undefined;
-  if (WEEKDAYS.some((day) => schedule.defaultWeek[day].length === 0)) return undefined;
-  return resolveWeek(schedule.defaultWeek, effectivePresets(config, room));
+  const week = seasonWeek(schedule, config.settings.seasons.starts, forced, now);
+  if (WEEKDAYS.some((day) => week[day].length === 0)) return undefined;
+  return resolveWeek(week, effectivePresets(config, room));
 }
 
 /** An override or off made less than `THERMOSTAT_SETTLE_MS` ago, and not in the future (R6). */
@@ -512,10 +521,11 @@ function houseFrozen(world: World): boolean {
 }
 
 /**
- * Each room whose schedule exists and has no empty day (`roomWeek`); others are left out. Each
- * plan carries the room's thermostat and saved opening from `thermostats` (undefined: unreadable)
- * and what its window step reads. The drop trails are noted first (W5): the planned rooms' used
- * sensors, kept for the longest `within` and `still` of those rooms.
+ * Each room whose schedule exists and has no empty day (`roomWeek` at the world's now, under the
+ * active force of `thermostats`); others are left out. Each plan carries the room's thermostat
+ * and saved opening from `thermostats` (undefined: unreadable) and what its window step reads. The
+ * drop trails are noted first (W5): the planned rooms' used sensors, kept for the longest `within`
+ * and `still` of those rooms.
  */
 function planRooms(
   config: Config,
@@ -525,8 +535,9 @@ function planRooms(
   thermostats: ThermostatState | undefined,
 ): Readonly<{ plans: ReadonlyMap<string, RoomPlan>; trails: Trails }> {
   const found: [Room, ResolvedWeek, RoomTemperature][] = [];
+  const forced = activeForce(thermostats?.season.forced, nowMs);
   for (const room of rooms) {
-    const week = roomWeek(config, room);
+    const week = roomWeek(config, room, forced, world.now);
     if (week === undefined) continue;
     const temperature = aggregate(
       room.sensors,
@@ -622,7 +633,8 @@ function stepWindows(
  * The thermostat state after the tick's own changes (undefined while unreadable), the same object
  * when nothing changed:
  * - an ended override or off of a planned room that holds a managed valve is back on its schedule;
- * - while the house is live and the config readable, a room that is not resolved is dropped (R16).
+ * - while the house is live and the config readable, a room that is not resolved is dropped (R16);
+ * - a forced season that no longer steers the week (`activeForce`, S4) is dropped.
  */
 function nextThermostats(
   world: World,
@@ -633,11 +645,13 @@ function nextThermostats(
 ): ThermostatState | undefined {
   const state = world.thermostats;
   if (state === undefined) return undefined;
+  const forced = activeForce(state.season.forced, nowMs);
+  const season = forced === state.season.forced ? state.season : { ...state.season, forced };
   const rooms = new Map(state.rooms);
   for (const room of resolved) {
     const thermostat = rooms.get(room.id);
     if (thermostat === undefined || !ended(thermostat, nowMs)) continue;
-    const planned = config !== undefined && roomWeek(config, room) !== undefined;
+    const planned = config !== undefined && roomWeek(config, room, forced, world.now) !== undefined;
     const managed = room.valves.some(({ valveId }) => kinds.get(valveId) === "managed");
     if (planned && managed) rooms.delete(room.id);
   }
@@ -645,7 +659,8 @@ function nextThermostats(
     const ids = new Set(resolved.map((room) => room.id));
     for (const roomId of [...rooms.keys()]) if (!ids.has(roomId)) rooms.delete(roomId);
   }
-  return rooms.size === state.rooms.size ? state : { ...state, rooms };
+  if (rooms.size === state.rooms.size && season === state.season) return state;
+  return { ...state, rooms, season };
 }
 
 /** A valve's memory marked by age, with this tick's desired schedule values noted. */

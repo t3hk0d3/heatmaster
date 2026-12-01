@@ -63,6 +63,7 @@ import {
   createLedgerStore,
   createPacingStore,
   createThermostatStore,
+  STATE_FILE_VERSION,
   type ConfigStore,
   type LedgerStore,
   type PacingStore,
@@ -340,7 +341,7 @@ function seedFiles(dataDir: string, publicDir: string, seed: Seed): void {
   } else if (seed.state !== undefined) {
     writeFileSync(
       path.join(dataDir, "state.json"),
-      JSON.stringify({ version: 2, ...thermostatStateToRaw(seed.state) }),
+      JSON.stringify({ version: STATE_FILE_VERSION, ...thermostatStateToRaw(seed.state) }),
     );
   }
   if (seed.copy !== undefined) {
@@ -6023,6 +6024,7 @@ describe("runtime", () => {
       it("both are clamped to now in the first tick's world", async () => {
         const later = T + HOUR;
         const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
           rooms: new Map([
             [
               "living",

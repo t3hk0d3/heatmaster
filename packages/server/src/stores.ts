@@ -48,7 +48,7 @@ import { consoleErrorLog, HeatmasterError, type ErrorLog } from "./errors.ts";
 export const CONFIG_FILE_VERSION = 3;
 export const LEDGER_FILE_VERSION = 1;
 export const PACING_FILE_VERSION = 1;
-export const STATE_FILE_VERSION = 2;
+export const STATE_FILE_VERSION = 3;
 export const COPY_FILE_VERSION = 1;
 /** The readable copy and the four before it. */
 export const COPY_GENERATIONS = 5;
@@ -173,6 +173,10 @@ export function migrateStateFile(file: File): File {
   if (migrated.version === 1) {
     // Version 2 adds the rooms' window openings; version 1 had none.
     migrated = { ...migrated, version: 2, windows: {} };
+  }
+  if (migrated.version === 2) {
+    // Version 3 adds the season (no force, no gate) and the rooms' season holds (S2).
+    migrated = { ...migrated, version: 3, season: {}, holds: {} };
   }
   return migrated;
 }

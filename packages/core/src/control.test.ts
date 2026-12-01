@@ -10,6 +10,8 @@ import {
   arbConfig,
   entriesOf,
   liveHouse,
+  membershipOf,
+  makeConfig,
   makeExpectation,
   makeManaged,
   makeMembership,
@@ -34,6 +36,7 @@ import {
   isObservable,
   isThermostatWrite,
   preview,
+  roomWeek,
   tick,
   transportUsable,
 } from "./control.ts";
@@ -49,13 +52,23 @@ import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "./ledger.ts
 import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
 import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "./memory.ts";
 import type { ValveMemory } from "./memory.ts";
-import { DEFAULT_SETTINGS, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
+import {
+  DEFAULT_PRESETS,
+  DEFAULT_SEASON_OFF,
+  DEFAULT_SEASON_STARTS,
+  DEFAULT_SETTINGS,
+  DEFAULT_WINDOW_SETTINGS,
+  WEEKDAYS,
+} from "./model.ts";
 import type {
   Config,
   Room,
   RoomEntry,
+  Schedule,
+  Season,
   SensorRef,
   SetPoint,
+  Week,
   Weekday,
   WindowSettings,
 } from "./model.ts";
@@ -64,7 +77,10 @@ import type { Decoded, DeviceState } from "./observation.ts";
 import { Z2M_DAY_PAYLOAD, encodeDay } from "./profiles/sonoff-codec.ts";
 import { TRV_ZBT_BINDING, TRV_ZBT_SPEC } from "./profiles/sonoff-trv-zbt.ts";
 import { BUCKET, REFILL_MS, charge, chargeAsk, noteDesired } from "./pacing.ts";
+import { activePoint, resolveWeek } from "./schedule.ts";
 import type { ResolvedDay, ResolvedWeek } from "./schedule.ts";
+import { seasonWeek } from "./season.ts";
+import type { ForcedSeason } from "./season.ts";
 import { DAY_KEYS, EMPTY_READINGS, groupOf } from "./settings.ts";
 import type {
   Group,
@@ -89,6 +105,13 @@ import type {
   ValveExpectation,
 } from "./thermostat.ts";
 import type { ContactReading, WindowOpening } from "./window.ts";
+import {
+  createSimDriver,
+  inSyncValve,
+  recordedLedger,
+  simRoom,
+  valveIdOf,
+} from "../test/sim/driver.ts";
 
 const V = BUILDER_VALVE;
 const SECOND_MS = 1000;
@@ -5210,6 +5233,431 @@ describe("control", () => {
       });
       it("adopts nothing", () => {
         expect(stateAfter(second).valves.get(V)?.confirmed).toEqual(knob);
+      });
+    });
+  });
+
+  // The season's week in the tick (plan 3c, Task 5) --------------------------------------------
+
+  /** A wall time in the builders' zone, `"2026-11-30T12:00"`. */
+  function wall(text: string): Temporal.ZonedDateTime {
+    return Temporal.PlainDateTime.from(text).toZonedDateTime(BUILDER_NOW.timeZoneId);
+  }
+
+  function msOf(text: string): number {
+    return wall(text).epochMilliseconds;
+  }
+
+  /** The texts of a week whose weekday `i` (Monday 0) is `make(i)`. */
+  function textsBy(make: (i: number) => string): Readonly<Record<Weekday, string>> {
+    return Object.fromEntries(WEEKDAYS.map((day, i) => [day, make(i)])) as Record<Weekday, string>;
+  }
+
+  function weekFrom(texts: Readonly<Record<Weekday, string>>): Week {
+    const day = (weekday: Weekday): readonly SetPoint[] =>
+      points(texts[weekday]).map((p) => ({
+        time: p.time,
+        preset: undefined,
+        temperature: p.temperature,
+      }));
+    return {
+      mon: day("mon"),
+      tue: day("tue"),
+      wed: day("wed"),
+      thu: day("thu"),
+      fri: day("fri"),
+      sat: day("sat"),
+      sun: day("sun"),
+    };
+  }
+
+  function resolvedFrom(texts: Readonly<Record<Weekday, string>>): ResolvedWeek {
+    return Object.fromEntries(WEEKDAYS.map((day) => [day, points(texts[day])])) as ResolvedWeek;
+  }
+
+  /** Autumn/spring runs the default week: 16 at night, 18 to 21 from 07:00 to 21:00. */
+  const AUTUMN_TEXTS = textsBy((i) => `00:00/16 07:00/${String(18 + i / 2)} 21:00/16`);
+  /** Winter: 15 at night, 22 to 25 from 06:00 to 22:00. It differs from autumn on every day. */
+  const WINTER_TEXTS = textsBy((i) => `00:00/15 06:00/${String(22 + i / 2)} 22:00/15`);
+  /** Summer: 11 at night, 12 to 15 from 08:00. */
+  const SUMMER_TEXTS = textsBy((i) => `00:00/11 08:00/${String(12 + i / 2)}`);
+
+  const SEASON_DAYS: Readonly<Record<Season, ResolvedWeek>> = {
+    winter: resolvedFrom(WINTER_TEXTS),
+    autumn_spring: resolvedFrom(AUTUMN_TEXTS),
+    summer: resolvedFrom(SUMMER_TEXTS),
+  };
+
+  /** The builder schedule with its own winter and summer weeks; autumn/spring runs the default. */
+  const SEASON_SCHEDULE: Schedule = {
+    id: BUILDER_SCHEDULE,
+    name: "Seasons",
+    defaultWeek: weekFrom(AUTUMN_TEXTS),
+    seasons: {
+      winter: { kind: "week", week: weekFrom(WINTER_TEXTS) },
+      summer: { kind: "week", week: weekFrom(SUMMER_TEXTS) },
+    },
+  };
+
+  /** Summer forced at 12:00 on 2026-11-30, until 2026-12-01 00:00 (S4). */
+  const SUMMER_FORCED: ForcedSeason = {
+    season: "summer",
+    at: msOf("2026-11-30T12:00"),
+    until: msOf("2026-12-01T00:00"),
+  };
+
+  /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
+  function daysFor(spec: ValveSpec, seasonOfSlot: (day: Weekday) => Season): SettingValues {
+    const week = Object.fromEntries(
+      WEEKDAYS.map((day) => [day, SEASON_DAYS[seasonOfSlot(day)][day]]),
+    ) as ResolvedWeek;
+    const days = fitted(week, spec).days;
+    return Object.fromEntries(WEEKDAYS.map((day) => [DAY_KEYS[day], days[day]]));
+  }
+
+  /** The day keys of a publish. */
+  function daysOf(effect: Effect): SettingValues {
+    if (effect.kind !== "publish") return {};
+    return Object.fromEntries(
+      Object.entries(effect.values).filter(([key]) => DAY_KEY_LIST.includes(key as SettingKey)),
+    );
+  }
+
+  /** The world with the room on `SEASON_SCHEDULE` and the season state's force set. */
+  function onSeasons(world: World, forced: ForcedSeason | undefined): World {
+    const stored = storedOf(world);
+    const config = { ...stored.config, schedules: [SEASON_SCHEDULE] };
+    const state = world.thermostats ?? EMPTY_THERMOSTAT_STATE;
+    return {
+      ...world,
+      stored: { ...stored, config },
+      thermostats: { ...state, season: { ...state.season, forced } },
+    };
+  }
+
+  /**
+   * One valve of the model (the TRV-ZBT reading its days back) in the builder room on
+   * `SEASON_SCHEDULE` under `forced`, showing the room's composite week at `from` in `auto` at the
+   * point then in force, settled from `from`, and returned at `at`.
+   */
+  function seasonWorld(
+    model: "trvzb" | "trv_zbt",
+    from: string,
+    at: string,
+    forced?: ForcedSeason,
+  ): World {
+    const spec = model === "trvzb" ? makeSpec("trvzb") : ZBT_READ;
+    const start = wall(from);
+    const composite = resolveWeek(
+      seasonWeek(SEASON_SCHEDULE, DEFAULT_SEASON_STARTS, forced, start),
+      DEFAULT_PRESETS,
+    );
+    const days = fitted(composite, spec).days;
+    const values: SettingValues = {
+      ...Object.fromEntries(WEEKDAYS.map((day) => [DAY_KEYS[day], days[day]])),
+      sensor_source: "internal",
+      ...BUILDER_THERMOSTAT,
+      setpoint: activePoint(composite, start).temperature,
+      ...(model === "trv_zbt" ? { active_group: 3 } : {}),
+    };
+    const managed = makeManaged({
+      model,
+      spec,
+      state: makeState({
+        values,
+        readings: model === "trv_zbt" ? { editGroup: 3 } : {},
+        nowMs: start.epochMilliseconds,
+        heardAgoMs: 0,
+      }),
+    });
+    const placed = onSeasons({ ...managed, now: start }, forced);
+    const world = settled(
+      withExpectation(placed, makeExpectation({ week: savedWeekOf(placed, spec) })),
+    );
+    if (nowOf(world) > msOf(at)) throw new Error(`settled after ${at}`);
+    return { ...world, now: wall(at) };
+  }
+
+  /** The valve's answer to `effect` a second after now: what was written, or its days when asked. */
+  function answer(world: World, effect: Effect): World {
+    const atMs = nowOf(world) + SECOND_MS;
+    let values: SettingValues = {};
+    if (effect.kind === "publish") values = effect.values;
+    else if (effect.kind === "refresh" && effect.days) values = daysShownBy(world);
+    if (viewOf(world).spec === ZBT_READ) return deliver(world, groupThree(values), atMs);
+    return hear(world, values, atMs);
+  }
+
+  /** The days the valve's state shows. */
+  function daysShownBy(world: World): SettingValues {
+    const shown = stateOf(world).values;
+    return Object.fromEntries(
+      DAY_KEY_LIST.flatMap((key) => (key in shown ? [[key, shown[key]]] : [])),
+    );
+  }
+
+  /**
+   * Ticks every `stepMs` from `world` until `untilMs`, the valve answering each publish and refresh
+   * a second later; returns the last world and every effect.
+   */
+  function answered(world: World, untilMs: number, stepMs = 30 * SECOND_MS): [World, Effect[]] {
+    let current = world;
+    const all: Effect[] = [];
+    while (nowOf(current) <= untilMs) {
+      const result = tick(current);
+      all.push(...result.effects);
+      current = next(current, result, 0);
+      for (const effect of valveEffects(result)) {
+        if (effect.kind === "publish" || effect.kind === "refresh")
+          current = answer(current, effect);
+      }
+      current = later(current, stepMs);
+    }
+    return [current, all];
+  }
+
+  describe("roomWeek", () => {
+    describe("With a schedule whose winter week differs, on 2026-11-30 12:00", () => {
+      it("gives Tuesday the winter week's Tuesday, resolved with the room's presets", () => {
+        const eco = {
+          time: Temporal.PlainTime.from("00:00"),
+          preset: "eco",
+          temperature: undefined,
+        } as const;
+        const comfort = {
+          ...eco,
+          time: Temporal.PlainTime.from("06:00"),
+          preset: "comfort",
+        } as const;
+        const schedule: Schedule = {
+          ...SEASON_SCHEDULE,
+          seasons: {
+            winter: { kind: "week", week: { ...weekFrom(WINTER_TEXTS), tue: [eco, comfort] } },
+          },
+        };
+        const room: Room = {
+          id: BUILDER_ROOM,
+          name: "Living room",
+          scheduleId: BUILDER_SCHEDULE,
+          valves: [{ valveId: V }],
+          sensors: [],
+          presets: { comfort: 23, eco: undefined, frost: undefined, boost: undefined },
+          overrideEnd: DEFAULT_SETTINGS.overrideEnd,
+          overrideDurationMs: DEFAULT_SETTINGS.overrideDurationMs,
+          contacts: [],
+          window: DEFAULT_WINDOW_SETTINGS,
+          seasonOff: DEFAULT_SEASON_OFF,
+        };
+        const config = makeConfig({ rooms: [room], schedules: [schedule] });
+        const week = roomWeek(config, room, undefined, wall("2026-11-30T12:00"));
+        expect(week?.tue).toEqual(points(`00:00/${String(DEFAULT_PRESETS.eco)} 06:00/23`));
+      });
+    });
+  });
+
+  describe("tick — the season's week", () => {
+    describe("With a TRVZB on a schedule whose winter week differs on every day, from 2026-11-25 to 2026-12-01", () => {
+      const id = valveIdOf(1);
+      const room = simRoom(BUILDER_ROOM, [id]);
+      const config = makeConfig({ rooms: [room], schedules: [SEASON_SCHEDULE] });
+      const startMs = msOf("2026-11-24T12:00");
+      const sim = createSimDriver({
+        config,
+        membership: membershipOf([room]),
+        ledger: recordedLedger([{ valveId: id, model: "trvzb" }]),
+        // It reports on its own, as a real valve does, so it is never silent.
+        valves: [
+          { ...inSyncValve(config, [room], room.id, id, "trvzb", startMs), selfReports: true },
+        ],
+        sensors: [],
+        startMs,
+      });
+      sim.runTo(msOf("2026-12-01T12:00") - startMs, MINUTE_MS);
+      // A whole week is the marked write, at the start and every 24 h; the rest are unmarked.
+      const unmarked = sim
+        .effectsOf(id, "publish")
+        .map((entry) => ({ at: entry.at + startMs, days: daysOf(entry.effect) }))
+        .filter((write) => {
+          const count = Object.keys(write.days).length;
+          return count > 0 && count < WEEKDAYS.length;
+        });
+      const expected = ["11-25", "11-26", "11-27", "11-28", "11-29", "11-30", "12-01"].map(
+        (date) => {
+          const at = wall(`2026-${date}T00:02`);
+          const slot = WEEKDAYS[at.subtract({ days: 1 }).dayOfWeek - 1] ?? "mon";
+          const winter = daysFor(TRVZB, () => "winter");
+          return { at: at.epochMilliseconds, days: { [DAY_KEYS[slot]]: winter[DAY_KEYS[slot]] } };
+        },
+      );
+      it("publishes one day per date, at 00:02, the slot of D2", () => {
+        for (const write of expected) expect(unmarked).toContainEqual(write);
+      });
+      it("publishes no other unmarked schedule write", () => {
+        expect(unmarked).toHaveLength(expected.length);
+      });
+    });
+
+    describe("With a TRV-ZBT, the same week, on 2026-12-01 at 00:00 with every slot written ahead", () => {
+      it("publishes no day", () => {
+        const world = seasonWorld("trv_zbt", "2026-11-30T23:00", "2026-12-01T00:00");
+        const [, effects] = quiet(world, msOf("2026-12-01T00:01:58"));
+        expect(dayWrites(effects)).toEqual([]);
+      });
+    });
+
+    describe("With a TRV-ZBT and Heatmaster restarted at 00:01 on 2026-12-01, every slot written ahead", () => {
+      const base = seasonWorld("trv_zbt", "2026-11-30T23:00", "2026-11-30T23:59:50");
+      const reported = deliver(
+        base,
+        groupThree({ ...daysShownBy(base), system_mode: "auto", setpoint: 16 }),
+        msOf("2026-11-30T23:59:50"),
+      );
+      const world = restarted({ ...reported, now: wall("2026-12-01T00:01") });
+      const first = tick(world);
+      const [last, effects] = answered(world, msOf("2026-12-01T00:01:59"));
+      it("publishes a refresh with days and no day", () => {
+        expect(valveEffects(first)).toContainEqual({ kind: "refresh", valveId: V, days: true });
+        expect(dayWrites(effects)).toEqual([]);
+      });
+      it("adopts no person's change from a report heard at 23:59:50", () => {
+        const saved = effects.flatMap((e) => (e.kind === "saveThermostats" ? [e.state] : []));
+        expect(saved.some((state) => state.rooms.has(BUILDER_ROOM))).toBe(false);
+        expect(last.thermostats?.rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With a TRVZB and Heatmaster restarted at 00:01 on 2026-12-01", () => {
+      const base = seasonWorld("trvzb", "2026-11-30T23:00", "2026-11-30T23:59:50");
+      const reported = hear(
+        base,
+        { system_mode: "auto", setpoint: 16 },
+        msOf("2026-11-30T23:59:50"),
+      );
+      const world = restarted({ ...reported, now: wall("2026-12-01T00:01") });
+      const [, effects] = answered(world, msOf("2026-12-01T00:01:59"));
+      it("publishes the whole composite week once (the start mark)", () => {
+        const composite = daysFor(TRVZB, (day) => (day === "mon" ? "autumn_spring" : "winter"));
+        expect(dayWrites(effects).map(daysOf)).toEqual([composite]);
+      });
+      it("publishes no other schedule write", () => {
+        expect(dayWrites(effects)).toHaveLength(1);
+      });
+    });
+
+    describe("With a TRV-ZBT and Heatmaster down from 2026-11-24 to 2026-12-01 01:00", () => {
+      it("publishes every differing day in one message", () => {
+        const base = seasonWorld("trv_zbt", "2026-11-24T12:00", "2026-11-24T13:00");
+        const start = restarted({ ...base, now: wall("2026-12-01T01:00") });
+        // The valve's own report as Heatmaster starts: autumn's Tuesday, 16 at night.
+        const world = deliver(
+          start,
+          groupThree({ ...daysShownBy(base), system_mode: "auto", setpoint: 16 }),
+          nowOf(start),
+        );
+        const [, effects] = answered(world, msOf("2026-12-01T01:10"));
+        expect(dayWrites(effects).map(daysOf)).toEqual([daysFor(ZBT_READ, () => "winter")]);
+      });
+    });
+
+    describe("With the daily slot write's echo heard on a TRVZB in auto", () => {
+      it("adopts nothing", () => {
+        const base = seasonWorld("trvzb", "2026-11-30T23:00", "2026-12-01T00:02");
+        // At 00:00 the valve took Tuesday's first point, the winter 15.
+        const midnight = hear(
+          base,
+          { system_mode: "auto", setpoint: 15 },
+          msOf("2026-12-01T00:00:05"),
+        );
+        const wrote = tick(midnight);
+        const [write] = dayWrites(wrote.effects);
+        if (write?.kind !== "publish") throw new Error("expected the slot write");
+        expect(daysOf(write)).toEqual({ day_mon: daysFor(TRVZB, () => "winter").day_mon });
+        const echoed = hear(
+          next(midnight, wrote, 0),
+          { ...write.values, system_mode: "auto", setpoint: 15 },
+          msOf("2026-12-01T00:02:01"),
+        );
+        const result = tick(later(echoed, 29 * SECOND_MS));
+        expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(expectationAfter(result)?.confirmed).toMatchObject({
+          mode: "auto",
+          scheduled: true,
+        });
+      });
+    });
+
+    describe("With summer forced at 12:00 on 2026-11-30 and a summer week", () => {
+      const base = seasonWorld("trvzb", "2026-11-30T11:00", "2026-11-30T12:00");
+      // Thursday's slot still holds the autumn day (a write was lost).
+      const autumnThursday = daysFor(TRVZB, () => "autumn_spring").day_thu;
+      if (autumnThursday === undefined) throw new Error("no autumn Thursday");
+      const stale = withValues(base, { day_thu: autumnThursday });
+      const world = onSeasons(stale, SUMMER_FORCED);
+      const result = tick(world);
+      it("publishes today's slot with the other differing days in one message", () => {
+        expect(dayWrites(result.effects).map(daysOf)).toEqual([
+          {
+            day_mon: daysFor(TRVZB, () => "summer").day_mon,
+            day_thu: daysFor(TRVZB, () => "winter").day_thu,
+          },
+        ]);
+      });
+      it("adopts nothing when the valve in auto shows the new point (M1)", () => {
+        const [write] = dayWrites(result.effects);
+        const values = write?.kind === "publish" ? write.values : {};
+        // Summer's Monday holds 12 from 08:00.
+        const shown = hear(
+          next(world, result, 0),
+          { ...values, system_mode: "auto", setpoint: 12 },
+          nowOf(world) + SECOND_MS,
+        );
+        const after = tick(later(shown, 29 * SECOND_MS));
+        expect(stateAfter(after).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(thermostatWrites(after.effects)).toEqual([]);
+      });
+    });
+
+    describe("With summer forced until 2026-12-01 00:00, at 00:00:30", () => {
+      const world = seasonWorld("trvzb", "2026-11-30T23:00", "2026-12-01T00:00:30", SUMMER_FORCED);
+      it("keeps the force in the state", () => {
+        expect(tick(world).thermostats?.season.forced).toEqual(SUMMER_FORCED);
+      });
+      it("publishes no day for yesterday's slot", () => {
+        const [, effects] = quiet(world, msOf("2026-12-01T00:01:58"));
+        expect(dayWrites(effects)).toEqual([]);
+      });
+    });
+
+    describe("With the same force at 00:02:30", () => {
+      const world = seasonWorld("trvzb", "2026-11-30T23:00", "2026-12-01T00:02:30", SUMMER_FORCED);
+      it("saves the state without the force", () => {
+        expect(savedState(tick(world)).season.forced).toBeUndefined();
+      });
+      it("publishes yesterday's slot for next week, once", () => {
+        const [, effects] = answered(world, msOf("2026-12-01T00:10"));
+        expect(dayWrites(effects).map(daysOf)).toEqual([
+          { day_mon: daysFor(TRVZB, () => "winter").day_mon },
+        ]);
+      });
+    });
+
+    describe("With a next_change override made at 23:55 on 2026-11-30", () => {
+      it("ends it at the winter Tuesday's first point after 00:05", () => {
+        const base = seasonWorld("trvzb", "2026-11-30T23:00", "2026-11-30T23:55:05");
+        const knob = hear(base, { system_mode: "heat", setpoint: 22 }, msOf("2026-11-30T23:55"));
+        expect(stateAfter(tick(knob)).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          rule: "next_change",
+          endsAt: msOf("2026-12-01T06:00"),
+        });
+      });
+    });
+
+    describe("At 22:00 on 2026-11-30", () => {
+      it("shows the room's next change from the winter Tuesday", () => {
+        const world = seasonWorld("trvzb", "2026-11-30T21:00", "2026-11-30T22:00");
+        const room = tick(world).rooms.get(BUILDER_ROOM);
+        expect([room?.nextChangeAt, room?.nextTarget]).toEqual([msOf("2026-12-01T00:00"), 15]);
       });
     });
   });

@@ -16,6 +16,7 @@ import type { ResolvedWeek } from "./schedule.ts";
 import type { ValveMode } from "./settings.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
 import { SCHEDULE, defaultEnd, endsAt } from "./thermostat-rules.ts";
+import { EMPTY_THERMOSTAT_STATE } from "./thermostat.ts";
 import type {
   RoomLimits,
   SavedWeek,
@@ -1382,6 +1383,7 @@ describe("adopt", () => {
     describe("With a sent write and a since later than now", () => {
       it("both become now", () => {
         const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
           rooms: new Map([[BUILDER_ROOM, apiOverride(22)]]),
           valves: new Map([
             [V, makeExpectation({ sent: [sent(heat(22), nowMs + DAY_MS, seen("auto", 19))] })],
@@ -1412,6 +1414,7 @@ describe("adopt", () => {
           endedAt: nowMs + DAY_MS,
         });
         const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
           rooms: new Map(),
           valves: new Map(),
           windows: new Map([[BUILDER_ROOM, opening]]),
@@ -1431,6 +1434,7 @@ describe("adopt", () => {
     describe("With nothing later than now", () => {
       it("returns the same state", () => {
         const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
           rooms: new Map([[BUILDER_ROOM, apiOverride(22)]]),
           valves: new Map([
             [V, makeExpectation({ sent: [sent(heat(22), nowMs - MINUTE_MS, seen("auto", 19))] })],

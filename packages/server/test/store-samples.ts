@@ -1,5 +1,6 @@
 import { validateConfig } from "@heatmaster/core";
 import type {
+  ForcedSeason,
   Ledger,
   StoredConfig,
   Thermostat,
@@ -185,12 +186,14 @@ export const SAMPLE_OVERRIDE: Extract<Thermostat, Readonly<{ kind: "override" }>
   since: 1_700_000_000_000,
 };
 
-/** Only the living room's override; no valve expectation, no opening. */
+/** Only the living room's override; no valve expectation, no opening, no force, gate or hold. */
 export function overrideState(): ThermostatState {
   return {
     rooms: new Map([["living_room", SAMPLE_OVERRIDE]]),
     valves: new Map(),
     windows: new Map(),
+    season: { forced: undefined, gate: undefined },
+    holds: new Map(),
   };
 }
 
@@ -206,10 +209,18 @@ export const SAMPLE_OPENING: WindowOpening = {
   endedAt: 1_700_008_000_000,
 };
 
+/** Summer forced at 1_700_000_000_000 until 1_700_086_400_000. */
+export const SAMPLE_FORCED: ForcedSeason = {
+  season: "summer",
+  at: 1_700_000_000_000,
+  until: 1_700_086_400_000,
+};
+
 /**
  * Every field the state file holds: an override with a preset from a valve, a room turned off
  * until cancelled, a confirmed valve with a sent write, a saved, a written and a previous week, a
- * taken-over valve, and an opening with every instant.
+ * taken-over valve, an opening with every instant, a forced season, a closed gate, and two season
+ * holds (one with a dropped change).
  */
 export function sampleThermostats(): ThermostatState {
   return {
@@ -264,5 +275,10 @@ export function sampleThermostats(): ThermostatState {
       ],
     ]),
     windows: new Map([["office", SAMPLE_OPENING]]),
+    season: { forced: SAMPLE_FORCED, gate: { state: "closed", since: 1_700_000_200_000 } },
+    holds: new Map([
+      ["living_room", { since: 1_700_000_300_000, droppedAt: 1_700_000_400_000 }],
+      ["office", { since: 1_700_000_300_000, droppedAt: undefined }],
+    ]),
   };
 }

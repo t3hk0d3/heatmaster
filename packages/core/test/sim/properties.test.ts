@@ -4,6 +4,7 @@ import {
   BUCKET,
   SCHEDULE,
   WEEKDAYS,
+  activeForce,
   configToRaw,
   START_TOKENS,
   GROUPS,
@@ -447,6 +448,8 @@ function converge(rig: Rig, found: (id: Id, text: string) => void): void {
   const config = world.stored.config;
   const rooms = resolvedRooms(world);
   const kinds = kindsOf(world);
+  const nowMs = world.now.epochMilliseconds;
+  const forced = activeForce(world.thermostats?.season.forced, nowMs);
   for (const slot of SLOTS) {
     const valveId = VALVE_IDS[slot];
     const model = MODELS[slot];
@@ -457,7 +460,7 @@ function converge(rig: Rig, found: (id: Id, text: string) => void): void {
     const room = rooms.find((r) => r.valves.some((v) => v.valveId === valveId));
     if (room === undefined) continue;
     const truth = sim.valve(valveId).truth();
-    const wanted = desiredTexts(config, rooms, room.id, model);
+    const wanted = desiredTexts(config, rooms, room.id, model, forced, nowMs);
     const days = truth.schedules[model === "trvzb" ? 1 : 3];
     const text = JSON.stringify(days);
     if (text !== JSON.stringify(wanted)) {
@@ -495,7 +498,10 @@ function managedRoom(
   const world = sim.world();
   if (kindsOf(world).get(valveId) !== "managed" || world.stored === undefined) return undefined;
   const room = resolvedRooms(world).find((r) => r.valves.some((v) => v.valveId === valveId));
-  if (room === undefined || roomWeek(world.stored.config, room) === undefined) return undefined;
+  const forced = activeForce(world.thermostats?.season.forced, world.now.epochMilliseconds);
+  const week =
+    room === undefined ? undefined : roomWeek(world.stored.config, room, forced, world.now);
+  if (room === undefined || week === undefined) return undefined;
   return { room, world };
 }
 
@@ -528,7 +534,8 @@ function expectedAfter(sim: SimDriver, turn: TurnMade): Thermostat | undefined {
   const { room, world } = placed;
   const config = world.stored?.config;
   const view = world.devices.get(valveId);
-  const week = config === undefined ? undefined : roomWeek(config, room);
+  const forced = activeForce(world.thermostats?.season.forced, world.now.epochMilliseconds);
+  const week = config === undefined ? undefined : roomWeek(config, room, forced, world.now);
   if (week === undefined || view?.spec === undefined) return undefined;
   const specs = room.valves.flatMap(({ valveId: id }) => {
     const spec = kindsOf(world).get(id) === "managed" ? world.devices.get(id)?.spec : undefined;

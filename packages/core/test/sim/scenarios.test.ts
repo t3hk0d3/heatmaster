@@ -6,6 +6,7 @@ import {
   START_TOKENS,
   THERMOSTAT_SETTLE_MS,
   VALVE_SILENT_AFTER_MS,
+  activeForce,
   configToRaw,
   decodeDay,
   encodeDay,
@@ -165,7 +166,15 @@ function wantedTexts(
   model: ValveModel,
 ): ReturnType<typeof desiredTexts> {
   const world = sim.world();
-  return desiredTexts(world.stored?.config ?? makeConfig(), resolvedRooms(world), roomId, model);
+  const nowMs = world.now.epochMilliseconds;
+  return desiredTexts(
+    world.stored?.config ?? makeConfig(),
+    resolvedRooms(world),
+    roomId,
+    model,
+    activeForce(world.thermostats?.season.forced, nowMs),
+    nowMs,
+  );
 }
 
 /** The config with an entry for each of the rooms (their schedule, sensors and presets). */
@@ -497,7 +506,10 @@ describe("scenarios", () => {
         const rooms = [...built.rooms, simRoom("new", [n], [sensorRef("new")])];
         // Its days already equal the new room's: the same default week.
         built.sim.valve(n).setup({
-          days: { group: 1, texts: desiredTexts(built.config, rooms, "new", "trvzb") },
+          days: {
+            group: 1,
+            texts: desiredTexts(built.config, rooms, "new", "trvzb", undefined, built.sim.now()),
+          },
         });
         built.sim.step(0);
         built.sim.step(STEP_MS);

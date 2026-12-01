@@ -47,7 +47,9 @@ export function clampTarget(celsius: number, limits: RoomLimits): number {
 /**
  * When a change made at `now` ends: `next_change` at the first set point after
  * `now + NEXT_CHANGE_LEAD_MS` (R8; the timer when there is none), `timer` after the choice's or
- * the room's duration, `manual` never.
+ * the room's duration, `manual` never. `week` is the room's week at `now` (`roomWeek`): the
+ * composite of the seasons in force on the coming dates (S3), so a change made before midnight
+ * ends at a point of the next date's season.
  */
 export function endsAt(
   choice: EndChoice,

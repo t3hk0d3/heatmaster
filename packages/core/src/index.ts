@@ -375,6 +375,7 @@ export {
   roomLimits,
   sameThermostat,
   sameWanted,
+  seasonCommand,
   thermostatCommand,
   thermostatStateFromRaw,
   thermostatStateToRaw,
@@ -382,10 +383,14 @@ export {
 } from "./thermostat.ts";
 export type {
   EndChoice,
+  GateState,
   Origin,
   RoomChoice,
   RoomLimits,
   SavedWeek,
+  SeasonChoice,
+  SeasonHold,
+  SeasonState,
   SentWrite,
   Thermostat,
   ThermostatCommand,

@@ -11,6 +11,7 @@ import {
   TRVZB_THERMOSTAT,
   TRV_ZBT_THERMOSTAT,
   WEEKDAYS,
+  activeForce,
   applyEvent,
   fitted,
   memberships,
@@ -48,12 +49,14 @@ import type {
   SavedWeek,
   Schedule,
   Season,
+  SeasonHold,
   SeasonOffAction,
   SeasonOffPatch,
   SeasonOffSettings,
   SeasonSetting,
   SeasonSettings,
   SeasonStart,
+  SeasonState,
   SensorRef,
   SetPoint,
   SettingValues,
@@ -802,13 +805,18 @@ export function makeManaged(
 
 /**
  * The week a valve of the builder room saves once its scheduled state is confirmed (R23): the
- * room's week fitted to the spec, as its key and its temperatures.
+ * room's week at the world's now (under its active force) fitted to the spec, as its key and its
+ * temperatures.
  */
 export function savedWeekOf(world: World, spec: ValveSpec, roomId = BUILDER_ROOM): SavedWeek {
   const config = world.stored?.config;
   const rooms = world.stored === undefined ? undefined : roomsOf("ok", world.stored, world.house);
   const found = rooms?.find((r) => r.id === roomId);
-  const week = config === undefined || found === undefined ? undefined : roomWeek(config, found);
+  const forced = activeForce(world.thermostats?.season.forced, world.now.epochMilliseconds);
+  const week =
+    config === undefined || found === undefined
+      ? undefined
+      : roomWeek(config, found, forced, world.now);
   if (week === undefined) throw new Error(`no week for ${roomId}`);
   const days = fitted(week, spec).days;
   const values = new Set(WEEKDAYS.flatMap((day) => days[day].map((p) => p.temperature)));
@@ -1059,11 +1067,25 @@ const mapOf = <K, V>(key: fc.Arbitrary<K>, value: fc.Arbitrary<V>): fc.Arbitrary
     .uniqueArray(fc.tuple(key, value), { maxLength: 4, selector: ([k]) => k })
     .map((entries) => new Map(entries));
 
-/** Any state `state.json` can hold: room thermostats, valve expectations and openings. */
+const arbSeasonState: fc.Arbitrary<SeasonState> = fc.record({
+  forced: maybe(fc.record({ season: seasonName, at: instant, until: instant })),
+  gate: maybe(
+    fc.record({ state: fc.constantFrom("open" as const, "closed" as const), since: instant }),
+  ),
+});
+
+const arbHold: fc.Arbitrary<SeasonHold> = fc.record({ since: instant, droppedAt: maybe(instant) });
+
+/**
+ * Any state `state.json` can hold: room thermostats, valve expectations, openings, the season's
+ * force and gate, and the rooms' season holds.
+ */
 export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   rooms: mapOf(roomId, arbHeld),
   valves: mapOf(valveId, arbExpectation),
   windows: mapOf(roomId, arbWindowOpening),
+  season: arbSeasonState,
+  holds: mapOf(roomId, arbHold),
 });
 
 /** An opening that started ten minutes before `BUILDER_NOW` and is held by nothing else yet. */

@@ -33,6 +33,7 @@ import {
   ended,
   endsAt,
   roomLimits,
+  seasonCommand,
   thermostatCommand,
   thermostatStateFromRaw,
   thermostatStateToRaw,
@@ -40,6 +41,7 @@ import {
 } from "./thermostat.ts";
 import type {
   Origin,
+  SeasonState,
   Thermostat,
   ThermostatCommand,
   ThermostatState,
@@ -53,6 +55,15 @@ const V2 = "z2m:0x00124b0000000002";
 const VALVE_ORIGIN: Origin = { source: "valve", valveId: BUILDER_VALVE };
 const API_ORIGIN: Origin = { source: "api", valveId: undefined };
 const NO_PRESETS = { comfort: undefined, eco: undefined, frost: undefined, boost: undefined };
+/** No forced season and no outdoor gate. */
+const NO_SEASON: SeasonState = { forced: undefined, gate: undefined };
+/** The keys every raw state holds, empty. */
+const RAW_EMPTY = { rooms: {}, valves: {}, windows: {}, season: {}, holds: {} };
+
+/** `raw` without `key`. */
+function withoutKey(raw: Readonly<Record<string, unknown>>, key: string): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(raw).filter(([k]) => k !== key));
+}
 
 // Builders --------------------------------------------------------------------------------------
 
@@ -120,7 +131,7 @@ function roomWorld(
 
 /** A state with only the given room's thermostat. */
 function overridden(thermostat: Thermostat): ThermostatState {
-  return { rooms: new Map([[BUILDER_ROOM, thermostat]]), valves: new Map(), windows: new Map() };
+  return { ...EMPTY_THERMOSTAT_STATE, rooms: new Map([[BUILDER_ROOM, thermostat]]) };
 }
 
 function command(world: World, given: ThermostatCommand, origin = API_ORIGIN): readonly Effect[] {
@@ -188,7 +199,7 @@ function entryOf(stored: StoredConfig, roomId = BUILDER_ROOM): RoomEntry | undef
 
 /** A raw state with one valve whose `sent` list is given. */
 function rawWithSent(sent: readonly unknown[]): unknown {
-  return { rooms: {}, valves: { [BUILDER_VALVE]: { room: BUILDER_ROOM, sent } }, windows: {} };
+  return { ...RAW_EMPTY, valves: { [BUILDER_VALVE]: { room: BUILDER_ROOM, sent } } };
 }
 
 function rawSent(mode: string, setpoint: number, at: number): unknown {
@@ -323,9 +334,8 @@ describe("thermostat", () => {
             {
               kind: "saveThermostats",
               state: {
+                ...EMPTY_THERMOSTAT_STATE,
                 rooms: new Map([[BUILDER_ROOM, expected]]),
-                valves: new Map(),
-                windows: new Map(),
               },
             },
           ]);
@@ -551,6 +561,70 @@ describe("thermostat", () => {
           const released = command(roomWorld({ holdWrites: false }), setTarget);
           expect(held).toEqual(released);
         });
+      });
+    });
+  });
+
+  describe("seasonCommand", () => {
+    const noon = Temporal.ZonedDateTime.from("2026-11-30T12:00:00+01:00[Europe/Amsterdam]");
+    const midnight = Temporal.ZonedDateTime.from("2026-12-01T00:00:00+01:00[Europe/Amsterdam]");
+    const atNoon = (thermostats: ThermostatState | undefined): World => ({
+      ...roomWorld({ thermostats }),
+      now: noon,
+    });
+    const summer = {
+      season: "summer",
+      at: noon.epochMilliseconds - MINUTE_MS,
+      until: midnight.epochMilliseconds,
+    } as const;
+    const gate = { state: "closed", since: noon.epochMilliseconds - 60 * MINUTE_MS } as const;
+    describe("With winter at 2026-11-30 12:00", () => {
+      it("saves forced winter at now until 2026-12-01 00:00", () => {
+        expect(seasonCommand(atNoon(EMPTY_THERMOSTAT_STATE), "winter")).toEqual([
+          {
+            kind: "saveThermostats",
+            state: {
+              ...EMPTY_THERMOSTAT_STATE,
+              season: {
+                forced: {
+                  season: "winter",
+                  at: noon.epochMilliseconds,
+                  until: midnight.epochMilliseconds,
+                },
+                gate: undefined,
+              },
+            },
+          },
+        ]);
+      });
+    });
+    describe("With auto while a force applies", () => {
+      it("saves the state without the force", () => {
+        const forced = { ...EMPTY_THERMOSTAT_STATE, season: { forced: summer, gate } };
+        expect(seasonCommand(atNoon(forced), "auto")).toEqual([
+          {
+            kind: "saveThermostats",
+            state: { ...EMPTY_THERMOSTAT_STATE, season: { forced: undefined, gate } },
+          },
+        ]);
+      });
+    });
+    describe("With auto and no force", () => {
+      it("returns no effect", () => {
+        expect(seasonCommand(atNoon(EMPTY_THERMOSTAT_STATE), "auto")).toEqual([]);
+      });
+    });
+    describe("With the config unreadable", () => {
+      it("refuses with config_unreadable", () => {
+        const world: World = { ...atNoon(undefined), configState: "unreadable" };
+        expect(refusal(() => seasonCommand(world, "winter")).code).toBe("config_unreadable");
+      });
+    });
+    describe("With the state file unreadable", () => {
+      it("refuses with state_unreadable", () => {
+        expect(refusal(() => seasonCommand(atNoon(undefined), "winter")).code).toBe(
+          "state_unreadable",
+        );
       });
     });
   });
@@ -841,6 +915,8 @@ describe("thermostat", () => {
           rooms: new Map([[BUILDER_ROOM, makeThermostat({ target: Number.NaN })]]),
           valves: new Map(),
           windows: new Map(),
+          season: NO_SEASON,
+          holds: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_ROOM);
@@ -860,6 +936,8 @@ describe("thermostat", () => {
           rooms: new Map(),
           valves: new Map([[BUILDER_VALVE, expectation]]),
           windows: new Map(),
+          season: NO_SEASON,
+          holds: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_VALVE);
@@ -905,6 +983,8 @@ describe("thermostat", () => {
             [V2, takenOver],
           ]),
           windows: new Map(),
+          season: NO_SEASON,
+          holds: new Map(),
         };
         const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
         expect(thermostatStateFromRaw(raw)).toEqual(state);
@@ -912,7 +992,9 @@ describe("thermostat", () => {
     });
     describe("With no valves key", () => {
       it("valves is an empty map", () => {
-        expect(thermostatStateFromRaw({ rooms: {}, windows: {} })?.valves).toEqual(new Map());
+        expect(
+          thermostatStateFromRaw({ rooms: {}, windows: {}, season: {}, holds: {} })?.valves,
+        ).toEqual(new Map());
       });
     });
     describe("With five sent entries", () => {
@@ -927,7 +1009,7 @@ describe("thermostat", () => {
     });
     describe("With a valve without room", () => {
       it("undefined", () => {
-        const raw = { rooms: {}, valves: { [BUILDER_VALVE]: { sent: [] } }, windows: {} };
+        const raw = { ...RAW_EMPTY, valves: { [BUILDER_VALVE]: { sent: [] } } };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
     });
@@ -952,6 +1034,8 @@ describe("thermostat", () => {
             },
           },
           windows: {},
+          season: {},
+          holds: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -968,20 +1052,22 @@ describe("thermostat", () => {
             },
           },
           windows: {},
+          season: {},
+          holds: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
     });
     describe("With an unknown key", () => {
       it("undefined", () => {
-        expect(
-          thermostatStateFromRaw({ rooms: {}, valves: {}, windows: {}, extra: true }),
-        ).toBeUndefined();
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, extra: true })).toBeUndefined();
       });
     });
-    describe("With only an empty windows object", () => {
+    describe("With only empty windows, season and holds objects", () => {
       it("EMPTY_THERMOSTAT_STATE", () => {
-        expect(thermostatStateFromRaw({ windows: {} })).toEqual(EMPTY_THERMOSTAT_STATE);
+        expect(thermostatStateFromRaw({ windows: {}, season: {}, holds: {} })).toEqual(
+          EMPTY_THERMOSTAT_STATE,
+        );
       });
     });
   });
@@ -990,8 +1076,7 @@ describe("thermostat", () => {
     describe("With a windows entry", () => {
       it("reads the opening", () => {
         const raw = {
-          rooms: {},
-          valves: {},
+          ...RAW_EMPTY,
           windows: {
             [BUILDER_ROOM]: { started_at: NOW_MS - 2 * 60 * MINUTE_MS, limit_at: NOW_MS },
           },
@@ -1009,8 +1094,7 @@ describe("thermostat", () => {
     describe("With an opening that was notified", () => {
       it("reads notifiedAt", () => {
         const raw = {
-          rooms: {},
-          valves: {},
+          ...RAW_EMPTY,
           windows: { [BUILDER_ROOM]: { started_at: NOW_MS - MINUTE_MS, notified_at: NOW_MS } },
         };
         expect(thermostatStateFromRaw(raw)?.windows.get(BUILDER_ROOM)?.notifiedAt).toBe(NOW_MS);
@@ -1019,8 +1103,7 @@ describe("thermostat", () => {
     describe("With an opening whose notified_at is -1", () => {
       it("is unreadable", () => {
         const raw = {
-          rooms: {},
-          valves: {},
+          ...RAW_EMPTY,
           windows: { [BUILDER_ROOM]: { started_at: NOW_MS, notified_at: -1 } },
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
@@ -1028,13 +1111,69 @@ describe("thermostat", () => {
     });
     describe("With windows missing", () => {
       it("is unreadable", () => {
-        expect(thermostatStateFromRaw({ rooms: {}, valves: {} })).toBeUndefined();
+        expect(
+          thermostatStateFromRaw({ rooms: {}, valves: {}, season: {}, holds: {} }),
+        ).toBeUndefined();
       });
     });
     describe("With an opening whose started_at is -1", () => {
       it("is unreadable", () => {
-        const raw = { rooms: {}, valves: {}, windows: { [BUILDER_ROOM]: { started_at: -1 } } };
+        const raw = { ...RAW_EMPTY, windows: { [BUILDER_ROOM]: { started_at: -1 } } };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
+      });
+    });
+    describe("With season.forced, season.gate and a hold", () => {
+      it("reads them", () => {
+        const raw = {
+          ...RAW_EMPTY,
+          season: {
+            forced: { season: "summer", at: NOW_MS - MINUTE_MS, until: NOW_MS + 60 * MINUTE_MS },
+            gate: { state: "closed", since: NOW_MS - 2 * MINUTE_MS },
+          },
+          holds: {
+            [BUILDER_ROOM]: { since: NOW_MS - 3 * MINUTE_MS, dropped_at: NOW_MS },
+            bedroom: { since: NOW_MS - 4 * MINUTE_MS },
+          },
+        };
+        const state = thermostatStateFromRaw(raw);
+        expect([state?.season, state?.holds]).toEqual([
+          {
+            forced: { season: "summer", at: NOW_MS - MINUTE_MS, until: NOW_MS + 60 * MINUTE_MS },
+            gate: { state: "closed", since: NOW_MS - 2 * MINUTE_MS },
+          },
+          new Map([
+            [BUILDER_ROOM, { since: NOW_MS - 3 * MINUTE_MS, droppedAt: NOW_MS }],
+            ["bedroom", { since: NOW_MS - 4 * MINUTE_MS, droppedAt: undefined }],
+          ]),
+        ]);
+      });
+    });
+    describe("With season missing", () => {
+      it("is unreadable", () => {
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "season"))).toBeUndefined();
+      });
+    });
+    describe("With holds missing", () => {
+      it("is unreadable", () => {
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "holds"))).toBeUndefined();
+      });
+    });
+    describe('With forced.season "spring"', () => {
+      it("is unreadable", () => {
+        const forced = { season: "spring", at: NOW_MS, until: NOW_MS + MINUTE_MS };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, season: { forced } })).toBeUndefined();
+      });
+    });
+    describe('With gate.state "ajar"', () => {
+      it("is unreadable", () => {
+        const gate = { state: "ajar", since: NOW_MS };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, season: { gate } })).toBeUndefined();
+      });
+    });
+    describe("With a hold whose since is -1", () => {
+      it("is unreadable", () => {
+        const holds = { [BUILDER_ROOM]: { since: -1 } };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, holds })).toBeUndefined();
       });
     });
   });

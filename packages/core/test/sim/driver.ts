@@ -9,7 +9,6 @@ import {
   TRV_ZBT_SPEC,
   WEEKDAYS,
   applyEvent,
-  effectivePresets,
   encodeDay,
   findProfile,
   fitted,
@@ -17,8 +16,8 @@ import {
   memberships,
   newState,
   planChange,
-  resolveWeek,
   restoreValve,
+  roomWeek,
   roomsOf,
   thermostatCommand,
   tick,
@@ -41,6 +40,7 @@ import type {
   DeviceView,
   Effect,
   Event,
+  ForcedSeason,
   Inbox,
   Ledger,
   Membership,
@@ -698,28 +698,36 @@ export function kindsOf(world: World): ReadonlyMap<string, Membership> {
   return memberships(world.configState, world.stored, world.ledger, rooms, world.house.kind);
 }
 
-/** The seven day texts a valve of the model should hold for the resolved room's schedule. */
+/**
+ * The seven day texts a valve of the model should hold for the resolved room's week (`roomWeek`)
+ * at `nowMs` under the active force `forced`, in the config's time zone.
+ */
 export function desiredTexts(
   config: Config,
   rooms: readonly Room[],
   roomId: string,
   model: ValveModel,
+  forced: ForcedSeason | undefined,
+  nowMs: number,
 ): DayTexts {
   const room = rooms.find((r) => r.id === roomId);
   if (room === undefined) throw new Error(`no room ${roomId}`);
-  const schedule = config.schedules.find((s) => s.id === room.scheduleId);
-  if (schedule === undefined) throw new Error(`no schedule ${room.scheduleId}`);
+  const zone = config.settings.timezone ?? BUILDER_NOW.timeZoneId;
+  const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone);
+  const resolved = roomWeek(config, room, forced, now);
+  if (resolved === undefined) throw new Error(`no week for ${room.scheduleId}`);
   const spec = model === "trvzb" ? TRVZB_SPEC : TRV_ZBT_SPEC;
-  const week = fitted(resolveWeek(schedule.defaultWeek, effectivePresets(config, room)), spec);
+  const week = fitted(resolved, spec);
   const texts = {} as Record<(typeof WEEKDAYS)[number], string>;
   for (const day of WEEKDAYS) texts[day] = encodeDay(week.days[day], spec.slotCount);
   return texts;
 }
 
 /**
- * A valve whose own settings are what Heatmaster wants: the room's days in the owned group, the
- * source external when the room has sensors, and the TRV-ZBT's active group and edit group 3. It
- * reports only when it is asked, written to or woken.
+ * A valve whose own settings are what Heatmaster wants: the room's days at `nowMs` (the scenario
+ * start by default, no force) in the owned group, the source external when the room has sensors,
+ * and the TRV-ZBT's active group and edit group 3. It reports only when it is asked, written to or
+ * woken.
  */
 export function inSyncValve(
   config: Config,
@@ -727,9 +735,10 @@ export function inSyncValve(
   roomId: string,
   valveId: string,
   model: ValveModel,
+  nowMs = SIM_START_MS,
 ): SimValveSetup {
   const room = rooms.find((r) => r.id === roomId);
-  const texts = desiredTexts(config, rooms, roomId, model);
+  const texts = desiredTexts(config, rooms, roomId, model, undefined, nowMs);
   const select = (room?.sensors.length ?? 0) > 0 ? "remote_temperature" : "local_temperature";
   return {
     valveId,
