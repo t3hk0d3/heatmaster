@@ -909,9 +909,12 @@ leave` to keep it as it is.
 - The config stays at version 3; an older config needs no change.
 - The TRV-ZBT's days are read back from Zigbee2MQTT. A factory-fresh TRV-ZBT takes about 1.5 hours to
   join.
-- `state.json` moves to version 3 by itself. **There is no downgrade to 0.4.x without Start over**:
-  0.4.x cannot read a version 3 file and shows it as unreadable; Start over sets it aside and puts
-  every room back on its schedule. Take a backup before upgrading.
+- `state.json` moves to version 3 by itself.
+- **There is no downgrade to 0.4.x without restoring the app's backup.** 0.4.x cannot read a
+  version 3 `state.json`, `settings.seasons` and `settings.season_off` in the config (0.5.0 writes
+  them in full the first time it saves the config), or a `season_off_setting` change in the ledger;
+  it would show them as unreadable, and Start over does not help, since it sets aside only
+  `state.json`. Take a backup before upgrading.
 - New entities: the "Heatmaster" device gets "Season", "Active season", "Heating allowed" and "Outdoor
   temperature"; each room gets "Season off action" and "Change while season off".
 

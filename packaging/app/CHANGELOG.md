@@ -31,8 +31,10 @@
   hold.
 - **Upgrade:** every schedule is `off` in Summer, so **rooms are held off from 1 June** unless their
   schedule has a Summer week; there is no outdoor source, so Autumn/Spring acts as Winter. The config
-  stays at version 3. `state.json` moves to version 3 by itself. **A downgrade to 0.4.x needs Start
-  over:** 0.4.x cannot read `state.json` version 3.
+  stays at version 3. `state.json` moves to version 3 by itself. **A downgrade to 0.4.x needs the app's backup
+  restored:** 0.4.x cannot read `state.json` version 3, `settings.seasons` or `settings.season_off`
+  (written once 0.5.0 saves the config) or a saved `season_off_setting` change. Take a backup before
+  upgrading.
 - Known limits: the weather entities report the nearest station; forcing a season writes up to seven
   days to each valve; a TRV-ZBT knob heard in the same tick as a day write at 00:02 is put back; a lost
   TRV-ZBT day write whose echo entered Zigbee2MQTT's cache looks written until the 24-hour ask.

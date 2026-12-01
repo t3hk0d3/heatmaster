@@ -43,8 +43,8 @@ backup restored**.
 (1 Dec, 1 Mar, 1 Jun and 1 Sep by default), and **Summer is off unless a schedule opts in**: from 1
 June every room is held off at freeze protection. In Autumn/Spring a warm spell, read from an outdoor
 source you choose, turns heating off too. The TRV-ZBT's days are read back, so a factory-fresh one
-takes about 1.5 hours to join. `state.json` moves to version 3, so **there is no downgrade to 0.4.x
-without Start over**.
+takes about 1.5 hours to join. `state.json` moves to version 3 and the config gains the season settings, so **a downgrade to
+0.4.x needs the app's backup restored**. Take a backup before upgrading.
 
 **Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
 `panel_admin` to every other user.
