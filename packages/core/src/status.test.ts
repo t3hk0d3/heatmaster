@@ -36,6 +36,8 @@ import {
   problemValvePending,
   problemValveSilent,
   problemValveUnsupported,
+  problemOutdoorSourceMissing,
+  problemOutdoorUnavailable,
   problemWindowOpenTooLong,
   roomStatus,
   valveSync,
@@ -371,8 +373,22 @@ describe("status", () => {
             [],
           ],
           [problemWindowOpenTooLong("living"), "window_open_too_long", "room", "warning", []],
+          [
+            problemOutdoorUnavailable("ha:weather.home"),
+            "outdoor_unavailable",
+            "sensor",
+            "warning",
+            [],
+          ],
+          [
+            problemOutdoorSourceMissing("ha:weather.home"),
+            "outdoor_source_missing",
+            "sensor",
+            "warning",
+            [],
+          ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(32);
+        expect(new Set(table.map((row) => row[1])).size).toBe(34);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);
@@ -542,6 +558,28 @@ describe("status", () => {
     describe('With room "living"', () => {
       it("the subject is the room", () => {
         expect(problemWindowOpenTooLong("living").subject).toEqual({ kind: "room", id: "living" });
+      });
+    });
+  });
+
+  describe("problemOutdoorUnavailable", () => {
+    describe('With the source "ha:weather.home"', () => {
+      it("the subject is the sensor with that id", () => {
+        expect(problemOutdoorUnavailable("ha:weather.home").subject).toEqual({
+          kind: "sensor",
+          id: "ha:weather.home",
+        });
+      });
+    });
+  });
+
+  describe("problemOutdoorSourceMissing", () => {
+    describe('With the source "ha:weather.home"', () => {
+      it("the subject is the sensor with that id", () => {
+        expect(problemOutdoorSourceMissing("ha:weather.home").subject).toEqual({
+          kind: "sensor",
+          id: "ha:weather.home",
+        });
       });
     });
   });

@@ -425,6 +425,10 @@ export const en = {
   "problem.contact_unavailable":
     "Window contact {name} has been unavailable for too long, so it no longer counts",
   "problem.window_open_too_long": "The window of {name} has been open longer than its limit",
+  "problem.outdoor_unavailable":
+    "The outdoor temperature source {name} has been unavailable for over an hour; the values already received still count",
+  "problem.outdoor_source_missing":
+    "The outdoor temperature source {name} does not exist in Home Assistant or has no temperature",
 
   "error.config_unreadable":
     "The configuration cannot be read, so it cannot be changed. See the notice at the top of the page.",

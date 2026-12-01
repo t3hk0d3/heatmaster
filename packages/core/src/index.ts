@@ -278,6 +278,8 @@ export {
   problemSensorLabelUnused,
   problemSensorUnlabellable,
   problemWindowOpenTooLong,
+  problemOutdoorSourceMissing,
+  problemOutdoorUnavailable,
   problemTransportUnusable,
   problemValveNotInHa,
   problemValveOrphan,
@@ -461,6 +463,14 @@ export {
   windowWatched,
 } from "./window-room.ts";
 export type { WindowSense } from "./window-room.ts";
+export {
+  OUTDOOR_UNAVAILABLE_AFTER_MS,
+  aggregateOutdoor,
+  gateStep,
+  heatingVerdict,
+  outdoorProblems,
+} from "./outdoor.ts";
+export type { GateReason, HeatingReason, OutdoorReading, OutdoorSample } from "./outdoor.ts";
 export { commonMatch } from "./thermostat-adapter.ts";
 export type { AdapterContext, ThermostatAdapter } from "./thermostat-adapter.ts";
 export { decodeDay, encodeDay } from "./profiles/sonoff-codec.ts";

@@ -49,7 +49,9 @@ export type ProblemKind =
   | "sensor_unlabellable"
   | "contact_label_unused"
   | "contact_unavailable"
-  | "window_open_too_long";
+  | "window_open_too_long"
+  | "outdoor_unavailable"
+  | "outdoor_source_missing";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -431,4 +433,17 @@ export function problemContactUnavailable(contactId: string): Problem {
 /** A room's window has been open past the room's limit. */
 export function problemWindowOpenTooLong(roomId: string): Problem {
   return problem("window_open_too_long", "room", roomId, "warning");
+}
+
+/**
+ * The outdoor source has been unavailable for `OUTDOOR_UNAVAILABLE_AFTER_MS`; `source` is its ref,
+ * `ha:<entity id>`.
+ */
+export function problemOutdoorUnavailable(source: string): Problem {
+  return problem("outdoor_unavailable", "sensor", source, "warning");
+}
+
+/** The outdoor source does not exist or has no temperature; `source` is its ref. */
+export function problemOutdoorSourceMissing(source: string): Problem {
+  return problem("outdoor_source_missing", "sensor", source, "warning");
 }

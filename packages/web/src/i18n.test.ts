@@ -119,6 +119,8 @@ describe("i18n", () => {
             "contact_label_unused",
             "contact_unavailable",
             "window_open_too_long",
+            "outdoor_unavailable",
+            "outdoor_source_missing",
           ].map((kind) => `problem.${kind}`),
           ...[
             "no_area",

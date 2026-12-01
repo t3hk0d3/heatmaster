@@ -21,7 +21,12 @@ import {
   weekKey,
   withRecord,
 } from "../src/index.ts";
-import { DEFAULT_SETTINGS, DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "../src/model.ts";
+import {
+  DEFAULT_SEASON_OFF,
+  DEFAULT_SEASON_SETTINGS,
+  DEFAULT_SETTINGS,
+  DEFAULT_WINDOW_SETTINGS,
+} from "../src/model.ts";
 import type {
   Config,
   ContactRef,
@@ -40,6 +45,8 @@ import type {
   Origin,
   OutdoorFallback,
   OutdoorMethod,
+  OutdoorReading,
+  OutdoorSettings,
   PresetName,
   RawConfig,
   Readings,
@@ -1099,6 +1106,27 @@ export function makeOpening(options: Partial<WindowOpening> = {}): WindowOpening
     notifiedAt: undefined,
     droppedAt: undefined,
     endedAt: undefined,
+    ...options,
+  };
+}
+
+// Outdoor builders (plan 3c, Task 6) -------------------------------------------------------------
+
+/** The outdoor source the outdoor builders name. */
+export const BUILDER_OUTDOOR_SOURCE = "ha:weather.home";
+
+/** The default outdoor rule (10 °C, 2 °C, 24 h, average, fallback `on`) with a source. */
+export function makeOutdoorSettings(options: Partial<OutdoorSettings> = {}): OutdoorSettings {
+  return { ...DEFAULT_SEASON_SETTINGS.outdoor, source: BUILDER_OUTDOOR_SOURCE, ...options };
+}
+
+/** An available source with no sample, watched for two days before `BUILDER_NOW`. */
+export function makeOutdoorReading(options: Partial<OutdoorReading> = {}): OutdoorReading {
+  return {
+    samples: [],
+    state: "available",
+    since: undefined,
+    watchedAt: BUILDER_NOW_MS - 48 * HOUR_MS,
     ...options,
   };
 }

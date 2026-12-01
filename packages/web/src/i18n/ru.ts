@@ -332,6 +332,10 @@ export const ru: Dictionary = {
   "problem.contact_unavailable":
     "Датчик окна {name} слишком долго недоступен, поэтому его больше не учитывают",
   "problem.window_open_too_long": "Окно в комнате {name} открыто дольше положенного срока",
+  "problem.outdoor_unavailable":
+    "Источник уличной температуры {name} недоступен больше часа; учитываются уже полученные значения",
+  "problem.outdoor_source_missing":
+    "Источника уличной температуры {name} нет в Home Assistant, или у него нет температуры",
   "problem.sensor_unlabellable":
     "Датчик {name} есть в конфигурации, но в реестре Home Assistant его нет, поэтому Heatmaster не может его пометить",
 
