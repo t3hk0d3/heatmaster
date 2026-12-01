@@ -1443,7 +1443,7 @@ describe("ha-link", () => {
     describe("With the response M23 recorded", () => {
       it("returns its samples in time order", () => {
         const raw: unknown = JSON.parse(readFileSync(HISTORY_FIXTURE, "utf8"));
-        const at = (seconds: number): number => Math.round(seconds * 1000);
+        const at = (seconds: number): number => Math.floor(seconds * 1000);
         expect(parseOutdoorHistory(raw, "weather.weer_home")).toEqual([
           { celsius: 3.4, at: at(1795903200) },
           { celsius: 3.1, at: at(1795903800.512301) },
@@ -1452,6 +1452,27 @@ describe("ha-link", () => {
           { celsius: 2.6, at: at(1795905601.664909) },
           { celsius: 2.4, at: at(1795906199.402158) },
         ]);
+      });
+    });
+
+    describe("With a row of the state the live link took at last_updated 2026-11-28T22:19:59.874512+00:00", () => {
+      it("gives the instant the live sample has, truncated to the millisecond", () => {
+        const id = "weather.weer_home";
+        const raw = { [id]: [{ s: "cloudy", a: weather(2.9), lu: 1795904399.874512 }] };
+        expect(parseOutdoorHistory(raw, id)).toEqual([
+          { celsius: 2.9, at: Date.parse("2026-11-28T22:19:59.874512+00:00") },
+        ]);
+      });
+    });
+
+    describe("With an lu one float step below a whole millisecond", () => {
+      it("gives that millisecond", () => {
+        const id = "weather.weer_home";
+        const bits = new DataView(new ArrayBuffer(8));
+        bits.setFloat64(0, 1795904399.874);
+        bits.setBigInt64(0, bits.getBigInt64(0) - 1n);
+        const raw = { [id]: [{ s: "cloudy", a: weather(2.9), lu: bits.getFloat64(0) }] };
+        expect(parseOutdoorHistory(raw, id)).toEqual([{ celsius: 2.9, at: 1795904399874 }]);
       });
     });
 

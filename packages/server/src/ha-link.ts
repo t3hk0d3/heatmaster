@@ -448,9 +448,18 @@ export function parseOutdoorHistory(raw: unknown, entityId: string): readonly Ou
     if (!isRecord(row) || typeof row.s !== "string") continue;
     if (typeof row.lu !== "number" || !Number.isFinite(row.lu)) continue;
     const celsius = outdoorCelsius(entityId, row.s, isRecord(row.a) ? row.a : {});
-    if (typeof celsius === "number") samples.push({ celsius, at: Math.round(row.lu * 1000) });
+    if (typeof celsius === "number") samples.push({ celsius, at: historyInstant(row.lu) });
   }
   return samples.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * A history `lu` (seconds) as the live state's `last_updated` gives it: `Date.parse` truncates its
+ * microseconds to the millisecond. `lu` is first rounded to the microsecond, so a float a step
+ * below a whole millisecond is not truncated to the one before.
+ */
+function historyInstant(lu: number): number {
+  return Math.floor(Math.round(lu * 1e6) / 1000);
 }
 
 function sameSensor(a: HaSensor | undefined, b: HaSensor | undefined): boolean {
