@@ -81,6 +81,17 @@ Known follow-ups left after 0.5.0.
 - **A TRV-ZBT that never takes edit group 3** is re-asserted forever and no problem is raised.
 - **The simulator's dev profile** (100 runs) can exceed the 120 s per-property budget on a slow machine.
 
+## House modes (plan 3d)
+
+Known follow-ups left after 0.6.0.
+
+- **Write cost of an open Vacation.** A Vacation after Away or forced writes tomorrow's slot flat from 23:00 and
+  restores yesterday's at 00:02: up to two day writes per valve per night, minutes each on a TRV-ZBT. Fewer writes
+  would need the valve to hold a flat week for the whole absence.
+- **Renamed zones.** Zones are matched by friendly name; a renamed zone stops matching, and `zone_missing` only
+  catches one whose entity is gone. Match by the zone's coordinates or entity id if Home Assistant ever reports it.
+- **A calendar trigger for Vacation** (main spec 5.6). The house has no vacation calendar; add one when it does.
+
 ## Release process
 
 - The Supervisor sees a new version in `packaging/app/config.yaml` before its image exists (404). The release workflow

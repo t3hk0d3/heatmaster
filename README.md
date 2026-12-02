@@ -259,7 +259,8 @@ The room states, and for each valve the state Heatmaster saw it confirm and the 
 are kept in `state.json` in `/data`. A missing file means every room is on its schedule and every
 valve is taken over. Since 0.4.0 the file also holds each room's open window (see
 [Open windows](#open-windows)), and since 0.5.0 the forced season, the outdoor gate and each room's
-season hold (see [Seasons](#seasons)); it is version 3. A change made on a valve is saved before any valve is written for it, so a
+season hold (see [Seasons](#seasons)), and since 0.6.0 the house mode, the forced mode and the
+vacation range (see [House modes](#house-modes)); it is version 4. A change made on a valve is saved before any valve is written for it, so a
 failed save is tried again with the same report on the next tick, and meanwhile no mode or setpoint
 is written; schedules, temperature pushes and frost protection go on.
 
@@ -687,6 +688,192 @@ Known limits of seasons:
   put back, since the desired week is not confirmed until the read-back answers.
 - A lost TRV-ZBT day write whose echo entered Zigbee2MQTT's cache looks written, until the 24-hour ask.
 
+## House modes
+
+Since 0.6.0 the house has a mode: **Home**, **Away** or **Vacation**. When everyone has left, rooms drop
+to a lower target and come back as soon as someone is home. For a vacation the house drops further. The
+trackers come from Home Assistant; what each mode does to a room is set per schedule. Nothing changes
+until you list trackers or set a vacation range.
+
+### Presence
+
+`settings.house_modes.presence` says who counts as home. Every entry is an `ha:<entity id>`:
+
+- `trackers`: `person`, `device_tracker`, `group`, `binary_sensor` or `input_boolean` entities. A person,
+  tracker or group counts as home when its state is `home` or the name of a home zone; a `binary_sensor`
+  or `input_boolean` when it is `on`. With no trackers presence is not followed: only a vacation range or
+  the select changes the mode.
+- `home_zones`: `ha:zone.<id>`, default `[ha:zone.home]`. Home Assistant gives a person in a zone other
+  than Home that zone's **friendly name** as its state, not its entity id, so zones are matched by name.
+  Renaming a zone in Home Assistant breaks the match until the new name is the zone's name here too.
+- `keep_home`: `input_boolean`, `binary_sensor` or `switch` entities. While any is `on` the house is
+  occupied. Keep-home wins: it also stops a planned Vacation from holding (a guest or a sitter), while
+  trackers do not.
+
+The house is **occupied** while any tracker or keep-home entity counts as home, and empty otherwise. A
+tracker that is `unavailable`, `unknown` or missing is ignored, and presence is decided by the trackers
+that report (a missing one also raises the problem `tracker_missing`, and a missing zone `zone_missing`).
+When no tracker reports and no keep-home entity is on, or the link to Home Assistant is lost, the last
+verdict holds for 10 minutes and after that the house counts as occupied (a cold house is worse than a
+warm one). After a Home Assistant restart Heatmaster reads arrivals and departures from Home Assistant's
+history, so the length of an absence is not reset.
+
+### Away
+
+The house becomes **Away** when it has been empty for `away.delay_min` (0 to 240, default 30). It ends
+the moment someone is home (no delay).
+
+- `away.quiet_hours` (`from` and `to`, `HH:MM`, none by default): Away does not start inside them; if
+  the house is still empty when they end, Away starts then (the delay already counted).
+- `away.target`: a preset name or degrees, default `eco`. Each room is held at it all day, even where its
+  schedule is lower.
+- `away.notify` (default `false`): when Away starts by itself, a Home Assistant persistent notification
+  says so; it is dismissed when Away ends.
+
+Away is held by mode: each valve of a room in Away is set to `heat` at the target (paced, and never
+taken for a person's change), and at the end it gets what the thermostat says then, so the heat comes
+back within a minute of an arrival.
+
+### Vacation
+
+The house is in **Vacation** in two ways:
+
+- **A planned range**, `YYYY-MM-DD HH:MM` to `YYYY-MM-DD HH:MM` in the house time zone. Between the two
+  times the house is in Vacation whatever the trackers say (a phone left at home does not matter) and an
+  arrival does not end it. A start in the past starts now; the end must be after the start and after now.
+  There is one range at a time. A forced Home suspends it (see below). When the range ends the mode is
+  what presence says then, with the Away delay counted from the end.
+- **After Away**: Away that has lasted `vacation.after_away_h` hours (1 to 336, default 24, or `off`)
+  becomes Vacation. It ends when someone is home.
+
+`vacation.target` is a preset name or degrees, default `frost`; it is flat all day.
+
+Vacation is held by the valves' own days. The valves stay in `auto`, and each weekday is written ahead
+with the flat target, the way a season change is (see [Days are written ahead](#days-are-written-ahead)),
+so a planned Vacation starts and ends on time even if Heatmaster is down. Only the days that differ are
+written.
+
+- A planned range is written ahead in the six days before each date. The start day keeps its normal
+  points up to the start and then holds the target; the end day holds the target until the end and then
+  has its normal points. A range longer than a week holds every slot flat until its last week.
+- **The one-hour lead:** an open Vacation (no end date) writes a date's slot flat one hour before that
+  date starts, that is from 23:00, so a valve has it before midnight.
+- **The six-point rule:** a day holds at most six points. A start or end day that would need more than
+  six keeps its normal day, which is the warm side: the cold part moves later or ends earlier.
+- A Vacation with no range (after Away, or forced) is written as it goes: today's slot is written flat from
+  the start, and from 23:00 tomorrow's slot is written flat and yesterday's is restored at 00:02. That
+  is up to two day writes per valve per night, and on a TRV-ZBT each takes minutes. On an arrival today's
+  slot is restored first, then any other flat slot. If Heatmaster is down, the next day runs the normal
+  week.
+- A knob turned on a valve in Vacation is a setpoint change in `auto`; it is adopted as an override
+  subject to `house_mode_change`.
+
+### What each schedule does
+
+Each schedule says, for Away and for Vacation, what its rooms do, in `house_modes` on the schedule:
+`follow` (the default: the house target), `ignore` (the room keeps its week as if the house were Home), a
+preset name or degrees. The children's rooms can ignore Away, so they stay warm while the parents are out:
+
+```yaml
+settings:
+  house_modes:
+    presence:
+      trackers: [ha:person.igor, ha:person.yulia]
+      keep_home: [ha:input_boolean.guest_mode]
+    away:
+      delay_min: 30
+      quiet_hours: { from: "23:00", to: "06:00" }
+      target: eco
+      notify: true
+    vacation:
+      after_away_h: 24
+      target: frost
+schedules:
+  - id: main
+    name: Main
+    week:
+      - days: all
+        temperature: { "00:00": 16, "07:00": 20, "22:00": 16 }
+  - id: children
+    name: Children
+    house_modes:
+      away: ignore
+      vacation: 12
+    week:
+      - days: all
+        temperature: { "00:00": 18, "07:00": 21, "21:00": 18 }
+```
+
+A schedule that ignores Vacation takes the Away setting while the house is empty by presence and Home
+otherwise; one that ignores Away keeps its week in Away. So in a Vacation with an empty house, a room
+that ignores Vacation but follows Away gets the Away hold.
+
+Precedence, highest first: the thermostat's `off`; an open window; the season hold; the house mode; an
+override; the schedule. A running override keeps heating through Away and Vacation until its own end
+rule. When a window or season hold ends during Away, the room goes to its Away hold; during Vacation, to
+`auto` with the Vacation days already on the valve.
+
+### A person's change during Away or Vacation
+
+`settings.house_mode_change` (and `house_mode_change` on a room) is `resume_heating` (the default: the
+change heats the room as the thermostat says, until its own end rule ends it, and then the mode holds
+again) or `ignore` (the change is put back after the 10 s settle, and the status says it was dropped).
+It mirrors `season_off.manual_change`.
+
+### Forcing a mode
+
+The select "House mode" and `POST /api/house/mode` with `{"mode": "auto"|"home"|"away"|"vacation"}` force
+a mode; `auto` clears it. A forced mode lasts until the next presence change (an arrival, or the house
+becoming empty) by default, or until it is set back to `auto`: `settings.house_modes.forced_until` is
+`change` (the default) or `cleared`. A forced Vacation has no dates and is written as it goes. A forced
+Home during a planned range suspends the range until it is set back to `auto` or the range ends;
+presence changes do not end it there. The forced mode and its rule are saved in `state.json`.
+
+The vacation range is set with `POST /api/house/vacation` and `{"from": "<ISO instant>", "until": "<ISO
+instant>"}`, cleared with `DELETE /api/house/vacation`.
+
+### In Home Assistant and on the page
+
+The "Heatmaster" device gets:
+
+- **`select.heatmaster_house_mode`** ("House mode" / "Режим дома"): `Auto`, `Home`, `Away`, `Vacation`
+  (`Авто`, `Дома`, `Нет дома`, `Отпуск`). `Auto` unless forced; choosing a mode forces it.
+- **`sensor.heatmaster_house_mode`** ("House mode"): `home`, `away` or `vacation`. Attributes: `since`,
+  `reason` (`presence`, `forced`, `planned`, `after_away`, `keep_home`, `link_lost`), `forced`,
+  `forced_until`, `vacation_from`, `vacation_until`.
+- **`binary_sensor.heatmaster_occupied`** ("Occupied" / "Присутствие"): `on` while the house is occupied.
+  Attributes: `home` (the trackers counted home), `empty_since`, `tracked`.
+- **`text.heatmaster_vacation`** ("Vacation" / "Отпуск"): the whole range in one entity, `YYYY-MM-DD HH:MM
+– YYYY-MM-DD HH:MM` in the house time zone, with a hyphen, an en dash or an em dash between; empty
+  clears it. A bad or inconsistent value is refused and the entity keeps the saved range. Home
+  Assistant has no date-range entity over MQTT, so one text keeps a range from being half set.
+
+Each room's device gets the select "Change while away" / "Ручное изменение в отсутствие" (`Resume
+heating`, `Ignore`), a config change like "Override ends". The room's `climate` entity has the
+attribute `house_mode`: `away` or `vacation` for a hold, `resumed`, `ignored` or none.
+
+The page header shows the house mode, how long, why and who is home, and a vacation range control
+(date fields, Set and Clear). There are no mode buttons on the page; use the select. A room's status
+line gives the hold: "Away: 17 °C", "Vacation until 20 Dec 18:00: 7 °C", "Away: heating on by request",
+"Away: heating stays low, the change was dropped".
+
+### Config and state
+
+The config stays at document version 3; every house-mode key is an optional addition and a missing key
+takes its default (no trackers, so behaviour is unchanged until you list some). `state.json` moves to
+**version 4**: it also holds the mode and since when, when the house became empty, the forced mode and its
+rule, the planned range and which slots carry Vacation days. See [`state.json` and Start
+over](#statejson-and-start-over). Diagnostics redact the tracker and keep-home refs, presence and the
+vacation range.
+
+Known limits of house modes:
+
+- An open Vacation (after Away, or forced) writes up to two days per valve per night, and a TRV-ZBT takes
+  minutes per write.
+- Zones are matched by friendly name; a renamed zone stops matching, and `zone_missing` only catches a
+  zone whose entity is gone.
+- There is no calendar trigger for Vacation, and no preheating before the end of a range.
+
 ## Example config
 
 ```yaml
@@ -925,6 +1112,20 @@ leave` to keep it as it is.
   `state.json`. Take a backup before upgrading.
 - New entities: the "Heatmaster" device gets "Season", "Active season", "Heating allowed" and "Outdoor
   temperature"; each room gets "Season off action" and "Change while season off".
+
+## Upgrading to 0.6.0
+
+- With no trackers listed nothing changes: the house stays Home. List `settings.house_modes.presence.trackers`
+  to turn Away on; a planned vacation range works without trackers.
+- The config stays at version 3; an older config needs no change. A missing house-mode key takes its
+  default (30 minutes to Away, `eco`; Vacation after 24 hours, `frost`).
+- `state.json` moves to version 4 by itself.
+- **There is no downgrade to 0.5.x without "Start over".** 0.5.x cannot read a version 4 `state.json`;
+  it shows it as unreadable and Start over sets it aside. The config's `house_modes` and
+  `house_mode_change` keys (written in full the first time 0.6.0 saves the config) are refused by 0.5.x
+  too, so restore the app's backup instead. Take a backup before upgrading.
+- New entities: the "Heatmaster" device gets "House mode" (select and sensor), "Occupied" and "Vacation";
+  each room gets "Change while away".
 
 ## Pending valves
 

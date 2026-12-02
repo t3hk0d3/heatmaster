@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.6.0
+
+- The house has a mode: Home, Away or Vacation. Presence comes from Home Assistant:
+  `settings.house_modes.presence` lists `trackers` (person, device_tracker, group, binary_sensor,
+  input_boolean), `home_zones` (default `ha:zone.home`, matched by the zone's friendly name) and
+  `keep_home` entities. Unavailable, unknown or missing trackers are ignored (a missing one raises
+  `tracker_missing`); keep-home wins; when no tracker reports or the link is lost the last verdict holds
+  10 minutes and then the house counts as occupied. After a Home Assistant restart arrivals and
+  departures are read from Home Assistant's history. With no trackers nothing changes.
+- Away starts after the house has been empty for `away.delay_min` (default 30), outside
+  `away.quiet_hours`, and ends at once on an arrival. Rooms are held at `away.target` (default `eco`) by
+  mode, and `away.notify` sends a notification.
+- Vacation: a planned range (`YYYY-MM-DD HH:MM` to `YYYY-MM-DD HH:MM`, house time zone) holds whatever the
+  trackers say, and Away that has lasted `vacation.after_away_h` (default 24, or `off`) becomes Vacation.
+  It is held by the valves' own days, flat at `vacation.target` (default `frost`), written ahead like a
+  season change. A start or end day that would need more than six
+  points keeps its normal day (the warm side). An open Vacation writes tomorrow's slot flat from 23:00
+  and restores yesterday's at 00:02 (up to two day writes per valve per night).
+- Each schedule sets, in `house_modes`, what its rooms do in Away and in Vacation: `follow`, `ignore`, a
+  preset or degrees. A person's change follows `house_mode_change` (`resume_heating` or `ignore`), on the
+  house and per room.
+- A mode can be forced (select, or `POST /api/house/mode`) until the next presence change or until
+  cleared (`house_modes.forced_until`). The vacation range is set with `POST` and cleared with `DELETE`
+  on `/api/house/vacation`.
+- Home Assistant: the select "House mode", the sensor "House mode", "Occupied" (binary sensor) and the
+  text "Vacation" on the Heatmaster device; per room the select "Change while away" and the attribute
+  `house_mode` on the climate entity. The page header shows the mode and has a vacation range control.
+  The problems `tracker_missing` and `zone_missing`.
+- **Upgrade:** the config stays at version 3 and every new key is optional. `state.json` moves to
+  version 4 by itself. **A downgrade to 0.5.x needs "Start over"** (and the app's backup restored for the
+  config's new keys). Take a backup before upgrading.
+- Known limits: an open Vacation costs up to two day writes per valve per night (minutes each on a
+  TRV-ZBT); zones are matched by friendly name, so a renamed zone stops matching; there is no calendar
+  trigger.
+
 ## 0.5.0
 
 - The heating follows the season: `winter`, `autumn_spring` and `summer`, by date ranges (1 Dec, 1 Mar,

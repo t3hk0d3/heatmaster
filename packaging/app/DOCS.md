@@ -14,6 +14,9 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Seasons](https://github.com/t3hk0d3/heatmaster#seasons): date ranges, a schedule's week per
   season, days written ahead and the TRV-ZBT read-back, forcing a season, the outdoor gate, heating
   off in Summer and the settings of that hold, the entities
+- [House modes](https://github.com/t3hk0d3/heatmaster#house-modes): presence from trackers and zones, Away,
+  Vacation (planned ranges and after Away), what each schedule does, a person's change, forcing a mode,
+  the entities
 - [Install as an app](https://github.com/t3hk0d3/heatmaster#install-as-an-app)
 - [First run](https://github.com/t3hk0d3/heatmaster#first-run)
 - [Labels](https://github.com/t3hk0d3/heatmaster#labels)
@@ -21,6 +24,7 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Upgrading to 0.3.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-030)
 - [Upgrading to 0.4.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-040)
 - [Upgrading to 0.5.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-050)
+- [Upgrading to 0.6.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-060)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
@@ -45,6 +49,12 @@ June every room is held off at freeze protection. In Autumn/Spring a warm spell,
 source you choose, turns heating off too. The TRV-ZBT's days are read back, so a factory-fresh one
 takes about 1.5 hours to join. `state.json` moves to version 3 and the config gains the season settings, so **a downgrade to
 0.4.x needs the app's backup restored**. Take a backup before upgrading.
+
+**House modes.** From 0.6.0 the house is Home, Away or Vacation. List trackers (`settings.house_modes.presence`)
+and rooms drop to the `eco` target after the house has been empty for 30 minutes; a planned vacation range
+or 24 hours of Away drops them to `frost`, written into the valves' days. Each schedule can follow, ignore
+or set its own target per mode. Nothing changes until you list trackers or set a range. `state.json` moves
+to version 4, so **a downgrade to 0.5.x needs "Start over"** (or the app's backup restored).
 
 **Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
 `panel_admin` to every other user.
