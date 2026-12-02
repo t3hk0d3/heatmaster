@@ -28,6 +28,7 @@ import type {
   HaSnapshot,
   Ledger,
   Origin,
+  PresenceInput,
   RawConfig,
   RoomStatus,
   StoredConfig,
@@ -935,6 +936,58 @@ function outdoorSeed(source = OUTDOOR_SOURCE): Seed {
   } as RawConfig;
   housesOf.set(document, housesOf.get(config) ?? DEFAULT_HOUSE);
   return { config: document, ledger: [record(A)] };
+}
+
+// ---- house modes ---------------------------------------------------------------------------------
+
+const IGOR_REF = "ha:person.igor";
+const YULIA_REF = "ha:person.yulia";
+const SITTER_REF = "ha:input_boolean.sitter";
+
+/**
+ * Valve A managed in the living room; the house tracks Igor and Yulia (and with `keepHome` the
+ * sitter's switch), with the Away notice on when `notify`.
+ */
+function houseSeed(
+  options: Readonly<{ notify?: boolean; language?: "en" | "ru"; keepHome?: boolean }> = {},
+): Seed {
+  const config = raw();
+  const document = {
+    ...config,
+    settings: {
+      ...config.settings,
+      ...(options.language === undefined ? {} : { language: options.language }),
+      house_modes: {
+        presence: {
+          trackers: [IGOR_REF, YULIA_REF],
+          ...(options.keepHome === true ? { keep_home: [SITTER_REF] } : {}),
+        },
+        away: { notify: options.notify ?? false },
+      },
+    },
+  } as RawConfig;
+  housesOf.set(document, housesOf.get(config) ?? DEFAULT_HOUSE);
+  return { config: document, ledger: [record(A)] };
+}
+
+/** What the link reads: each ref in its state since `at`, zone.home named Home. */
+function presenceOf(
+  states: Readonly<Record<string, string>>,
+  at: number,
+  link: Readonly<{ up: boolean; lostAt: number | undefined }> = { up: true, lostAt: undefined },
+): PresenceInput {
+  return {
+    ...link,
+    readings: new Map(
+      Object.entries(states).map(([ref, state]) => [ref, { state, lastState: state, lastAt: at }]),
+    ),
+    zoneNames: new Map([["ha:zone.home", "Home"]]),
+  };
+}
+
+/** The `house` of state.json, as written. */
+function savedHouse(rig: Rig): Record<string, unknown> {
+  return readJson(path.join(rig.dataDir, "state.json")).house as Record<string, unknown>;
 }
 
 describe("runtime", () => {
@@ -3429,6 +3482,19 @@ describe("runtime", () => {
         expect(ha.outdoorWatches().at(-1)).toEqual({
           entityId: "sensor.outside",
           windowMs: 24 * HOUR,
+        });
+      });
+    });
+
+    describe("With a config adding a tracker", () => {
+      it("watches it", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        await rig.rt.apply(houseSeed({ keepHome: true }).config, APPLY);
+        expect(ha.presenceWatches().at(-1)).toEqual({
+          trackers: ["person.igor", "person.yulia"],
+          keepHome: ["input_boolean.sitter"],
+          zones: ["zone.home"],
         });
       });
     });
@@ -6163,6 +6229,92 @@ describe("runtime", () => {
         expect(problemKinds(rig.rt.snapshot())).not.toContain("outdoor_source_missing");
       });
     });
+
+    describe("With trackers configured and both not_home for 30 min", () => {
+      /** Both left an hour ago; the valve in sync; 31 min pass. */
+      async function bothAway(seed = houseSeed(), ha = createStubHaLink()): Promise<Rig> {
+        ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
+        const rig = await boot({ devices: [trvzb(A)], seed, ha });
+        await inSync(rig, [A]);
+        await rig.advance(31 * MINUTE);
+        return rig;
+      }
+
+      it("saves the house away in state.json", async () => {
+        const rig = await bothAway();
+        expect(savedHouse(rig)).toMatchObject({ mode: "away", reason: "presence" });
+      });
+
+      it("publishes the Away hold", async () => {
+        const rig = await bothAway();
+        expect(sends(rig, A).map((send) => send.payload)).toContainEqual({
+          system_mode: "heat",
+          occupied_heating_setpoint: 17,
+        });
+      });
+    });
+
+    describe("With notify on when away starts", () => {
+      it.each([
+        [
+          "en",
+          "Away",
+          "Everyone has left. Rooms are lowered to the Away target. Set House mode to Home to cancel.",
+        ],
+        [
+          "ru",
+          "Никого нет дома",
+          "Все ушли. Комнаты переведены на температуру «Нет дома». Чтобы отменить, выберите режим «Дома».",
+        ],
+      ] as const)(
+        "calls ha.notify with heatmaster_away in the house language (%s)",
+        async (language, title, message) => {
+          const ha = createStubHaLink();
+          ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
+          const rig = await boot({
+            devices: [trvzb(A)],
+            seed: houseSeed({ notify: true, language }),
+            ha,
+          });
+          await inSync(rig, [A]);
+          await rig.advance(31 * MINUTE);
+          expect(ha.notices()).toEqual([
+            { service: "create", id: "heatmaster_away", title, message },
+          ]);
+        },
+      );
+    });
+
+    describe("When away ends", () => {
+      it("calls ha.dismiss with heatmaster_away", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
+        const rig = await boot({ devices: [trvzb(A)], seed: houseSeed({ notify: true }), ha });
+        await inSync(rig, [A]);
+        await rig.advance(31 * MINUTE);
+        expect(savedHouse(rig).mode).toBe("away");
+        const arrivedAt = rig.clock.nowMs();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "home", [YULIA_REF]: "not_home" }, arrivedAt));
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        expect(ha.notices().at(-1)).toEqual({ service: "dismiss", id: "heatmaster_away" });
+      });
+    });
+
+    describe("With a sitter's keep-home switch on inside a planned range and the link lost for 11 min", () => {
+      it("keeps the house home", async () => {
+        const ha = createStubHaLink();
+        const away = { [IGOR_REF]: "not_home", [YULIA_REF]: "not_home", [SITTER_REF]: "on" };
+        ha.setPresence(presenceOf(away, T - HOUR));
+        const rig = await boot({ devices: [trvzb(A)], seed: houseSeed({ keepHome: true }), ha });
+        await rig.rt.vacationCommand({ from: T, until: T + 7 * 24 * HOUR });
+        expect(savedHouse(rig)).toMatchObject({ mode: "home", reason: "keep_home" });
+        // The link keeps the last readings through the loss, the switch's `on` among them.
+        ha.setPresence(presenceOf(away, T - HOUR, { up: false, lostAt: rig.clock.nowMs() }));
+        await rig.advance(11 * MINUTE);
+        expect(savedHouse(rig)).toMatchObject({ mode: "home", reason: "keep_home" });
+      });
+    });
   });
 
   describe("seasonCommand", () => {
@@ -6200,6 +6352,63 @@ describe("runtime", () => {
           season: "autumn_spring",
           forced: undefined,
         });
+      });
+    });
+  });
+
+  describe("houseModeCommand", () => {
+    describe("With away", () => {
+      it("saves the force", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const at = rig.clock.nowMs();
+        await rig.rt.houseModeCommand("away");
+        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", at });
+      });
+
+      it("ticks", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const before = tickWorlds.length;
+        await rig.rt.houseModeCommand("away");
+        expect(tickWorlds.length).toBe(before + 1);
+        expect(rig.rt.snapshot().houseMode?.mode).toBe("away");
+      });
+    });
+
+    describe("With the state save failing", () => {
+      it("rejects", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.stores.fail.state = 1;
+        const error = await rejectionOf(rig.rt.houseModeCommand("away"));
+        expect(codeOf(error)).toBe("io_failed");
+      });
+
+      it("keeps the mode as it was", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.stores.fail.state = 1;
+        await rejectionOf(rig.rt.houseModeCommand("away"));
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "home", forced: undefined });
+      });
+    });
+  });
+
+  describe("vacationCommand", () => {
+    describe("With a valid range", () => {
+      it("saves the planned range", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const range = { from: T + HOUR, until: T + 3 * 24 * HOUR };
+        await rig.rt.vacationCommand(range);
+        expect(savedHouse(rig).planned).toEqual(range);
+      });
+    });
+
+    describe("With an invalid range", () => {
+      it("rejects with vacation_range_invalid", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const error = await rejectionOf(
+          rig.rt.vacationCommand({ from: T + HOUR, until: T + HOUR }),
+        );
+        expect(codeOf(error)).toBe("vacation_range_invalid");
       });
     });
   });

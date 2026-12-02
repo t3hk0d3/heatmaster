@@ -5,6 +5,7 @@ import type {
   HaSnapshot,
   LabelOp,
   OutdoorReading,
+  PresenceInput,
   SensorInfo,
 } from "@heatmaster/core";
 import type { Clock } from "../src/clock.ts";
@@ -81,7 +82,17 @@ export type StubHaLink = HaLink &
     setOutdoor(reading: OutdoorReading): void;
     /** Every `watchOutdoor` call, oldest first. */
     outdoorWatches(): readonly Readonly<{ entityId: string | undefined; windowMs: number }>[];
+    /** What `presence()` answers from now on. */
+    setPresence(input: PresenceInput | undefined): void;
+    /** Every `watchPresence` call, oldest first. */
+    presenceWatches(): readonly PresenceWatch[];
   }>;
+
+export type PresenceWatch = Readonly<{
+  trackers: readonly string[];
+  keepHome: readonly string[];
+  zones: readonly string[];
+}>;
 
 const UNKNOWN_CONTACT: ContactInfo = { exists: false, isBinary: false };
 const UNKNOWN: SensorInfo = { exists: false, isTemperature: false, onValve: false };
@@ -126,6 +137,8 @@ function reliesOn(op: LabelOp): readonly string[] {
  *
  * `outdoor()` is undefined while no source is watched; else the reading `setOutdoor` gave (by
  * default `missing`, no sample, watched at 0), with its state `unknown` while the stub is not up.
+ *
+ * `presence()` answers what `setPresence` gave (undefined at first), whatever was watched.
  */
 export function createStubHaLink(): StubHaLink {
   let state: HaLinkState = "up";
@@ -161,6 +174,8 @@ export function createStubHaLink(): StubHaLink {
   const batches: (readonly LabelOp[])[] = [];
   let outdoor: OutdoorReading = NO_OUTDOOR;
   const outdoorWatches: Readonly<{ entityId: string | undefined; windowMs: number }>[] = [];
+  let presence: PresenceInput | undefined;
+  const presenceWatches: PresenceWatch[] = [];
 
   /** Carries the ops out on the snapshot; true when something changed. */
   function carryOut(
@@ -237,6 +252,10 @@ export function createStubHaLink(): StubHaLink {
     watchOutdoor(entityId, windowMs) {
       outdoorWatches.push({ entityId, windowMs });
     },
+    watchPresence(trackers, keepHome, zones) {
+      presenceWatches.push({ trackers: [...trackers], keepHome: [...keepHome], zones: [...zones] });
+    },
+    presence: () => presence,
     outdoor() {
       if (outdoorWatches.at(-1)?.entityId === undefined) return undefined;
       return state === "up" ? outdoor : { ...outdoor, state: "unknown" };
@@ -321,6 +340,10 @@ export function createStubHaLink(): StubHaLink {
       outdoor = reading;
     },
     outdoorWatches: () => [...outdoorWatches],
+    setPresence(next) {
+      presence = next;
+    },
+    presenceWatches: () => [...presenceWatches],
     setState(next) {
       state = next;
     },

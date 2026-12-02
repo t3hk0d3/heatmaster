@@ -339,20 +339,27 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   /**
    * The recorder's answer in Home Assistant's compressed form: per entity `{ s, a, lu }`, `lu` in
    * seconds. With `include_start_time_state` the state in force at `start_time` comes first, its
-   * `lu` moved to `start_time`.
+   * `lu` moved to `start_time`. With `no_attributes` a row has no `a`. A state set again with a new
+   * time (as across a Home Assistant restart) is a row of its own, as the recorder repeats it.
    */
   function history(message: Readonly<Record<string, unknown>>): Record<string, unknown> {
     const startMs = Date.parse(String(message.start_time));
     const ids = Array.isArray(message.entity_ids) ? (message.entity_ids as string[]) : [];
+    const withAttributes = message.no_attributes !== true;
+    const row = (entry: Recorded, at: number): Record<string, unknown> => ({
+      s: entry.state,
+      ...(withAttributes ? { a: { ...entry.attributes } } : {}),
+      lu: at / 1000,
+    });
     const answer: Record<string, unknown> = {};
     for (const id of ids) {
       const entries = [...(recorded.get(id) ?? [])].sort((a, b) => a.at - b.at);
       const before = entries.filter((entry) => entry.at < startMs).at(-1);
       const rows = entries
         .filter((entry) => entry.at >= startMs)
-        .map((entry) => ({ s: entry.state, a: { ...entry.attributes }, lu: entry.at / 1000 }));
+        .map((entry) => row(entry, entry.at));
       if (message.include_start_time_state === true && before !== undefined) {
-        rows.unshift({ s: before.state, a: { ...before.attributes }, lu: startMs / 1000 });
+        rows.unshift(row(before, startMs));
       }
       if (rows.length > 0) answer[id] = rows;
     }

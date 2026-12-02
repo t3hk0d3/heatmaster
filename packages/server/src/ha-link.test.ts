@@ -13,6 +13,7 @@ import {
   createHaLink,
   outdoorCelsius,
   parseOutdoorHistory,
+  parsePresenceHistory,
   type HaEvent,
   type HaLink,
   type LabelWriteResult,
@@ -1489,6 +1490,376 @@ describe("ha-link", () => {
         ]) {
           expect(parseOutdoorHistory(raw, id), JSON.stringify(raw)).toEqual([]);
         }
+      });
+    });
+  });
+
+  describe("presence", () => {
+    const IGOR = "person.igor";
+    const YULIA = "person.yulia";
+    const GHOST = "person.ghost";
+    const SITTER = "input_boolean.sitter";
+    const HOME_ZONE = "zone.home";
+    const NEAR_HOME = "zone.near_home";
+    const TWELVE_TWENTY = T + 20 * MINUTE_MS;
+    const TWELVE_TWENTY_FIVE = T + 25 * MINUTE_MS;
+    const TWELVE_THIRTY = T + 30 * MINUTE_MS;
+
+    /**
+     * The link watching Igor (home since 09:00), Yulia (not_home since 10:00), the sitter's
+     * keep-home switch (on since 09:00) and both zones, up.
+     */
+    async function present(
+      options: Readonly<{ trackers?: readonly string[]; probe?: boolean }> = {},
+    ): Promise<World> {
+      const w = await world({
+        start: false,
+        probe: options.probe ?? false,
+        seed: (ha) => {
+          seed(ha);
+          ha.setState(HOME_ZONE, "0", { friendly_name: "Home" }, NINE);
+          ha.setState(NEAR_HOME, "0", { friendly_name: "Near Home" }, NINE);
+          ha.setState(IGOR, "home", { friendly_name: "Igor" }, NINE);
+          ha.setState(YULIA, "not_home", { friendly_name: "Yulia" }, TEN);
+          ha.setState(SITTER, "on", {}, NINE);
+        },
+      });
+      w.link.watchPresence(options.trackers ?? [IGOR, YULIA], [SITTER], [HOME_ZONE, NEAR_HOME]);
+      startOn(w);
+      await until(() => {
+        expect(w.link.presence()?.up).toBe(true);
+      });
+      return w;
+    }
+
+    const readingOf = (w: World, entityId: string): unknown =>
+      w.link.presence()?.readings.get(`ha:${entityId}`);
+
+    /** Drops the link at 12:00 and keeps Home Assistant unreachable. */
+    async function lost(w: World): Promise<void> {
+      w.ha.refuseConnections(true);
+      w.ha.dropConnections();
+      await until(() => {
+        expect(w.link.state()).toBe("down");
+      });
+    }
+
+    /**
+     * Lost at 12:00. While it is away Yulia comes home at 12:20 and Home Assistant restarts at
+     * 12:25 (Igor's `home` repeated with a new last_changed); it is back at 12:30.
+     */
+    async function backAfterLoss(w: World): Promise<void> {
+      await lost(w);
+      w.ha.setState(YULIA, "home", { friendly_name: "Yulia" }, TWELVE_TWENTY);
+      w.ha.setState(IGOR, "home", { friendly_name: "Igor" }, TWELVE_TWENTY_FIVE);
+      w.clock.advance(30 * MINUTE_MS);
+      w.ha.refuseConnections(false);
+      await until(() => {
+        expect(w.link.state()).toBe("up");
+        expect(w.ha.histories()).toHaveLength(1);
+      });
+    }
+
+    describe("With no presence entity watched", () => {
+      it("returns undefined", async () => {
+        const w = await world();
+        expect(w.link.presence()).toBeUndefined();
+      });
+    });
+
+    describe("With person.igor state home at the first load", () => {
+      it("returns its reading with lastAt from its last_changed", async () => {
+        const w = await present();
+        expect(readingOf(w, IGOR)).toEqual({ state: "home", lastState: "home", lastAt: NINE });
+      });
+    });
+
+    describe('With zone.near_home friendly_name "Near Home"', () => {
+      it("returns its name under ha:zone.near_home", async () => {
+        const w = await present();
+        expect(w.link.presence()?.zoneNames.get("ha:zone.near_home")).toBe("Near Home");
+      });
+    });
+
+    describe("With a tracker absent after a load", () => {
+      it("returns a reading with state undefined", async () => {
+        const w = await present({ trackers: [IGOR, GHOST] });
+        expect(readingOf(w, GHOST)).toEqual({
+          state: undefined,
+          lastState: undefined,
+          lastAt: undefined,
+        });
+      });
+    });
+
+    describe("With the link lost at 12:00", () => {
+      it("returns up false with lostAt 12:00", async () => {
+        const w = await present();
+        await lost(w);
+        expect(w.link.presence()).toMatchObject({ up: false, lostAt: T });
+      });
+
+      it("keeps the last readings", async () => {
+        const w = await present();
+        const before = w.link.presence()?.readings;
+        await lost(w);
+        expect(w.link.presence()?.readings).toEqual(before);
+        // A sitter's keep-home switch stays on through the loss.
+        expect(readingOf(w, SITTER)).toMatchObject({ state: "on" });
+      });
+    });
+
+    describe("With the link back after that loss", () => {
+      it(
+        "returns up true with lostAt undefined",
+        async () => {
+          const w = await present();
+          await backAfterLoss(w);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          expect(w.link.presence()?.lostAt).toBeUndefined();
+        },
+        SLOW,
+      );
+    });
+
+    describe("With a state_changed of a tracker", () => {
+      it("updates its reading", async () => {
+        const w = await present();
+        w.ha.setState(YULIA, "home", {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w, YULIA)).toEqual({
+            state: "home",
+            lastState: "home",
+            lastAt: ELEVEN,
+          });
+        });
+      });
+
+      it("reports changed", async () => {
+        const w = await present();
+        const before = w.changedCount();
+        w.ha.setState(YULIA, "home", {}, ELEVEN);
+        await until(() => {
+          expect(w.changedCount()).toBeGreaterThan(before);
+        });
+      });
+    });
+
+    describe("With a tracker going not_home → unavailable → not_home", () => {
+      it("keeps lastState not_home and its lastAt", async () => {
+        const w = await present();
+        w.ha.setState(YULIA, "unavailable", {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w, YULIA)).toMatchObject({ state: "unavailable" });
+        });
+        w.ha.setState(YULIA, "not_home", {}, T);
+        await until(() => {
+          expect(readingOf(w, YULIA)).toEqual({
+            state: "not_home",
+            lastState: "not_home",
+            lastAt: TEN,
+          });
+        });
+      });
+    });
+
+    describe('With a tracker going not_home → "Work" (not a home zone)', () => {
+      it('sets lastState "Work"', async () => {
+        const w = await present();
+        w.ha.setState(YULIA, "Work", {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w, YULIA)).toMatchObject({ state: "Work", lastState: "Work" });
+        });
+      });
+
+      it("keeps its lastAt", async () => {
+        const w = await present();
+        w.ha.setState(YULIA, "Work", {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w, YULIA)).toMatchObject({ state: "Work" });
+        });
+        expect(readingOf(w, YULIA)).toMatchObject({ lastAt: TEN });
+      });
+    });
+
+    describe("With watch called later with the sensors only", () => {
+      it("keeps the presence entities watched", async () => {
+        const w = await present();
+        w.link.watch(new Set([TEMP]));
+        w.ha.setState(YULIA, "home", {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w, YULIA)).toEqual({
+            state: "home",
+            lastState: "home",
+            lastAt: ELEVEN,
+          });
+        });
+        expect(readingOf(w, IGOR)).toEqual({ state: "home", lastState: "home", lastAt: NINE });
+      });
+    });
+
+    describe("With a load after a loss at 12:00", () => {
+      it(
+        "asks history/history_during_period for the trackers from 12:00, no attributes, with the start state",
+        async () => {
+          const w = await present();
+          await backAfterLoss(w);
+          expect(w.ha.histories()[0]).toEqual({
+            type: "history/history_during_period",
+            start_time: new Date(T).toISOString(),
+            entity_ids: [IGOR, YULIA],
+            include_start_time_state: true,
+            significant_changes_only: false,
+            no_attributes: true,
+          });
+        },
+        SLOW,
+      );
+
+      it(
+        "sets each tracker's lastState and lastAt from the history",
+        async () => {
+          const w = await present();
+          await backAfterLoss(w);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          expect(readingOf(w, YULIA)).toEqual({
+            state: "home",
+            lastState: "home",
+            lastAt: TWELVE_TWENTY,
+          });
+        },
+        SLOW,
+      );
+
+      it(
+        "keeps the lastAt from before the loss for a tracker with no home-value change",
+        async () => {
+          const w = await present();
+          await backAfterLoss(w);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          // Its reloaded last_changed is the restart's 12:25 (device-notes item 28).
+          expect(readingOf(w, IGOR)).toEqual({ state: "home", lastState: "home", lastAt: NINE });
+        },
+        SLOW,
+      );
+    });
+
+    describe("With the history call failing", () => {
+      async function failedBackfill(): Promise<World> {
+        const w = await present();
+        w.ha.failNext("history/history_during_period");
+        await backAfterLoss(w);
+        await until(() => {
+          expect(w.link.presence()?.up).toBe(true);
+        });
+        return w;
+      }
+
+      it(
+        "logs one warning",
+        async () => {
+          const w = await failedBackfill();
+          // A round trip after the failure: nothing more is logged for it.
+          w.ha.setState(TEMP, "21", C, T);
+          await until(() => {
+            expect(celsiusOf(w)).toBe(21);
+          });
+          expect(w.warnings).toHaveLength(1);
+        },
+        SLOW,
+      );
+
+      it(
+        "sets each tracker's lastAt to the load time",
+        async () => {
+          const w = await failedBackfill();
+          expect(readingOf(w, IGOR)).toMatchObject({ lastAt: TWELVE_THIRTY });
+          expect(readingOf(w, YULIA)).toMatchObject({ lastAt: TWELVE_THIRTY });
+        },
+        SLOW,
+      );
+    });
+  });
+
+  describe("parsePresenceHistory", () => {
+    const REF = "ha:person.igor";
+    const ID = "person.igor";
+    const ZONES: ReadonlyMap<string, string | undefined> = new Map([["ha:zone.home", "Home"]]);
+    const s = (at: number): number => at / 1000;
+
+    describe("With home, then home again with a new last_changed (a restart)", () => {
+      it("gives lastState home and lastAt undefined (no change)", () => {
+        const raw = {
+          [ID]: [
+            { s: "home", lu: s(NINE) },
+            { s: "home", lu: s(ELEVEN) },
+          ],
+        };
+        expect(parsePresenceHistory(raw, ZONES).get(REF)).toEqual({
+          lastState: "home",
+          lastAt: undefined,
+        });
+      });
+    });
+
+    describe("With only the include_start_time_state row", () => {
+      it("gives lastAt undefined (no change)", () => {
+        const raw = { [ID]: [{ s: "not_home", lu: s(T) }] };
+        expect(parsePresenceHistory(raw, ZONES).get(REF)).toEqual({
+          lastState: "not_home",
+          lastAt: undefined,
+        });
+      });
+    });
+
+    describe('With not_home, then "Near Home" (zone.near_home not a home zone)', () => {
+      const raw = {
+        [ID]: [
+          { s: "not_home", lu: s(T) },
+          { s: "Near Home", lu: s(T + 10 * MINUTE_MS) },
+        ],
+      };
+
+      it('gives lastState "Near Home"', () => {
+        expect(parsePresenceHistory(raw, ZONES).get(REF)?.lastState).toBe("Near Home");
+      });
+
+      it("gives lastAt undefined (the home value did not change)", () => {
+        expect(parsePresenceHistory(raw, ZONES).get(REF)?.lastAt).toBeUndefined();
+      });
+    });
+
+    describe("With not_home, unavailable, not_home", () => {
+      it("gives lastState not_home and lastAt undefined (no change)", () => {
+        const raw = {
+          [ID]: [
+            { s: "not_home", lu: s(T) },
+            { s: "unavailable", lu: s(T + 5 * MINUTE_MS) },
+            { s: "not_home", lu: s(T + 6 * MINUTE_MS) },
+          ],
+        };
+        expect(parsePresenceHistory(raw, ZONES).get(REF)).toEqual({
+          lastState: "not_home",
+          lastAt: undefined,
+        });
+      });
+    });
+
+    describe("With not_home, then home at 12:20", () => {
+      it("gives lastAt 12:20", () => {
+        const raw = {
+          [ID]: [
+            { s: "not_home", lu: s(T) },
+            { s: "home", lu: s(T + 20 * MINUTE_MS) },
+          ],
+        };
+        expect(parsePresenceHistory(raw, ZONES).get(REF)?.lastAt).toBe(T + 20 * MINUTE_MS);
       });
     });
   });

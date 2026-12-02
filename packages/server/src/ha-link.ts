@@ -1,10 +1,11 @@
 /**
  * The optional Home Assistant link: the house's settings, the registries, the states of the room
- * sensors, the window contacts and the outdoor source, and the outdoor source's recorder history
- * (`history/history_during_period`), over Home Assistant's websocket and, for liveness, its REST
- * API. Its only writes are the five label commands of `writeLabels` (`LABEL_COMMANDS`) and the service calls
- * `persistent_notification.create` and `persistent_notification.dismiss` (`notify`, `dismiss`).
- * It is never used for valves.
+ * sensors, the window contacts, the outdoor source and the presence entities (trackers, keep-home
+ * entities, home zones), and the recorder history (`history/history_during_period`) of the outdoor
+ * source and of the trackers, over Home Assistant's websocket and, for liveness, its REST API.
+ * Its only writes are the five label commands of `writeLabels` (`LABEL_COMMANDS`) and the service
+ * calls `persistent_notification.create` and `persistent_notification.dismiss` (`notify`,
+ * `dismiss`). It is never used for valves.
  */
 
 import type {
@@ -16,8 +17,11 @@ import type {
   LabelOp,
   OutdoorReading,
   OutdoorSample,
+  PresenceInput,
   SensorInfo,
+  TrackerReading,
 } from "@heatmaster/core";
+import { trackerHome } from "@heatmaster/core";
 import {
   createConnection,
   createLongLivedTokenAuth,
@@ -35,8 +39,8 @@ export const HA_RETRY_MS = 5 * 1000;
 export const Z2M_IDENTIFIER_PREFIX = "zigbee2mqtt_";
 const HA_REQUEST_TIMEOUT_MS = 10 * 1000;
 /**
- * How long a label write, a registry reload of the write queue, or the outdoor source's history
- * read waits for its answer.
+ * How long a label write, a registry reload of the write queue, or a history read (the outdoor
+ * source's, the trackers') waits for its answer.
  */
 export const HA_LABEL_TIMEOUT_MS = 10 * 1000;
 
@@ -113,6 +117,24 @@ export type HaLink = Readonly<{
    * source is watched.
    */
   outdoor(): OutdoorReading | undefined;
+  /**
+   * Sets the presence entities (entity ids without `ha:`): the trackers, the keep-home entities and
+   * the home zones. The link watches them beside the entities given to `watch`, which leaves them
+   * watched.
+   */
+  watchPresence(
+    trackers: readonly string[],
+    keepHome: readonly string[],
+    zones: readonly string[],
+  ): void;
+  /**
+   * The presence entities as read (H3), keyed by ref (`ha:<entity id>`); undefined while none is
+   * watched. A reading's `lastState` and `lastAt` are kept through `unavailable` and `unknown`;
+   * `lastAt` moves only when the home value changes, and starts from `last_changed` at the first
+   * load. `up` is false until the first load, and after a loss until the trackers' history since
+   * `lostAt` has been read (H15); `lostAt` is the loss's instant while `up` is false after one.
+   */
+  presence(): PresenceInput | undefined;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
   snapshot(): HaSnapshot | undefined;
   /**
@@ -462,6 +484,60 @@ function historyInstant(lu: number): number {
   return Math.floor(Math.round(lu * 1e6) / 1000);
 }
 
+/** What the history says of one tracker: its last reporting state and last home-value change. */
+export type PresenceHistory = Readonly<{ lastState: string; lastAt: number | undefined }>;
+
+const NOT_REPORTING: readonly string[] = ["unavailable", "unknown"];
+
+/** Whether a tracker in this state counts as home (H3); undefined while it does not report. */
+function homeValue(
+  ref: string,
+  state: string,
+  zoneNames: ReadonlyMap<string, string | undefined>,
+): boolean | undefined {
+  return trackerHome(ref, { state, lastState: state, lastAt: undefined }, zoneNames);
+}
+
+/**
+ * The trackers in a `history/history_during_period` answer (H15, variant B), keyed by tracker ref
+ * (`ha:<entity id>`). Consecutive reporting states are compared by home value (`trackerHome`
+ * against `zoneNames`): the first row (the window's start state) is no change, nor is a state
+ * repeated with a new time (a Home Assistant restart, device-notes item 28), a pass through
+ * `unavailable`/`unknown`, or a move between two not-home states. `lastAt` is the last change, or
+ * undefined when there is none. A tracker with no reporting row is left out; a malformed answer
+ * gives none.
+ */
+export function parsePresenceHistory(
+  raw: unknown,
+  zoneNames: ReadonlyMap<string, string | undefined>,
+): ReadonlyMap<string, PresenceHistory> {
+  const found = new Map<string, PresenceHistory>();
+  if (!isRecord(raw)) return found;
+  for (const [entityId, rows] of Object.entries(raw)) {
+    if (!Array.isArray(rows)) continue;
+    const ref = `ha:${entityId}`;
+    const ordered = (rows as unknown[])
+      .filter(
+        (row): row is Readonly<{ s: string; lu: number }> =>
+          isRecord(row) &&
+          typeof row.s === "string" &&
+          typeof row.lu === "number" &&
+          Number.isFinite(row.lu),
+      )
+      .filter((row) => !NOT_REPORTING.includes(row.s))
+      .sort((a, b) => a.lu - b.lu);
+    let last: PresenceHistory | undefined;
+    for (const row of ordered) {
+      const changed =
+        last !== undefined &&
+        homeValue(ref, row.s, zoneNames) !== homeValue(ref, last.lastState, zoneNames);
+      last = { lastState: row.s, lastAt: changed ? historyInstant(row.lu) : last?.lastAt };
+    }
+    if (last !== undefined) found.set(ref, last);
+  }
+  return found;
+}
+
 function sameSensor(a: HaSensor | undefined, b: HaSensor | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return (
@@ -511,6 +587,18 @@ export function createHaLink(
   let outdoorSince: number | undefined;
   // The load whose failed history read was logged: one warning per load.
   let historyWarnedFor: number | undefined;
+  // The presence entities (H3, H15), entity ids without `ha:`, kept apart from `watched`.
+  let presenceTrackers: readonly string[] = [];
+  let presenceKeepHome: readonly string[] = [];
+  let presenceZones: readonly string[] = [];
+  // The last reporting state of each tracker and keep-home entity and its last home-value change.
+  const keptPresence = new Map<string, PresenceHistory>();
+  let presenceView: ReadonlyMap<string, TrackerReading> = new Map();
+  let zoneView: ReadonlyMap<string, string | undefined> = new Map();
+  // When the link was lost, until the trackers' history since then has been read (H15).
+  let presenceLostAt: number | undefined;
+  // A load after a loss waits for that history; meanwhile the kept values do not move.
+  let presenceBackfilling = false;
 
   let connection: Connection | undefined;
   let loadId = 0;
@@ -617,7 +705,64 @@ export function createHaLink(
     );
   }
 
-  /** Recomputes every watched sensor and contact; true when any of them differs from before. */
+  function presenceIds(): readonly string[] {
+    return [...new Set([...presenceTrackers, ...presenceKeepHome])];
+  }
+
+  /**
+   * Takes in a reporting state of a tracker or keep-home entity (H3): the first one seen keeps its
+   * `at`; after that `lastAt` moves to `at` only when the home value changes.
+   */
+  function takePresence(entityId: string, state: string, at: number | undefined): void {
+    const before = keptPresence.get(entityId);
+    if (before === undefined) {
+      keptPresence.set(entityId, { lastState: state, lastAt: at });
+      return;
+    }
+    if (before.lastState === state) return;
+    const ref = `ha:${entityId}`;
+    const changed = homeValue(ref, state, zoneView) !== homeValue(ref, before.lastState, zoneView);
+    keptPresence.set(entityId, { lastState: state, lastAt: changed ? at : before.lastAt });
+  }
+
+  /** Recomputes the presence readings and zone names; true when any of them differs. */
+  function refreshPresence(): boolean {
+    const zones = new Map<string, string | undefined>(
+      presenceZones.map((id) => [`ha:${id}`, states.get(id)?.friendlyName]),
+    );
+    let differs =
+      zones.size !== zoneView.size || [...zones].some(([ref, name]) => zoneView.get(ref) !== name);
+    zoneView = zones;
+    const next = new Map<string, TrackerReading>();
+    for (const id of presenceIds()) {
+      const record = states.get(id);
+      if (record !== undefined && !presenceBackfilling && !NOT_REPORTING.includes(record.state)) {
+        takePresence(id, record.state, record.changedAt ?? clock.nowMs());
+      }
+      const kept = keptPresence.get(id);
+      const reading: TrackerReading = {
+        state: record?.state,
+        lastState: kept?.lastState,
+        lastAt: kept?.lastAt,
+      };
+      const ref = `ha:${id}`;
+      const old = presenceView.get(ref);
+      if (
+        old === undefined ||
+        old.state !== reading.state ||
+        old.lastState !== reading.lastState ||
+        old.lastAt !== reading.lastAt
+      ) {
+        differs = true;
+      }
+      next.set(ref, reading);
+    }
+    if (next.size !== presenceView.size) differs = true;
+    presenceView = next;
+    return differs;
+  }
+
+  /** Recomputes every watched sensor, contact and presence entity; true when any of them differs. */
   function refresh(): boolean {
     const next = new Map<string, HaSensor>();
     const nextContacts = new Map<string, ContactReading>();
@@ -636,7 +781,7 @@ export function createHaLink(
     for (const id of contactView.keys()) if (!nextContacts.has(id)) differs = true;
     view = next;
     contactView = nextContacts;
-    return differs;
+    return refreshPresence() || differs;
   }
 
   // ---- the outdoor source --------------------------------------------------------------------
@@ -722,6 +867,68 @@ export function createHaLink(
     }
     if (stale(id) || entityId !== outdoorId) return;
     if (addSamples(samples)) changed();
+  }
+
+  /**
+   * At a load after a loss: reads the trackers' recorder history since the loss and sets each
+   * tracker's last state and last home-value change from it (H15, variant B), never from the
+   * reloaded `last_changed`, which a Home Assistant restart resets. A tracker with no change in the
+   * history keeps its `lastAt` from before the loss. A failure is logged once; then each tracker's
+   * `lastAt` is the load time. Either way the presence is up afterwards.
+   */
+  async function backfillPresence(): Promise<void> {
+    const conn = connection;
+    const id = loadId;
+    const from = presenceLostAt;
+    const trackers = presenceTrackers;
+    if (conn === undefined || from === undefined || state !== "up") return;
+    const loadedAt = clock.nowMs();
+    let history: ReadonlyMap<string, PresenceHistory> | undefined;
+    try {
+      const raw = await timed(
+        conn.sendMessagePromise<unknown>({
+          type: "history/history_during_period",
+          start_time: new Date(from).toISOString(),
+          entity_ids: [...trackers],
+          include_start_time_state: true,
+          significant_changes_only: false,
+          no_attributes: true,
+        }),
+      );
+      history = parsePresenceHistory(raw, zoneView);
+    } catch (error) {
+      if (stale(id)) return;
+      log.warn("reading the trackers' history failed", { error: errorCode(error) });
+    }
+    if (stale(id)) return;
+    for (const entityId of trackers) {
+      const before = keptPresence.get(entityId);
+      if (history === undefined) {
+        const record = states.get(entityId);
+        const lastState =
+          record !== undefined && !NOT_REPORTING.includes(record.state)
+            ? record.state
+            : before?.lastState;
+        if (lastState !== undefined) keptPresence.set(entityId, { lastState, lastAt: loadedAt });
+        continue;
+      }
+      const found = history.get(`ha:${entityId}`);
+      if (found === undefined) continue;
+      // A home value that differs from before the loss with no change in the history (no start
+      // row): the change is somewhere in the outage, so it counts from the load.
+      const ref = `ha:${entityId}`;
+      const unseen =
+        before !== undefined &&
+        homeValue(ref, found.lastState, zoneView) !== homeValue(ref, before.lastState, zoneView);
+      keptPresence.set(entityId, {
+        lastState: found.lastState,
+        lastAt: found.lastAt ?? (unseen ? loadedAt : before?.lastAt),
+      });
+    }
+    presenceBackfilling = false;
+    presenceLostAt = undefined;
+    refresh();
+    changed();
   }
 
   function setLinkState(next: HaLinkState): void {
@@ -1201,6 +1408,9 @@ export function createHaLink(
       snapshotSeen = snapshotKey(current);
       loads += 1;
       states = loaded;
+      // After a loss the trackers' kept values come from the history, not the reloaded states.
+      presenceBackfilling = presenceLostAt !== undefined && presenceTrackers.length > 0;
+      if (!presenceBackfilling) presenceLostAt = undefined;
       reindex();
       refresh();
       if (outdoorId !== undefined) takeOutdoor(states.get(outdoorId));
@@ -1214,6 +1424,7 @@ export function createHaLink(
       for (const kind of pendingReloads) enqueue({ kind: "reload", registry: kind });
       pendingReloads.clear();
       void backfill();
+      if (presenceBackfilling) void backfillPresence();
     } catch (error) {
       if (stale(id)) return;
       log.warn("loading from Home Assistant failed", { error: String(error) });
@@ -1244,6 +1455,7 @@ export function createHaLink(
     cancelPoll = undefined;
     if (stopped) return;
     if (outdoorId !== undefined) enterOutdoor("unknown", clock.nowMs());
+    if (loadedOnce) presenceLostAt ??= clock.nowMs();
     const wasUp = state === "up";
     setLinkState(loadedOnce ? "down" : "connecting");
     if (wasUp) emit({ kind: "link_down" });
@@ -1341,6 +1553,24 @@ export function createHaLink(
         if (entityId !== undefined && state === "up") takeOutdoor(states.get(entityId));
       }
       void backfill();
+    },
+    watchPresence(trackers, keepHome, zones) {
+      presenceTrackers = [...trackers];
+      presenceKeepHome = [...keepHome];
+      presenceZones = [...zones];
+      const ids = new Set(presenceIds());
+      for (const id of keptPresence.keys()) if (!ids.has(id)) keptPresence.delete(id);
+      refreshPresence();
+    },
+    presence() {
+      if (presenceIds().length === 0 && presenceZones.length === 0) return undefined;
+      const up = state === "up" && !presenceBackfilling;
+      return {
+        up,
+        lostAt: up ? undefined : presenceLostAt,
+        readings: presenceView,
+        zoneNames: zoneView,
+      };
     },
     outdoor() {
       if (outdoorId === undefined) return undefined;

@@ -64,6 +64,7 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     areaNames: {},
     schedules: [],
     season: undefined,
+    houseMode: undefined,
     ...over,
   };
 }

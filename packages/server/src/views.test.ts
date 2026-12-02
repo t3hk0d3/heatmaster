@@ -90,6 +90,7 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     sensorIds: [],
     window: undefined,
     seasonOff: undefined,
+    houseModeChange: undefined,
     status: undefined,
     ...over,
   };
@@ -123,6 +124,7 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     areaNames: {},
     schedules: [],
     season: undefined,
+    houseMode: undefined,
     ...over,
   };
 }

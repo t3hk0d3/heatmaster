@@ -23,6 +23,7 @@ import {
   exportBucket,
   findProfile,
   forgetValve as coreForgetValve,
+  houseModeCommand as coreHouseModeCommand,
   importDue,
   importSensors,
   isThermostatWrite,
@@ -50,6 +51,7 @@ import {
   tick,
   transportListed,
   transportOf,
+  vacationCommand as coreVacationCommand,
   validateConfig,
   withHaEdit,
   withHold,
@@ -73,15 +75,19 @@ import type {
   Group,
   HaChange,
   HaEdit,
+  HouseChoice,
   HouseInput,
+  HouseStatus,
   Inbox,
   Ledger,
   Liveness,
+  ManualChange,
   Memory,
   Membership,
   MembershipView,
   Origin,
   Pending,
+  PlannedVacation,
   Problem,
   Room,
   RoomChoice,
@@ -180,6 +186,8 @@ export type RoomSnapshot = Readonly<{
   window: WindowSettings | undefined;
   /** The room's merged season-off settings; undefined while the room is not resolved. */
   seasonOff: SeasonOffSettings | undefined;
+  /** The room's merged change-while-away setting; undefined while the room is not resolved. */
+  houseModeChange: ManualChange | undefined;
   status: RoomStatus | undefined;
 }>;
 
@@ -254,6 +262,11 @@ export type Snapshot = Readonly<{
   schedules: readonly Readonly<{ id: string; name: string }>[];
   /** The house's season as the last tick found it; undefined before it or with no config. */
   season: SeasonStatus | undefined;
+  /**
+   * The house mode as the last tick found it (`TickResult.house`); undefined before it and while
+   * the config or the state file is unreadable. Not `house`, which is the membership's kind.
+   */
+  houseMode: HouseStatus | undefined;
 }>;
 
 export type HeatmasterRuntime = Readonly<{
@@ -284,6 +297,18 @@ export type HeatmasterRuntime = Readonly<{
    * tick. `ChangeRefused` propagates; a failed save rejects and leaves the season as it was (R20).
    */
   seasonCommand(choice: SeasonChoice): Promise<void>;
+  /**
+   * Forces a house mode or, with `auto`, lets presence and the planned range decide
+   * (`houseModeCommand`), and saves it; then a tick. `ChangeRefused` propagates; a failed save
+   * rejects and leaves the mode as it was (R20).
+   */
+  houseModeCommand(choice: HouseChoice): Promise<void>;
+  /**
+   * Sets or, with undefined, clears the planned vacation range (`vacationCommand`), and saves it;
+   * then a tick. `ChangeRefused` propagates (`vacation_range_invalid`); a failed save rejects and
+   * leaves the range as it was (R20).
+   */
+  vacationCommand(range: PlannedVacation | undefined): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
   /**
@@ -523,6 +548,7 @@ type Queued = Readonly<{ key: string; event: RawEvent; at: number }>;
 type TickRecord = Readonly<{
   rooms: ReadonlyMap<string, RoomStatus>;
   season: SeasonStatus | undefined;
+  house: HouseStatus | undefined;
   problems: readonly Problem[];
   pending: readonly Pending[];
   timeZone: string;
@@ -569,6 +595,25 @@ function noticeId(roomId: string): string {
   return `heatmaster_window_${roomId}`;
 }
 
+/** The id of the Away notice (H14). */
+export const AWAY_NOTICE_ID = "heatmaster_away";
+
+/** The title and text of the Away notice (H14), in the entity language. */
+export function awayNotice(language: "en" | "ru"): Readonly<{ title: string; message: string }> {
+  if (language === "ru") {
+    return {
+      title: "Никого нет дома",
+      message:
+        "Все ушли. Комнаты переведены на температуру «Нет дома». Чтобы отменить, выберите режим «Дома».",
+    };
+  }
+  return {
+    title: "Away",
+    message:
+      "Everyone has left. Rooms are lowered to the Away target. Set House mode to Home to cancel.",
+  };
+}
+
 /** A limit as the notice says it: whole hours as `2 h` (`2 ч`), else minutes. */
 function limitText(limitMs: number, language: "en" | "ru"): string {
   const minutes = Math.round(limitMs / 60000);
@@ -604,6 +649,11 @@ export function windowNotice(
 
 function entityOf(ref: string): string | undefined {
   return ref.startsWith(HA_PREFIX) ? ref.slice(HA_PREFIX.length) : undefined;
+}
+
+/** The entity ids of the `ha:` refs, in order. */
+function entitiesOf(refs: readonly string[]): string[] {
+  return refs.map(entityOf).filter((entity) => entity !== undefined);
 }
 
 function sorted<T>(items: Iterable<T>, key: (item: T) => string): T[] {
@@ -1193,8 +1243,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),
       thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
       outdoor: ha?.outdoor(),
-      // The link reads the trackers from plan 3d's Task 8 on.
-      presence: undefined,
+      presence: ha?.presence(),
     };
   }
 
@@ -1262,8 +1311,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         entities.add(entity);
       }
       ha.watch(entities);
-      const { source, windowMs } = (config ?? EMPTY_CONFIG).settings.seasons.outdoor;
+      const { seasons, houseModes } = (config ?? EMPTY_CONFIG).settings;
+      const { source, windowMs } = seasons.outdoor;
       ha.watchOutdoor(source === undefined ? undefined : entityOf(source), windowMs);
+      const { trackers, keepHome, homeZones } = houseModes.presence;
+      ha.watchPresence(entitiesOf(trackers), entitiesOf(keepHome), entitiesOf(homeZones));
     }
     placeAgainIfChanged();
   }
@@ -1404,8 +1456,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       },
       notify: notifyWindowOpen,
       dismiss: dismissWindowOpen,
-      notifyAway: () => awayNotice("notifyAway"),
-      dismissAway: () => awayNotice("dismissAway"),
+      notifyAway,
+      dismissAway,
     };
   }
 
@@ -1429,10 +1481,24 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     }
   }
 
-  /** The Away notice (H14): not sent yet; plan 3d's Task 8 posts and dismisses it. */
-  function awayNotice(kind: "notifyAway" | "dismissAway"): Promise<void> {
-    log.debug("the away notice is not sent yet", { effect: kind });
-    return Promise.resolve();
+  /** The Away notice (H14); a failure is logged and not retried, as the window notice's. */
+  async function notifyAway(): Promise<void> {
+    if (ha === undefined) return;
+    const text = awayNotice(readableStored()?.config.settings.language ?? "en");
+    try {
+      await ha.notify(AWAY_NOTICE_ID, text.title, text.message);
+    } catch (error) {
+      log.warn("the away notification failed", { error: errorText(error) });
+    }
+  }
+
+  async function dismissAway(): Promise<void> {
+    if (ha === undefined) return;
+    try {
+      await ha.dismiss(AWAY_NOTICE_ID);
+    } catch (error) {
+      log.warn("dismissing the away notification failed", { error: errorText(error) });
+    }
   }
 
   async function dismissWindowOpen(roomId: string): Promise<void> {
@@ -1643,13 +1709,14 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       before: () => savePacing(result.memory, nowMs),
       start: world.memory,
     });
-    // R20: the room statuses and the season show the committed state; a state save that failed
-    // or was skipped keeps those of the previous tick.
+    // R20: the room statuses, the season and the house mode show the committed state; a state
+    // save that failed or was skipped keeps those of the previous tick.
     const uncommitted =
       outcome.stores.state !== true && result.effects.some((e) => e.kind === "saveThermostats");
     lastTick = {
       rooms: uncommitted ? (previous?.rooms ?? new Map()) : result.rooms,
       season: uncommitted ? previous?.season : result.season,
+      house: uncommitted ? previous?.house : result.house,
       problems: result.problems,
       pending: result.pending,
       timeZone: world.now.timeZoneId,
@@ -1831,6 +1898,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           sensorIds: sensors.map((sensor) => sensorId(sensor)),
           window: room?.window,
           seasonOff: room?.seasonOff,
+          houseModeChange: room?.houseModeChange,
           status: lastTick?.rooms.get(areaId),
         };
       },
@@ -1937,6 +2005,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       areaNames,
       schedules: config.schedules.map(({ id, name }) => ({ id, name })),
       season: lastTick?.season,
+      houseMode: lastTick?.house,
     };
   }
 
@@ -2303,6 +2372,24 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       return withLock(async () => {
         requireStarted();
         const effects = coreSeasonCommand(buildWorld(clock.nowMs()), choice);
+        await carryOut(effects, false);
+      });
+    },
+
+    houseModeCommand(choice) {
+      if (!started || stopping) return Promise.reject(notStarted());
+      return withLock(async () => {
+        requireStarted();
+        const effects = coreHouseModeCommand(buildWorld(clock.nowMs()), choice);
+        await carryOut(effects, false);
+      });
+    },
+
+    vacationCommand(range) {
+      if (!started || stopping) return Promise.reject(notStarted());
+      return withLock(async () => {
+        requireStarted();
+        const effects = coreVacationCommand(buildWorld(clock.nowMs()), range);
         await carryOut(effects, false);
       });
     },
