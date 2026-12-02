@@ -22,6 +22,7 @@ import {
   resolveRooms,
   resolveWeek,
   roomLimits,
+  roomVacation,
   roomWeek,
   sensorId,
   weekKey,
@@ -699,9 +700,19 @@ function managedRoom(
   const world = sim.world();
   if (kindsOf(world).get(valveId) !== "managed" || world.stored === undefined) return undefined;
   const room = resolvedRooms(world).find((r) => r.valves.some((v) => v.valveId === valveId));
-  const forced = activeForce(world.thermostats?.season.forced, world.now.epochMilliseconds);
+  const nowMs = world.now.epochMilliseconds;
+  const forced = activeForce(world.thermostats?.season.forced, nowMs);
+  const config = world.stored.config;
   const week =
-    room === undefined ? undefined : roomWeek(world.stored.config, room, forced, world.now);
+    room === undefined
+      ? undefined
+      : roomWeek(
+          config,
+          room,
+          forced,
+          roomVacation(config, room, world.thermostats?.house, nowMs),
+          world.now,
+        );
   if (room === undefined || week === undefined) return undefined;
   return { room, world };
 }
@@ -735,8 +746,12 @@ function expectedAfter(sim: SimDriver, turn: TurnMade): Thermostat | undefined {
   const { room, world } = placed;
   const config = world.stored?.config;
   const view = world.devices.get(valveId);
-  const forced = activeForce(world.thermostats?.season.forced, world.now.epochMilliseconds);
-  const week = config === undefined ? undefined : roomWeek(config, room, forced, world.now);
+  const nowMs = world.now.epochMilliseconds;
+  const forced = activeForce(world.thermostats?.season.forced, nowMs);
+  const vacation =
+    config === undefined ? undefined : roomVacation(config, room, world.thermostats?.house, nowMs);
+  const week =
+    config === undefined ? undefined : roomWeek(config, room, forced, vacation, world.now);
   if (week === undefined || view?.spec === undefined) return undefined;
   const specs = room.valves.flatMap(({ valveId: id }) => {
     const spec = kindsOf(world).get(id) === "managed" ? world.devices.get(id)?.spec : undefined;

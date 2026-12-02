@@ -18,6 +18,7 @@ import {
   applyEvent,
   fitted,
   memberships,
+  roomVacation,
   roomWeek,
   roomsOf,
   tick,
@@ -895,18 +896,25 @@ export function makeManaged(
 
 /**
  * The week a valve of the builder room saves once its scheduled state is confirmed (R23): the
- * room's week at the world's now (under its active force) fitted to the spec, as its key and its
- * temperatures.
+ * room's week at the world's now (under its active force, with the vacation of its saved house)
+ * fitted to the spec, as its key and its temperatures.
  */
 export function savedWeekOf(world: World, spec: ValveSpec, roomId = BUILDER_ROOM): SavedWeek {
   const config = world.stored?.config;
   const rooms = world.stored === undefined ? undefined : roomsOf("ok", world.stored, world.house);
   const found = rooms?.find((r) => r.id === roomId);
-  const forced = activeForce(world.thermostats?.season.forced, world.now.epochMilliseconds);
+  const nowMs = world.now.epochMilliseconds;
+  const forced = activeForce(world.thermostats?.season.forced, nowMs);
   const week =
     config === undefined || found === undefined
       ? undefined
-      : roomWeek(config, found, forced, world.now);
+      : roomWeek(
+          config,
+          found,
+          forced,
+          roomVacation(config, found, world.thermostats?.house, nowMs),
+          world.now,
+        );
   if (week === undefined) throw new Error(`no week for ${roomId}`);
   const days = fitted(week, spec).days;
   const values = new Set(WEEKDAYS.flatMap((day) => days[day].map((p) => p.temperature)));

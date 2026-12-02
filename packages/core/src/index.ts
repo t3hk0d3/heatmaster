@@ -147,6 +147,7 @@ export type { ForcedSeason } from "./season.ts";
 export { aggregate, freshness } from "./temperature.ts";
 export type { Freshness, RoomTemperature, SensorReading } from "./temperature.ts";
 export {
+  MAX_DAY_POINTS,
   activePoint,
   daysEqual,
   fitWeek,
@@ -154,6 +155,7 @@ export {
   resolveWeek,
   segmentAt,
 } from "./schedule.ts";
+export { VACATION_LEAD_MS, vacationWeek } from "./vacation.ts";
 export type {
   ActivePoint,
   FittedWeek,
@@ -392,6 +394,7 @@ export {
   isObservable,
   isThermostatWrite,
   preview,
+  roomVacation,
   roomWeek,
   tick,
   transportFaulted,
@@ -403,6 +406,7 @@ export type {
   DeviceView,
   Effect,
   PlannedWrite,
+  RoomVacation,
   Selection,
   TickResult,
   World,

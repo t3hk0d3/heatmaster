@@ -43,6 +43,7 @@ import {
   isObservable,
   isThermostatWrite,
   preview,
+  roomVacation,
   roomWeek,
   tick,
   transportUsable,
@@ -52,6 +53,7 @@ import { fitted, weekKey } from "./desired.ts";
 import type { Desired } from "./desired.ts";
 import { applyEvent } from "./events.ts";
 import type { Event } from "./events.ts";
+import type { HouseState } from "./house-mode.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "./house.ts";
 import type { AreaMembership, HouseInput } from "./house.ts";
 import { reconcile } from "./join.ts";
@@ -5335,6 +5337,38 @@ describe("control", () => {
     until: msOf("2026-12-01T00:00"),
   };
 
+  // The Vacation overlay (plan 3d, Task 5) ---------------------------------------------------
+
+  /** The valves' normal day in D2. */
+  const VACATION_DAY = points("00:00/18 07:00/21 22:00/18");
+  /** The builder schedule running `VACATION_DAY` on every weekday in every season. */
+  const VACATION_SCHEDULE: Schedule = {
+    id: BUILDER_SCHEDULE,
+    name: "Vacation",
+    defaultWeek: weekFrom(textsBy(() => "00:00/18 07:00/21 22:00/18")),
+    seasons: {},
+    houseModes: {},
+  };
+  /** D2's planned range: Fri 2026-12-18 14:00 to Sun 2026-12-27 18:00. */
+  const D2_RANGE = { from: msOf("2026-12-18T14:00"), until: msOf("2026-12-27T18:00") };
+  /** The house at home, untracked, with D2's range saved. */
+  const D2_HOUSE: HouseState = makeHouseState({ planned: D2_RANGE });
+  /** The builder room with its own frost preset, 9. */
+  const FROST_9_ROOM: Room = {
+    id: BUILDER_ROOM,
+    name: "Living room",
+    scheduleId: BUILDER_SCHEDULE,
+    valves: [{ valveId: V }],
+    sensors: [],
+    presets: { comfort: undefined, eco: undefined, frost: 9, boost: undefined },
+    overrideEnd: DEFAULT_SETTINGS.overrideEnd,
+    overrideDurationMs: DEFAULT_SETTINGS.overrideDurationMs,
+    contacts: [],
+    window: DEFAULT_WINDOW_SETTINGS,
+    seasonOff: DEFAULT_SEASON_OFF,
+    houseModeChange: "resume_heating",
+  };
+
   /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
   function daysFor(spec: ValveSpec, seasonOfSlot: (day: Weekday) => Season): SettingValues {
     const week = Object.fromEntries(
@@ -5479,8 +5513,38 @@ describe("control", () => {
           houseModeChange: "resume_heating",
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
-        const week = roomWeek(config, room, undefined, wall("2026-11-30T12:00"));
+        const week = roomWeek(config, room, undefined, undefined, wall("2026-11-30T12:00"));
         expect(week?.tue).toEqual(points(`00:00/${String(DEFAULT_PRESETS.eco)} 06:00/23`));
+      });
+    });
+
+    describe("With a room whose schedule ignores vacation and a planned span", () => {
+      it("gives the composite unchanged", () => {
+        const schedule: Schedule = {
+          ...VACATION_SCHEDULE,
+          houseModes: { vacation: { kind: "ignore" } },
+        };
+        const config = makeConfig({ rooms: [FROST_9_ROOM], schedules: [schedule] });
+        const now = wall("2026-12-14T12:00");
+        const vacation = roomVacation(config, FROST_9_ROOM, D2_HOUSE, now.epochMilliseconds);
+        expect(roomWeek(config, FROST_9_ROOM, undefined, vacation, now)).toEqual(
+          roomWeek(config, FROST_9_ROOM, undefined, undefined, now),
+        );
+      });
+    });
+
+    describe("With a room following vacation and a planned span", () => {
+      it("gives the overlaid week at the room's frost preset", () => {
+        const config = makeConfig({ rooms: [FROST_9_ROOM], schedules: [VACATION_SCHEDULE] });
+        const now = wall("2026-12-14T12:00");
+        const vacation = roomVacation(config, FROST_9_ROOM, D2_HOUSE, now.epochMilliseconds);
+        const week = roomWeek(config, FROST_9_ROOM, undefined, vacation, now);
+        expect([week?.thu, week?.fri, week?.sat, week?.sun]).toEqual([
+          VACATION_DAY,
+          points("00:00/18 07:00/21 14:00/9"),
+          points("00:00/9"),
+          points("00:00/9"),
+        ]);
       });
     });
   });
@@ -6373,6 +6437,186 @@ describe("control", () => {
         const readings = new Map([[IGOR, makeTrackerReading("not_home")]]);
         const result = tick({ ...world, presence: makePresenceInput({ readings }) });
         expect(result.problems).toContainEqual(problemTrackerMissing(YULIA));
+      });
+    });
+  });
+
+  // The Vacation overlay in the tick (plan 3d, Task 5) -----------------------------------------
+
+  /** The world with the house state `house`. */
+  function withHouse(world: World, house: HouseState): World {
+    const state = world.thermostats ?? EMPTY_THERMOSTAT_STATE;
+    return { ...world, thermostats: { ...state, house } };
+  }
+
+  /** The builder room's week in `world` at its now, with the vacation of its saved house. */
+  function overlaidWeek(world: World): ResolvedWeek {
+    const config = storedOf(world).config;
+    const room = roomsOf("ok", storedOf(world), world.house)?.find((r) => r.id === BUILDER_ROOM);
+    if (room === undefined) throw new Error("no builder room");
+    const house = world.thermostats?.house;
+    const vacation = roomVacation(config, room, house, nowOf(world));
+    const week = roomWeek(config, room, undefined, vacation, world.now);
+    if (week === undefined) throw new Error("no week");
+    return week;
+  }
+
+  /**
+   * A TRVZB in the builder room on `VACATION_SCHEDULE` with the house `house`, showing the room's
+   * week at `from` (its vacation overlaid) in `auto` at the point then in force, settled from
+   * `from`, and returned at `at`.
+   */
+  function vacationWorld(from: string, at: string, house: HouseState): World {
+    const spec = makeSpec("trvzb");
+    const start = wall(from);
+    const managed = makeManaged({
+      spec,
+      state: makeState({ values: EQUAL, nowMs: start.epochMilliseconds, heardAgoMs: 0 }),
+    });
+    const stored = storedOf(managed);
+    const placed = withHouse(
+      {
+        ...managed,
+        now: start,
+        stored: { ...stored, config: { ...stored.config, schedules: [VACATION_SCHEDULE] } },
+      },
+      house,
+    );
+    const week = overlaidWeek(placed);
+    const days = fitted(week, spec).days;
+    const shown = withValues(placed, {
+      ...Object.fromEntries(WEEKDAYS.map((day) => [DAY_KEYS[day], days[day]])),
+      setpoint: activePoint(week, start).temperature,
+    });
+    const world = settled(
+      withExpectation(shown, makeExpectation({ week: savedWeekOf(shown, spec) })),
+    );
+    if (nowOf(world) > msOf(at)) throw new Error(`settled after ${at}`);
+    return { ...world, now: wall(at) };
+  }
+
+  /** The week the valve's state shows. */
+  function shownWeek(world: World): ResolvedWeek {
+    const shown = stateOf(world).values;
+    return Object.fromEntries(
+      WEEKDAYS.map((day) => [day, shown[DAY_KEYS[day]] ?? []]),
+    ) as ResolvedWeek;
+  }
+
+  /**
+   * Ticks every `stepMs` from `world` until `untilMs`, the valve answering each publish and
+   * refresh a second later and reporting on its own (`auto` at the point of its days) when it has
+   * not been heard for 30 min; returns the last world and the valve's effects with their instants.
+   */
+  function timed(
+    world: World,
+    untilMs: number,
+    stepMs = MINUTE_MS,
+  ): [World, Readonly<{ at: number; effect: Effect }>[]] {
+    let current = world;
+    const all: Readonly<{ at: number; effect: Effect }>[] = [];
+    while (nowOf(current) <= untilMs) {
+      const at = nowOf(current);
+      if (at - (stateOf(current).heardAt ?? 0) >= 30 * MINUTE_MS) {
+        const setpoint = activePoint(shownWeek(current), current.now).temperature;
+        current = hear(current, { system_mode: "auto", setpoint }, at);
+      }
+      const result = tick(current);
+      const effects = valveEffects(result);
+      all.push(...effects.map((effect) => ({ at, effect })));
+      current = next(current, result, 0);
+      for (const effect of effects) {
+        if (effect.kind === "publish" || effect.kind === "refresh") {
+          current = answer(current, effect);
+        }
+      }
+      current = later(current, stepMs);
+    }
+    return [current, all];
+  }
+
+  /** An open vacation forced at Tuesday 2026-12-15 15:12:30 until set back to auto. */
+  const OPEN_HOUSE: HouseState = makeHouseState({
+    mode: "vacation",
+    since: msOf("2026-12-15T15:12:30"),
+    reason: "forced",
+    forced: { mode: "vacation", at: msOf("2026-12-15T15:12:30"), rule: "cleared", occupied: true },
+  });
+
+  describe("tick — the vacation overlay", () => {
+    describe("With a planned range saved on Monday for Friday 14:00", () => {
+      const before = vacationWorld("2026-12-14T11:00", "2026-12-14T12:00", makeHouseState());
+      const saved = withHouse(before, {
+        ...(before.thermostats?.house ?? D2_HOUSE),
+        planned: D2_RANGE,
+      });
+      const [, effects] = timed(saved, msOf("2026-12-18T14:05"));
+      const flat = points("00:00/7");
+      it("publishes only the differing slots, the next days' at 00:02 as each comes in range", () => {
+        // A whole week is a marked write; the rest are the slots that differ.
+        const unmarked = effects
+          .map(({ at, effect }) => ({ at, days: daysOf(effect) }))
+          .filter((write) => {
+            const count = Object.keys(write.days).length;
+            return count > 0 && count < WEEKDAYS.length;
+          });
+        expect(unmarked).toEqual([
+          {
+            at: msOf("2026-12-14T12:00"),
+            days: { day_fri: points("00:00/18 07:00/21 14:00/7"), day_sat: flat, day_sun: flat },
+          },
+          { at: msOf("2026-12-15T00:02"), days: { day_mon: flat } },
+          { at: msOf("2026-12-16T00:02"), days: { day_tue: flat } },
+          { at: msOf("2026-12-17T00:02"), days: { day_wed: flat } },
+          { at: msOf("2026-12-18T00:02"), days: { day_thu: flat } },
+        ]);
+      });
+      it("publishes nothing at 14:00 on Friday", () => {
+        const around = effects.filter(
+          ({ at, effect }) =>
+            effect.kind === "publish" &&
+            at >= msOf("2026-12-18T13:58") &&
+            at <= msOf("2026-12-18T14:05"),
+        );
+        expect(around).toEqual([]);
+      });
+    });
+
+    describe("With an open vacation ended at 23:30 after Wednesday's slot was flattened", () => {
+      it("publishes Tuesday's and Wednesday's normal days in one message", () => {
+        const flattened = vacationWorld("2026-12-15T23:00", "2026-12-15T23:30", OPEN_HOUSE);
+        const shown = stateOf(flattened).values;
+        if (JSON.stringify(shown.day_wed) !== JSON.stringify(points("00:00/7"))) {
+          throw new Error("Wednesday's slot is not flattened");
+        }
+        const ended = withHouse(flattened, { ...OPEN_HOUSE, forced: undefined });
+        const [, effects] = timed(ended, msOf("2026-12-15T23:35"), 30 * SECOND_MS);
+        expect(dayWrites(effects.map(({ effect }) => effect)).map(daysOf)).toEqual([
+          { day_tue: VACATION_DAY, day_wed: VACATION_DAY },
+        ]);
+      });
+    });
+
+    describe("With a TRVZB echo of a flattened day in auto", () => {
+      it("adopts nothing", () => {
+        const before = vacationWorld("2026-12-15T14:00", "2026-12-15T15:13", makeHouseState());
+        const world = withHouse(before, OPEN_HOUSE);
+        const wrote = tick(world);
+        const [write] = dayWrites(wrote.effects);
+        if (write?.kind !== "publish") throw new Error("expected the slot write");
+        expect(daysOf(write)).toEqual({ day_tue: points("00:00/18 07:00/21 15:13/7") });
+        // The valve in auto takes the flat point at once (M1) and echoes the write.
+        const echoed = hear(
+          next(world, wrote, 0),
+          { ...write.values, system_mode: "auto", setpoint: 7 },
+          msOf("2026-12-15T15:13:01"),
+        );
+        const result = tick(later(echoed, 29 * SECOND_MS));
+        expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(expectationAfter(result)?.confirmed).toMatchObject({
+          mode: "auto",
+          scheduled: true,
+        });
       });
     });
   });

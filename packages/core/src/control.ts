@@ -18,7 +18,8 @@ import type { Desired } from "./desired.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { roomOfValves, roomsOf } from "./house.ts";
 import type { HouseInput } from "./house.ts";
-import { houseStep } from "./house-mode.ts";
+import { houseStep, vacationSpans } from "./house-mode.ts";
+import type { HouseState, VacationSpan } from "./house-mode.ts";
 import { reconcile } from "./join.ts";
 import type { Pending } from "./join.ts";
 import { memberships, withoutRecord } from "./ledger.ts";
@@ -27,7 +28,9 @@ import { mark, markByAge, markedReady, needsAsk, newValveMemory, since } from ".
 import type { Mark, Memory, RoomMemory, ValveMemory } from "./memory.ts";
 import {
   WEEKDAYS,
+  absenceCelsius,
   effectivePresets,
+  houseModeSetting,
   seasonOffCelsius,
   sensorId,
   windowTargetCelsius,
@@ -126,6 +129,7 @@ import type {
   ThermostatWanted,
   ValveExpectation,
 } from "./thermostat.ts";
+import { vacationWeek } from "./vacation.ts";
 import { noteTrails, windowHolds, windowStep } from "./window.ts";
 import type { ContactReading, Trails, WindowOpening } from "./window.ts";
 import {
@@ -538,22 +542,50 @@ type RoomPlan = Readonly<{
   season: RoomSeason;
 }>;
 
+/** The vacation a room's week is overlaid with (H9): the house's spans at the room's °C. */
+export type RoomVacation = Readonly<{ spans: readonly VacationSpan[]; celsius: number }>;
+
+/**
+ * The room's vacation at `nowMs`: the house's vacation spans (`vacationSpans`, H8) at the room's
+ * Vacation °C (`absenceCelsius`). Undefined when there is no span, the house state is unreadable,
+ * the room's schedule does not exist, or the schedule ignores vacation (H11).
+ */
+export function roomVacation(
+  config: Config,
+  room: Room,
+  house: HouseState | undefined,
+  nowMs: number,
+): RoomVacation | undefined {
+  const schedule = config.schedules.find((s) => s.id === room.scheduleId);
+  if (house === undefined || schedule === undefined) return undefined;
+  const setting = houseModeSetting(schedule, "vacation");
+  const celsius = absenceCelsius(config, room, setting, "vacation");
+  if (celsius === undefined) return undefined;
+  const spans = vacationSpans(house, nowMs);
+  return spans.length === 0 ? undefined : { spans, celsius };
+}
+
 /**
  * The room's week at `now`: its schedule's composite week (`seasonWeek`, S3) under `forced`, the
- * state's active force (`activeForce`), with the room's presets resolved. Undefined when the room
- * has no plan: its schedule does not exist or a day of the composite is empty.
+ * state's active force (`activeForce`), with the room's presets resolved, then overlaid with the
+ * room's `vacation` (`vacationWeek`, H9). Undefined when the room has no plan: its schedule does
+ * not exist or a day of the composite is empty.
  */
 export function roomWeek(
   config: Config,
   room: Room,
   forced: ForcedSeason | undefined,
+  vacation: RoomVacation | undefined,
   now: Temporal.ZonedDateTime,
 ): ResolvedWeek | undefined {
   const schedule = config.schedules.find((s) => s.id === room.scheduleId);
   if (schedule === undefined) return undefined;
   const week = seasonWeek(schedule, config.settings.seasons.starts, forced, now);
   if (WEEKDAYS.some((day) => week[day].length === 0)) return undefined;
-  return resolveWeek(week, effectivePresets(config, room));
+  const resolved = resolveWeek(week, effectivePresets(config, room));
+  return vacation === undefined
+    ? resolved
+    : vacationWeek(resolved, vacation.spans, vacation.celsius, now);
 }
 
 /** An override or off made less than `THERMOSTAT_SETTLE_MS` ago, and not in the future (R6). */
@@ -710,7 +742,8 @@ function planRooms(
   const found: [Room, ResolvedWeek, RoomTemperature][] = [];
   const forced = activeForce(thermostats?.season.forced, nowMs);
   for (const room of rooms) {
-    const week = roomWeek(config, room, forced, world.now);
+    const vacation = roomVacation(config, room, thermostats?.house, nowMs);
+    const week = roomWeek(config, room, forced, vacation, world.now);
     if (week === undefined) continue;
     const temperature = aggregate(
       room.sensors,
@@ -887,7 +920,10 @@ function nextThermostats(
   for (const room of resolved) {
     const thermostat = rooms.get(room.id);
     if (thermostat === undefined || !ended(thermostat, nowMs)) continue;
-    const planned = config !== undefined && roomWeek(config, room, forced, world.now) !== undefined;
+    const vacation =
+      config === undefined ? undefined : roomVacation(config, room, state.house, nowMs);
+    const planned =
+      config !== undefined && roomWeek(config, room, forced, vacation, world.now) !== undefined;
     const managed = room.valves.some(({ valveId }) => kinds.get(valveId) === "managed");
     if (planned && managed) rooms.delete(room.id);
   }

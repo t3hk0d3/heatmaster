@@ -64,6 +64,7 @@ import type {
   WindowTarget,
 } from "./model.ts";
 import { ABSENCE_MODES, contactId, sensorId } from "./model.ts";
+import { MAX_DAY_POINTS } from "./schedule.ts";
 
 export const CONFIG_VERSION = 3;
 
@@ -275,7 +276,6 @@ export const MAX_SEASON_STARTS = 24;
 export const MAX_PRESENCE_REFS = 32;
 const MAX_NAME_LENGTH = 64;
 const MAX_SENSOR_WEIGHT = 10;
-const MAX_DAY_SET_POINTS = 6;
 const WEEKDAY_WORDS: readonly Weekday[] = WEEKDAYS;
 const ALIASES: Readonly<Record<string, readonly Weekday[]>> = {
   all: WEEKDAYS,
@@ -1147,7 +1147,7 @@ function parseDayPlan(report: Report, path: string, value: unknown): readonly Se
     return [];
   }
   const keys = Object.keys(value);
-  if (keys.length < 1 || keys.length > MAX_DAY_SET_POINTS) {
+  if (keys.length < 1 || keys.length > MAX_DAY_POINTS) {
     report(path, "set_point_count", "a day has 1 to 6 set points");
   }
   const points: SetPoint[] = [];

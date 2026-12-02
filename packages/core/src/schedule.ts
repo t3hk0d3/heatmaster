@@ -4,6 +4,8 @@ import type { Presets, SetPoint, Week, Weekday } from "./model.ts";
 
 /** How many days after today `activePoint` looks through for a change. */
 const LOOKAHEAD_DAYS = 7;
+/** The most set points a day holds: what the valves store per day. */
+export const MAX_DAY_POINTS = 6;
 
 export type ResolvedPoint = Readonly<{ time: Temporal.PlainTime; temperature: number }>;
 export type ResolvedDay = readonly ResolvedPoint[];
@@ -90,7 +92,7 @@ export function daysEqual(a: readonly ResolvedPoint[], b: readonly ResolvedPoint
  * The instant at which `date`'s wall clock shows `time`: the first of two if it happens twice, the
  * first instant after the skipped hour if it is skipped.
  */
-function instantOf(
+export function instantOf(
   date: Temporal.PlainDate,
   time: Temporal.PlainTime,
   timeZone: string,

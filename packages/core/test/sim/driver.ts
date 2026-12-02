@@ -720,7 +720,7 @@ export function kindsOf(world: World): ReadonlyMap<string, Membership> {
 
 /**
  * The seven day texts a valve of the model should hold for the resolved room's week (`roomWeek`)
- * at `nowMs` under the active force `forced`, in the config's time zone.
+ * at `nowMs` under the active force `forced`, in the config's time zone, with no vacation.
  */
 export function desiredTexts(
   config: Config,
@@ -734,7 +734,7 @@ export function desiredTexts(
   if (room === undefined) throw new Error(`no room ${roomId}`);
   const zone = config.settings.timezone ?? BUILDER_NOW.timeZoneId;
   const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone);
-  const resolved = roomWeek(config, room, forced, now);
+  const resolved = roomWeek(config, room, forced, undefined, now);
   if (resolved === undefined) throw new Error(`no week for ${room.scheduleId}`);
   const spec = model === "trvzb" ? TRVZB_SPEC : TRV_ZBT_SPEC;
   const week = fitted(resolved, spec);

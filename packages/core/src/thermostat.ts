@@ -1,5 +1,5 @@
 import { ChangeRefused } from "./change.ts";
-import { membershipsOf, roomWeek } from "./control.ts";
+import { membershipsOf, roomVacation, roomWeek } from "./control.ts";
 import type { Effect, World } from "./control.ts";
 import { HOUSE_REASONS, INITIAL_HOUSE_STATE } from "./house-mode.ts";
 import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
@@ -232,8 +232,10 @@ export function thermostatCommand(
   if (state === undefined) throw new ChangeRefused("state_unreadable");
   const { rooms, kinds } = membershipsOf(world);
   const room = rooms.find((r) => r.id === roomId);
-  const forced = activeForce(state.season.forced, world.now.epochMilliseconds);
-  const week = room === undefined ? undefined : roomWeek(config, room, forced, world.now);
+  const nowMs = world.now.epochMilliseconds;
+  const forced = activeForce(state.season.forced, nowMs);
+  const vacation = room === undefined ? undefined : roomVacation(config, room, state.house, nowMs);
+  const week = room === undefined ? undefined : roomWeek(config, room, forced, vacation, world.now);
   const limits = room === undefined ? undefined : roomLimits(roomSpecs(world, room, kinds));
   if (room === undefined || week === undefined || limits === undefined) {
     throw new ChangeRefused("room_unknown", { roomId });
