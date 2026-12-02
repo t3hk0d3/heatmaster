@@ -533,6 +533,8 @@ export type {
   SeasonHoldStatus,
   SeasonHoldStep,
 } from "./season-hold.ts";
+export { houseHoldStep, houseHoldValue, roomMode } from "./house-hold.ts";
+export type { HouseHoldInput, HouseHoldStatus, HouseHoldStep } from "./house-hold.ts";
 export { commonMatch } from "./thermostat-adapter.ts";
 export type { AdapterContext, ThermostatAdapter } from "./thermostat-adapter.ts";
 export { decodeDay, encodeDay } from "./profiles/sonoff-codec.ts";

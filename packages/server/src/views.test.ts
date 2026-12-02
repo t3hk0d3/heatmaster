@@ -73,6 +73,7 @@ function status(roomId: string, valves: readonly ValveStatus[], over: Partial<Ro
     overrideDurationMs: 2 * 60 * 60 * 1000,
     window: undefined,
     season: undefined,
+    house: undefined,
     valves,
     ...over,
   } satisfies RoomStatus;

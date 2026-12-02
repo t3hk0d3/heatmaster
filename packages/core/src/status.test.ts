@@ -54,6 +54,7 @@ import {
 import type { Membership } from "./ledger.ts";
 import type { Room } from "./model.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
+import type { HouseHoldStatus } from "./house-hold.ts";
 import type { SeasonHoldStatus } from "./season-hold.ts";
 
 const V1 = "z2m:0x00124b0012345678";
@@ -113,6 +114,7 @@ function status(valves: readonly ValveStatus[], fresh: Freshness = "fresh") {
     fresh,
     valves,
     NOW,
+    undefined,
     undefined,
     undefined,
     undefined,
@@ -229,6 +231,7 @@ describe("status", () => {
         undefined,
         window,
         undefined,
+        undefined,
       );
       it("heating is false", () => {
         expect(held.heating).toBe(false);
@@ -256,12 +259,46 @@ describe("status", () => {
         undefined,
         undefined,
         season,
+        undefined,
       );
       it("heating is false", () => {
         expect(held.heating).toBe(false);
       });
       it("season is the hold's status", () => {
         expect(held.season).toEqual(season);
+      });
+    });
+    describe("With the Away hold holding the room's valves and a valve running", () => {
+      const house: HouseHoldStatus = {
+        state: "held",
+        mode: "away",
+        since: NOW.epochMilliseconds,
+        holdsValves: true,
+        celsius: 16,
+      };
+      const held = roomStatus(
+        ROOM,
+        WEEK,
+        TEMPERATURE,
+        "fresh",
+        [valve({ running: true })],
+        NOW,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        house,
+      );
+      it("heating is true: the valves heat to the Away °C", () => {
+        expect(held.heating).toBe(true);
+      });
+      it("house is the hold's status", () => {
+        expect(held.house).toEqual(house);
+      });
+    });
+    describe("With no house hold", () => {
+      it("house is undefined", () => {
+        expect(status([valve()]).house).toBeUndefined();
       });
     });
     describe("With no season hold", () => {

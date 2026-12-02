@@ -1519,6 +1519,44 @@ describe("adopt", () => {
         );
       });
     });
+    describe("With house holds and house instants later than now", () => {
+      const planned = { from: nowMs + DAY_MS, until: nowMs + 2 * DAY_MS };
+      const state: ThermostatState = {
+        ...EMPTY_THERMOSTAT_STATE,
+        house: {
+          mode: "away",
+          since: nowMs + DAY_MS,
+          reason: "forced",
+          emptySince: nowMs + DAY_MS,
+          presence: undefined,
+          forced: { mode: "away", at: nowMs + DAY_MS, rule: "cleared", occupied: false },
+          planned,
+          notifiedAt: nowMs + DAY_MS,
+        },
+        houseHolds: new Map([
+          [BUILDER_ROOM, { since: nowMs + DAY_MS, droppedAt: nowMs + DAY_MS }],
+          ["other", { since: nowMs - MINUTE_MS, droppedAt: undefined }],
+        ]),
+      };
+      const clamped = clampThermostatState(state, nowMs);
+      it("each house instant becomes now, and the planned range is kept", () => {
+        expect(clamped.house).toEqual({
+          ...state.house,
+          since: nowMs,
+          emptySince: nowMs,
+          forced: { mode: "away", at: nowMs, rule: "cleared", occupied: false },
+          notifiedAt: nowMs,
+        });
+      });
+      it("each house hold's instant becomes now, and an earlier one is kept", () => {
+        expect(clamped.houseHolds).toEqual(
+          new Map([
+            [BUILDER_ROOM, { since: nowMs, droppedAt: nowMs }],
+            ["other", { since: nowMs - MINUTE_MS, droppedAt: undefined }],
+          ]),
+        );
+      });
+    });
     describe("With nothing later than now", () => {
       it("returns the same state", () => {
         const state: ThermostatState = {

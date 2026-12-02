@@ -18,6 +18,8 @@ import type { Desired } from "./desired.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { roomOfValves, roomsOf } from "./house.ts";
 import type { HouseInput } from "./house.ts";
+import { houseHoldStep, roomMode } from "./house-hold.ts";
+import type { HouseHoldStatus } from "./house-hold.ts";
 import { houseStep, vacationSpans } from "./house-mode.ts";
 import type { HouseState, VacationSpan } from "./house-mode.ts";
 import { reconcile } from "./join.ts";
@@ -35,7 +37,7 @@ import {
   sensorId,
   windowTargetCelsius,
 } from "./model.ts";
-import type { Config, Room, Season, SeasonOffSettings } from "./model.ts";
+import type { AbsenceMode, Config, Room, Season, SeasonOffSettings, Weekday } from "./model.ts";
 import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
 import { aggregateOutdoor, gateStep, heatingVerdict, outdoorProblems } from "./outdoor.ts";
@@ -65,7 +67,13 @@ import {
   seasonWeek,
 } from "./season.ts";
 import type { ForcedSeason } from "./season.ts";
-import { heldReason, holdDropSettles, pruneHolds, seasonHoldStep } from "./season-hold.ts";
+import {
+  heldReason,
+  holdDropSettles,
+  holdExempt,
+  pruneHolds,
+  seasonHoldStep,
+} from "./season-hold.ts";
 import type { HoldReason, SeasonHoldStatus } from "./season-hold.ts";
 import { DAY_KEYS, groupOf, members, valueKey, valuesEqual } from "./settings.ts";
 import type {
@@ -524,6 +532,21 @@ type RoomSeason = Readonly<{
 }>;
 
 /**
+ * A room's mode in the tick (plan 3d, H11, H12). `mode` undefined: the room has no mode (always so
+ * while the state file is unreadable). `celsius` is the mode's target for the room (the frost
+ * preset with no mode). `hold` is the saved one until the step, then the step's. `holdsValves` and
+ * `status` are the step's (false and undefined before it); `holdsValves` is false while the window
+ * or the season hold holds the valves.
+ */
+type RoomHouse = Readonly<{
+  mode: AbsenceMode | undefined;
+  celsius: number;
+  hold: SeasonHold | undefined;
+  holdsValves: boolean;
+  status: HouseHoldStatus | undefined;
+}>;
+
+/**
  * `thermostat` undefined: the state file is unreadable. `frost` is the room's frost preset.
  * `settling`: no mode or setpoint is written to the room's valves (R6, W6). `personChange`: judging
  * found a person's change in the room this tick, whatever it did to the thermostat (T6-I1).
@@ -540,6 +563,7 @@ type RoomPlan = Readonly<{
   personChange: boolean;
   window: RoomWindow;
   season: RoomSeason;
+  house: RoomHouse;
 }>;
 
 /** The vacation a room's week is overlaid with (H9): the house's spans at the room's °C. */
@@ -647,7 +671,7 @@ function withGate(
  * (`state` itself when the house is unchanged), the house's status, and the Away notice to emit
  * (undefined: none).
  */
-function stepHouse(
+function stepHouseMode(
   config: Config,
   world: World,
   state: ThermostatState,
@@ -716,6 +740,39 @@ function roomHoldReason(config: Config, room: Room, view: SeasonView): HoldReaso
   return heldReason(seasonSetting(schedule, view.season), view.season, view.gate);
 }
 
+/**
+ * The room's mode before its step (H11): none while the state file is unreadable; otherwise
+ * `roomMode` for the house's mode, whether the house is `occupied`, and its schedule's settings,
+ * at the mode's target for the room (`absenceCelsius`). The saved house hold comes along.
+ */
+function roomHouse(
+  config: Config,
+  room: Room,
+  thermostats: ThermostatState | undefined,
+  occupied: boolean,
+): RoomHouse {
+  const schedule = config.schedules.find((s) => s.id === room.scheduleId);
+  const frost = effectivePresets(config, room).frost;
+  const hold = thermostats?.houseHolds.get(room.id);
+  const none: RoomHouse = {
+    mode: undefined,
+    celsius: frost,
+    hold,
+    holdsValves: false,
+    status: undefined,
+  };
+  if (thermostats === undefined || schedule === undefined) return none;
+  const mode = roomMode(
+    thermostats.house.mode,
+    occupied,
+    houseModeSetting(schedule, "away"),
+    houseModeSetting(schedule, "vacation"),
+  );
+  if (mode === undefined) return none;
+  const celsius = absenceCelsius(config, room, houseModeSetting(schedule, mode), mode) ?? frost;
+  return { ...none, mode, celsius };
+}
+
 /** No drop trails: nothing is planned while the config is unreadable. */
 const NO_TRAILS: Trails = new Map();
 
@@ -727,9 +784,11 @@ function houseFrozen(world: World): boolean {
 /**
  * Each room whose schedule exists and has no empty day (`roomWeek` at the world's now, under the
  * active force of `thermostats`); others are left out. Each plan carries the room's thermostat
- * and saved opening from `thermostats` (undefined: unreadable) and what its window step reads, and
- * its saved hold with why the season holds it under `view`. The drop trails are noted first (W5):
- * the planned rooms' used sensors, kept for the longest `within` and `still` of those rooms.
+ * and saved opening from `thermostats` (undefined: unreadable) and what its window step reads, its
+ * saved hold with why the season holds it under `view`, and its mode under the house's mode and
+ * whether the house is `occupied` (`roomHouse`) with its saved house hold. The drop trails are
+ * noted first (W5): the planned rooms' used sensors, kept for the longest `within` and `still` of
+ * those rooms.
  */
 function planRooms(
   config: Config,
@@ -738,6 +797,7 @@ function planRooms(
   nowMs: number,
   thermostats: ThermostatState | undefined,
   view: SeasonView,
+  occupied: boolean,
 ): Readonly<{ plans: ReadonlyMap<string, RoomPlan>; trails: Trails }> {
   const found: [Room, ResolvedWeek, RoomTemperature][] = [];
   const forced = activeForce(thermostats?.season.forced, nowMs);
@@ -791,6 +851,7 @@ function planRooms(
         holdsValves: false,
         status: undefined,
       },
+      house: roomHouse(config, room, thermostats, occupied),
     });
   }
   return { plans, trails };
@@ -896,6 +957,85 @@ function stepSeasons(
     });
   }
   return stepped;
+}
+
+/** The saved season hold held the room's valves before this tick (`before` holds that plan). */
+function seasonHeld(plan: RoomPlan): boolean {
+  const { hold, settings } = plan.season;
+  const thermostat = plan.thermostat;
+  return (
+    hold !== undefined &&
+    thermostat !== undefined &&
+    thermostat.kind !== "off" &&
+    !holdExempt(thermostat, hold, settings.manualChange)
+  );
+}
+
+/**
+ * Runs each planned room's house hold step after the season hold step (while the state is
+ * readable, H12). `before` holds the plans before judging. A person's change is the house hold's
+ * only when neither the saved opening nor the saved season hold held the valves; under the room's
+ * `houseModeChange` `ignore` its adoption is discarded and the hold's `droppedAt` is now. The Away
+ * hold does not hold the valves while the window or the season hold does. While either of those
+ * holds them their settle stands; while the Away hold does, only a dropped change (the house
+ * hold's, the season hold's or the window's) settles them; otherwise a dropped change of the house
+ * hold settles them too.
+ */
+function stepHouse(
+  plans: ReadonlyMap<string, RoomPlan>,
+  before: ReadonlyMap<string, RoomPlan>,
+  nowMs: number,
+): ReadonlyMap<string, RoomPlan> {
+  const stepped = new Map<string, RoomPlan>();
+  for (const [roomId, plan] of plans) {
+    const previous = before.get(roomId) ?? plan;
+    if (plan.thermostat === undefined || previous.thermostat === undefined) {
+      stepped.set(roomId, plan);
+      continue;
+    }
+    const { window, season, house } = plan;
+    const step = houseHoldStep(
+      house.hold,
+      {
+        mode: house.mode,
+        celsius: house.celsius,
+        manualChange: plan.room.houseModeChange,
+        thermostat: plan.thermostat,
+        previous: previous.thermostat,
+        personChange: plan.personChange,
+        aboveHeld:
+          windowHolds(previous.window.opening, plan.window.sense.settings) || seasonHeld(previous),
+      },
+      nowMs,
+    );
+    const above = window.holdsValves || season.holdsValves;
+    const holdsValves = step.holdsValves && !above;
+    const status =
+      step.status === undefined || step.status.holdsValves === holdsValves
+        ? step.status
+        : { ...step.status, holdsValves };
+    const houseDrop = holdDropSettles(step.hold, nowMs);
+    const dropSettles =
+      houseDrop || holdDropSettles(season.hold, nowMs) || windowDropSettles(window.opening, nowMs);
+    let settling = plan.settling;
+    if (!above) settling = holdsValves ? dropSettles : plan.settling || houseDrop;
+    stepped.set(roomId, {
+      ...plan,
+      thermostat: step.thermostat,
+      settling,
+      house: { ...house, hold: step.hold, holdsValves, status },
+    });
+  }
+  return stepped;
+}
+
+/** The window, season hold and house hold steps, in that order (`before`: the plans before judging). */
+function stepRooms(
+  plans: ReadonlyMap<string, RoomPlan>,
+  before: ReadonlyMap<string, RoomPlan>,
+  nowMs: number,
+): ReadonlyMap<string, RoomPlan> {
+  return stepHouse(stepSeasons(stepWindows(plans, before, nowMs), before, nowMs), before, nowMs);
 }
 
 /**
@@ -1016,12 +1156,13 @@ function judgeRooms(
 }
 
 /**
- * The state the tick saves (R22): the planned rooms' thermostats, openings and holds and the run
- * valves' expectations over `given` (which already holds the season state: the force dropped once
- * ended, the gate); while `prune` holds (the house live, the config readable), the expectation of a
- * valve that is not managed is dropped, unless its membership is frozen (R16), and so are the
- * opening (W14) and the hold (S6) of a room that is not resolved, the opening listed in `dismissed`
- * when it was active past its limit. `given` itself when nothing changed.
+ * The state the tick saves (R22): the planned rooms' thermostats, openings, holds and house holds
+ * and the run valves' expectations over `given` (which already holds the season state: the force
+ * dropped once ended, the gate; and the stepped house); while `prune` holds (the house live, the
+ * config readable), the expectation of a valve that is not managed is dropped, unless its
+ * membership is frozen (R16), and so are the opening (W14), the hold (S6) and the house hold (H12)
+ * of a room that is not resolved, the opening listed in `dismissed` when it was active past its
+ * limit. `given` itself when nothing changed.
  */
 function committed(
   given: ThermostatState,
@@ -1071,6 +1212,21 @@ function committed(
     if (pruned !== holds) changed = true;
     holds = pruned;
   }
+  let houseHolds: ReadonlyMap<string, SeasonHold> = given.houseHolds;
+  const housed = new Map(given.houseHolds);
+  for (const [roomId, plan] of plans) {
+    const hold = plan.house.hold;
+    if (plan.thermostat === undefined || hold === given.houseHolds.get(roomId)) continue;
+    if (hold === undefined) housed.delete(roomId);
+    else housed.set(roomId, hold);
+    houseHolds = housed;
+    changed = true;
+  }
+  if (prune !== undefined) {
+    const pruned = pruneHolds(houseHolds, prune);
+    if (pruned !== houseHolds) changed = true;
+    houseHolds = pruned;
+  }
   const valves = new Map(given.valves);
   for (const [valveId, expectation] of expectations) {
     if (given.valves.get(valveId) === expectation) continue;
@@ -1085,7 +1241,10 @@ function committed(
       changed = true;
     }
   }
-  return { state: changed ? { ...given, rooms, valves, windows, holds } : given, dismissed };
+  return {
+    state: changed ? { ...given, rooms, valves, windows, holds, houseHolds } : given,
+    dismissed,
+  };
 }
 
 function roomProblems(plan: RoomPlan, world: World): readonly Problem[] {
@@ -1226,6 +1385,43 @@ function savedOf(days: ResolvedWeek): SavedWeek {
 /** A valve that has shown nothing. */
 const NOTHING_SEEN: ThermostatSeen = { mode: undefined, setpoint: undefined };
 
+/** The weekday of `now`. */
+function weekdayOf(now: Temporal.ZonedDateTime): Weekday {
+  return WEEKDAYS[now.dayOfWeek - 1] ?? "mon";
+}
+
+/** The values of today's slot of `days` from the point in force at `now` on. */
+function todayValues(days: ResolvedWeek, now: Temporal.ZonedDateTime): ReadonlySet<number> {
+  const time = now.toPlainTime();
+  const later = days[weekdayOf(now)]
+    .filter((point) => Temporal.PlainTime.compare(point.time, time) > 0)
+    .map((point) => point.temperature);
+  return new Set([activePoint(days, now).temperature, ...later]);
+}
+
+/**
+ * The valve's today's day is confirmed equal to `days`' (H10): it shows that day and, where its
+ * days are read back, no day write waits for its answer and its edit group is its own; where they
+ * are write-only, its whole week is confirmed (`confirmedWeek`); a valve with a schedule group
+ * shows that group active.
+ */
+function todayConfirmed(
+  spec: ValveSpec,
+  vm: ValveMemory,
+  state: DeviceState | undefined,
+  days: ResolvedWeek,
+  now: Temporal.ZonedDateTime,
+): boolean {
+  if (state === undefined) return false;
+  if (writeOnly(spec, "schedule")) return confirmedWeek(spec, vm, state, days) !== undefined;
+  if (otherGroupActive(spec, state) || editGroupWrong(spec, state)) return false;
+  if (readBack(spec) && vm.groups.schedule?.mark?.writtenAt !== undefined) return false;
+  const weekday = weekdayOf(now);
+  const key = DAY_KEYS[weekday];
+  const observed = state.values[key];
+  return observed !== undefined && valuesEqual(key, observed, days[weekday]);
+}
+
 /**
  * A managed valve of a planned room as it is judged (R4): what it shows, what its adapter is told
  * of its week (R18, R23) and its confirmed week as a key and values (undefined while unconfirmed).
@@ -1234,6 +1430,8 @@ const NOTHING_SEEN: ThermostatSeen = { mode: undefined, setpoint: undefined };
  * desired one are its previous week and a saved week of another key; their points near its
  * `heardAt` are `previousPoints`. The points near `heardAt` of the week last written to it, when
  * that is the desired week, are `writtenPoints`: it may run that week before a message confirms it.
+ * While the room is in Vacation the adapter's week values are today's overlaid slot from now on
+ * (`todayValues`, H12); the saved week keeps the whole week's.
  */
 function judgedValve(
   valveId: string,
@@ -1248,7 +1446,7 @@ function judgedValve(
   const saved = expectation?.roomId === plan.room.id ? expectation.week : undefined;
   const confirmed = confirmedWeek(spec, vm, state, days);
   const key = weekKey(days);
-  const ctx: AdapterContext = thermostatContext(
+  const context: AdapterContext = thermostatContext(
     spec,
     confirmed,
     usableSavedWeek(spec, state, saved),
@@ -1256,7 +1454,13 @@ function judgedValve(
     state?.heardAt,
     now,
   );
-  const values = ctx.weekValues;
+  const values = context.weekValues;
+  // H12: in Vacation only today's overlaid slot from now on counts as the valve's week, so a knob
+  // turned to a value of the normal week is seen as a change.
+  const ctx: AdapterContext =
+    plan.house.mode === "vacation" && values !== undefined
+      ? { ...context, weekValues: todayValues(days, now) }
+      : context;
   const week =
     confirmed === undefined || values === undefined
       ? undefined
@@ -1285,17 +1489,35 @@ function judgedValve(
 }
 
 /**
+ * The thermostat a room's valves follow: in Vacation an override that is not exempt (a change
+ * saved under `ignore`) is followed as the schedule on the overlaid week (H12); otherwise the
+ * room's own.
+ */
+function followed(plan: RoomPlan, thermostat: Thermostat): Thermostat {
+  const { mode, hold } = plan.house;
+  if (mode !== "vacation" || hold === undefined || thermostat.kind !== "override") {
+    return thermostat;
+  }
+  return holdExempt(thermostat, hold, plan.room.houseModeChange) ? thermostat : SCHEDULE;
+}
+
+/**
  * What a managed valve of a planned room is wanted at for the room's state: its frost protection,
  * always; and, while the state is readable, its mode and setpoint (`wanted`) with the adapter's
  * verdict on what it shows (`matches`, undefined without a state). While the room's opening holds
  * its valves, the mode and setpoint are the window's (W3); else, while the season's hold holds
- * them, the hold's (S7); otherwise the thermostat's.
+ * them, the hold's (S7); else, while the Away hold holds them, `frost_heat` at the Away °C (D1);
+ * otherwise the thermostat's (`followed`). In Vacation a valve that follows the schedule and whose
+ * today's day is not yet confirmed equal to the overlaid one (`todayConfirmed`, `vm` having noted
+ * this tick's days) is held the same way at the Vacation °C (H10).
  */
 function thermostatPart(
   spec: ValveSpec,
   plan: RoomPlan,
   judged: JudgedValve | undefined,
   state: DeviceState | undefined,
+  vm: ValveMemory,
+  now: Temporal.ZonedDateTime,
 ): Readonly<{
   desired: Desired;
   wanted: ThermostatWanted | undefined;
@@ -1305,11 +1527,20 @@ function thermostatPart(
   if (plan.thermostat === undefined || judged === undefined) {
     return { desired: frost, wanted: undefined, matches: undefined };
   }
-  const { window, season } = plan;
+  const { window, season, house } = plan;
+  const thermostat = followed(plan, plan.thermostat);
+  const days = (): ResolvedWeek => fitted(plan.week, spec).days;
   let wanted: ThermostatWanted;
   if (window.holdsValves) wanted = windowWanted(spec, window.sense.settings.action, window.celsius);
   else if (season.holdsValves) wanted = windowWanted(spec, season.settings.action, season.celsius);
-  else wanted = thermostatWanted(spec, plan.thermostat, judged.ctx);
+  else if (house.holdsValves) wanted = windowWanted(spec, "frost_heat", house.celsius);
+  else if (
+    house.mode === "vacation" &&
+    thermostat.kind === "schedule" &&
+    !todayConfirmed(spec, vm, state, days(), now)
+  ) {
+    wanted = windowWanted(spec, "frost_heat", house.celsius);
+  } else wanted = thermostatWanted(spec, thermostat, judged.ctx);
   return {
     desired: { ...frost, ...thermostatDesired(wanted) },
     wanted,
@@ -1508,7 +1739,7 @@ function runValve(
     const part =
       managedPlan === undefined || week === undefined
         ? undefined
-        : thermostatPart(spec, managedPlan, thermostat?.judged, state);
+        : thermostatPart(spec, managedPlan, thermostat?.judged, state, vm, world.now);
     // A release counts its hold only while the valve is observed.
     if (kind === "releasing") vm = { ...vm, equalSince: undefined };
     vm = withFeedLost(vm, state, nowMs);
@@ -1536,7 +1767,7 @@ function runValve(
       ? wantedSource(managedPlan.fresh, managedPlan.rm, vm, nowMs)
       : undefined;
     [desired, vm] = managedFor(spec, managedPlan.week, state, source, vm);
-    const part = thermostatPart(spec, managedPlan, thermostat?.judged, state);
+    const part = thermostatPart(spec, managedPlan, thermostat?.judged, state, vm, world.now);
     const own = { ...part.desired, ...openWindowFor(spec, record, managedPlan.room, state) };
     desired = { ...desired, ...own };
     vm = noteAll(vm, spec, own);
@@ -1865,14 +2096,15 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   const house =
     config === undefined || gated === undefined
       ? undefined
-      : stepHouse(config, world, gated, nowMs);
+      : stepHouseMode(config, world, gated, nowMs);
   const expired = house?.state ?? gated;
+  const occupied = house?.status.verdict.occupied ?? true;
   const { plans: planned, trails } =
     config === undefined || view === undefined
       ? { plans: new Map<string, RoomPlan>(), trails: NO_TRAILS }
-      : planRooms(config, resolved, world, nowMs, expired, view);
+      : planRooms(config, resolved, world, nowMs, expired, view, occupied);
   const judging = judgeRooms(world, planned, kinds, expired, nowMs);
-  const plans = stepSeasons(stepWindows(judging.plans, planned, nowMs), planned, nowMs);
+  const plans = stepRooms(judging.plans, planned, nowMs);
   const roomOf = roomOfValves(resolved);
   const ctx: Context = { world, nowMs, held, config };
   const expectations = new Map<string, ValveExpectation>();
@@ -2011,6 +2243,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
           nowMs,
         ),
         plan.season.status,
+        plan.house.status,
       ),
     );
   }
@@ -2107,8 +2340,8 @@ function currentOf(state: DeviceState, values: SettingValues): SettingValues {
  * The writes `tick` would make for every managed or releasing valve with a spec, ignoring
  * pacing, hold, links and liveness, with pushes assumed sent and each mark satisfied once; days
  * written to a valve that reads them back still wait for their answer. Room states are the current
- * ones after expiry, with the gate, the window step and the season hold applied (nothing is
- * saved); the settle rule holds as in `tick`.
+ * ones after expiry, with the gate, the house's mode, the window step, the season hold and the
+ * house hold applied (nothing is saved); the settle rule holds as in `tick`.
  */
 export function preview(world: World): readonly PlannedWrite[] {
   const nowMs = world.now.epochMilliseconds;
@@ -2116,13 +2349,20 @@ export function preview(world: World): readonly PlannedWrite[] {
   const config = world.configState === "ok" ? world.stored?.config : undefined;
   const unstepped = nextThermostats(world, config, resolved, kinds, nowMs);
   const view = config === undefined ? undefined : seasonView(config, world, unstepped, nowMs);
-  const thermostats = withGate(unstepped, view);
+  const gated = withGate(unstepped, view);
+  // The house step as in tick, so a preview right after a mode change plans what the tick does.
+  const house =
+    config === undefined || gated === undefined
+      ? undefined
+      : stepHouseMode(config, world, gated, nowMs);
+  const thermostats = house?.state ?? gated;
+  const occupied = house?.status.verdict.occupied ?? true;
   const planned =
     config === undefined || view === undefined
       ? new Map<string, RoomPlan>()
-      : planRooms(config, resolved, world, nowMs, thermostats, view).plans;
-  // The window step and the season hold as in tick, with no change judged.
-  const plans = stepSeasons(stepWindows(planned, planned, nowMs), planned, nowMs);
+      : planRooms(config, resolved, world, nowMs, thermostats, view, occupied).plans;
+  // The window step, the season hold and the house hold as in tick, with no change judged.
+  const plans = stepRooms(planned, planned, nowMs);
   const roomOf = roomOfValves(resolved);
   const writes: PlannedWrite[] = [];
   for (const valveId of [...kinds.keys()].sort()) {
@@ -2153,7 +2393,7 @@ export function preview(world: World): readonly PlannedWrite[] {
         [desired, vm] = managedFor(spec, plan.week, state, source, vm);
         const expectation = world.thermostats?.valves.get(valveId);
         const judged = judgedValve(valveId, spec, plan, state, vm, expectation, world.now);
-        const part = thermostatPart(spec, plan, judged, state);
+        const part = thermostatPart(spec, plan, judged, state, vm, world.now);
         const own = { ...part.desired, ...openWindowFor(spec, record, plan.room, state) };
         desired = { ...desired, ...own };
         vm = noteAll(vm, spec, own);

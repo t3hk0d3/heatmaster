@@ -82,44 +82,96 @@ export function holdDropSettles(hold: SeasonHold | undefined, nowMs: number): bo
 }
 
 /**
- * One tick of a room's hold. A room no longer held drops its hold; a newly held one starts a hold
- * since now. A person's change judged during a saved hold, while the room was not off and the
- * window did not hold the valves, is dropped under `ignore`, an exempt override's room included:
- * the room keeps its previous thermostat and the hold's `droppedAt` is now. The hold holds the
- * valves unless the room is off or its override is exempt. The status is `ignored` while a dropped
- * change settles. Returns the given hold object when it does not change.
+ * What a hold's turn reads, shared by the season hold and the house hold (S6, H12). `aboveHeld`:
+ * a layer above this hold held the valves before this tick (a person's change then belongs to it).
+ */
+export type HoldTurnInput = Readonly<{
+  manualChange: ManualChange;
+  thermostat: Thermostat;
+  previous: Thermostat;
+  personChange: boolean;
+  aboveHeld: boolean;
+}>;
+
+/** A hold's turn: the hold, the room's thermostat, whether that is exempt, and the status state. */
+export type HoldTurn = Readonly<{
+  hold: SeasonHold;
+  thermostat: Thermostat;
+  exempt: boolean;
+  state: SeasonHoldStatus["state"];
+}>;
+
+/**
+ * One turn of a room's hold while the room is held (S6, H12), the logic the season hold and the
+ * house hold share: a newly held room starts a hold since now. A person's change judged during a
+ * saved hold, while the room was not off and no layer above held the valves, is dropped under
+ * `ignore`, an exempt override's room included: the room keeps its previous thermostat and the
+ * hold's `droppedAt` is now. The state is `ignored` while a dropped change settles, `resumed` for
+ * an exempt override, `ignored` for an override that is not, else `held`. The hold is the given
+ * object when it does not change.
+ */
+export function holdTurn(
+  hold: SeasonHold | undefined,
+  input: HoldTurnInput,
+  nowMs: number,
+): HoldTurn {
+  const { manualChange, previous } = input;
+  let h: SeasonHold = hold ?? { since: nowMs, droppedAt: undefined };
+  // A change during an exempt override is dropped too: the override keeps heating (ruling, S6).
+  const heldBefore = hold !== undefined && previous.kind !== "off" && !input.aboveHeld;
+  let t = input.thermostat;
+  if (input.personChange && heldBefore && manualChange === "ignore") {
+    t = previous;
+    h = { ...h, droppedAt: nowMs };
+  }
+  const exempt = holdExempt(t, h, manualChange);
+  const state = holdDropSettles(h, nowMs)
+    ? "ignored"
+    : exempt
+      ? "resumed"
+      : t.kind === "override"
+        ? "ignored"
+        : "held";
+  return { hold: h, thermostat: t, exempt, state };
+}
+
+/**
+ * One tick of a room's season hold (`holdTurn`). A room no longer held drops its hold. A person's
+ * change is the window's while the window held the valves. The hold holds the valves unless the
+ * room is off or its override is exempt. Returns the given hold object when it does not change.
  */
 export function seasonHoldStep(
   hold: SeasonHold | undefined,
   input: SeasonHoldInput,
   nowMs: number,
 ): SeasonHoldStep {
-  const { reason, settings, thermostat, previous } = input;
+  const { reason, settings, thermostat } = input;
   if (reason === undefined) {
     return { hold: undefined, thermostat, holdsValves: false, status: undefined };
   }
-  let h: SeasonHold = hold ?? { since: nowMs, droppedAt: undefined };
-  const exempt = (t: Thermostat): boolean => holdExempt(t, h, settings.manualChange);
-  // A change during an exempt override is dropped too: the override keeps heating (ruling, S6).
-  const heldBefore = hold !== undefined && previous.kind !== "off" && !input.windowHeld;
-  let t = thermostat;
-  if (input.personChange && heldBefore && settings.manualChange === "ignore") {
-    t = previous;
-    h = { ...h, droppedAt: nowMs };
-  }
-  const holdsValves = t.kind !== "off" && !exempt(t);
-  const state = holdDropSettles(h, nowMs)
-    ? "ignored"
-    : exempt(t)
-      ? "resumed"
-      : t.kind === "override"
-        ? "ignored"
-        : "held";
+  const turn = holdTurn(
+    hold,
+    {
+      manualChange: settings.manualChange,
+      thermostat,
+      previous: input.previous,
+      personChange: input.personChange,
+      aboveHeld: input.windowHeld,
+    },
+    nowMs,
+  );
+  const holdsValves = turn.thermostat.kind !== "off" && !turn.exempt;
   return {
-    hold: h,
-    thermostat: t,
+    hold: turn.hold,
+    thermostat: turn.thermostat,
     holdsValves,
-    status: { state, reason, season: input.season, since: h.since, holdsValves },
+    status: {
+      state: turn.state,
+      reason,
+      season: input.season,
+      since: turn.hold.since,
+      holdsValves,
+    },
   };
 }
 

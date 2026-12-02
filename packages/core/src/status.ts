@@ -1,4 +1,5 @@
 import { activePoint } from "./schedule.ts";
+import type { HouseHoldStatus } from "./house-hold.ts";
 import type { ForcedMode, HouseReason, PlannedVacation } from "./house-mode.ts";
 import type { Pending } from "./join.ts";
 import type { LabelOp } from "./labels.ts";
@@ -115,7 +116,9 @@ export type WindowStatus = Readonly<{
  * (R15), or the valves' while the state is unreadable. `limits` undefined: no managed valve has a
  * spec. `overrideEnd` and `overrideDurationMs` are the room's end settings. `window` undefined: the
  * room has no active opening. `season` undefined: the room is not held by the season (plan 3c).
- * `heating` is false while an opening or the season's hold holds the valves.
+ * `house` undefined: the room has no house mode (plan 3d). `heating` is false while an opening or
+ * the season's hold holds the valves; while the Away hold does, the valves say, as they heat to the
+ * Away °C.
  */
 export type RoomStatus = Readonly<{
   roomId: string;
@@ -133,6 +136,7 @@ export type RoomStatus = Readonly<{
   overrideDurationMs: number;
   window: WindowStatus | undefined;
   season: SeasonHoldStatus | undefined;
+  house: HouseHoldStatus | undefined;
   valves: readonly ValveStatus[];
 }>;
 
@@ -234,7 +238,7 @@ function roomHeating(valves: readonly ValveStatus[]): boolean | undefined {
 
 /**
  * `thermostat` undefined: the state file is unreadable; `window` undefined: no active opening;
- * `season` undefined: no season hold.
+ * `season` undefined: no season hold; `house` undefined: no house hold.
  */
 export function roomStatus(
   room: Room,
@@ -247,6 +251,7 @@ export function roomStatus(
   limits: RoomLimits | undefined,
   window: WindowStatus | undefined,
   season: SeasonHoldStatus | undefined,
+  house: HouseHoldStatus | undefined,
 ): RoomStatus {
   const point = activePoint(week, now);
   let target: number | undefined = point.temperature;
@@ -269,6 +274,7 @@ export function roomStatus(
     overrideDurationMs: room.overrideDurationMs,
     window,
     season,
+    house,
     valves,
   };
 }

@@ -72,6 +72,8 @@ import {
 } from "./model.ts";
 import type {
   Config,
+  HouseMode,
+  ManualChange,
   OutdoorSettings,
   Room,
   RoomEntry,
@@ -5763,9 +5765,15 @@ describe("control", () => {
 
   /**
    * The builder room holding the TRVZB `V` and the TRV-ZBT `V2` in `auto` on the builder week, its
-   * season-off settings changed as given, settled from `from` and returned at `at`.
+   * season-off settings changed as given and the world changed by `prepare`, settled from `from`
+   * and returned at `at`.
    */
-  function pairOn(from: string, at: string, seasonOff: Partial<SeasonOffSettings> = {}): World {
+  function pairOn(
+    from: string,
+    at: string,
+    seasonOff: Partial<SeasonOffSettings> = {},
+    prepare: (world: World) => World = (world) => world,
+  ): World {
     const start = wall(from);
     const nowMs = start.epochMilliseconds;
     const base: World = {
@@ -5795,7 +5803,7 @@ describe("control", () => {
       },
       V2,
     );
-    const done = settled(world);
+    const done = settled(prepare(world));
     if (nowOf(done) > msOf(at)) throw new Error(`settled after ${at}`);
     return { ...done, now: wall(at) };
   }
@@ -6462,16 +6470,27 @@ describe("control", () => {
   }
 
   /**
-   * A TRVZB in the builder room on `VACATION_SCHEDULE` with the house `house`, showing the room's
-   * week at `from` (its vacation overlaid) in `auto` at the point then in force, settled from
-   * `from`, and returned at `at`.
+   * A TRVZB (or `ZBT_READ`, the TRV-ZBT reading its days back on group 3) in the builder room on
+   * `VACATION_SCHEDULE` with the house `house`, showing the room's week at `from` (its vacation
+   * overlaid) in `auto` at the point then in force, settled from `from`, and returned at `at`.
    */
-  function vacationWorld(from: string, at: string, house: HouseState): World {
-    const spec = makeSpec("trvzb");
+  function vacationWorld(
+    from: string,
+    at: string,
+    house: HouseState,
+    spec: ValveSpec = makeSpec("trvzb"),
+  ): World {
     const start = wall(from);
+    const zbt = spec === ZBT_READ;
     const managed = makeManaged({
+      model: zbt ? "trv_zbt" : "trvzb",
       spec,
-      state: makeState({ values: EQUAL, nowMs: start.epochMilliseconds, heardAgoMs: 0 }),
+      state: makeState({
+        values: zbt ? EQUAL_ZBT : EQUAL,
+        readings: zbt ? { editGroup: 3 } : {},
+        nowMs: start.epochMilliseconds,
+        heardAgoMs: 0,
+      }),
     });
     const stored = storedOf(managed);
     const placed = withHouse(
@@ -6617,6 +6636,547 @@ describe("control", () => {
           mode: "auto",
           scheduled: true,
         });
+      });
+    });
+  });
+
+  // The Away hold and each room's mode in the tick (plan 3d, Task 6) ---------------------------
+
+  /** The tracker the house-mode tests configure. */
+  const IGOR = "ha:person.igor";
+  /** Heat at the Away °C, the house eco preset 16. */
+  const HEAT_16: SettingValues = { system_mode: "heat", setpoint: 16 };
+  const AWAY_16: ThermostatWanted = { mode: "heat", setpoint: 16, scheduled: false };
+
+  /** The world with the builder room's `houseModeChange` set. */
+  function withHouseChange(world: World, change: ManualChange): World {
+    return withRooms(world, (rooms) =>
+      rooms.map((room) => (room.id === BUILDER_ROOM ? { ...room, houseModeChange: change } : room)),
+    );
+  }
+
+  /**
+   * The world with Away configured: the house eco preset 16, one tracker (Igor), and every
+   * schedule's house-mode settings `scheduleModes`.
+   */
+  function withAway(world: World, scheduleModes: Schedule["houseModes"] = {}): World {
+    const stored = storedOf(world);
+    const { config } = stored;
+    const { houseModes } = config.settings;
+    const presence = { ...houseModes.presence, trackers: [IGOR] };
+    return {
+      ...world,
+      stored: {
+        ...stored,
+        config: {
+          ...config,
+          presets: { ...config.presets, eco: 16 },
+          schedules: config.schedules.map((s) => ({ ...s, houseModes: scheduleModes })),
+          settings: { ...config.settings, houseModes: { ...houseModes, presence } },
+        },
+      },
+    };
+  }
+
+  /** The world with Igor's tracker reporting `state`, its home value changed at `lastAt`. */
+  function withIgor(world: World, state: string, lastAt: number): World {
+    const readings = new Map([[IGOR, makeTrackerReading(state, lastAt)]]);
+    return { ...world, presence: makePresenceInput({ readings }) };
+  }
+
+  /** The world with the room's house hold saved since `since`. */
+  function withHouseHold(world: World, since: number, roomId = BUILDER_ROOM): World {
+    const state = world.thermostats ?? EMPTY_THERMOSTAT_STATE;
+    const houseHolds = new Map(state.houseHolds);
+    houseHolds.set(roomId, { since, droppedAt: undefined });
+    return { ...world, thermostats: { ...state, houseHolds } };
+  }
+
+  /** The house empty by trackers since `emptySince`, in `mode` since `since`. */
+  function emptyHouse(mode: HouseMode, since: number, emptySince: number): HouseState {
+    return makeHouseState({
+      mode,
+      since,
+      reason: mode === "vacation" ? "after_away" : "presence",
+      emptySince,
+      presence: { occupied: false, unknownSince: undefined, lostAt: undefined },
+    });
+  }
+
+  /**
+   * The pair at home on 2026-11-16, settled from 11:00 and returned at 12:00, with Away configured,
+   * the schedule's house-mode settings `scheduleModes`, Igor gone since 11:30 and the house still
+   * home: the house goes away at 12:00 (the Away delay is 30 min).
+   */
+  function goingAway(scheduleModes: Schedule["houseModes"] = {}): World {
+    const world = pairOn("2026-11-16T11:00", "2026-11-16T12:00", {}, (w) =>
+      withAway(w, scheduleModes),
+    );
+    const left = msOf("2026-11-16T11:30");
+    return withHouse(
+      withIgor(world, "not_home", left),
+      emptyHouse("home", msOf("2026-11-16T08:00"), left),
+    );
+  }
+
+  /**
+   * The pair held away at `at`: settled from an hour before, both valves at heat 16 and confirmed
+   * there, the room's `houseModeChange` `change`, the house away since `since` (by default an hour
+   * before `at`) with Igor gone 90 min before `at`, and the hold saved since `since`.
+   */
+  function awayPair(
+    at: string,
+    change: ManualChange = "resume_heating",
+    since = wall(at).subtract({ hours: 1 }).epochMilliseconds,
+  ): World {
+    const from = wall(at).subtract({ hours: 1 }).toPlainDateTime().toString();
+    let world = pairOn(from, at, {}, (w) => withAway(withHouseChange(w, change)));
+    for (const id of [V, V2]) world = confirmedAt(withValues(world, HEAT_16, id), AWAY_16, id);
+    const left = msOf(at) - 90 * MINUTE_MS;
+    world = withHouse(withIgor(world, "not_home", left), emptyHouse("away", since, left));
+    return withHouseHold(world, since);
+  }
+
+  /**
+   * One valve (a TRVZB unless told) on `VACATION_SCHEDULE` in an open vacation forced at `since`
+   * until cleared, settled from `from` (its overlaid week shown) and returned at `at`; the room's
+   * `houseModeChange` is `change` and its house hold is saved since `since`.
+   */
+  function inVacation(
+    from: string,
+    at: string,
+    since: number,
+    change: ManualChange = "resume_heating",
+    spec?: ValveSpec,
+  ): World {
+    const house = makeHouseState({
+      mode: "vacation",
+      since,
+      reason: "forced",
+      forced: { mode: "vacation", at: since, rule: "cleared", occupied: true },
+    });
+    const world = withHouseChange(vacationWorld(from, at, house, spec), change);
+    return withHouseHold(world, since);
+  }
+
+  /**
+   * The TRVZB on `VACATION_SCHEDULE` held away at 16 since 2026-12-14 11:00 with Igor gone since
+   * 10:30, returned at 2026-12-15 11:00, when the Away has lasted 24 h after its delay: the house
+   * becomes Vacation after Away.
+   */
+  function awayToVacation(): World {
+    const awaySince = msOf("2026-12-14T11:00");
+    const left = msOf("2026-12-14T10:30");
+    const base = withAway(vacationWorld("2026-12-15T10:00", "2026-12-15T11:00", makeHouseState()));
+    const held = confirmedAt(withValues(base, HEAT_16), AWAY_16);
+    return withHouseHold(
+      withHouse(withIgor(held, "not_home", left), emptyHouse("away", awaySince, left)),
+      awaySince,
+    );
+  }
+
+  /**
+   * Three ticks 30 s apart from `world`; before the third the valve shows what the first two
+   * published to it.
+   */
+  function threeTicks(world: World): readonly [TickResult, TickResult, TickResult] {
+    const first = tick(world);
+    const atSecond = next(world, first, 30 * SECOND_MS);
+    const second = tick(atSecond);
+    let shown: SettingValues = {};
+    for (const values of publishes([...valveEffects(first), ...valveEffects(second)])) {
+      shown = { ...shown, ...values };
+    }
+    const heard = hear(next(atSecond, second, 0), shown, nowOf(atSecond) + SECOND_MS);
+    const third = tick(later(heard, 29 * SECOND_MS));
+    return [first, second, third];
+  }
+
+  describe("tick — the Away hold", () => {
+    describe("With the house going away and a room following away (eco 16)", () => {
+      const world = goingAway();
+      const result = tick(world);
+      it("saves a house hold since now", () => {
+        expect(savedState(result).houseHolds.get(BUILDER_ROOM)).toEqual({
+          since: nowOf(world),
+          droppedAt: undefined,
+        });
+      });
+      it("publishes heat at 16 to every managed valve", () => {
+        expect(publishes(valveEffects(result, V))).toEqual([HEAT_16]);
+        expect(publishes(valveEffects(result, V2))).toEqual([HEAT_16]);
+      });
+      it("keeps the room's thermostat on its schedule", () => {
+        expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(result.rooms.get(BUILDER_ROOM)?.thermostat).toEqual(SCHEDULE);
+      });
+    });
+
+    describe("With a room whose schedule ignores away", () => {
+      it("publishes nothing new", () => {
+        const world = goingAway({ away: { kind: "ignore" } });
+        const result = tick(world);
+        expect(result.house?.mode).toBe("away");
+        // The same world with no tracker configured: the house stays home.
+        const stored = storedOf(world);
+        const settings = { ...stored.config.settings, houseModes: DEFAULT_HOUSE_MODES };
+        const home = tick({
+          ...world,
+          presence: undefined,
+          stored: { ...stored, config: { ...stored.config, settings } },
+        });
+        expect(home.house?.mode).toBe("home");
+        expect(publishes(result.effects)).toEqual(publishes(home.effects));
+      });
+    });
+
+    describe("When someone arrives", () => {
+      const base = awayPair("2026-11-16T12:00");
+      const world = withIgor(base, "home", nowOf(base));
+      const result = tick(world);
+      it("drops the house hold", () => {
+        expect(savedState(result).houseHolds.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("publishes auto on the schedule to the valves within the tick", () => {
+        expect(publishes(thermostatWrites(result.effects)).map((v) => v.system_mode)).toEqual([
+          "auto",
+          "auto",
+        ]);
+      });
+    });
+
+    describe("With the TRVZB's heat 16 echo of the Away hold", () => {
+      it("adopts nothing", () => {
+        const world = goingAway();
+        const wrote = tick(world);
+        expect(publishes(valveEffects(wrote, V))).toEqual([HEAT_16]);
+        const echoed = hear(next(world, wrote, 0), HEAT_16, nowOf(world) + SECOND_MS);
+        expect(stateAfter(tick(later(echoed, 2 * SECOND_MS))).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With a knob turned in away under resume_heating", () => {
+      const turned = hear(awayPair("2026-11-16T12:00"), { system_mode: "heat", setpoint: 22 });
+      const first = tick(turned);
+      it("adopts the override", () => {
+        expect(stateAfter(first).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 22,
+          origin: { source: "valve", valveId: V },
+        });
+      });
+      it("publishes the override to the room's other valves after the settle", () => {
+        expect(thermostatWrites(first.effects, V2)).toEqual([]);
+        const second = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(second, V2))).toEqual([
+          { system_mode: "heat", setpoint: 22 },
+        ]);
+      });
+    });
+
+    describe("With a knob turned in away under ignore", () => {
+      const turned = hear(awayPair("2026-11-16T12:00", "ignore"), {
+        system_mode: "heat",
+        setpoint: 22,
+      });
+      const first = tick(turned);
+      it("keeps the room's thermostat", () => {
+        expect(stateAfter(first).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("publishes heat at 16 to the turned valve after 10 s", () => {
+        expect(thermostatWrites(first.effects)).toEqual([]);
+        const after = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([HEAT_16]);
+      });
+    });
+
+    describe("With a timed override running when away begins", () => {
+      const world = withThermostat(
+        goingAway(),
+        makeThermostat({
+          rule: "timer",
+          since: msOf("2026-11-16T11:59:30"),
+          endsAt: msOf("2026-11-16T12:30"),
+          origin: { source: "climate", valveId: undefined },
+        }),
+      );
+      const first = tick(world);
+      it("publishes the override until its end", () => {
+        expect(publishes(valveEffects(first, V))).toEqual([{ system_mode: "heat", setpoint: 22 }]);
+        const shown = answeredAll(world, first);
+        const confirm = tick(later(shown, 2 * SECOND_MS));
+        const before = tick(later(next(shown, confirm, 2 * SECOND_MS), 29 * MINUTE_MS));
+        expect(thermostatWrites(before.effects)).toEqual([]);
+      });
+      it("publishes the Away hold after it ends", () => {
+        const shown = answeredAll(world, first);
+        const confirm = tick(later(shown, 2 * SECOND_MS));
+        const after = tick(next(later(shown, 2 * SECOND_MS), confirm, 30 * MINUTE_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([HEAT_16]);
+      });
+    });
+
+    describe("In summer with a room held off and the house away", () => {
+      const base = pairOn("2026-05-31T23:00", "2026-06-01T00:00", {}, (w) => withAway(w));
+      const left = msOf("2026-05-31T23:30");
+      const world = withHouse(
+        withIgor(base, "not_home", left),
+        emptyHouse("home", msOf("2026-05-31T20:00"), left),
+      );
+      const result = tick(world);
+      it("publishes the season hold's state", () => {
+        expect(publishes(valveEffects(result, V))).toEqual([FROST_HEAT]);
+      });
+      it("reports house mode away for the room with holdsValves false", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.house).toMatchObject({
+          state: "held",
+          mode: "away",
+          holdsValves: false,
+        });
+      });
+    });
+
+    describe("With a window opening in away that then closes", () => {
+      it("publishes the window's state while it holds", () => {
+        const base = withWindow(awayPair("2026-11-16T12:00"), { action: "off" });
+        const world = withContact(base, contactAt(base, true, 31 * SECOND_MS));
+        expect(publishes(valveEffects(tick(world), V))).toEqual([{ system_mode: "off" }]);
+      });
+      it("publishes the Away hold after it closes", () => {
+        let base = withWindow(awayPair("2026-11-16T12:00"), { action: "off" });
+        for (const id of [V, V2]) {
+          base = confirmedAt(withValues(base, { system_mode: "off" }, id), OFF_WANTED, id);
+        }
+        const opened = withOpening(base, makeOpening({ startedAt: nowOf(base) - 10 * MINUTE_MS }));
+        const world = withContact(opened, contactAt(opened, false, 61 * SECOND_MS));
+        expect(publishes(valveEffects(tick(world), V))).toEqual([HEAT_16]);
+      });
+    });
+
+    describe("After a restart, a house hold since Monday and an override from Sunday under ignore", () => {
+      it("keeps the override exempt", () => {
+        const override = makeThermostat({
+          rule: "manual",
+          endsAt: undefined,
+          since: msOf("2026-11-15T20:00"),
+        });
+        const away = awayPair("2026-11-18T12:00", "ignore", msOf("2026-11-16T00:00"));
+        const world = restarted(withThermostat(away, override));
+        const [, effects] = drive(world, 8, 5 * SECOND_MS);
+        expect(publishes(thermostatWrites(effects, V))).toContainEqual({
+          system_mode: "heat",
+          setpoint: 22,
+        });
+      });
+    });
+
+    describe("With a house hold of a room resolved no more (house live)", () => {
+      it("prunes it", () => {
+        const world = withHouseHold(pairWorld(), NOW_MS - HOUR_MS, "gone");
+        expect(savedState(tick(world)).houseHolds.has("gone")).toBe(false);
+      });
+    });
+
+    describe("With the state file unreadable", () => {
+      it("holds no room", () => {
+        const result = tick({ ...goingAway(), thermostats: undefined });
+        expect(result.rooms.get(BUILDER_ROOM)?.house).toBeUndefined();
+        expect(thermostatWrites(result.effects)).toEqual([]);
+      });
+    });
+  });
+
+  describe("tick — each room's mode in Vacation", () => {
+    const SINCE = msOf("2026-12-15T14:00");
+
+    describe("With a knob turned in vacation under ignore (TRVZB)", () => {
+      const world = inVacation("2026-12-15T14:30", "2026-12-15T15:30", SINCE, "ignore");
+      const turned = hear(world, { system_mode: "heat", setpoint: 22 });
+      const first = tick(turned);
+      it("keeps the room's thermostat", () => {
+        expect(stateAfter(first).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("publishes auto with the flat day's point after 10 s", () => {
+        expect(thermostatWrites(first.effects)).toEqual([]);
+        const after = tick(next(turned, first, THERMOSTAT_SETTLE_MS + SECOND_MS));
+        expect(publishes(valveEffects(after, V))).toEqual([{ system_mode: "auto" }]);
+        expect(statusOf(after).target).toBe(7);
+      });
+    });
+
+    describe("With a TRV-ZBT knob turned to 21 in an open vacation whose other days hold 21", () => {
+      it("judges it a person's change", () => {
+        const world = inVacation(
+          "2026-12-15T14:30",
+          "2026-12-15T15:30",
+          SINCE,
+          "resume_heating",
+          ZBT_READ,
+        );
+        const turned = deliver(
+          world,
+          groupThree({ system_mode: "auto", setpoint: 21 }),
+          nowOf(world),
+        );
+        expect(stateAfter(tick(turned)).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 21,
+        });
+      });
+    });
+
+    describe("With a climate command in vacation under ignore", () => {
+      const world = inVacation("2026-12-15T14:30", "2026-12-15T15:30", SINCE, "ignore");
+      const effects = thermostatCommand(
+        world,
+        BUILDER_ROOM,
+        { kind: "set_target", celsius: 22, end: undefined },
+        { source: "climate", valveId: undefined },
+      );
+      const [save] = effects;
+      if (save?.kind !== "saveThermostats") throw new Error("expected saveThermostats");
+      it("saves the override", () => {
+        expect(save.state.rooms.get(BUILDER_ROOM)).toMatchObject({ kind: "override", target: 22 });
+      });
+      it("keeps the valves in auto on the flat day", () => {
+        const result = tick(later({ ...world, thermostats: save.state }, 30 * SECOND_MS));
+        expect(thermostatWrites(result.effects)).toEqual([]);
+        expect(statusOf(result).target).toBe(7);
+      });
+    });
+
+    describe("With away becoming vacation, the room following both", () => {
+      const world = awayToVacation();
+      const [first, second, third] = threeTicks(world);
+      it("publishes today's flat day while the valve stays in heat (at the Vacation °C)", () => {
+        expect(dayWrites(first.effects).map(daysOf)).toEqual([
+          { day_tue: points("00:00/18 07:00/21 11:00/7") },
+        ]);
+        expect(publishes(thermostatWrites([...first.effects, ...second.effects]))).toEqual([
+          FROST_HEAT,
+        ]);
+      });
+      it("publishes auto only after the flat day is confirmed", () => {
+        expect(publishes(thermostatWrites(third.effects))).toEqual([{ system_mode: "auto" }]);
+      });
+      it("keeps the house hold's since, with mode vacation", () => {
+        expect(stateAfter(first).houseHolds.get(BUILDER_ROOM)?.since).toBe(
+          msOf("2026-12-14T11:00"),
+        );
+        expect(first.rooms.get(BUILDER_ROOM)?.house).toMatchObject({
+          mode: "vacation",
+          since: msOf("2026-12-14T11:00"),
+        });
+      });
+    });
+
+    describe("With a vacation forced from home", () => {
+      it("publishes heat at the Vacation °C until today's flat day is confirmed, then auto", () => {
+        const base = vacationWorld("2026-12-15T10:00", "2026-12-15T11:00", makeHouseState());
+        const world = withHouse(
+          base,
+          makeHouseState({
+            forced: { mode: "vacation", at: nowOf(base), rule: "cleared", occupied: true },
+          }),
+        );
+        const [first, second, third] = threeTicks(world);
+        expect(dayWrites(first.effects)).toHaveLength(1);
+        expect(publishes(thermostatWrites([...first.effects, ...second.effects]))).toEqual([
+          FROST_HEAT,
+        ]);
+        expect(publishes(thermostatWrites(third.effects))).toEqual([{ system_mode: "auto" }]);
+      });
+    });
+
+    describe("With an exempt override running when away becomes vacation", () => {
+      it("publishes the override, not heat at the Vacation °C", () => {
+        const base = awayToVacation();
+        const world = withThermostat(
+          base,
+          makeThermostat({
+            since: nowOf(base) - MINUTE_MS,
+            endsAt: nowOf(base) + HOUR_MS,
+            origin: { source: "climate", valveId: undefined },
+          }),
+        );
+        const [first, second, third] = threeTicks(world);
+        const effects = [...first.effects, ...second.effects, ...third.effects];
+        expect(publishes(thermostatWrites(effects))).toEqual([
+          { system_mode: "heat", setpoint: 22 },
+        ]);
+      });
+    });
+
+    describe("With an arrival at 23:30 in an open vacation", () => {
+      const house = makeHouseState({
+        mode: "vacation",
+        since: msOf("2026-12-15T15:12:30"),
+        reason: "forced",
+        forced: {
+          mode: "vacation",
+          at: msOf("2026-12-15T15:12:30"),
+          rule: "change",
+          occupied: false,
+        },
+      });
+      const flattened = vacationWorld("2026-12-15T23:00", "2026-12-15T23:30", house);
+      const world = withIgor(withAway(flattened), "home", msOf("2026-12-15T23:30"));
+      const first = tick(world);
+      it("drops the house hold", () => {
+        expect(flattened.thermostats?.houseHolds.has(BUILDER_ROOM)).toBe(true);
+        expect(savedState(first).houseHolds.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("adopts nothing from the echo of the restored days", () => {
+        const [write] = dayWrites(first.effects);
+        if (write?.kind !== "publish") throw new Error("expected the restoring day write");
+        const echoed = hear(
+          next(world, first, 0),
+          { ...write.values, system_mode: "auto", setpoint: 18 },
+          nowOf(world) + SECOND_MS,
+        );
+        const result = tick(later(echoed, 29 * SECOND_MS));
+        expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With a planned range and a restart inside it", () => {
+      it("publishes nothing at start when the slots were written ahead", () => {
+        const base = vacationWorld("2026-12-18T12:00", "2026-12-18T13:59:50", D2_HOUSE, ZBT_READ);
+        // At 14:00 the valve took the flat point by itself (M25) and reported it; Heatmaster was
+        // down from 14:00 and starts at 15:00.
+        const reported = deliver(
+          base,
+          groupThree({ ...daysShownBy(base), system_mode: "auto", setpoint: 7 }),
+          msOf("2026-12-18T14:00:05"),
+        );
+        const world = restarted({ ...reported, now: wall("2026-12-18T15:00") });
+        const [, effects] = answered(world, msOf("2026-12-18T15:02"));
+        expect(tick(world).house?.mode).toBe("vacation");
+        expect(dayWrites(effects)).toEqual([]);
+        expect(thermostatWrites(effects)).toEqual([]);
+      });
+    });
+  });
+
+  describe("preview — the Away hold", () => {
+    describe("With a room in away", () => {
+      it("plans heat at the Away °C for its valves", () => {
+        // The valve still shows the schedule's auto.
+        const world = withValues(awayPair("2026-11-16T12:00"), BUILDER_THERMOSTAT);
+        const planned = preview(world)
+          .filter((w) => w.valveId === V)
+          .map((w) => w.values);
+        expect(planned).toContainEqual(HEAT_16);
+      });
+    });
+
+    describe("With the house going away by presence at this tick", () => {
+      it("plans what the tick publishes", () => {
+        const world = goingAway();
+        const planned = preview(world)
+          .filter((w) => w.valveId === V)
+          .map((w) => w.values);
+        expect(planned).toEqual(publishes(valveEffects(tick(world), V)));
       });
     });
   });
