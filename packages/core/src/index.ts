@@ -547,6 +547,8 @@ export type {
   EventMessage,
   HaChangeItemView,
   HaChangeView,
+  HouseHoldView,
+  HouseView,
   JoiningView,
   OffRequest,
   OriginalView,

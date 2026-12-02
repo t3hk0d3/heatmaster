@@ -2,6 +2,7 @@
 
 import {
   END_RULES,
+  HOUSE_MODES,
   MANUAL_CHANGES,
   PRESET_NAMES,
   SEASONS,
@@ -9,9 +10,13 @@ import {
   WINDOW_ACTIONS,
   WINDOW_ENDS,
   WINDOW_LIMIT_CHOICES_MS,
+  houseHoldValue,
   seasonHoldValue,
   type EndRule,
+  type HouseChoice,
+  type HouseView,
   type ManualChange,
+  type PlannedVacation,
   type ProblemView,
   type RoomChoice,
   type RoomView,
@@ -37,6 +42,12 @@ export const PRESS_PAYLOAD = "PRESS";
 export const SEASON_TOPIC = "heatmaster/system/season";
 /** Where Home Assistant sends the Season select's option text. */
 export const SEASON_COMMAND_TOPIC = "heatmaster/system/set/season";
+/** The house mode, a retained JSON state the four house entities read. */
+export const HOUSE_TOPIC = "heatmaster/system/house";
+/** Where Home Assistant sends the House mode select's option text. */
+export const HOUSE_MODE_COMMAND_TOPIC = "heatmaster/system/set/house_mode";
+/** Where Home Assistant sends the Vacation text (H16). */
+export const VACATION_COMMAND_TOPIC = "heatmaster/system/set/vacation";
 export const PROBLEM_ATTRIBUTE_LIMIT = 50;
 export const SYNC_OPTIONS: readonly SyncState[] = [
   "in_sync",
@@ -52,6 +63,14 @@ const ROOM_PREFIX = "room_";
 const ATTRIBUTE_KEYS = ["rule", "ends_at", "origin", "next_change_at", "next_target"] as const;
 /** The Season select's choices, in its options' order. */
 const SEASON_CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
+/** The House mode select's choices, in its options' order. */
+const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", ...HOUSE_MODES];
+/** The Vacation text: two local times with a hyphen, an en dash or an em dash between, or empty. */
+const VACATION_PATTERN =
+  "^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} [-–—] \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})?$";
+const VACATION_TEXT =
+  /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) [-–—] (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/u;
+const VACATION_TEXT_MAX = 64;
 const HOUR_MS = 60 * 60 * 1000;
 
 export type EntityTexts = Readonly<{
@@ -92,6 +111,14 @@ export type EntityTexts = Readonly<{
   /** The Season select's options; the room's manual-change select reuses `windowManualChangeOptions`. */
   seasonOptions: Readonly<Record<SeasonChoice, string>>;
   seasonOffActionOptions: Readonly<Record<SeasonOffAction, string>>;
+  /** The house entities' names (the Heatmaster device's four, then the room's select). */
+  houseMode: string;
+  houseModeState: string;
+  occupied: string;
+  vacation: string;
+  houseManualChange: string;
+  /** The House mode select's options; the room's select reuses `windowManualChangeOptions`. */
+  houseModeOptions: Readonly<Record<HouseChoice, string>>;
 }>;
 
 export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
@@ -136,6 +163,12 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
       summer: "Summer",
     },
     seasonOffActionOptions: { frost_heat: "Frost heat", off: "Valves off" },
+    houseMode: "House mode",
+    houseModeState: "House mode",
+    occupied: "Occupied",
+    vacation: "Vacation",
+    houseManualChange: "Change while away",
+    houseModeOptions: { auto: "Auto", home: "Home", away: "Away", vacation: "Vacation" },
   },
   ru: {
     temperature: "Температура",
@@ -173,6 +206,12 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     seasonManualChange: "Ручное изменение вне сезона",
     seasonOptions: { auto: "Авто", winter: "Зима", autumn_spring: "Осень/весна", summer: "Лето" },
     seasonOffActionOptions: { frost_heat: "Защита от мороза", off: "Клапаны выключены" },
+    houseMode: "Режим дома",
+    houseModeState: "Режим дома",
+    occupied: "Присутствие",
+    vacation: "Отпуск",
+    houseManualChange: "Ручное изменение в отсутствие",
+    houseModeOptions: { auto: "Авто", home: "Дома", away: "Нет дома", vacation: "Отпуск" },
   },
 };
 
@@ -184,7 +223,7 @@ export function roomStateTopic(roomId: string): string {
 
 /**
  * Where Home Assistant sends a room's command: `what` is mode, temperature, preset, schedule,
- * override_end, or a `window_` or `season_` field.
+ * override_end, or a `window_`, `season_` or `house_` field.
  */
 export function roomCommandTopic(roomId: string, what: string): string {
   return `heatmaster/rooms/${roomId}/set/${what}`;
@@ -230,6 +269,7 @@ const ATTRIBUTES_TEMPLATE =
     ...ATTRIBUTE_KEYS.map((key) => `"${key}": value_json.${key}`),
     '"window": value_json.window_attr',
     '"season_hold": value_json.season_hold',
+    '"house_mode": value_json.house_mode',
   ].join(", ") +
   "} | tojson }}";
 
@@ -459,6 +499,13 @@ function roomConfig(
         texts.seasonManualChange,
         MANUAL_CHANGES.map((change) => texts.windowManualChangeOptions[change]),
       ),
+      house_manual_change: roomSelect(
+        room,
+        id,
+        "house_manual_change",
+        texts.houseManualChange,
+        MANUAL_CHANGES.map((change) => texts.windowManualChangeOptions[change]),
+      ),
     },
   });
 }
@@ -574,6 +621,63 @@ function systemConfig(texts: EntityTexts, options: DiscoveryOptions): string {
           source: "source",
         }),
       },
+      house_mode: {
+        platform: "select",
+        unique_id: "heatmaster_house_mode",
+        name: texts.houseMode,
+        default_entity_id: entityId("select", undefined, "house_mode"),
+        options: HOUSE_CHOICES.map((choice) => texts.houseModeOptions[choice]),
+        state_topic: HOUSE_TOPIC,
+        value_template: template("select"),
+        command_topic: HOUSE_MODE_COMMAND_TOPIC,
+      },
+      house_mode_state: {
+        platform: "sensor",
+        unique_id: "heatmaster_house_mode_state",
+        name: texts.houseModeState,
+        default_entity_id: entityId("sensor", undefined, "house_mode"),
+        device_class: "enum",
+        options: HOUSE_MODES,
+        state_topic: HOUSE_TOPIC,
+        value_template: template("mode"),
+        json_attributes_topic: HOUSE_TOPIC,
+        json_attributes_template: attributesTemplate({
+          since: "since",
+          reason: "reason",
+          forced: "forced",
+          forced_until: "forced_until",
+          vacation_from: "vacation_from",
+          vacation_until: "vacation_until",
+        }),
+      },
+      occupied: {
+        platform: "binary_sensor",
+        unique_id: "heatmaster_occupied",
+        name: texts.occupied,
+        default_entity_id: entityId("binary_sensor", undefined, "occupied"),
+        device_class: "occupancy",
+        state_topic: HOUSE_TOPIC,
+        value_template: template("occupied"),
+        json_attributes_topic: HOUSE_TOPIC,
+        json_attributes_template: attributesTemplate({
+          home: "home",
+          empty_since: "empty_since",
+          tracked: "tracked",
+        }),
+      },
+      vacation: {
+        platform: "text",
+        unique_id: "heatmaster_vacation",
+        name: texts.vacation,
+        default_entity_id: entityId("text", undefined, "vacation"),
+        mode: "text",
+        min: 0,
+        max: VACATION_TEXT_MAX,
+        pattern: VACATION_PATTERN,
+        state_topic: HOUSE_TOPIC,
+        value_template: template("vacation_text"),
+        command_topic: VACATION_COMMAND_TOPIC,
+      },
     },
   });
 }
@@ -625,6 +729,57 @@ function isoOrNull(at: number | undefined): string | null {
   return at === undefined ? null : new Date(at).toISOString();
 }
 
+function zoned(at: number, timeZone: string): Temporal.ZonedDateTime {
+  return Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO(timeZone);
+}
+
+/** An instant as an ISO text with the house zone's offset, or null. */
+function zonedIsoOrNull(at: number | undefined, timeZone: string): string | null {
+  return at === undefined ? null : zoned(at, timeZone).toString({ timeZoneName: "never" });
+}
+
+/** `YYYY-MM-DD HH:MM` in the house zone. */
+function localMinute(at: number, timeZone: string): string {
+  return zoned(at, timeZone)
+    .toPlainDateTime()
+    .toString({ smallestUnit: "minute" })
+    .replace("T", " ");
+}
+
+/** The Vacation text of a planned range (H16), or empty for none. */
+function vacationText(planned: HouseView["planned"], timeZone: string): string {
+  if (planned === undefined) return "";
+  return `${localMinute(planned.from, timeZone)} – ${localMinute(planned.until, timeZone)}`;
+}
+
+/**
+ * The Vacation text read in the house zone (H16): two local minutes with ` - `, ` – ` or ` — `
+ * between, undefined for an empty text (clear the range), `"invalid"` for anything else. The order
+ * of the two is not checked here: the vacation command refuses a range that ends before it starts.
+ */
+export function parseVacationText(
+  text: string,
+  timeZone: string,
+): PlannedVacation | undefined | "invalid" {
+  const trimmed = text.trim();
+  if (trimmed === "") return undefined;
+  const match = VACATION_TEXT.exec(trimmed);
+  if (match === null) return "invalid";
+  const [, fromDate = "", fromTime = "", untilDate = "", untilTime = ""] = match;
+  // An ISO text is always read strictly: a date that does not exist (02-30, 25:00) throws.
+  const instant = (date: string, time: string): number | undefined => {
+    try {
+      return Temporal.PlainDateTime.from(`${date}T${time}`).toZonedDateTime(timeZone)
+        .epochMilliseconds;
+    } catch {
+      return undefined;
+    }
+  };
+  const from = instant(fromDate, fromTime);
+  const until = instant(untilDate, untilTime);
+  return from === undefined || until === undefined ? "invalid" : { from, until };
+}
+
 /** Who made the room's state, in words: a valve is named, as the valve list names it. */
 function originText(room: RoomView, state: StateView): string | null {
   const origin = room.thermostat?.origin;
@@ -659,6 +814,11 @@ function thermostatPayload(room: RoomView, state: StateView): Record<string, unk
       room.overrideEnd === undefined ? null : texts.overrideEndOptions[room.overrideEnd],
     ...windowPayload(room, texts),
     ...seasonHoldPayload(room, texts),
+    house_mode: houseHoldValue(room.house),
+    house_manual_change:
+      room.houseModeChange === undefined
+        ? null
+        : texts.windowManualChangeOptions[room.houseModeChange],
   };
 }
 
@@ -726,9 +886,32 @@ function seasonPayload(season: SeasonView, texts: EntityTexts): Record<string, u
   };
 }
 
+/** The house's state (`HOUSE_TOPIC`): the select's option text and the entities' keys. */
+function housePayload(
+  house: HouseView,
+  texts: EntityTexts,
+  timeZone: string,
+): Record<string, unknown> {
+  return {
+    select: texts.houseModeOptions[house.forced ? house.mode : "auto"],
+    mode: house.mode,
+    since: zonedIsoOrNull(house.since, timeZone),
+    reason: house.reason,
+    forced: house.forced,
+    forced_until: house.forcedRule ?? null,
+    vacation_from: zonedIsoOrNull(house.planned?.from, timeZone),
+    vacation_until: zonedIsoOrNull(house.planned?.until, timeZone),
+    vacation_text: vacationText(house.planned, timeZone),
+    occupied: onOff(house.occupied),
+    home: house.home.map((ref) => ref.replace(/^ha:/, "")),
+    empty_since: zonedIsoOrNull(house.emptySince, timeZone),
+    tracked: house.tracked,
+  };
+}
+
 /**
- * Topic → JSON text: the managed rooms in order, then the system state, then the season state
- * (left out while there is none), then the problems.
+ * Topic → JSON text: the managed rooms in order, then the system state, then the season state and
+ * the house state (each left out while there is none), then the problems.
  */
 export function stateMessages(state: StateView): ReadonlyMap<string, string> {
   const messages = new Map<string, string>();
@@ -758,6 +941,12 @@ export function stateMessages(state: StateView): ReadonlyMap<string, string> {
       JSON.stringify(seasonPayload(state.season, ENTITY_TEXTS[state.language])),
     );
   }
+  if (state.houseMode !== undefined) {
+    messages.set(
+      HOUSE_TOPIC,
+      JSON.stringify(housePayload(state.houseMode, ENTITY_TEXTS[state.language], state.timeZone)),
+    );
+  }
   messages.set(
     PROBLEMS_TOPIC,
     JSON.stringify({
@@ -777,6 +966,13 @@ export type DiscoveryDeps = Readonly<{
   roomChoice(roomId: string, choice: RoomChoice): Promise<unknown>;
   /** Called for the Season select's option, from a message that is not retained. */
   seasonChoice(choice: SeasonChoice): Promise<unknown>;
+  /** Called for the House mode select's option, from a message that is not retained. */
+  houseChoice(choice: HouseChoice): Promise<unknown>;
+  /**
+   * Called for the Vacation text, from a message that is not retained: a range, or undefined to
+   * clear it.
+   */
+  vacation(range: PlannedVacation | undefined): Promise<unknown>;
   options: DiscoveryOptions;
   /** Defaults to one JSON line on stderr. */
   log: ErrorLog | undefined;
@@ -944,7 +1140,8 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         return { kind: "window_limit", limitMs: WINDOW_LIMIT_CHOICES_MS[index] };
       }
       case "window_manual_change":
-      case "season_manual_change": {
+      case "season_manual_change":
+      case "house_manual_change": {
         const options = ENTITY_TEXTS[state.language].windowManualChangeOptions;
         const manualChange = MANUAL_CHANGES.find((candidate) => options[candidate] === text);
         return manualChange === undefined ? undefined : { kind: what, manualChange };
@@ -964,7 +1161,8 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       command.kind === "schedule" ||
       command.kind === "override_end" ||
       command.kind.startsWith("window_") ||
-      command.kind.startsWith("season_")
+      command.kind.startsWith("season_") ||
+      command.kind.startsWith("house_")
     );
   }
 
@@ -1015,6 +1213,54 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     })();
   }
 
+  /** The House mode select's command: its option text in the entity language. */
+  function onHouseModeCommand(topic: string, payload: Buffer, retained: boolean): void {
+    const text = payload.toString("utf8");
+    const options =
+      latest === undefined ? undefined : ENTITY_TEXTS[latest.language].houseModeOptions;
+    const choice = HOUSE_CHOICES.find((candidate) => options?.[candidate] === text);
+    if (retained || choice === undefined) {
+      warn("a house mode command was ignored", { topic, payload: text, retained });
+      return;
+    }
+    void (async () => {
+      try {
+        await deps.houseChoice(choice);
+      } catch (error) {
+        warn("a house mode command was refused", { topic, payload: text, err: String(error) });
+      }
+    })();
+  }
+
+  /** Sends the house state again, so the Vacation text shows the saved range after a refusal. */
+  function republishHouse(): void {
+    published.delete(HOUSE_TOPIC);
+    if (latest !== undefined) void sync(latest);
+  }
+
+  /** The Vacation text's command (H16), read in the house zone. */
+  function onVacationCommand(topic: string, payload: Buffer, retained: boolean): void {
+    const text = payload.toString("utf8");
+    if (retained || latest === undefined) {
+      warn("a vacation command was ignored", { topic, payload: text, retained });
+      return;
+    }
+    const range = parseVacationText(text, latest.timeZone);
+    if (range === "invalid") {
+      warn("a vacation command was not understood", { topic, payload: text });
+      republishHouse();
+      return;
+    }
+    void (async () => {
+      try {
+        await deps.vacation(range);
+      } catch (error) {
+        warn("a vacation command was refused", { topic, payload: text, err: String(error) });
+        republishHouse();
+      }
+    })();
+  }
+
   function resend(): void {
     published.clear();
     if (latest !== undefined) void sync(latest);
@@ -1034,6 +1280,8 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         }),
         mqtt.subscribe(ROOM_COMMANDS_FILTER, onRoomCommand),
         mqtt.subscribe(SEASON_COMMAND_TOPIC, onSeasonCommand),
+        mqtt.subscribe(HOUSE_MODE_COMMAND_TOPIC, onHouseModeCommand),
+        mqtt.subscribe(VACATION_COMMAND_TOPIC, onVacationCommand),
         mqtt.subscribe(
           `${options.prefix}/device/${DISCOVERY_NODE}/+/config`,
           (topic, payload, retained) => {

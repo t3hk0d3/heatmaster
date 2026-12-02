@@ -1,5 +1,8 @@
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "@heatmaster/core";
 import type {
+  HouseChoice,
+  HouseView,
+  PlannedVacation,
   ProblemView,
   RoomChoice,
   RoomView,
@@ -14,14 +17,18 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { startFakeZ2m, type FakeZ2m } from "../test/fake-z2m.ts";
 import {
   ENTITY_TEXTS,
+  HOUSE_MODE_COMMAND_TOPIC,
+  HOUSE_TOPIC,
   PRESS_TOPIC,
   PROBLEMS_TOPIC,
   SEASON_COMMAND_TOPIC,
   SEASON_TOPIC,
   SYNC_OPTIONS,
   SYSTEM_STATE_TOPIC,
+  VACATION_COMMAND_TOPIC,
   configMessages,
   createDiscovery,
+  parseVacationText,
   roomCommandTopic,
   roomConfigTopic,
   roomStateTopic,
@@ -71,6 +78,7 @@ function view(extra: Partial<StateView> = {}): StateView {
     originalsCopyRecords: 0,
     held: false,
     language: "en",
+    timeZone: "Europe/Amsterdam",
     links: {},
     transportFaults: {},
     rooms: [room("a"), room("b")],
@@ -147,7 +155,7 @@ describe("discovery", () => {
       it("availability_topic is heatmaster/status", () => {
         expect(config.availability_topic).toBe("heatmaster/status");
       });
-      it("components holds exactly the seven plain ones, the seven window ones and the two season ones", () => {
+      it("components holds exactly the seven plain ones, the seven window ones, the two season ones and the house one", () => {
         expect(Object.keys(config.components)).toEqual([
           "temperature",
           "target",
@@ -165,6 +173,7 @@ describe("discovery", () => {
           "window_manual_change",
           "season_off_action",
           "season_manual_change",
+          "house_manual_change",
         ]);
       });
       it("every sensor's and select's state_topic is the room's state topic", () => {
@@ -250,6 +259,7 @@ describe("discovery", () => {
             window_manual_change: texts.windowManualChange,
             season_off_action: texts.seasonOffAction,
             season_manual_change: texts.seasonManualChange,
+            house_manual_change: texts.houseManualChange,
           });
         });
         it("every system component is named from the language's texts", () => {
@@ -272,6 +282,10 @@ describe("discovery", () => {
             active_season: texts.activeSeason,
             heating_allowed: texts.heatingAllowed,
             outdoor_temperature: texts.outdoorTemperature,
+            house_mode: texts.houseMode,
+            house_mode_state: texts.houseModeState,
+            occupied: texts.occupied,
+            vacation: texts.vacation,
           });
         });
         it(`the device model is "${ENTITY_TEXTS[language].roomModel}"`, () => {
@@ -381,6 +395,7 @@ describe("discovery", () => {
           window_manual_change: "select.heatmaster_a_window_manual_change",
           season_off_action: "select.heatmaster_a_season_off_action",
           season_manual_change: "select.heatmaster_a_season_manual_change",
+          house_manual_change: "select.heatmaster_a_house_manual_change",
         });
       });
       it("a hyphen in the room id becomes an underscore", () => {
@@ -413,6 +428,10 @@ describe("discovery", () => {
           active_season: "sensor.heatmaster_active_season",
           heating_allowed: "binary_sensor.heatmaster_heating_allowed",
           outdoor_temperature: "sensor.heatmaster_outdoor_temperature",
+          house_mode: "select.heatmaster_house_mode",
+          house_mode_state: "sensor.heatmaster_house_mode",
+          occupied: "binary_sensor.heatmaster_occupied",
+          vacation: "text.heatmaster_vacation",
         });
       });
       it("the unique ids are unchanged", () => {
@@ -429,7 +448,7 @@ describe("discovery", () => {
       it('identifiers is ["heatmaster"]', () => {
         expect(config.device.identifiers).toEqual(["heatmaster"]);
       });
-      it("components holds exactly problem, problem_count, held, stop_writing and the four season ones", () => {
+      it("components holds exactly problem, problem_count, held, stop_writing, the four season ones and the four house ones", () => {
         expect(Object.keys(config.components)).toEqual([
           "problem",
           "problem_count",
@@ -439,6 +458,10 @@ describe("discovery", () => {
           "active_season",
           "heating_allowed",
           "outdoor_temperature",
+          "house_mode",
+          "house_mode_state",
+          "occupied",
+          "vacation",
         ]);
       });
       it("problem_count is a measurement and a diagnostic", () => {
@@ -1039,6 +1062,251 @@ describe("discovery", () => {
     });
   });
 
+  describe("configMessages (house modes)", () => {
+    describe("For the system device", () => {
+      const components = (language: "en" | "ru" = "en"): Config =>
+        parse(configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")))
+          .components;
+      it("adds the House mode select with the four options and its command topic", () => {
+        expect(components().house_mode).toEqual({
+          platform: "select",
+          unique_id: "heatmaster_house_mode",
+          name: "House mode",
+          default_entity_id: "select.heatmaster_house_mode",
+          options: ["Auto", "Home", "Away", "Vacation"],
+          state_topic: "heatmaster/system/house",
+          value_template: "{{ value_json.select }}",
+          command_topic: "heatmaster/system/set/house_mode",
+        });
+        expect(components("ru").house_mode.options).toEqual(["Авто", "Дома", "Нет дома", "Отпуск"]);
+        expect(HOUSE_TOPIC).toBe("heatmaster/system/house");
+        expect(HOUSE_MODE_COMMAND_TOPIC).toBe("heatmaster/system/set/house_mode");
+      });
+      it("adds the House mode sensor as an enum of the three modes", () => {
+        expect(components().house_mode_state).toEqual({
+          platform: "sensor",
+          unique_id: "heatmaster_house_mode_state",
+          name: "House mode",
+          default_entity_id: "sensor.heatmaster_house_mode",
+          device_class: "enum",
+          options: ["home", "away", "vacation"],
+          state_topic: "heatmaster/system/house",
+          value_template: "{{ value_json.mode }}",
+          json_attributes_topic: "heatmaster/system/house",
+          json_attributes_template:
+            '{{ {"since": value_json.since, ' +
+            '"reason": value_json.reason, ' +
+            '"forced": value_json.forced, ' +
+            '"forced_until": value_json.forced_until, ' +
+            '"vacation_from": value_json.vacation_from, ' +
+            '"vacation_until": value_json.vacation_until} | tojson }}',
+        });
+      });
+      it("adds Occupied with device class occupancy", () => {
+        expect(components().occupied).toEqual({
+          platform: "binary_sensor",
+          unique_id: "heatmaster_occupied",
+          name: "Occupied",
+          default_entity_id: "binary_sensor.heatmaster_occupied",
+          device_class: "occupancy",
+          state_topic: "heatmaster/system/house",
+          value_template: "{{ value_json.occupied }}",
+          json_attributes_topic: "heatmaster/system/house",
+          json_attributes_template:
+            '{{ {"home": value_json.home, ' +
+            '"empty_since": value_json.empty_since, ' +
+            '"tracked": value_json.tracked} | tojson }}',
+        });
+      });
+      it("adds the Vacation text with its command topic and pattern", () => {
+        const text = components().vacation;
+        expect(text).toEqual({
+          platform: "text",
+          unique_id: "heatmaster_vacation",
+          name: "Vacation",
+          default_entity_id: "text.heatmaster_vacation",
+          mode: "text",
+          min: 0,
+          max: 64,
+          pattern: expect.any(String),
+          state_topic: "heatmaster/system/house",
+          value_template: "{{ value_json.vacation_text }}",
+          command_topic: "heatmaster/system/set/vacation",
+        });
+        expect(VACATION_COMMAND_TOPIC).toBe("heatmaster/system/set/vacation");
+        const pattern = new RegExp(text.pattern as string, "u");
+        for (const good of [
+          "",
+          "2026-12-18 14:00 – 2026-12-27 18:00",
+          "2026-12-18 14:00 - 2026-12-27 18:00",
+          "2026-12-18 14:00 — 2026-12-27 18:00",
+        ]) {
+          expect(pattern.test(good)).toBe(true);
+        }
+        for (const bad of [
+          "next week",
+          "2026-12-18 14:00",
+          "x2026-12-18 14:00 - 2026-12-27 18:00",
+        ]) {
+          expect(pattern.test(bad)).toBe(false);
+        }
+      });
+    });
+    describe("For a managed room", () => {
+      const components = (language: "en" | "ru" = "en"): Config =>
+        parse(
+          configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
+            roomConfigTopic("homeassistant", "a"),
+          ),
+        ).components;
+      it("adds Change while away with its options in the entity language", () => {
+        expect(components().house_manual_change).toEqual({
+          platform: "select",
+          unique_id: "heatmaster_room_a_house_manual_change",
+          name: "Change while away",
+          default_entity_id: "select.heatmaster_a_house_manual_change",
+          options: ["Resume heating", "Ignore"],
+          state_topic: "heatmaster/rooms/a/state",
+          value_template: "{{ value_json.house_manual_change }}",
+          command_topic: "heatmaster/rooms/a/set/house_manual_change",
+        });
+        expect(components("ru").house_manual_change).toMatchObject({
+          name: "Ручное изменение в отсутствие",
+          options: ["Вернуть отопление", "Игнорировать"],
+        });
+      });
+      it("gives the climate the attribute house_mode", () => {
+        expect(components().climate.json_attributes_template).toContain(
+          '"house_mode": value_json.house_mode',
+        );
+      });
+    });
+  });
+
+  describe("stateMessages (house modes)", () => {
+    const AWAY: HouseView = {
+      mode: "away",
+      since: Date.UTC(2026, 11, 2, 8, 40, 0),
+      reason: "presence",
+      forced: false,
+      occupied: false,
+      tracked: true,
+      home: [],
+      emptySince: Date.UTC(2026, 11, 2, 8, 0, 0),
+    };
+    const housePayload = (houseMode: HouseView): Config =>
+      parse(stateMessages(view({ houseMode })).get(HOUSE_TOPIC));
+    const roomPayload = (extra: Partial<RoomView>): Config =>
+      parse(stateMessages(view({ rooms: [room("a", extra)] })).get(roomStateTopic("a")));
+    describe("With the house away by presence", () => {
+      it("publishes select Auto, mode away, reason presence, occupied OFF", () => {
+        expect(housePayload(AWAY)).toEqual({
+          select: "Auto",
+          mode: "away",
+          since: "2026-12-02T09:40:00+01:00",
+          reason: "presence",
+          forced: false,
+          forced_until: null,
+          vacation_from: null,
+          vacation_until: null,
+          vacation_text: "",
+          occupied: "OFF",
+          home: [],
+          empty_since: "2026-12-02T09:00:00+01:00",
+          tracked: true,
+        });
+      });
+    });
+    describe("With vacation forced", () => {
+      it("publishes select Vacation and forced true", () => {
+        expect(
+          housePayload({
+            ...AWAY,
+            mode: "vacation",
+            reason: "forced",
+            forced: true,
+            forcedRule: "cleared",
+          }),
+        ).toMatchObject({ select: "Vacation", forced: true, forced_until: "cleared" });
+      });
+    });
+    describe("With a planned range", () => {
+      it('publishes vacation_text "2026-12-18 14:00 – 2026-12-27 18:00" in the house zone', () => {
+        expect(
+          housePayload({
+            mode: "home",
+            since: AWAY.since,
+            reason: "presence",
+            forced: false,
+            occupied: true,
+            tracked: true,
+            home: ["ha:person.igor"],
+            planned: {
+              from: Date.UTC(2026, 11, 18, 13, 0, 0),
+              until: Date.UTC(2026, 11, 27, 17, 0, 0),
+            },
+          }),
+        ).toMatchObject({
+          vacation_from: "2026-12-18T14:00:00+01:00",
+          vacation_until: "2026-12-27T18:00:00+01:00",
+          vacation_text: "2026-12-18 14:00 – 2026-12-27 18:00",
+          occupied: "ON",
+          home: ["person.igor"],
+          empty_since: null,
+        });
+      });
+    });
+    describe("With no house status", () => {
+      it("publishes no house state", () => {
+        expect(stateMessages(view()).has(HOUSE_TOPIC)).toBe(false);
+      });
+    });
+    describe("With a room in away", () => {
+      it("sets house_mode away", () => {
+        expect(
+          roomPayload({
+            house: { state: "held", mode: "away", since: 1000, holdsValves: true, celsius: 16 },
+          }).house_mode,
+        ).toBe("away");
+      });
+    });
+    describe("With an exempt override in away", () => {
+      it("sets house_mode resumed", () => {
+        expect(
+          roomPayload({
+            house: { state: "resumed", mode: "away", since: 1000, holdsValves: false, celsius: 16 },
+            thermostat: { kind: "override", target: 21, rule: "manual" },
+          }).house_mode,
+        ).toBe("resumed");
+      });
+    });
+    describe("With no house mode and the room's change-while-away setting ignore", () => {
+      it("sets house_mode null and house_manual_change Ignore", () => {
+        expect(roomPayload({ houseModeChange: "ignore" })).toMatchObject({
+          house_mode: null,
+          house_manual_change: "Ignore",
+        });
+      });
+    });
+  });
+
+  describe("parseVacationText", () => {
+    describe("With a date that does not exist", () => {
+      it('returns "invalid"', () => {
+        expect(parseVacationText("2026-02-30 14:00 – 2026-03-02 18:00", "Europe/Amsterdam")).toBe(
+          "invalid",
+        );
+      });
+    });
+    describe("With an em dash and spaces around the text", () => {
+      it("returns the range in the house zone", () => {
+        expect(
+          parseVacationText(" 2026-07-01 08:00 — 2026-07-02 09:30 ", "Europe/Amsterdam"),
+        ).toEqual({ from: Date.UTC(2026, 6, 1, 6, 0, 0), until: Date.UTC(2026, 6, 2, 7, 30, 0) });
+      });
+    });
+  });
+
   describe("stateMessages", () => {
     const one = (state: StateView, topic: string): string | undefined =>
       stateMessages(state).get(topic);
@@ -1074,6 +1342,8 @@ describe("discovery", () => {
           season_hold: null,
           season_off_action: null,
           season_manual_change: null,
+          house_mode: null,
+          house_manual_change: null,
         });
       });
     });
@@ -1328,7 +1598,12 @@ function stub(initial: MqttState = "connected") {
 function make(
   mqttStub = stub(),
   stopWriting: () => Promise<unknown> = () => Promise.resolve(),
-  extra: Partial<Pick<DiscoveryDeps, "roomCommand" | "roomChoice" | "seasonChoice" | "log">> = {},
+  extra: Partial<
+    Pick<
+      DiscoveryDeps,
+      "roomCommand" | "roomChoice" | "seasonChoice" | "houseChoice" | "vacation" | "log"
+    >
+  > = {},
 ) {
   const discovery = createDiscovery({
     mqtt: mqttStub.mqtt,
@@ -1336,6 +1611,8 @@ function make(
     roomCommand: () => Promise.resolve(),
     roomChoice: () => Promise.resolve(),
     seasonChoice: () => Promise.resolve(),
+    houseChoice: () => Promise.resolve(),
+    vacation: () => Promise.resolve(),
     options: OPTIONS,
     log: undefined,
     ...extra,
@@ -1350,7 +1627,7 @@ const ROOM_B = roomConfigTopic("homeassistant", "b");
 describe("discovery (createDiscovery)", () => {
   describe("start", () => {
     describe("Always", () => {
-      it("subscribes to homeassistant/status, to the press topic, to the room commands, to the season command and to <prefix>/device/heatmaster/+/config", async () => {
+      it("subscribes to homeassistant/status, to the press topic, to the room commands, to the season, house mode and vacation commands and to <prefix>/device/heatmaster/+/config", async () => {
         const { discovery, stub: s } = make();
         await discovery.start();
         expect(s.subscribed()).toEqual([
@@ -1358,6 +1635,8 @@ describe("discovery (createDiscovery)", () => {
           PRESS_TOPIC,
           "heatmaster/rooms/+/set/+",
           SEASON_COMMAND_TOPIC,
+          HOUSE_MODE_COMMAND_TOPIC,
+          VACATION_COMMAND_TOPIC,
           "homeassistant/device/heatmaster/+/config",
         ]);
       });
@@ -1555,6 +1834,8 @@ describe("discovery (createDiscovery)", () => {
           stopWriting: () => Promise.resolve(),
           roomCommand: () => Promise.resolve(),
           roomChoice: () => Promise.resolve(),
+          houseChoice: () => Promise.resolve(),
+          vacation: () => Promise.resolve(),
           seasonChoice: () => Promise.resolve(),
           options: OPTIONS,
           log: { error: (message) => errors.push(message), warn: () => undefined },
@@ -1879,6 +2160,16 @@ describe("discovery (createDiscovery)", () => {
         });
       });
     });
+    describe('With house_manual_change "Ignore"', () => {
+      it("calls roomChoice with house_manual_change ignore", async () => {
+        const { roomChoice, send } = await ready();
+        send("house_manual_change", "Ignore");
+        expect(roomChoice).toHaveBeenCalledExactlyOnceWith("mancave", {
+          kind: "house_manual_change",
+          manualChange: "ignore",
+        });
+      });
+    });
     describe("With an unknown window option", () => {
       it("calls nothing and logs a warning", async () => {
         const { roomChoice, roomCommand, warn, send } = await ready();
@@ -2032,6 +2323,132 @@ describe("discovery (createDiscovery)", () => {
     });
   });
 
+  describe("house mode command", () => {
+    async function ready() {
+      const houseChoice = vi.fn<(choice: HouseChoice) => Promise<unknown>>(() => Promise.resolve());
+      const warn = vi.fn();
+      const log = { error: vi.fn(), warn };
+      const { discovery, stub: s } = make(stub(), undefined, { houseChoice, log });
+      await discovery.start();
+      await discovery.sync(view());
+      const send = (text: string, retained = false): void => {
+        s.deliver(HOUSE_MODE_COMMAND_TOPIC, text, retained);
+      };
+      return { houseChoice, warn, send };
+    }
+
+    describe('With "Away"', () => {
+      it("calls houseChoice with away", async () => {
+        const { houseChoice, send } = await ready();
+        send("Away");
+        expect(houseChoice).toHaveBeenCalledExactlyOnceWith("away");
+      });
+    });
+    describe("With an unknown option", () => {
+      it("calls nothing", async () => {
+        const { houseChoice, send } = await ready();
+        send("Party");
+        expect(houseChoice).not.toHaveBeenCalled();
+      });
+      it("logs a warning", async () => {
+        const { warn, send } = await ready();
+        send("Party");
+        expect(warn).toHaveBeenCalledTimes(1);
+      });
+    });
+    describe("With a retained message", () => {
+      it("calls nothing", async () => {
+        const { houseChoice, send } = await ready();
+        send("Away", true);
+        expect(houseChoice).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("vacation command", () => {
+    const HOUSE: HouseView = {
+      mode: "home",
+      since: 0,
+      reason: "presence",
+      forced: false,
+      occupied: true,
+      tracked: true,
+      home: ["ha:person.igor"],
+    };
+    const RANGE: PlannedVacation = {
+      from: Date.UTC(2026, 11, 18, 13, 0, 0),
+      until: Date.UTC(2026, 11, 27, 17, 0, 0),
+    };
+    async function ready() {
+      const vacation = vi.fn<(range: PlannedVacation | undefined) => Promise<unknown>>(() =>
+        Promise.resolve(),
+      );
+      const warn = vi.fn();
+      const log = { error: vi.fn(), warn };
+      const { discovery, stub: s } = make(stub(), undefined, { vacation, log });
+      await discovery.start();
+      await discovery.sync(view({ houseMode: HOUSE }));
+      const send = (text: string, retained = false): void => {
+        s.deliver(VACATION_COMMAND_TOPIC, text, retained);
+      };
+      return { vacation, warn, send, stub: s };
+    }
+
+    describe('With "2026-12-18 14:00 – 2026-12-27 18:00"', () => {
+      it("calls vacation with those instants in the house zone", async () => {
+        const { vacation, send } = await ready();
+        send("2026-12-18 14:00 – 2026-12-27 18:00");
+        expect(vacation).toHaveBeenCalledExactlyOnceWith(RANGE);
+      });
+    });
+    describe('With "2026-12-18 14:00 - 2026-12-27 18:00"', () => {
+      it("accepts the plain hyphen", async () => {
+        const { vacation, send } = await ready();
+        send("2026-12-18 14:00 - 2026-12-27 18:00");
+        expect(vacation).toHaveBeenCalledExactlyOnceWith(RANGE);
+      });
+    });
+    describe('With ""', () => {
+      it("calls vacation with undefined", async () => {
+        const { vacation, send } = await ready();
+        send("");
+        expect(vacation).toHaveBeenCalledExactlyOnceWith(undefined);
+      });
+    });
+    describe('With "next week"', () => {
+      it("calls nothing", async () => {
+        const { vacation, send } = await ready();
+        send("next week");
+        expect(vacation).not.toHaveBeenCalled();
+      });
+      it("logs a warning", async () => {
+        const { warn, send } = await ready();
+        send("next week");
+        expect(warn).toHaveBeenCalledTimes(1);
+      });
+      it("republishes the house state", async () => {
+        const { send, stub: s } = await ready();
+        s.clear();
+        send("next week");
+        await vi.waitFor(() => {
+          expect(s.topics()).toEqual([HOUSE_TOPIC]);
+        }, WAIT);
+      });
+    });
+    describe("With vacation refusing the range", () => {
+      it("logs a warning and republishes the house state", async () => {
+        const { vacation, warn, send, stub: s } = await ready();
+        vacation.mockRejectedValueOnce(new Error("vacation_range_invalid"));
+        s.clear();
+        send("2026-12-27 18:00 – 2026-12-18 14:00");
+        await vi.waitFor(() => {
+          expect(s.topics()).toEqual([HOUSE_TOPIC]);
+        }, WAIT);
+        expect(warn).toHaveBeenCalledTimes(1);
+      });
+    });
+  });
+
   describe("stop", () => {
     describe("Always", () => {
       it("the subscriptions are removed", async () => {
@@ -2073,6 +2490,8 @@ describe("discovery on the test broker (the real MQTT client)", () => {
       roomCommand: () => Promise.resolve(),
       roomChoice: () => Promise.resolve(),
       seasonChoice: () => Promise.resolve(),
+      houseChoice: () => Promise.resolve(),
+      vacation: () => Promise.resolve(),
       options: OPTIONS,
       log: undefined,
     });

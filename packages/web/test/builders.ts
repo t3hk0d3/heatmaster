@@ -18,6 +18,7 @@ export function stateView(over: Partial<StateView> = {}): StateView {
     originalsCopyRecords: 0,
     held: false,
     language: "en",
+    timeZone: "Europe/Amsterdam",
     links: { z2m: true },
     transportFaults: {},
     rooms: [],

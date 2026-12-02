@@ -656,6 +656,43 @@ function entitiesOf(refs: readonly string[]): string[] {
   return refs.map(entityOf).filter((entity) => entity !== undefined);
 }
 
+// ---- diagnostics redaction (H17) -----------------------------------------------------------------
+
+const REDACTED = "<redacted>";
+
+/** A tracker or keep-home ref as `ha:<domain>.<redacted>`. */
+function redactedRef(ref: string): string {
+  const entity = entityOf(ref) ?? ref;
+  const dot = entity.indexOf(".");
+  return `${HA_PREFIX}${dot < 0 ? entity : entity.slice(0, dot)}.${REDACTED}`;
+}
+
+/** A JSON value with every string (value or key) that is one of `refs` redacted. */
+function redactRefs(value: unknown, refs: ReadonlySet<string>): unknown {
+  const one = (text: string): string => (refs.has(text) ? redactedRef(text) : text);
+  if (typeof value === "string") return one(value);
+  if (Array.isArray(value)) return value.map((item) => redactRefs(item, refs));
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [one(key), redactRefs(item, refs)]),
+    );
+  }
+  return value;
+}
+
+/** The house status without when the house became empty, the latest change or the range. */
+function houseDiagnostics(house: HouseStatus | undefined): unknown {
+  if (house === undefined) return undefined;
+  const hidden = (at: number | undefined): string | undefined =>
+    at === undefined ? undefined : REDACTED;
+  return {
+    ...house,
+    verdict: { ...house.verdict, latestChangeAt: hidden(house.verdict.latestChangeAt) },
+    emptySince: hidden(house.emptySince),
+    planned: house.planned === undefined ? undefined : REDACTED,
+  };
+}
+
 function sorted<T>(items: Iterable<T>, key: (item: T) => string): T[] {
   return [...items].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
@@ -2103,9 +2140,20 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ha:
         ha === undefined ? undefined : { state: ha.state(), ready: ha.ready(), house: ha.house() },
       timeZone: snapshot.timeZone,
+      houseMode: houseDiagnostics(snapshot.houseMode),
     };
+    // Who is tracked and who is home stays private (H17): in the config, the problems' subjects
+    // and the verdict alike.
+    // The last tick's verdict may still name a ref that a config apply has since removed.
+    const presence = stored?.config.settings.houseModes.presence;
+    const refs = new Set([
+      ...(presence?.trackers ?? []),
+      ...(presence?.keepHome ?? []),
+      ...(snapshot.houseMode?.verdict.home ?? []),
+    ]);
     // One plain JSON value: no undefined, no Map, nothing shared with the runtime's state.
-    return JSON.parse(JSON.stringify(result)) as Readonly<Record<string, unknown>>;
+    const plain = JSON.parse(JSON.stringify(result)) as unknown;
+    return redactRefs(plain, refs) as Readonly<Record<string, unknown>>;
   }
 
   // ---- the public value -----------------------------------------------------------------------

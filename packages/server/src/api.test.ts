@@ -107,6 +107,8 @@ type Stub = Readonly<{
   roomCommand: ReturnType<typeof vi.fn<ApiRuntime["roomCommand"]>>;
   resetThermostats: ReturnType<typeof vi.fn<ApiRuntime["resetThermostats"]>>;
   seasonCommand: ReturnType<typeof vi.fn<ApiRuntime["seasonCommand"]>>;
+  houseModeCommand: ReturnType<typeof vi.fn<ApiRuntime["houseModeCommand"]>>;
+  vacationCommand: ReturnType<typeof vi.fn<ApiRuntime["vacationCommand"]>>;
 }>;
 
 function stub(): Stub {
@@ -135,6 +137,8 @@ function stub(): Stub {
   const roomCommand = vi.fn<ApiRuntime["roomCommand"]>(() => Promise.resolve());
   const resetThermostats = vi.fn<ApiRuntime["resetThermostats"]>(() => Promise.resolve());
   const seasonCommand = vi.fn<ApiRuntime["seasonCommand"]>(() => Promise.resolve());
+  const houseModeCommand = vi.fn<ApiRuntime["houseModeCommand"]>(() => Promise.resolve());
+  const vacationCommand = vi.fn<ApiRuntime["vacationCommand"]>(() => Promise.resolve());
   const all = {
     snapshot,
     subscribe,
@@ -153,6 +157,8 @@ function stub(): Stub {
     roomCommand,
     resetThermostats,
     seasonCommand,
+    houseModeCommand,
+    vacationCommand,
   };
   return {
     runtime: all,
@@ -1253,6 +1259,106 @@ describe("api", () => {
         const response = await post(app, "/api/season", { season: "winter" });
         expect(response.statusCode).toBe(409);
         expect(errorOf(response).code).toBe("state_unreadable");
+      });
+    });
+  });
+
+  describe("POST /api/house/mode", () => {
+    describe('With { mode: "away" }', () => {
+      it("calls houseModeCommand with away", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/house/mode", { mode: "away" });
+        expect(runtime.houseModeCommand.mock.calls).toEqual([["away"]]);
+      });
+      it("answers 204", async () => {
+        const { app } = await rig();
+        const response = await post(app, "/api/house/mode", { mode: "away" });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe('With { mode: "vacation" }', () => {
+      it("calls houseModeCommand with vacation", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/house/mode", { mode: "vacation" });
+        expect(runtime.houseModeCommand.mock.calls).toEqual([["vacation"]]);
+      });
+      it("answers 204", async () => {
+        const { app } = await rig();
+        const response = await post(app, "/api/house/mode", { mode: "vacation" });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe('With { mode: "party" }', () => {
+      it("answers 400", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/house/mode", { mode: "party" });
+        expect(response.statusCode).toBe(400);
+        expect(errorOf(response).code).toBe("body_invalid");
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+  });
+
+  describe("POST /api/house/vacation", () => {
+    const FROM = "2026-12-18T14:00:00+01:00";
+    const UNTIL = "2026-12-27T18:00:00+01:00";
+    describe("With a valid range", () => {
+      it("calls vacationCommand", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/house/vacation", { from: FROM, until: UNTIL });
+        expect(runtime.vacationCommand.mock.calls).toEqual([
+          [{ from: Date.UTC(2026, 11, 18, 13, 0, 0), until: Date.UTC(2026, 11, 27, 17, 0, 0) }],
+        ]);
+      });
+      it("answers 204", async () => {
+        const { app } = await rig();
+        const response = await post(app, "/api/house/vacation", { from: FROM, until: UNTIL });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe("With until before from", () => {
+      it("answers with code vacation_range_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.vacationCommand.mockRejectedValue(new ChangeRefused("vacation_range_invalid"));
+        const response = await post(app, "/api/house/vacation", { from: UNTIL, until: FROM });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("vacation_range_invalid");
+      });
+    });
+
+    describe("With a from that is no instant, or a field missing", () => {
+      it("answers 400", async () => {
+        const { app, stub: runtime } = await rig();
+        const local = await post(app, "/api/house/vacation", {
+          from: "2026-12-18T14:00",
+          until: UNTIL,
+        });
+        const missing = await post(app, "/api/house/vacation", { from: FROM });
+        expect(local.statusCode).toBe(400);
+        expect(errorOf(local)).toMatchObject({
+          code: "body_invalid",
+          data: { issues: [{ path: "from" }] },
+        });
+        expect(missing.statusCode).toBe(400);
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+  });
+
+  describe("DELETE /api/house/vacation", () => {
+    describe("With a planned range saved", () => {
+      it("calls vacationCommand with undefined", async () => {
+        const { app, stub: runtime } = await rig();
+        await app.inject({ method: "DELETE", url: "/api/house/vacation" });
+        expect(runtime.vacationCommand.mock.calls).toEqual([[undefined]]);
+      });
+      it("answers 204", async () => {
+        const { app } = await rig();
+        const response = await app.inject({ method: "DELETE", url: "/api/house/vacation" });
+        expect(response.statusCode).toBe(204);
       });
     });
   });

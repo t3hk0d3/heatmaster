@@ -9,6 +9,7 @@ import {
 import type {
   ChangePlan,
   DeviceState,
+  HouseStatus,
   PlannedWrite,
   Problem,
   RoomStatus,
@@ -165,6 +166,23 @@ const FORCED_SUMMER: SeasonStatus = {
     windowMs: 6 * 60 * 60 * 1000,
     state: "available",
   },
+};
+
+const PLANNED_VACATION: HouseStatus = {
+  mode: "vacation",
+  since: Date.UTC(2026, 11, 18, 13, 0, 0),
+  reason: "planned",
+  forced: undefined,
+  planned: { from: Date.UTC(2026, 11, 18, 13, 0, 0), until: Date.UTC(2026, 11, 27, 17, 0, 0) },
+  verdict: {
+    tracked: true,
+    occupied: false,
+    reason: "trackers",
+    home: [],
+    reporting: 2,
+    latestChangeAt: Date.UTC(2026, 11, 18, 12, 0, 0),
+  },
+  emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
 };
 
 function viewOf(over: Partial<Snapshot>) {
@@ -354,6 +372,59 @@ describe("views", () => {
       });
     });
 
+    describe("With the house in vacation planned", () => {
+      it("includes house with planned from and until", () => {
+        expect(viewOf({ houseMode: PLANNED_VACATION }).houseMode).toEqual({
+          mode: "vacation",
+          since: Date.UTC(2026, 11, 18, 13, 0, 0),
+          reason: "planned",
+          forced: false,
+          planned: {
+            from: Date.UTC(2026, 11, 18, 13, 0, 0),
+            until: Date.UTC(2026, 11, 27, 17, 0, 0),
+          },
+          occupied: false,
+          tracked: true,
+          home: [],
+          emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
+        });
+      });
+    });
+
+    describe("With no tick yet", () => {
+      it("leaves house out", () => {
+        expect(Object.hasOwn(viewOf({ houseMode: undefined }), "houseMode")).toBe(false);
+      });
+    });
+
+    describe("With a room in away", () => {
+      it("includes house with state held and mode away", () => {
+        const hold = {
+          state: "held",
+          mode: "away",
+          since: 7000,
+          holdsValves: true,
+          celsius: 16,
+        } as const;
+        const view = viewOf({
+          rooms: [
+            room("living", {
+              valveIds: [A],
+              status: status("living", [valveStatus(A)], { house: hold }),
+            }),
+          ],
+        });
+        expect(view.rooms[0]?.house).toEqual(hold);
+      });
+    });
+
+    describe("For every managed room", () => {
+      it("includes houseModeChange", () => {
+        const view = viewOf({ rooms: [room("living", { houseModeChange: "ignore" })] });
+        expect(view.rooms[0]?.houseModeChange).toBe("ignore");
+      });
+    });
+
     describe("With two rooms and three valves given in any order", () => {
       it("rooms are in config order and valves are sorted by id", () => {
         const view = viewOf({
@@ -536,6 +607,12 @@ describe("views", () => {
           overrideEnd: "timer",
           overrideDurationMs: 5400000,
         });
+      });
+    });
+
+    describe("With the house zone Europe/Amsterdam", () => {
+      it("timeZone is Europe/Amsterdam", () => {
+        expect(viewOf({ timeZone: "Europe/Amsterdam" }).timeZone).toBe("Europe/Amsterdam");
       });
     });
 
@@ -917,6 +994,7 @@ describe("views", () => {
           upgrade: { fromVersion: 2, droppedRooms: [] },
           devices: [device(A), device(B)],
           season: FORCED_SUMMER,
+          houseMode: PLANNED_VACATION,
         });
         expect(JSON.parse(JSON.stringify(view))).toEqual(view);
       });

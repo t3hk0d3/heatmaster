@@ -12,6 +12,7 @@ import type {
   ConfigView,
   EndChoice,
   EventMessage,
+  HouseChoice,
   OffRequest,
   Origin,
   OverrideRequest,
@@ -59,6 +60,8 @@ export type ApiRuntime = Pick<
   | "roomCommand"
   | "resetThermostats"
   | "seasonCommand"
+  | "houseModeCommand"
+  | "vacationCommand"
 >;
 
 export type ApiDeps = Readonly<{
@@ -210,6 +213,18 @@ const SCHEMAS = {
     required: ["season"],
     properties: { season: { enum: ["auto", "winter", "autumn_spring", "summer"] } },
   },
+  houseMode: {
+    type: "object",
+    additionalProperties: false,
+    required: ["mode"],
+    properties: { mode: { enum: ["auto", "home", "away", "vacation"] } },
+  },
+  vacation: {
+    type: "object",
+    additionalProperties: false,
+    required: ["from", "until"],
+    properties: { from: { type: "string" }, until: { type: "string" } },
+  },
 } as const;
 
 const ROOM_PARAMS = {
@@ -290,6 +305,18 @@ function endChoiceOf(end: OverrideRequest["end"]): EndChoice | undefined {
 }
 
 const API_ORIGIN: Origin = { source: "api", valveId: undefined };
+
+/** Body of `POST /api/house/vacation`: ISO instants, with an offset or `Z`. */
+type VacationRequest = Readonly<{ from: string; until: string }>;
+
+/** An ISO instant (with an offset or `Z`) as epoch milliseconds; undefined when it is none. */
+function instantOf(text: string): number | undefined {
+  try {
+    return Temporal.Instant.from(text).epochMilliseconds;
+  } catch {
+    return undefined;
+  }
+}
 
 function optionsOf(body: ApplyRequest): ApplyOptions {
   return {
@@ -543,6 +570,42 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
         return noContent(reply);
       },
     );
+
+    routes.post<{ Body: { mode: HouseChoice } }>(
+      "/api/house/mode",
+      { schema: { body: SCHEMAS.houseMode } },
+      async (request, reply) => {
+        await runtime.houseModeCommand(request.body.mode);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Body: VacationRequest }>(
+      "/api/house/vacation",
+      { schema: { body: SCHEMAS.vacation } },
+      async (request, reply) => {
+        const from = instantOf(request.body.from);
+        const until = instantOf(request.body.until);
+        if (from === undefined || until === undefined) {
+          return send(
+            reply,
+            failure(400, "body_invalid", "from and until must be ISO instants", {
+              issues: [
+                ...(from === undefined ? [{ path: "from", message: "is not an instant" }] : []),
+                ...(until === undefined ? [{ path: "until", message: "is not an instant" }] : []),
+              ],
+            }),
+          );
+        }
+        await runtime.vacationCommand({ from, until });
+        return noContent(reply);
+      },
+    );
+
+    routes.delete("/api/house/vacation", async (_request, reply) => {
+      await runtime.vacationCommand(undefined);
+      return noContent(reply);
+    });
 
     routes.post("/api/thermostats/reset", async (_request, reply) => {
       await runtime.resetThermostats();

@@ -6,6 +6,8 @@ import type {
   Evidence,
   HaChange,
   HaChangeView,
+  HouseStatus,
+  HouseView,
   JoiningView,
   OriginalView,
   Pending,
@@ -79,6 +81,24 @@ function seasonView(status: SeasonStatus): SeasonView {
   });
 }
 
+function houseView(status: HouseStatus): HouseView {
+  return present<HouseView>({
+    mode: status.mode,
+    since: status.since,
+    reason: status.reason,
+    forced: status.forced !== undefined,
+    forcedRule: status.forced?.rule,
+    planned:
+      status.planned === undefined
+        ? undefined
+        : { from: status.planned.from, until: status.planned.until },
+    occupied: status.verdict.occupied,
+    tracked: status.verdict.tracked,
+    home: status.verdict.home,
+    emptySince: status.emptySince,
+  });
+}
+
 function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
   const status = room.status;
   const concerns = (problem: Snapshot["problems"][number]): boolean => {
@@ -113,6 +133,8 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     windowSettings: room.window === undefined ? undefined : windowSettingsView(room.window),
     season: status?.season,
     seasonOffSettings: room.seasonOff,
+    house: status?.house,
+    houseModeChange: room.houseModeChange,
   });
 }
 
@@ -241,6 +263,7 @@ export function stateView(snapshot: Snapshot): StateView {
     originalsCopyRecords: snapshot.originalsCopyRecords,
     held: snapshot.held,
     language: snapshot.language,
+    timeZone: snapshot.timeZone,
     links: snapshot.links,
     transportFaults: snapshot.transportFaults,
     rooms: snapshot.rooms.map((room) => roomView(room, snapshot)),
@@ -253,6 +276,7 @@ export function stateView(snapshot: Snapshot): StateView {
     upgrade: snapshot.upgrade === undefined ? undefined : upgradeView(snapshot.upgrade),
     schedules: snapshot.schedules,
     season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
+    houseMode: snapshot.houseMode === undefined ? undefined : houseView(snapshot.houseMode),
   });
 }
 

@@ -4,11 +4,15 @@
  */
 
 import type { UnplacedReason } from "./house.ts";
+import type { HouseReason } from "./house-mode.ts";
 import type { PendingReason } from "./join.ts";
 import type { ConfigState, DroppedRoomReason, HaChangeKind, Membership } from "./ledger.ts";
 import type {
+  AbsenceMode,
   AfterLimit,
   EndRule,
+  ForcedUntil,
+  HouseMode,
   ManualChange,
   OutdoorMethod,
   PresetName,
@@ -101,6 +105,39 @@ export type SeasonHoldView = Readonly<{
   holdsValves: boolean;
 }>;
 
+/**
+ * A room in a house mode (plan 3d): `held` by the mode, `resumed` while an exempt override heats,
+ * `ignored` while a dropped valve change settles or a command waits. `since` is epoch
+ * milliseconds; `holdsValves` says whether its valves are held at `celsius` (Away), `celsius` is
+ * the room's target in the mode.
+ */
+export type HouseHoldView = Readonly<{
+  state: "held" | "resumed" | "ignored";
+  mode: AbsenceMode;
+  since: number;
+  holdsValves: boolean;
+  celsius: number;
+}>;
+
+/**
+ * The house's mode (plan 3d), since when and why. `forced` says whether a forced mode applies,
+ * ending by `forcedRule`; `planned` is the planned vacation range. `occupied`, `tracked` and `home`
+ * (the tracker and keep-home refs counted home) are the presence verdict; `emptySince` is when the
+ * house last became empty by trackers. Instants are epoch milliseconds.
+ */
+export type HouseView = Readonly<{
+  mode: HouseMode;
+  since: number;
+  reason: HouseReason;
+  forced: boolean;
+  forcedRule?: ForcedUntil;
+  planned?: Readonly<{ from: number; until: number }>;
+  occupied: boolean;
+  tracked: boolean;
+  home: readonly string[];
+  emptySince?: number;
+}>;
+
 /** A room's merged season-off settings as JSON. */
 export type SeasonOffSettingsView = Readonly<{
   action: SeasonOffAction;
@@ -173,6 +210,10 @@ export type RoomView = Readonly<{
   season?: SeasonHoldView;
   /** Left out while the room is not resolved from a readable config. */
   seasonOffSettings?: SeasonOffSettingsView;
+  /** Left out when the room has no house mode. */
+  house?: HouseHoldView;
+  /** The room's merged change-while-away setting; left out while the room is not resolved. */
+  houseModeChange?: ManualChange;
 }>;
 
 /**
@@ -248,6 +289,7 @@ export type ProblemView = Readonly<{
  * `house`: `live` while rooms follow Home Assistant, `frozen` while they are frozen on the saved
  * membership (`frozenReason` says why), `unlinked` without a Home Assistant link. `unusedEntries`
  * lists the config's room entries of areas that are no room; `haChanges` is oldest first.
+ * `timeZone` is the house's time zone (an IANA name).
  */
 export type StateView = Readonly<{
   revision: number;
@@ -258,6 +300,7 @@ export type StateView = Readonly<{
   originalsCopyRecords: number;
   held: boolean;
   language: "en" | "ru";
+  timeZone: string;
   links: Readonly<Record<string, boolean>>;
   transportFaults: Readonly<Record<string, string>>;
   rooms: readonly RoomView[];
@@ -273,6 +316,11 @@ export type StateView = Readonly<{
   schedules: readonly Readonly<{ id: string; name: string }>[];
   /** Left out before the first tick and while the config is unreadable. */
   season?: SeasonView;
+  /**
+   * The house mode; left out before the first tick and while the config or the state file is
+   * unreadable. Not `house`, which is the membership's kind.
+   */
+  houseMode?: HouseView;
 }>;
 
 /** How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. */

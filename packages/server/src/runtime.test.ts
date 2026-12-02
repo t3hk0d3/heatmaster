@@ -4404,6 +4404,7 @@ describe("runtime", () => {
         "sensors",
         "memory",
         "house",
+        "houseMode",
         "rooms",
         "unusedEntries",
         "problems",
@@ -4435,6 +4436,49 @@ describe("runtime", () => {
         // The runtime is never given either; the check guards against a later change.
         const text = JSON.stringify(await diagnosed());
         expect(text).not.toMatch(/"(password|token|access_token)"/i);
+      });
+    });
+
+    describe("With trackers, a verdict and a planned range", () => {
+      it("redacts the tracker ids, the home list, emptySince and the range", async () => {
+        const ha = createStubHaLink();
+        // The sitter's switch is configured but absent: a tracker_missing problem names it.
+        ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
+        const rig = await boot({ seed: houseSeed({ keepHome: true }), ha });
+        await rig.rt.vacationCommand({ from: T + HOUR, until: T + 3 * 24 * HOUR });
+        const empty = rig.rt.diagnostics();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "home", [YULIA_REF]: "not_home" }, T));
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        const occupied = rig.rt.diagnostics();
+
+        for (const result of [empty, occupied]) {
+          expect(JSON.stringify(result)).not.toMatch(/igor|yulia|sitter/);
+        }
+        const presence = (
+          (empty.config as { config: { settings: Record<string, unknown> } }).config.settings
+            .house_modes as { presence: Record<string, unknown> }
+        ).presence;
+        expect(presence).toMatchObject({
+          trackers: ["ha:person.<redacted>", "ha:person.<redacted>"],
+          keep_home: ["ha:input_boolean.<redacted>"],
+        });
+        expect(empty.problems).toContainEqual(
+          expect.objectContaining({
+            kind: "tracker_missing",
+            subject: { kind: "sensor", id: "ha:input_boolean.<redacted>" },
+          }),
+        );
+        expect(empty.houseMode).toMatchObject({
+          emptySince: "<redacted>",
+          planned: "<redacted>",
+          verdict: { occupied: false, home: [], latestChangeAt: "<redacted>" },
+        });
+        expect(occupied.houseMode).toMatchObject({
+          mode: "home",
+          planned: "<redacted>",
+          verdict: { occupied: true, home: ["ha:person.<redacted>"] },
+        });
       });
     });
   });
