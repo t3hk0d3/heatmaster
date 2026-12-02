@@ -53,6 +53,12 @@ Short list; the sections below hold the measurements. Fixtures: `packages/core/t
     - whether a valve changes its mode by itself after a rejoin is not settled.
 24. **Outside writers.** The chauffage integration writes `…/set/occupied_heating_setpoint` (likely also the source of item 15). Heatmaster must treat these writes as a person's change.
 25. **TRVZB timer mode (M10).** It works from `auto`, stays in `auto` and ends by itself. The TRVZB has no boost button and no timer at the valve.
+26. **A point written ahead is taken on time (M25, 2026-12-02).** In `auto`, today's day written with a new point 2.5 min ahead: the TRV-ZBT moved to it 2 s early, the TRVZB 27 s late (as item 3), both by themselves. Planned vacation ranges may start and end at any minute.
+27. **`heat` to `auto` over a flat day (M26).** A day write leaves a valve in `heat` at its setpoint on both models; `auto` alone then goes straight to the flat day's value within 0.5 s. The only other value seen is the old setpoint with the new mode (`auto 17`) for under 0.5 s (item 18). H10's hold-until-confirmed stands.
+28. **Trackers and zones (M27).**
+    - A `person` in a zone other than Home has the zone's **friendly name** as its state (`Near Home`); in Home it is `home`, even inside a larger zone that contains Home.
+    - **A Home Assistant restart resets `last_changed`** of `person` and `device_tracker` entities to the restart's time while the state stays the same, and passes through no `unavailable` or `unknown`. A last change of state must come from the history, by comparing consecutive states, not from `last_changed`.
+    - The history API repeats a state with a new `last_changed` across a restart, and with `include_start_time_state` adds a row at the window's start; neither is a change.
 
 ## Restore cards
 
@@ -380,4 +386,27 @@ Tools: `seq.mjs` (timed `/set` and `/get` on one valve, every message logged wit
 - **(d)** Edit group 3 → 1: the first message (old `last_seen`) still showed group 3's Sunday; 1.2 s later a fresh message showed group 1's. 1 → 3: the same, the other way. Settle ≈ 1.2 s; 15 s is ample.
 - **(c)** Zigbee2MQTT restarted (00:24): the replays said edit group 3 with group 3's days, but the first `get` afterwards was answered with **edit group 1** and group 1's days. Writing `schedule_group_to_edit: 3` alone brought group 3's days (unchanged on the valve) in the next fresh message.
 - **(e)** A day write that never reaches the valve: not measured (user, 2026-12-01: skip pulling batteries).
+
+## House modes (plan 3d, Task 1, 2026-12-02, UTC)
+
+Tools: `seq.mjs` (timed `/set` and `/get` on one valve, every message logged with its `last_seen`); Home Assistant through its MCP (state, history, logbook; read only). Heatmaster's writes were held through `/api/hold` from 17:57 to 18:17; both valves were restored to their cards and confirmed by a fresh report, then writes were released.
+
+Cards taken at 17:57: `heating/mancave` `auto` 22, all days `00:00/18 07:00/22 23:00/18`; `heating/living-room/window` `heat` 17, groups active and edit 1, all days `00:00/16 06:00/19 09:00/16 16:00/19 22:00/16`.
+
+### M25: a point a few minutes ahead (Wednesday)
+- **TRV-ZBT** (`auto` 19 under the 16:00 point): at 17:58:36 Wednesday written with a new point `19:01/21` (local). Answered 0.6 s later (fresh `last_seen`). Setpoint 19 at 18:00:41; **21 at 18:00:58**, 2 s before the minute (the valve's clock); still 21 at 18:01:31 and 18:03:01.
+- **TRVZB** (`auto` 22): at 18:03:23 Wednesday written with a new point `19:06/20`. Answered 1.3 s later. Setpoint 22 at 18:05:39; **20 at 18:06:27**, 27 s after the minute; still 20 at 18:08:01.
+- **Result:** both take a point at its minute by themselves. The whole-day fallback is not needed.
+
+### M26: from `heat` to `auto` over a flat day
+- **TRVZB:** `{heat, 17}` at 18:08:26 (on the way: `heat 20`, `heat 7` — the last manual heat setpoint — and `heat 17` within 5 s, item 19). Wednesday written flat `00:00/7` at 18:08:50: answered at +1.8 s, still `heat 17` at 18:09:27. `system_mode: auto` alone at 18:09:55: `auto 17` for 0.4 s, then `auto 7`; still 7 at 18:10:56.
+- **TRV-ZBT:** `{heat, 17}` at 18:12:09 (a brief `auto 17` first, item 18). Wednesday written flat at 18:12:33: answered at +3.4 s, still `heat 17` at 18:13:09. `auto` alone at 18:13:38: `heat 17`, `auto 17`, `auto 7` within 0.6 s; still 7 at 18:15:01.
+- **Result:** a day write does not knock a valve out of `heat`, and `auto` goes straight to the flat value. The midnight fallback is not needed.
+
+### M27: trackers and zones
+- **States at 18:16:** `person.igor` and `person.yulia` `home`, both with `in_zones: [zone.home, zone.near_home]`; `zone.home` and `zone.near_home` state `2` (people in the zone). Friendly names `Home` and `Near Home`.
+- **Near Home:** in the last 10 days both people show state **`Near Home`** (the friendly name) on every way out and back, between `not_home` and `home`.
+- **Restarts:** the logbook shows Home Assistant stopped/started on 2026-11-29 12:34:33/12:36:02 and 2026-12-01 11:47:46/11:48:58.
+- **Across the 2026-12-01 restart:** `person.igor` stayed `home` with no `unavailable` or `unknown` row, but its `last_changed` moved from 10:45:01 (the real arrival) to **11:48:30** (during the restart); `person.yulia` the same (11:48:30, her last real change being 2026-11-30 12:41:56). The phones' `device_tracker` entities likewise got a new `last_changed` (11:48:40). The history repeats the state with the new `last_changed`.
+- **Result:** `last_changed` is reset by a restart. Task 8 builds variant B (H15): a tracker's last home-value change comes from the history, comparing consecutive states.
 
