@@ -35,6 +35,10 @@ import type {
   DeviceView,
   EndRule,
   Event,
+  ForcedUntil,
+  HouseModeSetting,
+  HouseModeSettings,
+  QuietHours,
   AreaMembership,
   Group,
   GroupSpec,
@@ -309,6 +313,56 @@ const arbScheduleSeasons: fc.Arbitrary<Schedule["seasons"]> = fc
     Object.fromEntries(Object.entries(seasons).filter(([, setting]) => setting !== undefined)),
   );
 
+const houseModeSetting = fc.oneof(
+  fc.constant<HouseModeSetting>({ kind: "follow" }),
+  fc.constant<HouseModeSetting>({ kind: "ignore" }),
+  windowTarget.map((target): HouseModeSetting => ({ kind: "target", target })),
+);
+
+/** A schedule's sparse absence-mode settings. */
+const arbScheduleHouseModes: fc.Arbitrary<Schedule["houseModes"]> = fc
+  .record({ away: maybe(houseModeSetting), vacation: maybe(houseModeSetting) })
+  .map((modes) =>
+    Object.fromEntries(Object.entries(modes).filter(([, setting]) => setting !== undefined)),
+  );
+
+const haRefs = (domains: readonly string[], max: number): fc.Arbitrary<readonly string[]> =>
+  fc
+    .uniqueArray(fc.tuple(fc.constantFrom(...domains), fc.stringMatching(/^[a-z0-9_]{1,8}$/)), {
+      maxLength: max,
+      selector: ([domain, id]) => `${domain}.${id}`,
+    })
+    .map((refs) => refs.map(([domain, id]) => `ha:${domain}.${id}`));
+
+const minuteOfDay = fc
+  .integer({ min: 0, max: 1439 })
+  .map((m) => Temporal.PlainTime.from({ hour: Math.floor(m / 60), minute: m % 60 }));
+
+const arbQuietHours: fc.Arbitrary<QuietHours> = fc
+  .tuple(minuteOfDay, minuteOfDay)
+  .filter(([from, to]) => !from.equals(to))
+  .map(([from, to]) => ({ from, to }));
+
+/** Any valid house-mode settings. */
+export const arbHouseModeSettings: fc.Arbitrary<HouseModeSettings> = fc.record({
+  presence: fc.record({
+    trackers: haRefs(["person", "device_tracker", "group", "binary_sensor", "input_boolean"], 5),
+    homeZones: haRefs(["zone"], 5),
+    keepHome: haRefs(["input_boolean", "binary_sensor", "switch"], 5),
+  }),
+  away: fc.record({
+    delayMs: fc.integer({ min: 0, max: 240 }).map((n) => n * 60_000),
+    quietHours: maybe(arbQuietHours),
+    target: windowTarget,
+    notify: fc.boolean(),
+  }),
+  vacation: fc.record({
+    afterAwayMs: maybe(fc.integer({ min: 1, max: 336 }).map((n) => n * 3_600_000)),
+    target: windowTarget,
+  }),
+  forcedUntil: fc.constantFrom<ForcedUntil>("change", "cleared"),
+});
+
 function seasonSetting(): fc.Arbitrary<SeasonSetting> {
   return fc.oneof(
     fc.constant<SeasonSetting>({ kind: "default" }),
@@ -348,6 +402,8 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         window: arbWindowSettings,
         seasons: arbSeasonSettings,
         seasonOff: arbSeasonOffSettings,
+        houseModes: arbHouseModeSettings,
+        houseModeChange: manualChange,
       }),
       presets: fc.record({
         comfort: halfDegree,
@@ -367,13 +423,18 @@ export const arbConfig: fc.Arbitrary<Config> = fc
             minLength: scheduleIds.length,
             maxLength: scheduleIds.length,
           }),
+          fc.array(arbScheduleHouseModes, {
+            minLength: scheduleIds.length,
+            maxLength: scheduleIds.length,
+          }),
         )
-        .map(([names, weeks, seasons]) =>
+        .map(([names, weeks, seasons, houseModes]) =>
           scheduleIds.map((id, i): Schedule => ({
             id,
             name: names[i] ?? "x",
             defaultWeek: weeks[i] ?? weekOf([]),
             seasons: seasons[i] ?? {},
+            houseModes: houseModes[i] ?? {},
           })),
         ),
       defaultScheduleId:
@@ -398,6 +459,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               contacts: fc.uniqueArray(contact, { maxLength: 4, selector: (c) => c.ref }),
               window: arbWindowPatch,
               seasonOff: arbSeasonOffPatch,
+              houseModeChange: maybe(manualChange),
             }),
           ),
         )
@@ -573,7 +635,7 @@ export function seasonSchedule(
   seasons: Schedule["seasons"],
   defaultWeek: Week = markedWeek(0),
 ): Schedule {
-  return { id: BUILDER_SCHEDULE, name: "Default", defaultWeek, seasons };
+  return { id: BUILDER_SCHEDULE, name: "Default", defaultWeek, seasons, houseModes: {} };
 }
 
 /** The same day on all seven weekdays. */
@@ -600,6 +662,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         contacts: room.contacts,
         window: windowPatchOf(room.window),
         seasonOff: room.seasonOff,
+        houseModeChange: room.houseModeChange,
       },
     ]),
   );
@@ -636,6 +699,7 @@ export function makeConfig(
       name: "Default",
       defaultWeek: weekOf(BUILDER_WEEK_DAY),
       seasons: {},
+      houseModes: {},
     },
   ];
   return {
@@ -799,6 +863,7 @@ export function makeManaged(
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
+    houseModeChange: DEFAULT_SETTINGS.houseModeChange,
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

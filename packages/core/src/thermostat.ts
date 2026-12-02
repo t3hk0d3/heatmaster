@@ -175,7 +175,8 @@ export type RoomChoice =
   | Readonly<{ kind: "window_limit"; limitMs: number | undefined }>
   | Readonly<{ kind: "window_manual_change"; manualChange: ManualChange }>
   | Readonly<{ kind: "season_off_action"; action: SeasonOffAction }>
-  | Readonly<{ kind: "season_manual_change"; manualChange: ManualChange }>;
+  | Readonly<{ kind: "season_manual_change"; manualChange: ManualChange }>
+  | Readonly<{ kind: "house_manual_change"; manualChange: ManualChange }>;
 
 /** The temperatures a room's targets are held in, inclusive. */
 export type RoomLimits = Readonly<{ min: number; max: number }>;
@@ -442,6 +443,18 @@ export function withRoomChoice(
       rule: undefined,
       setting: edit.setting,
       value: edit.value,
+    };
+  } else if (choice.kind === "house_manual_change") {
+    if (entry.houseModeChange === choice.manualChange) return stored;
+    changed = { ...entry, houseModeChange: choice.manualChange };
+    item = {
+      kind: "house_mode_setting",
+      areaId: roomId,
+      entityId: undefined,
+      scheduleId: undefined,
+      rule: undefined,
+      setting: "house_mode_change",
+      value: choice.manualChange,
     };
   } else {
     const edit = windowEdit(entry.window, choice);

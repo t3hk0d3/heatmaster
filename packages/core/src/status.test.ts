@@ -72,6 +72,7 @@ const ROOM: Room = {
   contacts: [],
   window: DEFAULT_WINDOW_SETTINGS,
   seasonOff: DEFAULT_SEASON_OFF,
+  houseModeChange: "resume_heating",
 };
 
 const DAY = points("00:00/18 06:30/21 22:00/18");

@@ -294,6 +294,7 @@ export const EMPTY_ENTRY: RoomEntry = {
   contacts: [],
   window: NO_WINDOW_PATCH,
   seasonOff: NO_SEASON_OFF_PATCH,
+  houseModeChange: undefined,
 };
 
 /** The schedule id each existing schedule's own label stands for, by label id. */

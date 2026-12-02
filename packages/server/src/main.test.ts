@@ -1146,6 +1146,28 @@ const SCHEDULE_SEASONS: Shape = {
     summer: { listOf: WEEK_BLOCK },
   },
 };
+const HOUSE_MODES: Shape = {
+  fields: {
+    presence: {
+      fields: {
+        trackers: { listOf: "leaf" },
+        home_zones: { listOf: "leaf" },
+        keep_home: { listOf: "leaf" },
+      },
+    },
+    away: {
+      fields: {
+        delay_min: "leaf",
+        quiet_hours: { fields: { from: "leaf", to: "leaf" } },
+        target: "leaf",
+        notify: "leaf",
+      },
+    },
+    vacation: { fields: { after_away_h: "leaf", target: "leaf" } },
+    forced_until: "leaf",
+  },
+};
+const SCHEDULE_HOUSE_MODES: Shape = { fields: { away: "leaf", vacation: "leaf" } };
 const CONFIG_DOCUMENT: Shape = {
   fields: {
     version: "leaf",
@@ -1162,6 +1184,8 @@ const CONFIG_DOCUMENT: Shape = {
         window: WINDOW,
         seasons: SEASONS,
         season_off: SEASON_OFF,
+        house_modes: HOUSE_MODES,
+        house_mode_change: "leaf",
       },
     },
     presets: PRESETS,
@@ -1172,6 +1196,7 @@ const CONFIG_DOCUMENT: Shape = {
           name: "leaf",
           week: { listOf: WEEK_BLOCK },
           seasons: SCHEDULE_SEASONS,
+          house_modes: SCHEDULE_HOUSE_MODES,
         },
       },
     },
@@ -1186,6 +1211,7 @@ const CONFIG_DOCUMENT: Shape = {
           contacts: { listOf: { fields: { ref: "leaf" } } },
           window: WINDOW,
           season_off: SEASON_OFF,
+          house_mode_change: "leaf",
         },
       },
       keys: (key) => AREA_ID.test(key),

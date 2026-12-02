@@ -181,6 +181,7 @@ export const ru: Dictionary = {
   "ha_changes.item.override_end": "Конец ручной настройки в {area}",
   "ha_changes.item.window_setting": "Настройка окна {setting} в {area}: {value}",
   "ha_changes.item.season_off_setting": "Настройка вне сезона {setting} в {area}: {value}",
+  "ha_changes.item.house_mode_setting": "Настройка отсутствия {setting} в {area}: {value}",
 
   "upgrade.title": "Конфигурация преобразована",
   "upgrade.intro":

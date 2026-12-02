@@ -101,6 +101,7 @@ function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
       winter: { kind: "week", week: week(1) },
       summer: { kind: "week", week: week(2) },
     },
+    houseModes: {},
   };
 }
 

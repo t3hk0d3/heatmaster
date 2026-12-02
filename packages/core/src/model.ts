@@ -57,12 +57,33 @@ export type SeasonSetting =
   | Readonly<{ kind: "off" }>
   | Readonly<{ kind: "week"; week: Week }>;
 
-/** `seasons` is sparse: a missing season follows the default (summer off, the others default). */
+export type HouseMode = "home" | "away" | "vacation";
+
+/** The house modes, Home first. */
+export const HOUSE_MODES: readonly HouseMode[] = ["home", "away", "vacation"];
+
+/** The modes in which the house is absent. */
+export type AbsenceMode = "away" | "vacation";
+
+/** The absence modes, Away first. */
+export const ABSENCE_MODES: readonly AbsenceMode[] = ["away", "vacation"];
+
+/** What a schedule does in an absence mode: the house target, nothing, or a target of its own. */
+export type HouseModeSetting =
+  | Readonly<{ kind: "follow" }>
+  | Readonly<{ kind: "ignore" }>
+  | Readonly<{ kind: "target"; target: WindowTarget }>;
+
+/**
+ * `seasons` is sparse: a missing season follows the default (summer off, the others default).
+ * `houseModes` is sparse too: a missing mode is `follow`.
+ */
 export type Schedule = Readonly<{
   id: string;
   name: string;
   defaultWeek: Week;
   seasons: Readonly<Partial<Record<Season, SeasonSetting>>>;
+  houseModes: Readonly<Partial<Record<AbsenceMode, HouseModeSetting>>>;
 }>;
 
 export type Presets = Readonly<{ comfort: number; eco: number; frost: number; boost: number }>;
@@ -194,6 +215,41 @@ export type SeasonOffPatch = Readonly<{
   [K in keyof SeasonOffSettings]: SeasonOffSettings[K] | undefined;
 }>;
 
+/** The quiet hours of Away: from `from` to `to` in the house zone; `from > to` wraps midnight. */
+export type QuietHours = Readonly<{ from: Temporal.PlainTime; to: Temporal.PlainTime }>;
+
+/** Who counts as home: `ha:<entity id>` refs, in the document's order. */
+export type PresenceSettings = Readonly<{
+  trackers: readonly string[];
+  homeZones: readonly string[];
+  keepHome: readonly string[];
+}>;
+
+export type AwaySettings = Readonly<{
+  delayMs: number;
+  quietHours: QuietHours | undefined;
+  target: WindowTarget;
+  notify: boolean;
+}>;
+
+/** `afterAwayMs` undefined: Away never turns into Vacation by itself. */
+export type VacationSettings = Readonly<{
+  afterAwayMs: number | undefined;
+  target: WindowTarget;
+}>;
+
+/** How long a forced house mode lasts: until presence changes, or until it is cleared. */
+export type ForcedUntil = "change" | "cleared";
+
+export const FORCED_UNTILS: readonly ForcedUntil[] = ["change", "cleared"];
+
+export type HouseModeSettings = Readonly<{
+  presence: PresenceSettings;
+  away: AwaySettings;
+  vacation: VacationSettings;
+  forcedUntil: ForcedUntil;
+}>;
+
 /**
  * A config entry for one Home Assistant area (`Config.rooms` is keyed by area id). `scheduleId`
  * undefined: the room follows the default schedule.
@@ -209,6 +265,8 @@ export type RoomEntry = Readonly<{
   contacts: readonly ContactRef[];
   window: WindowPatch;
   seasonOff: SeasonOffPatch;
+  /** Undefined: the house value. */
+  houseModeChange: ManualChange | undefined;
 }>;
 
 /**
@@ -231,6 +289,8 @@ export type Room = Readonly<{
   window: WindowSettings;
   /** The entry's values over the house's. */
   seasonOff: SeasonOffSettings;
+  /** The entry's value, else the house's. */
+  houseModeChange: ManualChange;
 }>;
 
 export type Settings = Readonly<{
@@ -254,6 +314,10 @@ export type Settings = Readonly<{
   seasons: SeasonSettings;
   /** The house's season-off settings; a room entry may override each. */
   seasonOff: SeasonOffSettings;
+  /** The house's presence, Away and Vacation settings. */
+  houseModes: HouseModeSettings;
+  /** What a person's change does in an absence mode, in a room whose entry does not say. */
+  houseModeChange: ManualChange;
 }>;
 
 /** `rooms` holds the entries, keyed by area id; entries for areas that are no room are kept. */
@@ -323,6 +387,21 @@ export const DEFAULT_SEASON_OFF: SeasonOffSettings = {
   manualChange: "resume_heating",
 };
 
+export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
+  presence: { trackers: [], homeZones: ["ha:zone.home"], keepHome: [] },
+  away: {
+    delayMs: 30 * 60 * 1000,
+    quietHours: undefined,
+    target: { kind: "preset", preset: "eco" },
+    notify: false,
+  },
+  vacation: {
+    afterAwayMs: 24 * 60 * 60 * 1000,
+    target: { kind: "preset", preset: "frost" },
+  },
+  forcedUntil: "change",
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   externalWriteIntervalMs: 5 * 60 * 1000,
   sensorStaleAfterMs: 120 * 60 * 1000,
@@ -334,6 +413,8 @@ export const DEFAULT_SETTINGS: Settings = {
   window: DEFAULT_WINDOW_SETTINGS,
   seasons: DEFAULT_SEASON_SETTINGS,
   seasonOff: DEFAULT_SEASON_OFF,
+  houseModes: DEFAULT_HOUSE_MODES,
+  houseModeChange: "resume_heating",
 };
 
 /** Defaults (writes held), no schedule, no default schedule, no entry. */
@@ -364,6 +445,27 @@ export function windowTargetCelsius(config: Config, room: Room): number {
 /** The temperature a season hold writes in `frost_heat`: the preset's (the room's own, else the house's) or the number. */
 export function seasonOffCelsius(config: Config, room: Room): number {
   const { target } = room.seasonOff;
+  return target.kind === "celsius" ? target.celsius : effectivePresets(config, room)[target.preset];
+}
+
+/** The schedule's setting for an absence mode; a missing one is `follow`. */
+export function houseModeSetting(schedule: Schedule, mode: AbsenceMode): HouseModeSetting {
+  return schedule.houseModes[mode] ?? { kind: "follow" };
+}
+
+/**
+ * The temperature an absence mode holds the room at: `follow` takes the house's target for the
+ * mode, a target setting its own; both resolve through the room's presets. Undefined for `ignore`.
+ */
+export function absenceCelsius(
+  config: Config,
+  room: Room,
+  setting: HouseModeSetting,
+  mode: AbsenceMode,
+): number | undefined {
+  if (setting.kind === "ignore") return undefined;
+  const target =
+    setting.kind === "target" ? setting.target : config.settings.houseModes[mode].target;
   return target.kind === "celsius" ? target.celsius : effectivePresets(config, room)[target.preset];
 }
 

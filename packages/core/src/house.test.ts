@@ -24,7 +24,13 @@ const B = "z2m:0x00124b0000000002";
 
 const NO_PRESETS = { comfort: undefined, eco: undefined, frost: undefined, boost: undefined };
 const OFFICE_SENSOR = { ref: "ha:sensor.office", weight: 2 };
-const NIGHT: Schedule = { id: "night", name: "Night", defaultWeek: weekOf([]), seasons: {} };
+const NIGHT: Schedule = {
+  id: "night",
+  name: "Night",
+  defaultWeek: weekOf([]),
+  seasons: {},
+  houseModes: {},
+};
 
 /** The builder config (default schedule `default`) plus `night`, with the given entries. */
 function configWith(entries: Readonly<Record<string, RoomEntry>>): Config {
@@ -45,6 +51,7 @@ const OFFICE_ENTRY: RoomEntry = {
   contacts: [],
   window: NO_WINDOW_PATCH,
   seasonOff: NO_SEASON_OFF_PATCH,
+  houseModeChange: undefined,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -73,6 +80,7 @@ describe("house", () => {
       contacts: [],
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
+      houseModeChange: "resume_heating",
     });
 
     describe("With rooms that each list their own valves", () => {
@@ -328,6 +336,32 @@ describe("house", () => {
   });
 
   describe("resolveRooms", () => {
+    describe("With a house house_mode_change ignore and no room value", () => {
+      it("gives the room ignore", () => {
+        const base = configWith({ office: OFFICE_ENTRY });
+        const config: Config = {
+          ...base,
+          settings: { ...base.settings, houseModeChange: "ignore" },
+        };
+        const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
+        expect(room?.houseModeChange).toBe("ignore");
+      });
+    });
+
+    describe("With a room value resume_heating over a house ignore", () => {
+      it("gives the room resume_heating", () => {
+        const base = configWith({
+          office: { ...OFFICE_ENTRY, houseModeChange: "resume_heating" },
+        });
+        const config: Config = {
+          ...base,
+          settings: { ...base.settings, houseModeChange: "ignore" },
+        };
+        const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
+        expect(room?.houseModeChange).toBe("resume_heating");
+      });
+    });
+
     describe("With a house action off and a room manual_change ignore", () => {
       it("gives the room action off and manualChange ignore", () => {
         const base = configWith({
@@ -368,6 +402,7 @@ describe("house", () => {
             contacts: [],
             window: DEFAULT_WINDOW_SETTINGS,
             seasonOff: DEFAULT_SEASON_OFF,
+            houseModeChange: "resume_heating",
           },
         ]);
       });
@@ -417,6 +452,7 @@ describe("house", () => {
             contacts: [],
             window: DEFAULT_WINDOW_SETTINGS,
             seasonOff: DEFAULT_SEASON_OFF,
+            houseModeChange: "resume_heating",
           },
         ]);
       });
@@ -558,6 +594,7 @@ describe("house", () => {
             contacts: [],
             window: DEFAULT_WINDOW_SETTINGS,
             seasonOff: DEFAULT_SEASON_OFF,
+            houseModeChange: "resume_heating",
           },
         ]);
       });

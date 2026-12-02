@@ -104,6 +104,7 @@ describe("i18n", () => {
             "override_end",
             "window_setting",
             "season_off_setting",
+            "house_mode_setting",
           ].map((kind) => `ha_changes.item.${kind}`),
           ...["no_area", "area_duplicate", "area_id_invalid"].map(
             (reason) => `upgrade.dropped.${reason}`,

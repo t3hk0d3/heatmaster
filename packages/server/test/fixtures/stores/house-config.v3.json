@@ -56,7 +56,14 @@
           "action": "frost_heat",
           "target": "frost",
           "manual_change": "resume_heating"
-        }
+        },
+        "house_modes": {
+          "presence": { "trackers": [], "home_zones": ["ha:zone.home"], "keep_home": [] },
+          "away": { "delay_min": 30, "target": "eco", "notify": false },
+          "vacation": { "after_away_h": 24, "target": "frost" },
+          "forced_until": "change"
+        },
+        "house_mode_change": "resume_heating"
       },
       "presets": {
         "comfort": 21,

@@ -409,7 +409,9 @@ function withWeekDay(world: World, day: ResolvedDay): World {
   const week = weekOf(day.map((p) => ({ ...p, preset: undefined })));
   const config = {
     ...stored.config,
-    schedules: [{ id: BUILDER_SCHEDULE, name: "Other", defaultWeek: week, seasons: {} }],
+    schedules: [
+      { id: BUILDER_SCHEDULE, name: "Other", defaultWeek: week, seasons: {}, houseModes: {} },
+    ],
   };
   return { ...world, stored: { ...stored, config } };
 }
@@ -1830,7 +1832,15 @@ describe("control", () => {
         const stored = storedOf(base);
         const config = {
           ...stored.config,
-          schedules: [{ id: BUILDER_SCHEDULE, name: "Hot", defaultWeek: weekOf(hot), seasons: {} }],
+          schedules: [
+            {
+              id: BUILDER_SCHEDULE,
+              name: "Hot",
+              defaultWeek: weekOf(hot),
+              seasons: {},
+              houseModes: {},
+            },
+          ],
         };
         const world = { ...base, stored: { ...stored, config } };
         const found = problemsOf(tick(world), "schedule_clamped");
@@ -2512,6 +2522,7 @@ describe("control", () => {
           name: "Other",
           defaultWeek: weekOf(OTHER_DAY.map((p) => ({ ...p, preset: undefined }))),
           seasons: {},
+          houseModes: {},
         };
         const config = {
           ...stored.config,
@@ -2533,6 +2544,7 @@ describe("control", () => {
           name: "Third",
           defaultWeek: weekOf(THIRD_DAY.map((p) => ({ ...p, preset: undefined }))),
           seasons: {},
+          houseModes: {},
         };
         const entry = (scheduleId: string): RoomEntry => ({
           scheduleId,
@@ -2543,6 +2555,7 @@ describe("control", () => {
           contacts: [],
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
+          houseModeChange: undefined,
         });
         const config = {
           ...stored.config,
@@ -5305,6 +5318,7 @@ describe("control", () => {
       winter: { kind: "week", week: weekFrom(WINTER_TEXTS) },
       summer: { kind: "week", week: weekFrom(SUMMER_TEXTS) },
     },
+    houseModes: {},
   };
 
   /** Summer forced at 12:00 on 2026-11-30, until 2026-12-01 00:00 (S4). */
@@ -5455,6 +5469,7 @@ describe("control", () => {
           contacts: [],
           window: DEFAULT_WINDOW_SETTINGS,
           seasonOff: DEFAULT_SEASON_OFF,
+          houseModeChange: "resume_heating",
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
         const week = roomWeek(config, room, undefined, wall("2026-11-30T12:00"));

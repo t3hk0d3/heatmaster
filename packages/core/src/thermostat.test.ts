@@ -90,6 +90,7 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
+    houseModeChange: "resume_heating",
     ...fields,
   };
 }
@@ -169,8 +170,8 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
   const config: Config = {
     ...EMPTY_CONFIG,
     schedules: [
-      { id: "default", name: "Default", defaultWeek: DEFAULT_WEEK, seasons: {} },
-      { id: "night", name: "Night", defaultWeek: NIGHT_WEEK, seasons: {} },
+      { id: "default", name: "Default", defaultWeek: DEFAULT_WEEK, seasons: {}, houseModes: {} },
+      { id: "night", name: "Night", defaultWeek: NIGHT_WEEK, seasons: {}, houseModes: {} },
     ],
     defaultScheduleId: "default",
     rooms: new Map([
@@ -185,6 +186,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           contacts: [],
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
+          houseModeChange: undefined,
           ...entry,
         },
       ],
@@ -549,6 +551,7 @@ describe("thermostat", () => {
               name: "Default",
               defaultWeek: { ...weekOf(day), sun: [] },
               seasons: {},
+              houseModes: {},
             },
           ];
           const world = roomWorld({ schedules });
@@ -716,6 +719,7 @@ describe("thermostat", () => {
             contacts: [],
             window: NO_WINDOW_PATCH,
             seasonOff: NO_SEASON_OFF_PATCH,
+            houseModeChange: undefined,
           });
         });
       });
@@ -882,6 +886,41 @@ describe("thermostat", () => {
           ...NO_SEASON_OFF_PATCH,
           manualChange: "ignore",
         });
+      });
+    });
+    describe("With house_manual_change ignore", () => {
+      const next = withRoomChoice(
+        storedWith(),
+        BUILDER_ROOM,
+        { kind: "house_manual_change", manualChange: "ignore" },
+        NOW_MS,
+      );
+      it("sets the entry's houseModeChange to ignore", () => {
+        expect(entryOf(next)?.houseModeChange).toBe("ignore");
+      });
+      it("records an HA change item house_mode_setting with setting house_mode_change and value ignore", () => {
+        const item: HaChangeItem = {
+          kind: "house_mode_setting",
+          areaId: BUILDER_ROOM,
+          entityId: undefined,
+          scheduleId: undefined,
+          rule: undefined,
+          setting: "house_mode_change",
+          value: "ignore",
+        };
+        expect(next.haChanges.at(-1)?.items).toEqual([item]);
+      });
+    });
+    describe("With a house_manual_change equal to the entry's value", () => {
+      it("returns stored itself", () => {
+        const stored = storedWith({ houseModeChange: "ignore" });
+        const next = withRoomChoice(
+          stored,
+          BUILDER_ROOM,
+          { kind: "house_manual_change", manualChange: "ignore" },
+          NOW_MS,
+        );
+        expect(next).toBe(stored);
       });
     });
     describe("With a choice equal to the entry's value", () => {

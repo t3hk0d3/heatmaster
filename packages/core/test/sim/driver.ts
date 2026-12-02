@@ -702,6 +702,7 @@ export function simRoom(
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
+    houseModeChange: "resume_heating",
   };
 }
 

@@ -61,6 +61,7 @@ function roomsWith(valveIds: readonly string[]): readonly Room[] {
       contacts: [],
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
+      houseModeChange: "resume_heating",
     },
   ];
 }
@@ -159,6 +160,7 @@ const arbHaChangeItem: fc.Arbitrary<HaChangeItem> = fc.record({
     "override_end",
     "window_setting",
     "season_off_setting",
+    "house_mode_setting",
   ),
   areaId: fc.option(text, { nil: undefined }),
   entityId: fc.option(text, { nil: undefined }),
@@ -745,6 +747,35 @@ describe("ledger", () => {
           area_id: "office",
           setting: "action",
           value: "off",
+        });
+      });
+      it("round-trips through storedToRaw", () => {
+        expect(storedFromRaw(raw)).toEqual(value);
+      });
+    });
+    describe("With a house_mode_setting item with setting house_mode_change and value ignore", () => {
+      const item: HaChangeItem = {
+        kind: "house_mode_setting",
+        areaId: "office",
+        entityId: undefined,
+        scheduleId: undefined,
+        rule: undefined,
+        setting: "house_mode_change",
+        value: "ignore",
+      };
+      const value: StoredConfig = {
+        ...aFullStored(),
+        haChanges: [{ revision: 11, at: T0, items: [item] }],
+      };
+      const raw: unknown = JSON.parse(JSON.stringify(storedToRaw(value)));
+      it("storedToRaw writes setting and value", () => {
+        const rawItem = (raw as { ha_changes: { items: Record<string, unknown>[] }[] })
+          .ha_changes[0]?.items[0];
+        expect(rawItem).toEqual({
+          kind: "house_mode_setting",
+          area_id: "office",
+          setting: "house_mode_change",
+          value: "ignore",
         });
       });
       it("round-trips through storedToRaw", () => {

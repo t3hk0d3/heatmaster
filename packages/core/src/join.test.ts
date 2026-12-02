@@ -49,6 +49,7 @@ function room(id: string, valveIds: readonly string[]): Room {
     contacts: [],
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
+    houseModeChange: "resume_heating",
   };
 }
 

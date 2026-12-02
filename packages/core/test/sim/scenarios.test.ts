@@ -1244,6 +1244,7 @@ describe("scenarios", () => {
           name: "Evening",
           defaultWeek: weekOf([at("00:00", 16), at("07:00", 21), at("23:00", 16)]),
           seasons: {},
+          houseModes: {},
         };
         sim.step(0);
         sim.runTo(HOUR_MS);

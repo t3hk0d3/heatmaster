@@ -13,16 +13,19 @@ import {
   validateConfig,
 } from "./index.ts";
 import {
+  DEFAULT_HOUSE_MODES,
   DEFAULT_SEASON_OFF,
   DEFAULT_SEASON_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
+  absenceCelsius,
+  houseModeSetting,
   seasonOffCelsius,
 } from "./model.ts";
 import { windowTargetCelsius } from "./model.ts";
-import type { WindowTarget } from "./model.ts";
+import type { HouseModeSetting, WindowTarget } from "./model.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, resolveRooms } from "./house.ts";
-import { MAX_CONTACTS, MAX_SEASON_STARTS } from "./validation.ts";
+import { MAX_CONTACTS, MAX_PRESENCE_REFS, MAX_SEASON_STARTS } from "./validation.ts";
 
 function resolveRoomsOf(config: Config): readonly Room[] {
   const rooms = new Map([
@@ -158,6 +161,7 @@ describe("validation", () => {
           contacts: [],
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
+          houseModeChange: undefined,
         });
       });
 
@@ -180,6 +184,8 @@ describe("validation", () => {
           window: DEFAULT_WINDOW_SETTINGS,
           seasons: DEFAULT_SEASON_SETTINGS,
           seasonOff: DEFAULT_SEASON_OFF,
+          houseModes: DEFAULT_HOUSE_MODES,
+          houseModeChange: "resume_heating",
         });
         expect(config.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
         expect(config.rooms.get("a")?.sensors[0]?.weight).toBe(1);
@@ -917,6 +923,7 @@ describe("validation", () => {
           contacts: [],
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
+          houseModeChange: undefined,
         });
       });
 
@@ -974,6 +981,7 @@ describe("validation", () => {
           contacts: [],
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
+          houseModeChange: undefined,
         });
       });
     });
@@ -1407,6 +1415,7 @@ describe("validation", () => {
       contacts: [],
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
+      houseModeChange: "resume_heating",
     };
 
     describe("With a room that sets comfort only", () => {
@@ -1890,6 +1899,352 @@ describe("season settings in the config", () => {
     describe("With target 6", () => {
       it("returns 6", () => {
         expect(seasonOffCelsius(config, room({ kind: "celsius", celsius: 6 }))).toBe(6);
+      });
+    });
+  });
+});
+
+describe("house-mode settings in the config", () => {
+  const HOUSE_MODES_KEY = ["settings", "house_modes"] as const;
+  const SCHEDULE_HOUSE_MODES = ["schedules", 0, "house_modes"] as const;
+  const plain = (hour: number, minute = 0): Temporal.PlainTime =>
+    Temporal.PlainTime.from({ hour, minute });
+  /** The valid document with `settings.house_modes` set to `houseModes`. */
+  const withHouseModes = (houseModes: unknown): Record<string, unknown> =>
+    patched(["settings"], { ...validRaw().settings, house_modes: houseModes });
+  const withPresence = (presence: unknown): Record<string, unknown> => withHouseModes({ presence });
+  const withAway = (away: unknown): Record<string, unknown> => withHouseModes({ away });
+  const withVacation = (vacation: unknown): Record<string, unknown> => withHouseModes({ vacation });
+  const trackerRefs = (count: number): string[] =>
+    Array.from({ length: count }, (_, i) => `ha:person.p${String(i)}`);
+
+  describe("validateConfig", () => {
+    describe("With no house-mode keys", () => {
+      const config = validateConfig(validRaw());
+      it("gives the house no trackers, home zones [ha:zone.home], no keep-home entities", () => {
+        expect(config.settings.houseModes.presence).toEqual({
+          trackers: [],
+          homeZones: ["ha:zone.home"],
+          keepHome: [],
+        });
+      });
+      it("gives Away a delay of 30 min, no quiet hours, target eco, notify off", () => {
+        expect(config.settings.houseModes.away).toEqual({
+          delayMs: 30 * 60 * 1000,
+          quietHours: undefined,
+          target: { kind: "preset", preset: "eco" },
+          notify: false,
+        });
+      });
+      it("gives Vacation after_away 24 h and target frost", () => {
+        expect(config.settings.houseModes.vacation).toEqual({
+          afterAwayMs: 24 * 60 * 60 * 1000,
+          target: { kind: "preset", preset: "frost" },
+        });
+      });
+      it("gives forced_until change and house_mode_change resume_heating", () => {
+        expect(config.settings.houseModes.forcedUntil).toBe("change");
+        expect(config.settings.houseModeChange).toBe("resume_heating");
+        expect(config.settings.houseModes).toEqual(DEFAULT_HOUSE_MODES);
+      });
+      it("gives every schedule no house-mode settings", () => {
+        expect(config.schedules.map((schedule) => schedule.houseModes)).toEqual([{}, {}]);
+      });
+    });
+
+    describe('With trackers ["ha:person.igor", "ha:person.yulia"]', () => {
+      it("sets both trackers", () => {
+        const config = validateConfig(
+          withPresence({ trackers: ["ha:person.igor", "ha:person.yulia"] }),
+        );
+        expect(config.settings.houseModes.presence.trackers).toEqual([
+          "ha:person.igor",
+          "ha:person.yulia",
+        ]);
+      });
+    });
+
+    describe('With tracker "ha:sensor.phone"', () => {
+      it("throws ConfigError with tracker_ref_invalid at the entry", () => {
+        expectIssue(
+          withPresence({ trackers: ["ha:sensor.phone"] }),
+          "tracker_ref_invalid",
+          "settings.house_modes.presence.trackers[0]",
+        );
+      });
+    });
+
+    describe('With tracker "person.igor" (no ha: prefix)', () => {
+      it("throws ConfigError with tracker_ref_invalid", () => {
+        expectIssue(withPresence({ trackers: ["person.igor"] }), "tracker_ref_invalid");
+      });
+    });
+
+    describe("With the same tracker twice", () => {
+      it("throws ConfigError with presence_ref_duplicate at the second", () => {
+        expectIssue(
+          withPresence({ trackers: ["ha:person.igor", "ha:person.igor"] }),
+          "presence_ref_duplicate",
+          "settings.house_modes.presence.trackers[1]",
+        );
+      });
+    });
+
+    describe("With 33 trackers", () => {
+      it("throws ConfigError with presence_refs_too_many", () => {
+        expectIssue(
+          withPresence({ trackers: trackerRefs(33) }),
+          "presence_refs_too_many",
+          "settings.house_modes.presence.trackers",
+        );
+      });
+      it("accepts 32", () => {
+        const config = validateConfig(withPresence({ trackers: trackerRefs(32) }));
+        expect(config.settings.houseModes.presence.trackers).toHaveLength(MAX_PRESENCE_REFS);
+      });
+    });
+
+    describe('With home_zones ["ha:zone.near_home", "ha:zone.home"]', () => {
+      it("sets both zones in that order", () => {
+        const config = validateConfig(
+          withPresence({ home_zones: ["ha:zone.near_home", "ha:zone.home"] }),
+        );
+        expect(config.settings.houseModes.presence.homeZones).toEqual([
+          "ha:zone.near_home",
+          "ha:zone.home",
+        ]);
+      });
+    });
+
+    describe('With home_zones ["ha:person.igor"]', () => {
+      it("throws ConfigError with zone_ref_invalid", () => {
+        expectIssue(withPresence({ home_zones: ["ha:person.igor"] }), "zone_ref_invalid");
+      });
+    });
+
+    describe('With keep_home ["ha:input_boolean.guest_mode"]', () => {
+      it("sets it", () => {
+        const config = validateConfig(withPresence({ keep_home: ["ha:input_boolean.guest_mode"] }));
+        expect(config.settings.houseModes.presence.keepHome).toEqual([
+          "ha:input_boolean.guest_mode",
+        ]);
+      });
+    });
+
+    describe('With keep_home ["ha:person.igor"]', () => {
+      it("throws ConfigError with keep_home_ref_invalid", () => {
+        expectIssue(withPresence({ keep_home: ["ha:person.igor"] }), "keep_home_ref_invalid");
+      });
+    });
+
+    describe("With delay_min 241 or 7.5", () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          withAway({ delay_min: 241 }),
+          "setting_out_of_range",
+          "settings.house_modes.away.delay_min",
+        );
+        expectIssue(
+          withAway({ delay_min: 7.5 }),
+          "setting_out_of_range",
+          "settings.house_modes.away.delay_min",
+        );
+      });
+    });
+
+    describe('With quiet_hours { from: "23:00", to: "06:00" }', () => {
+      it("sets quiet hours 23:00 to 06:00", () => {
+        const config = validateConfig(withAway({ quiet_hours: { from: "23:00", to: "06:00" } }));
+        expect(config.settings.houseModes.away.quietHours).toEqual({
+          from: plain(23),
+          to: plain(6),
+        });
+      });
+    });
+
+    describe('With quiet_hours { from: "23:00", to: "23:00" }', () => {
+      it("throws ConfigError with quiet_hours_invalid", () => {
+        expectIssue(
+          withAway({ quiet_hours: { from: "23:00", to: "23:00" } }),
+          "quiet_hours_invalid",
+        );
+      });
+    });
+
+    describe('With quiet_hours { from: "25:00", to: "06:00" }', () => {
+      it("throws ConfigError with quiet_hours_invalid", () => {
+        expectIssue(
+          withAway({ quiet_hours: { from: "25:00", to: "06:00" } }),
+          "quiet_hours_invalid",
+          "settings.house_modes.away.quiet_hours.from",
+        );
+      });
+    });
+
+    describe('With after_away_h "off"', () => {
+      it("sets afterAwayMs undefined", () => {
+        const config = validateConfig(withVacation({ after_away_h: "off" }));
+        expect(config.settings.houseModes.vacation.afterAwayMs).toBeUndefined();
+      });
+    });
+
+    describe("With after_away_h 0 or 337", () => {
+      it("throws ConfigError at the key", () => {
+        for (const hours of [0, 337]) {
+          expectIssue(
+            withVacation({ after_away_h: hours }),
+            "setting_out_of_range",
+            "settings.house_modes.vacation.after_away_h",
+          );
+        }
+      });
+    });
+
+    describe('With a schedule\'s house_modes.away "ignore"', () => {
+      it("sets the schedule's away setting to ignore", () => {
+        const config = validateConfig(patched([...SCHEDULE_HOUSE_MODES], { away: "ignore" }));
+        expect(config.schedules[0]?.houseModes).toEqual({ away: { kind: "ignore" } });
+      });
+    });
+
+    describe('With a schedule\'s house_modes.vacation "eco"', () => {
+      it("sets the schedule's vacation setting to target eco", () => {
+        const config = validateConfig(patched([...SCHEDULE_HOUSE_MODES], { vacation: "eco" }));
+        expect(config.schedules[0]?.houseModes.vacation).toEqual({
+          kind: "target",
+          target: { kind: "preset", preset: "eco" },
+        });
+      });
+    });
+
+    describe("With a schedule's house_modes.vacation 6.5", () => {
+      it("sets the schedule's vacation setting to target 6.5 °C", () => {
+        const config = validateConfig(patched([...SCHEDULE_HOUSE_MODES], { vacation: 6.5 }));
+        expect(config.schedules[0]?.houseModes.vacation).toEqual({
+          kind: "target",
+          target: { kind: "celsius", celsius: 6.5 },
+        });
+      });
+    });
+
+    describe('With a schedule\'s house_modes.away "warm"', () => {
+      it("throws ConfigError with house_mode_setting_invalid", () => {
+        expectIssue(
+          patched([...SCHEDULE_HOUSE_MODES], { away: "warm" }),
+          "house_mode_setting_invalid",
+          "schedules[0].house_modes.away",
+        );
+      });
+    });
+
+    describe('With a room house_mode_change "ignore"', () => {
+      it("sets the room entry's houseModeChange to ignore", () => {
+        const config = validateConfig(patched([...ROOM, "house_mode_change"], "ignore"));
+        expect(config.rooms.get("living_room")?.houseModeChange).toBe("ignore");
+      });
+    });
+
+    describe("With house_modes under an unknown key", () => {
+      it("throws ConfigError with key_unknown", () => {
+        expectIssue(
+          patched([...HOUSE_MODES_KEY], { loud: true }),
+          "key_unknown",
+          "settings.house_modes.loud",
+        );
+      });
+    });
+  });
+
+  describe("configToRaw", () => {
+    describe("With a schedule without house-mode settings", () => {
+      it("writes no house_modes on it", () => {
+        const raw = configToRaw(validateConfig(validRaw()));
+        expect(raw.schedules?.map((schedule) => "house_modes" in schedule)).toEqual([false, false]);
+      });
+    });
+
+    describe("With after_away undefined", () => {
+      it('writes after_away_h "off"', () => {
+        const config = validateConfig(withVacation({ after_away_h: "off" }));
+        expect(configToRaw(config).settings?.house_modes?.vacation?.after_away_h).toBe("off");
+      });
+    });
+
+    describe("With the default house modes", () => {
+      const raw = configToRaw(validateConfig(validRaw()));
+      it("writes settings.house_modes and house_mode_change in full, and no quiet_hours", () => {
+        expect(raw.settings?.house_modes).toStrictEqual({
+          presence: { trackers: [], home_zones: ["ha:zone.home"], keep_home: [] },
+          away: { delay_min: 30, target: "eco", notify: false },
+          vacation: { after_away_h: 24, target: "frost" },
+          forced_until: "change",
+        });
+        expect(raw.settings?.house_mode_change).toBe("resume_heating");
+      });
+      it("writes no house_mode_change on a room without one", () => {
+        expect(raw.rooms?.living_room).not.toHaveProperty("house_mode_change");
+      });
+    });
+
+    describe("Round trip", () => {
+      fcTest.prop([arbConfig])(
+        "validateConfig(configToRaw(c)) equals c for arbitrary house-mode settings",
+        (config) => {
+          expect(validateConfig(configToRaw(config))).toEqual(config);
+        },
+      );
+    });
+  });
+
+  describe("houseModeSetting", () => {
+    describe("With no house_modes on the schedule", () => {
+      it("returns follow for away and for vacation", () => {
+        const schedule = validateConfig(validRaw()).schedules[0];
+        if (schedule === undefined) throw new Error("no schedule");
+        expect(houseModeSetting(schedule, "away")).toEqual({ kind: "follow" });
+        expect(houseModeSetting(schedule, "vacation")).toEqual({ kind: "follow" });
+      });
+    });
+  });
+
+  describe("absenceCelsius", () => {
+    const config = validateConfig(validRaw());
+    const room: Room = (() => {
+      const first = resolveRoomsOf(config)[0];
+      if (first === undefined) throw new Error("no room");
+      return { ...first, presets: { ...NO_PRESETS, eco: 16 } };
+    })();
+    describe("With follow for away, house target eco and a room eco preset of 16", () => {
+      it("returns 16", () => {
+        expect(absenceCelsius(config, room, { kind: "follow" }, "away")).toBe(16);
+      });
+    });
+    describe("With follow for vacation and the house target frost", () => {
+      it("returns the frost preset", () => {
+        expect(absenceCelsius(config, room, { kind: "follow" }, "vacation")).toBe(8);
+      });
+    });
+    describe("With a target setting of 12 for vacation", () => {
+      it("returns 12", () => {
+        const setting: HouseModeSetting = {
+          kind: "target",
+          target: { kind: "celsius", celsius: 12 },
+        };
+        expect(absenceCelsius(config, room, setting, "vacation")).toBe(12);
+      });
+    });
+    describe("With a target setting of the comfort preset", () => {
+      it("returns the room's comfort", () => {
+        const setting: HouseModeSetting = {
+          kind: "target",
+          target: { kind: "preset", preset: "comfort" },
+        };
+        expect(absenceCelsius(config, room, setting, "away")).toBe(21);
+      });
+    });
+    describe("With ignore", () => {
+      it("returns undefined", () => {
+        expect(absenceCelsius(config, room, { kind: "ignore" }, "away")).toBeUndefined();
       });
     });
   });
