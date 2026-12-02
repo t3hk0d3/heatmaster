@@ -116,6 +116,14 @@ export type {
   RawWindow,
   RawWindowTemperature,
 } from "./validation.ts";
+export { PRESENCE_HOLD_MS, presenceProblems, presenceStep, trackerHome } from "./presence.ts";
+export type {
+  PresenceInput,
+  PresenceMemo,
+  PresenceReason,
+  PresenceVerdict,
+  TrackerReading,
+} from "./presence.ts";
 export {
   activeForce,
   forcedUntil,
@@ -301,6 +309,8 @@ export {
   problemWindowOpenTooLong,
   problemOutdoorSourceMissing,
   problemOutdoorUnavailable,
+  problemTrackerMissing,
+  problemZoneMissing,
   problemTransportUnusable,
   problemValveNotInHa,
   problemValveOrphan,

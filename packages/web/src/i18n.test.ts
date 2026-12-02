@@ -122,6 +122,8 @@ describe("i18n", () => {
             "window_open_too_long",
             "outdoor_unavailable",
             "outdoor_source_missing",
+            "tracker_missing",
+            "zone_missing",
           ].map((kind) => `problem.${kind}`),
           ...[
             "no_area",

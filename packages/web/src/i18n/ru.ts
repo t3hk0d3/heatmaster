@@ -355,6 +355,9 @@ export const ru: Dictionary = {
     "Источник уличной температуры {name} недоступен больше часа; учитываются уже полученные значения",
   "problem.outdoor_source_missing":
     "Источника уличной температуры {name} нет в Home Assistant, или у него нет температуры",
+  "problem.tracker_missing":
+    "Объекта присутствия {name} нет в Home Assistant, поэтому он не учитывается",
+  "problem.zone_missing": "Зоны дома {name} нет в Home Assistant, поэтому она не учитывается",
   "problem.sensor_unlabellable":
     "Датчик {name} есть в конфигурации, но в реестре Home Assistant его нет, поэтому Heatmaster не может его пометить",
 

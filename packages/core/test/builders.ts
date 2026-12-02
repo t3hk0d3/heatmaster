@@ -27,6 +27,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
 } from "../src/model.ts";
+import type { PresenceInput, TrackerReading } from "../src/presence.ts";
 import type {
   Config,
   ContactRef,
@@ -1204,6 +1205,27 @@ export function makeOutdoorReading(options: Partial<OutdoorReading> = {}): Outdo
     state: "available",
     since: undefined,
     watchedAt: BUILDER_NOW_MS - 48 * HOUR_MS,
+    ...options,
+  };
+}
+
+/** A tracker reading in `state` (also its last reporting state), changed at `lastAt`. */
+export function makeTrackerReading(
+  state: string | undefined,
+  lastAt: number | undefined = BUILDER_NOW_MS - 60 * 60 * 1000,
+  options: Partial<TrackerReading> = {},
+): TrackerReading {
+  const reporting = state !== undefined && state !== "unavailable" && state !== "unknown";
+  return { state, lastState: reporting ? state : undefined, lastAt, ...options };
+}
+
+/** A link that is up, with the readings and zone names given. */
+export function makePresenceInput(options: Partial<PresenceInput> = {}): PresenceInput {
+  return {
+    up: true,
+    lostAt: undefined,
+    readings: new Map(),
+    zoneNames: new Map([["ha:zone.home", "Home"]]),
     ...options,
   };
 }

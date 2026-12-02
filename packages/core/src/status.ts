@@ -54,7 +54,9 @@ export type ProblemKind =
   | "contact_unavailable"
   | "window_open_too_long"
   | "outdoor_unavailable"
-  | "outdoor_source_missing";
+  | "outdoor_source_missing"
+  | "tracker_missing"
+  | "zone_missing";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -480,4 +482,14 @@ export function problemOutdoorUnavailable(source: string): Problem {
 /** The outdoor source does not exist or has no temperature; `source` is its ref. */
 export function problemOutdoorSourceMissing(source: string): Problem {
   return problem("outdoor_source_missing", "sensor", source, "warning");
+}
+
+/** A presence tracker or keep-home entity does not exist in Home Assistant; `ref` is its ref. */
+export function problemTrackerMissing(ref: string): Problem {
+  return problem("tracker_missing", "sensor", ref, "warning");
+}
+
+/** A home zone does not exist in Home Assistant; `ref` is its ref. */
+export function problemZoneMissing(ref: string): Problem {
+  return problem("zone_missing", "sensor", ref, "warning");
 }

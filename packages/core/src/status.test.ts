@@ -37,6 +37,8 @@ import {
   problemValveSilent,
   problemValveUnsupported,
   problemOutdoorSourceMissing,
+  problemTrackerMissing,
+  problemZoneMissing,
   problemOutdoorUnavailable,
   problemWindowOpenTooLong,
   roomStatus,
@@ -433,8 +435,10 @@ describe("status", () => {
             "warning",
             [],
           ],
+          [problemTrackerMissing("ha:person.igor"), "tracker_missing", "sensor", "warning", []],
+          [problemZoneMissing("ha:zone.near_home"), "zone_missing", "sensor", "warning", []],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(34);
+        expect(new Set(table.map((row) => row[1])).size).toBe(36);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);
@@ -625,6 +629,25 @@ describe("status", () => {
         expect(problemOutdoorSourceMissing("ha:weather.home").subject).toEqual({
           kind: "sensor",
           id: "ha:weather.home",
+        });
+      });
+    });
+  });
+
+  describe("problemTrackerMissing and problemZoneMissing", () => {
+    describe('With the ref "ha:person.igor"', () => {
+      it("the subject is the sensor with that ref", () => {
+        expect(problemTrackerMissing("ha:person.igor").subject).toEqual({
+          kind: "sensor",
+          id: "ha:person.igor",
+        });
+      });
+    });
+    describe('With the ref "ha:zone.near_home"', () => {
+      it("the subject is the sensor with that ref", () => {
+        expect(problemZoneMissing("ha:zone.near_home").subject).toEqual({
+          kind: "sensor",
+          id: "ha:zone.near_home",
         });
       });
     });

@@ -450,6 +450,10 @@ export const en = {
     "The outdoor temperature source {name} has been unavailable for over an hour; the values already received still count",
   "problem.outdoor_source_missing":
     "The outdoor temperature source {name} does not exist in Home Assistant or has no temperature",
+  "problem.tracker_missing":
+    "The presence entity {name} does not exist in Home Assistant, so it does not count",
+  "problem.zone_missing":
+    "The home zone {name} does not exist in Home Assistant, so it does not count",
 
   "error.config_unreadable":
     "The configuration cannot be read, so it cannot be changed. See the notice at the top of the page.",
