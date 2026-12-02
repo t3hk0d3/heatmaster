@@ -1,5 +1,6 @@
 import type {
   ApiError,
+  HouseView,
   PendingView,
   PlanView,
   ProblemView,
@@ -13,6 +14,7 @@ import type {
 import { canApply } from "./editor.ts";
 import type { EditorState } from "./editor.ts";
 import type { ConnectionStatus } from "./events.ts";
+import { formatDateTimeIn, formatSinceIn, toLocalField } from "./house-time.ts";
 import { DICTIONARIES, codeText, isTextKey } from "./i18n.ts";
 import type { Language, Translate } from "./i18n.ts";
 
@@ -149,12 +151,81 @@ function outdoorText(outdoor: SeasonView["outdoor"], language: Language, t: Tran
   });
 }
 
+/**
+ * The header's house line: the mode with the people home, since when, whether it was forced, or
+ * the planned vacation's end. A `since` of 0 is unknown and is not shown.
+ */
+function houseText(
+  house: HouseView,
+  timeZone: string,
+  language: Language,
+  t: Translate,
+  nowMs: number,
+): string {
+  const mode = t(`house.mode.${house.mode}`);
+  if (house.forced) return t("house.header.forced", { mode });
+  if (house.mode === "vacation" && house.reason === "planned" && house.planned !== undefined) {
+    return t("house.header.planned", {
+      until: formatDateTimeIn(house.planned.until, timeZone, language),
+    });
+  }
+  if (house.mode === "home" && house.home.length > 0) {
+    return t("house.header.home", { n: house.home.length });
+  }
+  if (house.since === 0) return mode;
+  return t("house.header.since", {
+    mode,
+    since: formatSinceIn(house.since, nowMs, timeZone, language),
+  });
+}
+
+/** What the vacation fields hold: the draft being typed, else the planned range. */
+export type VacationDraft = Readonly<{ from: string; until: string }>;
+
+/** The vacation range: two `datetime-local` fields (house zone), Set and Clear. */
+function renderVacationControl(
+  house: HouseView,
+  timeZone: string,
+  draft: VacationDraft | undefined,
+  busy: boolean,
+  t: Translate,
+): HTMLElement {
+  const field = (name: "from" | "until", value: string): HTMLElement => {
+    const input = document.createElement("input");
+    input.type = "datetime-local";
+    input.value = value;
+    input.dataset.field = `vacation-${name}`;
+    return el("label", {}, t(`house.vacation.${name}`), input);
+  };
+  const planned = house.planned;
+  const set = button(t("house.vacation.set"), "vacation-set");
+  const clear = button(t("house.vacation.clear"), "vacation-clear");
+  set.disabled = busy;
+  clear.disabled = busy;
+  return el(
+    "div",
+    { class: "vacation", role: "group", "aria-label": t("house.vacation.title") },
+    field(
+      "from",
+      draft?.from ?? (planned === undefined ? "" : toLocalField(planned.from, timeZone)),
+    ),
+    field(
+      "until",
+      draft?.until ?? (planned === undefined ? "" : toLocalField(planned.until, timeZone)),
+    ),
+    set,
+    clear,
+  );
+}
+
 export function renderHeader(
   state: StateView | undefined,
   status: ConnectionStatus,
   language: Language,
   t: Translate,
   nowMs: number = Date.now(),
+  vacationDraft?: VacationDraft,
+  busy = false,
 ): HTMLElement {
   const header = el("header", { class: "top" });
   header.append(textElement("h1", t("app.title")));
@@ -173,6 +244,14 @@ export function renderHeader(
     if (state.season !== undefined) {
       header.append(
         textElement("p", seasonText(state.season, language, t, nowMs), { class: "season" }),
+      );
+    }
+    if (state.houseMode !== undefined) {
+      header.append(
+        textElement("p", houseText(state.houseMode, state.timeZone, language, t, nowMs), {
+          class: "house-mode",
+        }),
+        renderVacationControl(state.houseMode, state.timeZone, vacationDraft, busy, t),
       );
     }
     header.append(
@@ -370,6 +449,33 @@ function renderRoomSeason(
   );
 }
 
+/**
+ * The house mode line: the room's target in Away or Vacation (a planned vacation names its end),
+ * or that it is heating by request, or that a valve change was dropped.
+ */
+function renderRoomHouse(
+  room: RoomView,
+  state: StateView,
+  language: Language,
+  t: Translate,
+): HTMLElement | undefined {
+  const hold = room.house;
+  if (hold === undefined) return undefined;
+  const planned = state.houseMode?.planned;
+  const prefix =
+    hold.mode === "vacation" &&
+    state.houseMode?.mode === "vacation" &&
+    state.houseMode.reason === "planned" &&
+    planned !== undefined
+      ? t("room.house.until", { until: formatDateTimeIn(planned.until, state.timeZone, language) })
+      : t(`house.mode.${hold.mode}`);
+  return textElement(
+    "p",
+    t(`room.house.${hold.state}`, { prefix, celsius: formatTemperature(hold.celsius, language) }),
+    { class: "room-house" },
+  );
+}
+
 function renderRoomState(
   room: RoomView,
   state: StateView,
@@ -437,6 +543,8 @@ function renderRoom(
   if (windowLine !== undefined) article.append(windowLine);
   const seasonLine = renderRoomSeason(room, state, language, t);
   if (seasonLine !== undefined) article.append(seasonLine);
+  const houseLine = renderRoomHouse(room, state, language, t);
+  if (houseLine !== undefined) article.append(houseLine);
   if (room.thermostat !== undefined && room.thermostat.kind !== "schedule") {
     article.append(button(t("room.resume"), "resume", { "data-room-id": room.roomId }));
   }

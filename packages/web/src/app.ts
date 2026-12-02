@@ -13,6 +13,7 @@ import {
 } from "./editor.ts";
 import type { EditorState } from "./editor.ts";
 import type { ConnectionStatus } from "./events.ts";
+import { fromLocalField } from "./house-time.ts";
 import { LANGUAGE_KEY, isLanguage, pickLanguage, translator } from "./i18n.ts";
 import type { Language } from "./i18n.ts";
 import {
@@ -30,6 +31,7 @@ import {
   renderUnused,
   renderUpgrade,
 } from "./render.ts";
+import type { VacationDraft } from "./render.ts";
 
 export type AppDeps = Readonly<{
   client: ApiClient;
@@ -80,6 +82,8 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   const halted = (): boolean => stopped;
   let offerEmpty = false;
   let actionError: ApiError | undefined;
+  /** The vacation fields as typed, kept while state messages redraw the header. */
+  let vacationDraft: VacationDraft | undefined;
   /** The failure of the first state read. A state message proves it is over, so it clears it. */
   let startError: ApiError | undefined;
   /** The config read failed for a reason that passes (starting, no network): read it again. */
@@ -122,7 +126,9 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   function render(): void {
     const t = translator(language);
     document.documentElement.lang = language;
-    headerBox.replaceChildren(renderHeader(state, status, language, t));
+    headerBox.replaceChildren(
+      renderHeader(state, status, language, t, Date.now(), vacationDraft, busy),
+    );
     noticeBox.replaceChildren(
       ...(state === undefined ? [renderPlaceholder(t("app.loading"))] : []),
       ...(startError === undefined ? [] : [renderError(startError, t)]),
@@ -251,6 +257,30 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     if (!halted()) render();
   }
 
+  /** Reads the two vacation fields (house zone) and sends the range, or clears it. */
+  async function vacation(set: boolean): Promise<void> {
+    if (!set) {
+      if (report(await run(() => client.clearVacation()))) vacationDraft = undefined;
+      if (!halted()) render();
+      return;
+    }
+    const zone = state?.timeZone ?? "UTC";
+    const from = fromLocalField(fieldValue("vacation-from"), zone);
+    const until = fromLocalField(fieldValue("vacation-until"), zone);
+    if (from === undefined || until === undefined) {
+      actionError = { code: "vacation_range_invalid", message: "", data: {} };
+      render();
+      return;
+    }
+    if (report(await run(() => client.setVacation(from, until)))) vacationDraft = undefined;
+    if (!halted()) render();
+  }
+
+  function fieldValue(name: string): string {
+    const input = root.querySelector(`input[data-field="${name}"]`);
+    return input instanceof HTMLInputElement ? input.value : "";
+  }
+
   async function resetThermostats(): Promise<void> {
     if (!deps.confirm(translator(language)("room.reset_confirm"))) return;
     report(await run(() => client.resetThermostats()));
@@ -320,6 +350,12 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
       case "resume":
         void resumeRoom(control.dataset.roomId ?? "");
         break;
+      case "vacation-set":
+        void vacation(true);
+        break;
+      case "vacation-clear":
+        void vacation(false);
+        break;
       case "reset-thermostats":
         void resetThermostats();
         break;
@@ -357,6 +393,13 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
 
   function onChange(event: Event): void {
     const target = event.target;
+    if (target instanceof HTMLInputElement && target.dataset.field?.startsWith("vacation-")) {
+      vacationDraft = {
+        from: fieldValue("vacation-from"),
+        until: fieldValue("vacation-until"),
+      };
+      return;
+    }
     if (!(target instanceof HTMLInputElement) || target.type !== "checkbox") return;
     if (target.dataset.action !== "overwrite") return;
     editor = overwriteToggled(editor, target.checked);

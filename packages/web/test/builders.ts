@@ -1,6 +1,8 @@
 import type {
   ApiError,
   ConfigView,
+  HouseHoldView,
+  HouseView,
   PlanView,
   ProblemView,
   RoomView,
@@ -31,6 +33,23 @@ export function stateView(over: Partial<StateView> = {}): StateView {
     schedules: [],
     ...over,
   };
+}
+
+export function houseView(over: Partial<HouseView> = {}): HouseView {
+  return {
+    mode: "home",
+    since: 0,
+    reason: "presence",
+    forced: false,
+    occupied: true,
+    tracked: true,
+    home: [],
+    ...over,
+  };
+}
+
+export function houseHoldView(over: Partial<HouseHoldView> = {}): HouseHoldView {
+  return { state: "held", mode: "away", since: 0, holdsValves: true, celsius: 16, ...over };
 }
 
 export function roomView(over: Partial<RoomView> = {}): RoomView {

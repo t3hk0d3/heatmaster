@@ -50,6 +50,8 @@ function setup(
     acceptOriginals: vi.fn<ApiClient["acceptOriginals"]>(() => Promise.resolve(ok(undefined))),
     dismissUpgrade: vi.fn<ApiClient["dismissUpgrade"]>(() => Promise.resolve(ok(undefined))),
     resume: vi.fn<ApiClient["resume"]>(() => Promise.resolve(ok(undefined))),
+    setVacation: vi.fn<ApiClient["setVacation"]>(() => Promise.resolve(ok(undefined))),
+    clearVacation: vi.fn<ApiClient["clearVacation"]>(() => Promise.resolve(ok(undefined))),
     resetThermostats: vi.fn<ApiClient["resetThermostats"]>(() => Promise.resolve(ok(undefined))),
     ...options.client,
   } satisfies ApiClient;
@@ -540,6 +542,88 @@ describe("app", () => {
         expect(page.client.refresh).toHaveBeenCalledWith(ID);
       });
     });
+    describe("The vacation control", () => {
+      const withHouse = (): StateView =>
+        stateView({
+          houseMode: {
+            mode: "home",
+            since: 0,
+            reason: "presence",
+            forced: false,
+            occupied: true,
+            tracked: true,
+            home: [],
+          },
+        });
+      const field = (page: ReturnType<typeof setup>, name: string): HTMLInputElement => {
+        const found = page.root.querySelector<HTMLInputElement>(`input[data-field="${name}"]`);
+        if (found === null) throw new Error(`no field ${name}`);
+        return found;
+      };
+      describe("When Set is pressed with a range", () => {
+        it("calls client.setVacation with the range read in the house zone", async () => {
+          const page = setup({ state: withHouse() });
+          await settle();
+          field(page, "vacation-from").value = "2026-12-20T10:00";
+          field(page, "vacation-until").value = "2026-12-27T18:00";
+          page.button("vacation-set").click();
+          await settle();
+          expect(page.client.setVacation).toHaveBeenCalledWith(
+            "2026-12-20T09:00:00.000Z",
+            "2026-12-27T17:00:00.000Z",
+          );
+        });
+      });
+      describe("When Set is pressed with empty fields", () => {
+        it("shows the range refusal and calls nothing", async () => {
+          const page = setup({ state: withHouse() });
+          await settle();
+          page.button("vacation-set").click();
+          await settle();
+          expect(page.client.setVacation).not.toHaveBeenCalled();
+          expect(page.text()).toContain(en["error.vacation_range_invalid"]);
+        });
+      });
+      describe("When the server refuses the range", () => {
+        it("shows the refusal as other refusals", async () => {
+          const page = setup({
+            state: withHouse(),
+            client: {
+              setVacation: vi.fn<ApiClient["setVacation"]>(() =>
+                Promise.resolve(fail("vacation_range_invalid")),
+              ),
+            },
+          });
+          await settle();
+          field(page, "vacation-from").value = "2026-12-20T10:00";
+          field(page, "vacation-until").value = "2026-12-19T10:00";
+          page.button("vacation-set").click();
+          await settle();
+          expect(page.text()).toContain(en["error.vacation_range_invalid"]);
+        });
+      });
+      describe("When Clear is pressed", () => {
+        it("calls client.clearVacation", async () => {
+          const page = setup({ state: withHouse() });
+          await settle();
+          page.button("vacation-clear").click();
+          await settle();
+          expect(page.client.clearVacation).toHaveBeenCalledOnce();
+        });
+      });
+      describe("When a state message arrives while a field is edited", () => {
+        it("keeps what was typed", async () => {
+          const page = setup({ state: withHouse() });
+          await settle();
+          const input = field(page, "vacation-from");
+          input.value = "2026-12-20T10:00";
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          page.emit(withHouse());
+          expect(field(page, "vacation-from").value).toBe("2026-12-20T10:00");
+        });
+      });
+    });
+
     describe("When resume is pressed", () => {
       it("calls client.resume with the room id", async () => {
         const page = setup();

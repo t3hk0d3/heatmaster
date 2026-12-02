@@ -31,6 +31,10 @@ export type ApiClient = Readonly<{
   dismissUpgrade(): Promise<Result<void>>;
   /** Ends a room's override or off and puts it back on its schedule. */
   resume(roomId: string): Promise<Result<void>>;
+  /** Plans a vacation: ISO instants with an offset or `Z`. */
+  setVacation(from: string, until: string): Promise<Result<void>>;
+  /** Clears the planned vacation. */
+  clearVacation(): Promise<Result<void>>;
   /** Drops the saved room states a failed read left unusable. */
   resetThermostats(): Promise<Result<void>>;
 }>;
@@ -107,6 +111,8 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
       call<undefined>("POST", valvePath(valveId, "accept-originals"), {}),
     dismissUpgrade: () => call<undefined>("POST", "upgrade/dismiss", {}),
     resume: (roomId) => call<undefined>("DELETE", `rooms/${encodeURIComponent(roomId)}/override`),
+    setVacation: (from, until) => call<undefined>("POST", "house/vacation", { from, until }),
+    clearVacation: () => call<undefined>("DELETE", "house/vacation"),
     resetThermostats: () => call<undefined>("POST", "thermostats/reset"),
   };
 }

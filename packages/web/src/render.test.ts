@@ -1,4 +1,6 @@
 import type {
+  HouseHoldView,
+  HouseView,
   PendingReason,
   RoomView,
   SeasonHoldView,
@@ -31,6 +33,8 @@ import {
 import {
   apiError,
   configView,
+  houseHoldView,
+  houseView,
   planView,
   problemView,
   roomView,
@@ -1499,6 +1503,172 @@ describe("render", () => {
     });
     describe("With no season", () => {
       it("shows no season line", () => {
+        expect(lineOf(undefined)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("renderHeader house line", () => {
+    /** 2026-12-02 12:00 UTC. */
+    const NOW = Date.UTC(2026, 11, 2, 12, 0);
+    const AT_0940 = Date.UTC(2026, 11, 2, 8, 40);
+    const UNTIL = Date.UTC(2026, 11, 27, 17, 0);
+    const header = (house: HouseView | undefined, language: "en" | "ru" = "en") =>
+      renderHeader(
+        stateView(house === undefined ? {} : { houseMode: house }),
+        "live",
+        language,
+        translator(language),
+        NOW,
+      );
+    const lineOf = (house: HouseView | undefined, language: "en" | "ru" = "en") =>
+      header(house, language).querySelector(".house-mode")?.textContent;
+    describe("With home and two home", () => {
+      it('shows "Home · 2 home"', () => {
+        expect(lineOf(houseView({ home: ["person.a", "person.b"] }))).toBe("Home · 2 home");
+      });
+    });
+    describe("With away since 09:40", () => {
+      it('shows "Away since 09:40" in the house zone', () => {
+        expect(lineOf(houseView({ mode: "away", since: AT_0940 }))).toBe("Away since 09:40");
+      });
+    });
+    describe("With away since an unknown time", () => {
+      it('shows "Away" and no since', () => {
+        expect(lineOf(houseView({ mode: "away", since: 0 }))).toBe("Away");
+      });
+    });
+    describe("With a planned vacation until 2026-12-27 18:00", () => {
+      it('shows "Vacation until 27 Dec 18:00 (planned)"', () => {
+        expect(
+          lineOf(
+            houseView({
+              mode: "vacation",
+              reason: "planned",
+              planned: { from: AT_0940, until: UNTIL },
+            }),
+          ),
+        ).toBe("Vacation until 27 Dec 18:00 (planned)");
+      });
+    });
+    describe("With away forced", () => {
+      it('shows "Away (forced)"', () => {
+        expect(lineOf(houseView({ mode: "away", forced: true, reason: "forced" }))).toBe(
+          "Away (forced)",
+        );
+      });
+    });
+    describe("With russian", () => {
+      it("shows the line in Russian", () => {
+        expect(lineOf(houseView({ mode: "away", since: AT_0940 }), "ru")).toBe("Нет дома с 09:40");
+      });
+    });
+    describe("With no house", () => {
+      it("shows no house line and no vacation fields", () => {
+        const box = header(undefined);
+        expect(box.querySelector(".house-mode")).toBeNull();
+        expect(box.querySelector(".vacation")).toBeNull();
+      });
+    });
+    describe("With a planned range", () => {
+      it("fills the vacation fields with it in the house zone", () => {
+        const box = header(houseView({ planned: { from: AT_0940, until: UNTIL } }));
+        const value = (name: string) =>
+          box.querySelector<HTMLInputElement>(`input[data-field="${name}"]`)?.value;
+        expect([value("vacation-from"), value("vacation-until")]).toEqual([
+          "2026-12-02T09:40",
+          "2026-12-27T18:00",
+        ]);
+      });
+    });
+    describe("With no planned range", () => {
+      it("leaves the fields empty and offers Set and Clear", () => {
+        const box = header(houseView());
+        expect(
+          box.querySelector<HTMLInputElement>('input[data-field="vacation-from"]')?.value,
+        ).toBe("");
+        expect(box.querySelector('button[data-action="vacation-set"]')?.textContent).toBe("Set");
+        expect(box.querySelector('button[data-action="vacation-clear"]')?.textContent).toBe(
+          "Clear",
+        );
+      });
+    });
+  });
+
+  describe("renderRooms house line", () => {
+    const UNTIL = Date.UTC(2026, 11, 27, 17, 0);
+    const lineOf = (
+      hold: HouseHoldView | undefined,
+      house?: HouseView,
+      language: "en" | "ru" = "en",
+    ) =>
+      renderRooms(
+        stateView({
+          rooms: [roomView(hold === undefined ? {} : { house: hold })],
+          ...(house === undefined ? {} : { houseMode: house }),
+        }),
+        language,
+        translator(language),
+      ).querySelector(".room-house")?.textContent;
+    describe("With a room in away at 16 °C", () => {
+      it('shows "Away: 16.0 °C"', () => {
+        expect(lineOf(houseHoldView({}))).toBe("Away: 16.0 °C");
+      });
+    });
+    describe("With a room in vacation at 7 °C", () => {
+      it('shows "Vacation: 7.0 °C"', () => {
+        expect(lineOf(houseHoldView({ mode: "vacation", celsius: 7 }))).toBe("Vacation: 7.0 °C");
+      });
+    });
+    describe("With a room in a planned vacation until 2026-12-27 18:00", () => {
+      it('shows "Vacation until 27 Dec 18:00: 7.0 °C"', () => {
+        expect(
+          lineOf(
+            houseHoldView({ mode: "vacation", celsius: 7 }),
+            houseView({
+              mode: "vacation",
+              reason: "planned",
+              planned: { from: 0, until: UNTIL },
+            }),
+          ),
+        ).toBe("Vacation until 27 Dec 18:00: 7.0 °C");
+      });
+    });
+    describe("With an override heating through away", () => {
+      it('shows "Away: heating on by request"', () => {
+        expect(lineOf(houseHoldView({ state: "resumed" }))).toBe("Away: heating on by request");
+      });
+    });
+    describe("With an override heating through vacation", () => {
+      it('shows "Vacation: heating on by request"', () => {
+        expect(lineOf(houseHoldView({ state: "resumed", mode: "vacation" }))).toBe(
+          "Vacation: heating on by request",
+        );
+      });
+    });
+    describe("With a dropped change in away", () => {
+      it('shows "Away: heating stays low, the change was dropped"', () => {
+        expect(lineOf(houseHoldView({ state: "ignored" }))).toBe(
+          "Away: heating stays low, the change was dropped",
+        );
+      });
+    });
+    describe("With a dropped change in vacation", () => {
+      it('shows "Vacation: heating stays low, the change was dropped"', () => {
+        expect(lineOf(houseHoldView({ state: "ignored", mode: "vacation" }))).toBe(
+          "Vacation: heating stays low, the change was dropped",
+        );
+      });
+    });
+    describe("With russian", () => {
+      it("shows the line in Russian", () => {
+        expect(lineOf(houseHoldView({ mode: "vacation", celsius: 7 }), undefined, "ru")).toBe(
+          "Отпуск: 7,0 °C",
+        );
+      });
+    });
+    describe("With no house mode", () => {
+      it("shows no house line", () => {
         expect(lineOf(undefined)).toBeUndefined();
       });
     });

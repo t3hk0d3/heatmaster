@@ -95,6 +95,38 @@ describe("api", () => {
       });
     });
 
+    describe("setVacation", () => {
+      describe("With a range", () => {
+        it("posts { from, until } to /api/house/vacation", async () => {
+          const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+          const result = await createClient("/api/", fetchFn).setVacation(
+            "2026-12-20T09:00:00.000Z",
+            "2026-12-27T17:00:00.000Z",
+          );
+          expect([calls[0]?.url, calls[0]?.init?.method, calls[0]?.init?.body]).toEqual([
+            "/api/house/vacation",
+            "POST",
+            '{"from":"2026-12-20T09:00:00.000Z","until":"2026-12-27T17:00:00.000Z"}',
+          ]);
+          expect(result.ok).toBe(true);
+        });
+      });
+    });
+
+    describe("clearVacation", () => {
+      describe("On success", () => {
+        it("sends DELETE /api/house/vacation", async () => {
+          const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+          const result = await createClient("/api/", fetchFn).clearVacation();
+          expect([calls[0]?.url, calls[0]?.init?.method]).toEqual([
+            "/api/house/vacation",
+            "DELETE",
+          ]);
+          expect(result.ok).toBe(true);
+        });
+      });
+    });
+
     describe("resetThermostats", () => {
       it("sends POST /api/thermostats/reset", async () => {
         const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));

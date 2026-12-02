@@ -3,6 +3,7 @@ import type {
   DroppedRoomReason,
   Evidence,
   HaChangeKind,
+  HouseMode,
   LabelOp,
   Liveness,
   Membership,
@@ -60,7 +61,8 @@ type CodedKey =
   | `setting.${SettingKey}`
   | `evidence.${Evidence}`
   | `room.window.note.${WindowNote}`
-  | `season.${Season}`;
+  | `season.${Season}`
+  | `house.mode.${HouseMode}`;
 
 type ErrorCode =
   | ChangeRefusedCode
@@ -176,6 +178,22 @@ export const en = {
   "room.season.held": "{prefix}: heating off",
   "room.season.resumed": "{prefix}: heating on by request",
   "room.season.ignored": "{prefix}: heating off, the change was dropped",
+  "house.mode.home": "Home",
+  "house.mode.away": "Away",
+  "house.mode.vacation": "Vacation",
+  "house.header.home": "Home · {n} home",
+  "house.header.since": "{mode} since {since}",
+  "house.header.forced": "{mode} (forced)",
+  "house.header.planned": "Vacation until {until} (planned)",
+  "house.vacation.title": "Vacation",
+  "house.vacation.from": "From",
+  "house.vacation.until": "Until",
+  "house.vacation.set": "Set",
+  "house.vacation.clear": "Clear",
+  "room.house.until": "Vacation until {until}",
+  "room.house.held": "{prefix}: {celsius}",
+  "room.house.resumed": "{prefix}: heating on by request",
+  "room.house.ignored": "{prefix}: heating stays low, the change was dropped",
   "room.season.waits": "{prefix}: heating off, the change waits until heating is back",
   "room.window.hours": "{n} h",
   "room.window.minutes": "{n} min",
