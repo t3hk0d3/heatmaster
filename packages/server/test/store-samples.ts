@@ -1,4 +1,4 @@
-import { validateConfig } from "@heatmaster/core";
+import { INITIAL_HOUSE_STATE, validateConfig } from "@heatmaster/core";
 import type {
   ForcedSeason,
   Ledger,
@@ -186,7 +186,10 @@ export const SAMPLE_OVERRIDE: Extract<Thermostat, Readonly<{ kind: "override" }>
   since: 1_700_000_000_000,
 };
 
-/** Only the living room's override; no valve expectation, no opening, no force, gate or hold. */
+/**
+ * Only the living room's override; no valve expectation, no opening, no force, gate or hold, and
+ * the initial house.
+ */
 export function overrideState(): ThermostatState {
   return {
     rooms: new Map([["living_room", SAMPLE_OVERRIDE]]),
@@ -194,6 +197,8 @@ export function overrideState(): ThermostatState {
     windows: new Map(),
     season: { forced: undefined, gate: undefined },
     holds: new Map(),
+    house: INITIAL_HOUSE_STATE,
+    houseHolds: new Map(),
   };
 }
 
@@ -219,8 +224,8 @@ export const SAMPLE_FORCED: ForcedSeason = {
 /**
  * Every field the state file holds: an override with a preset from a valve, a room turned off
  * until cancelled, a confirmed valve with a sent write, a saved, a written and a previous week, a
- * taken-over valve, an opening with every instant, a forced season, a closed gate, and two season
- * holds (one with a dropped change).
+ * taken-over valve, an opening with every instant, a forced season, a closed gate, two season
+ * holds (one with a dropped change), a house away by presence with every field, and a house hold.
  */
 export function sampleThermostats(): ThermostatState {
   return {
@@ -280,5 +285,16 @@ export function sampleThermostats(): ThermostatState {
       ["living_room", { since: 1_700_000_300_000, droppedAt: 1_700_000_400_000 }],
       ["office", { since: 1_700_000_300_000, droppedAt: undefined }],
     ]),
+    house: {
+      mode: "away",
+      since: 1_700_000_500_000,
+      reason: "presence",
+      emptySince: 1_700_000_400_000,
+      presence: { occupied: false, unknownSince: 1_700_000_600_000, lostAt: 1_700_000_600_000 },
+      forced: { mode: "away", at: 1_700_000_450_000, rule: "change", occupied: true },
+      planned: { from: 1_700_086_400_000, until: 1_700_172_800_000 },
+      notifiedAt: 1_700_000_500_000,
+    },
+    houseHolds: new Map([["living_room", { since: 1_700_000_500_000, droppedAt: undefined }]]),
   };
 }

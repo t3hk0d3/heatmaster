@@ -18,6 +18,7 @@ import type { Desired } from "./desired.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { roomOfValves, roomsOf } from "./house.ts";
 import type { HouseInput } from "./house.ts";
+import { houseStep } from "./house-mode.ts";
 import { reconcile } from "./join.ts";
 import type { Pending } from "./join.ts";
 import { memberships, withoutRecord } from "./ledger.ts";
@@ -48,6 +49,8 @@ import {
   notHolding,
   spend,
 } from "./pacing.ts";
+import { presenceProblems, presenceStep } from "./presence.ts";
+import type { PresenceInput } from "./presence.ts";
 import { activePoint, resolveWeek } from "./schedule.ts";
 import type { FittedWeek, ResolvedWeek } from "./schedule.ts";
 import {
@@ -99,7 +102,7 @@ import {
   roomStatus,
   valveSync,
 } from "./status.ts";
-import type { Problem, RoomStatus, SeasonStatus, ValveStatus } from "./status.ts";
+import type { HouseStatus, Problem, RoomStatus, SeasonStatus, ValveStatus } from "./status.ts";
 import { aggregate, freshness } from "./temperature.ts";
 import type { Freshness, RoomTemperature, SensorReading } from "./temperature.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
@@ -184,7 +187,9 @@ export type BucketStart = Readonly<{
  * `sensors` and `unobservableSensors` are keyed by sensor id. `now` is in the house's time zone.
  * `thermostats` undefined: the state file could not be read. `contacts` holds the window contacts'
  * readings, keyed by contact id (`ha:<entity id>`). `outdoor` is the outdoor source's reading
- * (undefined: no source is configured, or no Home Assistant link is).
+ * (undefined: no source is configured, or no Home Assistant link is). `presence` is what the link
+ * read of the trackers, keep-home entities and home zones (undefined: no Home Assistant link is
+ * configured).
  */
 export type World = Readonly<{
   configState: ConfigState;
@@ -203,6 +208,7 @@ export type World = Readonly<{
   now: Temporal.ZonedDateTime;
   thermostats: ThermostatState | undefined;
   outdoor: OutdoorReading | undefined;
+  presence: PresenceInput | undefined;
 }>;
 
 export type Effect =
@@ -215,13 +221,16 @@ export type Effect =
   | Readonly<{ kind: "refresh"; valveId: string; days: boolean }>
   | Readonly<{ kind: "saveThermostats"; state: ThermostatState }>
   | Readonly<{ kind: "notifyWindowOpen"; roomId: string }>
-  | Readonly<{ kind: "dismissWindowOpen"; roomId: string }>;
+  | Readonly<{ kind: "dismissWindowOpen"; roomId: string }>
+  | Readonly<{ kind: "notifyAway" }>
+  | Readonly<{ kind: "dismissAway" }>;
 
 /**
  * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
  * `thermostats` is the thermostat state after this tick (undefined: the state file is unreadable).
  * `season` is the house's season (undefined while the config is unreadable); while the state file
- * is unreadable it has no gate, and heating follows the season alone.
+ * is unreadable it has no gate, and heating follows the season alone. `house` is the house's mode
+ * after the tick (undefined while the config or the state file is unreadable).
  */
 export type TickResult = Readonly<{
   memory: Memory;
@@ -231,6 +240,7 @@ export type TickResult = Readonly<{
   pending: readonly Pending[];
   thermostats: ThermostatState | undefined;
   season: SeasonStatus | undefined;
+  house: HouseStatus | undefined;
 }>;
 
 /** One group to write: every desired key when `marked`, otherwise the differing ones. */
@@ -597,6 +607,43 @@ function withGate(
     return state;
   }
   return { ...state, season: { ...state.season, gate: view.gate } };
+}
+
+/**
+ * The house step of the tick (H5–H7, H14) over `state` (readable, the gate saved): the presence
+ * step at now over the saved memo, then `houseStep`. Returns the state with the stepped house
+ * (`state` itself when the house is unchanged), the house's status, and the Away notice to emit
+ * (undefined: none).
+ */
+function stepHouse(
+  config: Config,
+  world: World,
+  state: ThermostatState,
+  nowMs: number,
+): Readonly<{ state: ThermostatState; status: HouseStatus; notice: Effect | undefined }> {
+  const settings = config.settings.houseModes;
+  const presence = presenceStep(settings.presence, world.presence, state.house.presence, nowMs);
+  const step = houseStep(state.house, presence.verdict, presence.memo, settings, world.now);
+  const house = step.state;
+  const notice: Effect | undefined =
+    step.notice === "notify"
+      ? { kind: "notifyAway" }
+      : step.notice === "dismiss"
+        ? { kind: "dismissAway" }
+        : undefined;
+  return {
+    state: house === state.house ? state : { ...state, house },
+    status: {
+      mode: house.mode,
+      since: house.since,
+      reason: house.reason,
+      forced: house.forced,
+      planned: house.planned,
+      verdict: presence.verdict,
+      emptySince: house.emptySince,
+    },
+    notice,
+  };
 }
 
 /**
@@ -1777,7 +1824,13 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   const config = world.configState === "ok" ? stored?.config : undefined;
   const unstepped = nextThermostats(world, config, resolved, kinds, nowMs);
   const view = config === undefined ? undefined : seasonView(config, world, unstepped, nowMs);
-  const expired = withGate(unstepped, view);
+  const gated = withGate(unstepped, view);
+  // The house step runs once, after the season view, while the config and the state are readable.
+  const house =
+    config === undefined || gated === undefined
+      ? undefined
+      : stepHouse(config, world, gated, nowMs);
+  const expired = house?.state ?? gated;
   const { plans: planned, trails } =
     config === undefined || view === undefined
       ? { plans: new Map<string, RoomPlan>(), trails: NO_TRAILS }
@@ -1933,6 +1986,8 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   if (config !== undefined) {
     const outdoor = config.settings.seasons.outdoor;
     houseProblems.push(...outdoorProblems(outdoor, world.outdoor, houseFrozen(world), nowMs));
+    const presence = config.settings.houseModes.presence;
+    houseProblems.push(...presenceProblems(presence, world.presence, houseFrozen(world)));
   }
 
   const prune =
@@ -1943,7 +1998,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     expired === undefined ? undefined : committed(expired, plans, expectations, kinds, prune);
   const thermostats = commit?.state;
   // R20: mode and setpoint writes come after the state is saved, everything else before it; the
-  // window notices come between them (W7).
+  // window and Away notices come between them (W7, H14).
   const save: Effect[] =
     thermostats === undefined || thermostats === world.thermostats
       ? []
@@ -1957,6 +2012,8 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   for (const roomId of commit?.dismissed ?? []) {
     notices.push({ kind: "dismissWindowOpen", roomId });
   }
+  // H14: the Away notice goes out after the save that holds `notifiedAt`.
+  if (house?.notice !== undefined) notices.push(house.notice);
   return {
     memory: { valves, rooms: roomMemory, trails },
     effects: [
@@ -1979,6 +2036,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       config === undefined || view === undefined
         ? undefined
         : seasonStatus(config, world, view, nowMs),
+    house: house?.status,
   };
 }
 

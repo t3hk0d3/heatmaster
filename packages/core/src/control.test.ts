@@ -16,13 +16,17 @@ import {
   makeManaged,
   makeMembership,
   BUILDER_OUTDOOR_SOURCE,
+  BUILDER_THERMOSTATS,
+  makeHouseState,
   makeOpening,
   makeOriginals,
   makeOutdoorReading,
   makeOutdoorSettings,
+  makePresenceInput,
   makeSpec,
   makeState,
   makeThermostat,
+  makeTrackerReading,
   makeWorld,
   points,
   savedWeekOf,
@@ -56,6 +60,7 @@ import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
 import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "./memory.ts";
 import type { ValveMemory } from "./memory.ts";
 import {
+  DEFAULT_HOUSE_MODES,
   DEFAULT_PRESETS,
   DEFAULT_SEASON_OFF,
   DEFAULT_SEASON_STARTS,
@@ -95,6 +100,7 @@ import type {
   SettingValues,
   ValveSpec,
 } from "./settings.ts";
+import { problemTrackerMissing } from "./status.ts";
 import type { Problem, ProblemKind, ValveStatus } from "./status.ts";
 import type { SensorReading } from "./temperature.ts";
 import {
@@ -726,6 +732,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           now: BUILDER_NOW,
           thermostats: EMPTY_THERMOSTAT_STATE,
           outdoor: undefined,
+          presence: undefined,
         };
         return { world, steps: r.steps };
       });
@@ -6289,6 +6296,83 @@ describe("control", () => {
           .filter((w) => w.valveId === V)
           .map((w) => w.values);
         expect(planned).toContainEqual(FROST_HEAT);
+      });
+    });
+  });
+
+  describe("tick — the house mode", () => {
+    const IGOR = "ha:person.igor";
+    const YULIA = "ha:person.yulia";
+    /**
+     * A world with two trackers configured, both `not_home` since 30 min before now, the house home
+     * by presence and empty since then, and the Away settings given.
+     */
+    const houseWorld = (away: Partial<Config["settings"]["houseModes"]["away"]> = {}): World => {
+      const config = makeConfig();
+      const houseModes = {
+        ...DEFAULT_HOUSE_MODES,
+        presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: [IGOR, YULIA] },
+        away: { ...DEFAULT_HOUSE_MODES.away, ...away },
+      };
+      const leftAt = NOW_MS - 30 * MINUTE_MS;
+      return makeWorld({
+        config: { ...config, settings: { ...config.settings, houseModes } },
+        presence: makePresenceInput({
+          readings: new Map([
+            [IGOR, makeTrackerReading("not_home", leftAt)],
+            [YULIA, makeTrackerReading("not_home", leftAt)],
+          ]),
+        }),
+        thermostats: {
+          ...BUILDER_THERMOSTATS,
+          house: makeHouseState({
+            mode: "home",
+            since: NOW_MS - 2 * HOUR_MS,
+            reason: "presence",
+            emptySince: leftAt,
+            presence: { occupied: false, unknownSince: undefined, lostAt: undefined },
+          }),
+        },
+      });
+    };
+    const saved = (result: TickResult): readonly ThermostatState[] =>
+      result.effects.flatMap((e) => (e.kind === "saveThermostats" ? [e.state] : []));
+
+    describe("With trackers configured and both not_home for 30 min", () => {
+      const result = tick(houseWorld());
+      it("saves the house away", () => {
+        expect(saved(result).map((state) => state.house.mode)).toEqual(["away"]);
+      });
+      it("reports house away with reason presence", () => {
+        expect(result.house).toMatchObject({ mode: "away", since: NOW_MS, reason: "presence" });
+      });
+    });
+
+    describe("With the state file unreadable", () => {
+      const result = tick({ ...houseWorld(), thermostats: undefined });
+      it("reports no house status", () => {
+        expect(result.house).toBeUndefined();
+      });
+      it("saves nothing", () => {
+        expect(saved(result)).toEqual([]);
+      });
+    });
+
+    describe("With notify on when away starts", () => {
+      it("emits notifyAway after saveThermostats", () => {
+        const kinds = tick(houseWorld({ notify: true })).effects.map((e) => e.kind);
+        const save = kinds.indexOf("saveThermostats");
+        expect(save).toBeGreaterThanOrEqual(0);
+        expect(kinds.indexOf("notifyAway")).toBeGreaterThan(save);
+      });
+    });
+
+    describe("With a tracker absent while the link is up", () => {
+      it("raises tracker_missing", () => {
+        const world = houseWorld();
+        const readings = new Map([[IGOR, makeTrackerReading("not_home")]]);
+        const result = tick({ ...world, presence: makePresenceInput({ readings }) });
+        expect(result.problems).toContainEqual(problemTrackerMissing(YULIA));
       });
     });
   });

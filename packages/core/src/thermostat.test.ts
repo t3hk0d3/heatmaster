@@ -6,10 +6,13 @@ import {
   BUILDER_ROOM,
   BUILDER_SCHEDULE,
   BUILDER_VALVE,
+  makeHouseState,
   makeManaged,
   makeOpening,
+  makePresenceInput,
   makeSpec,
   makeThermostat,
+  makeTrackerReading,
   points,
   weekOf,
   windowPatchOf,
@@ -17,10 +20,13 @@ import {
 import { ChangeRefused } from "./change.ts";
 import type { Effect, World } from "./control.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH } from "./house.ts";
+import { INITIAL_HOUSE_STATE } from "./house-mode.ts";
+import type { HouseState } from "./house-mode.ts";
 import { FRESH_STORED } from "./ledger.ts";
 import type { HaChangeItem, StoredConfig } from "./ledger.ts";
 import {
   BOOST_DURATION_MS,
+  DEFAULT_HOUSE_MODES,
   DEFAULT_SEASON_OFF,
   DEFAULT_WINDOW_SETTINGS,
   EMPTY_CONFIG,
@@ -32,11 +38,13 @@ import {
   clampTarget,
   ended,
   endsAt,
+  houseModeCommand,
   roomLimits,
   seasonCommand,
   thermostatCommand,
   thermostatStateFromRaw,
   thermostatStateToRaw,
+  vacationCommand,
   withRoomChoice,
 } from "./thermostat.ts";
 import type {
@@ -57,8 +65,18 @@ const API_ORIGIN: Origin = { source: "api", valveId: undefined };
 const NO_PRESETS = { comfort: undefined, eco: undefined, frost: undefined, boost: undefined };
 /** No forced season and no outdoor gate. */
 const NO_SEASON: SeasonState = { forced: undefined, gate: undefined };
-/** The keys every raw state holds, empty. */
-const RAW_EMPTY = { rooms: {}, valves: {}, windows: {}, season: {}, holds: {} };
+/** The raw house of `INITIAL_HOUSE_STATE`. */
+const RAW_HOUSE = { mode: "home", since: 0, reason: "untracked" };
+/** The keys every raw state holds, empty, with the initial house. */
+const RAW_EMPTY = {
+  rooms: {},
+  valves: {},
+  windows: {},
+  season: {},
+  holds: {},
+  house: RAW_HOUSE,
+  house_holds: {},
+};
 
 /** `raw` without `key`. */
 function withoutKey(raw: Readonly<Record<string, unknown>>, key: string): Record<string, unknown> {
@@ -632,6 +650,147 @@ describe("thermostat", () => {
     });
   });
 
+  describe("houseModeCommand", () => {
+    const IGOR = "ha:person.igor";
+    const YULIA = "ha:person.yulia";
+    /** `roomWorld` with two trackers configured, both home, and the house state given. */
+    const houseWorld = (house: HouseState = INITIAL_HOUSE_STATE): World => {
+      const world = roomWorld({ thermostats: { ...EMPTY_THERMOSTAT_STATE, house } });
+      const stored = world.stored ?? FRESH_STORED;
+      const settings = stored.config.settings;
+      const houseModes = {
+        ...DEFAULT_HOUSE_MODES,
+        presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: [IGOR, YULIA] },
+      };
+      return {
+        ...world,
+        stored: { ...stored, config: { ...stored.config, settings: { ...settings, houseModes } } },
+        presence: makePresenceInput({
+          readings: new Map([
+            [IGOR, makeTrackerReading("home")],
+            [YULIA, makeTrackerReading("home")],
+          ]),
+        }),
+      };
+    };
+    const FORCED_AWAY = {
+      mode: "away",
+      at: NOW_MS - 5 * MINUTE_MS,
+      rule: "change",
+      occupied: true,
+    } as const;
+    describe("With away and both trackers home", () => {
+      it("saves forced away at now with rule change and occupied true (from presenceStep)", () => {
+        expect(houseModeCommand(houseWorld(), "away")).toEqual([
+          {
+            kind: "saveThermostats",
+            state: {
+              ...EMPTY_THERMOSTAT_STATE,
+              house: {
+                ...INITIAL_HOUSE_STATE,
+                forced: { mode: "away", at: NOW_MS, rule: "change", occupied: true },
+              },
+            },
+          },
+        ]);
+      });
+    });
+    describe("With auto and a force", () => {
+      it("clears the force", () => {
+        const house = makeHouseState({ forced: FORCED_AWAY });
+        expect(houseModeCommand(houseWorld(house), "auto")).toEqual([
+          { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+        ]);
+      });
+    });
+    describe("With auto and no force", () => {
+      it("returns no effect", () => {
+        expect(houseModeCommand(houseWorld(), "auto")).toEqual([]);
+      });
+    });
+    describe("With the config unreadable", () => {
+      it("refuses with config_unreadable", () => {
+        const world: World = { ...houseWorld(), configState: "unreadable", thermostats: undefined };
+        expect(refusal(() => houseModeCommand(world, "away")).code).toBe("config_unreadable");
+      });
+    });
+    describe("With the state file unreadable", () => {
+      it("refuses with state_unreadable", () => {
+        const world: World = { ...houseWorld(), thermostats: undefined };
+        expect(refusal(() => houseModeCommand(world, "away")).code).toBe("state_unreadable");
+      });
+    });
+  });
+
+  describe("vacationCommand", () => {
+    /** An instant in Amsterdam, `YYYY-MM-DDTHH:MM[:SS]`. */
+    const at = (text: string): number =>
+      Temporal.PlainDateTime.from(text).toZonedDateTime("Europe/Amsterdam").epochMilliseconds;
+    const world = (house: HouseState = INITIAL_HOUSE_STATE): World =>
+      roomWorld({ thermostats: { ...EMPTY_THERMOSTAT_STATE, house } });
+    /** The planned range of the only effect, a `saveThermostats`. */
+    const savedPlanned = (effects: readonly Effect[]): HouseState["planned"] => {
+      const [effect] = effects;
+      if (effects.length !== 1 || effect?.kind !== "saveThermostats") {
+        throw new Error("expected one saveThermostats");
+      }
+      return effect.state.house.planned;
+    };
+    describe("With 2026-12-18 14:00 to 2026-12-27 18:00", () => {
+      it("saves the planned range", () => {
+        const range = { from: at("2026-12-18T14:00"), until: at("2026-12-27T18:00") };
+        expect(vacationCommand(world(), range)).toEqual([
+          {
+            kind: "saveThermostats",
+            state: { ...EMPTY_THERMOSTAT_STATE, house: { ...INITIAL_HOUSE_STATE, planned: range } },
+          },
+        ]);
+      });
+    });
+    describe("With 14:00:20 to 18:00:40", () => {
+      it("saves from 14:01 and until 18:01 (both rounded up)", () => {
+        const range = { from: at("2026-12-18T14:00:20"), until: at("2026-12-27T18:00:40") };
+        expect(savedPlanned(vacationCommand(world(), range))).toEqual({
+          from: at("2026-12-18T14:01"),
+          until: at("2026-12-27T18:01"),
+        });
+      });
+    });
+    describe("With from an hour ago", () => {
+      it("saves from now", () => {
+        const range = { from: NOW_MS - 60 * MINUTE_MS, until: at("2026-12-27T18:00") };
+        expect(savedPlanned(vacationCommand(world(), range))?.from).toBe(NOW_MS);
+      });
+    });
+    describe("With 14:00:10 to 14:00:50", () => {
+      it("refuses with vacation_range_invalid (equal after rounding)", () => {
+        const range = { from: at("2026-12-18T14:00:10"), until: at("2026-12-18T14:00:50") };
+        expect(refusal(() => vacationCommand(world(), range)).code).toBe("vacation_range_invalid");
+      });
+    });
+    describe("With until before from", () => {
+      it("refuses with vacation_range_invalid", () => {
+        const range = { from: at("2026-12-27T18:00"), until: at("2026-12-18T14:00") };
+        expect(refusal(() => vacationCommand(world(), range)).code).toBe("vacation_range_invalid");
+      });
+    });
+    describe("With until in the past", () => {
+      it("refuses with vacation_range_invalid", () => {
+        const range = { from: NOW_MS - 120 * MINUTE_MS, until: NOW_MS - 60 * MINUTE_MS };
+        expect(refusal(() => vacationCommand(world(), range)).code).toBe("vacation_range_invalid");
+      });
+    });
+    describe("With undefined", () => {
+      it("clears the planned range", () => {
+        const planned = { from: at("2026-12-18T14:00"), until: at("2026-12-27T18:00") };
+        const house = makeHouseState({ planned });
+        expect(vacationCommand(world(house), undefined)).toEqual([
+          { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+        ]);
+      });
+    });
+  });
+
   describe("withRoomChoice", () => {
     describe("schedule", () => {
       describe("With an existing schedule other than the default", () => {
@@ -956,6 +1115,8 @@ describe("thermostat", () => {
           windows: new Map(),
           season: NO_SEASON,
           holds: new Map(),
+          house: INITIAL_HOUSE_STATE,
+          houseHolds: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_ROOM);
@@ -977,6 +1138,8 @@ describe("thermostat", () => {
           windows: new Map(),
           season: NO_SEASON,
           holds: new Map(),
+          house: INITIAL_HOUSE_STATE,
+          houseHolds: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_VALVE);
@@ -1024,6 +1187,8 @@ describe("thermostat", () => {
           windows: new Map(),
           season: NO_SEASON,
           holds: new Map(),
+          house: INITIAL_HOUSE_STATE,
+          houseHolds: new Map(),
         };
         const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
         expect(thermostatStateFromRaw(raw)).toEqual(state);
@@ -1031,9 +1196,7 @@ describe("thermostat", () => {
     });
     describe("With no valves key", () => {
       it("valves is an empty map", () => {
-        expect(
-          thermostatStateFromRaw({ rooms: {}, windows: {}, season: {}, holds: {} })?.valves,
-        ).toEqual(new Map());
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "valves"))?.valves).toEqual(new Map());
       });
     });
     describe("With five sent entries", () => {
@@ -1075,6 +1238,8 @@ describe("thermostat", () => {
           windows: {},
           season: {},
           holds: {},
+          house: RAW_HOUSE,
+          house_holds: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -1093,6 +1258,8 @@ describe("thermostat", () => {
           windows: {},
           season: {},
           holds: {},
+          house: RAW_HOUSE,
+          house_holds: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -1102,11 +1269,17 @@ describe("thermostat", () => {
         expect(thermostatStateFromRaw({ ...RAW_EMPTY, extra: true })).toBeUndefined();
       });
     });
-    describe("With only empty windows, season and holds objects", () => {
+    describe("With only empty windows, season, holds and house_holds objects and the initial house", () => {
       it("EMPTY_THERMOSTAT_STATE", () => {
-        expect(thermostatStateFromRaw({ windows: {}, season: {}, holds: {} })).toEqual(
-          EMPTY_THERMOSTAT_STATE,
-        );
+        expect(
+          thermostatStateFromRaw({
+            windows: {},
+            season: {},
+            holds: {},
+            house: RAW_HOUSE,
+            house_holds: {},
+          }),
+        ).toEqual(EMPTY_THERMOSTAT_STATE);
       });
     });
   });
@@ -1150,9 +1323,7 @@ describe("thermostat", () => {
     });
     describe("With windows missing", () => {
       it("is unreadable", () => {
-        expect(
-          thermostatStateFromRaw({ rooms: {}, valves: {}, season: {}, holds: {} }),
-        ).toBeUndefined();
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "windows"))).toBeUndefined();
       });
     });
     describe("With an opening whose started_at is -1", () => {
@@ -1213,6 +1384,78 @@ describe("thermostat", () => {
       it("is unreadable", () => {
         const holds = { [BUILDER_ROOM]: { since: -1 } };
         expect(thermostatStateFromRaw({ ...RAW_EMPTY, holds })).toBeUndefined();
+      });
+    });
+    describe("With house and house_holds", () => {
+      it("reads them", () => {
+        const raw = {
+          ...RAW_EMPTY,
+          house: {
+            mode: "away",
+            since: NOW_MS - 60 * MINUTE_MS,
+            reason: "presence",
+            empty_since: NOW_MS - 90 * MINUTE_MS,
+            presence: { occupied: false, unknown_since: NOW_MS - 2 * MINUTE_MS, lost_at: NOW_MS },
+            forced: { mode: "vacation", at: NOW_MS - MINUTE_MS, rule: "cleared", occupied: true },
+            planned: { from: NOW_MS + 60 * MINUTE_MS, until: NOW_MS + 120 * MINUTE_MS },
+            notified_at: NOW_MS - 59 * MINUTE_MS,
+          },
+          house_holds: {
+            [BUILDER_ROOM]: { since: NOW_MS - 3 * MINUTE_MS, dropped_at: NOW_MS },
+            bedroom: { since: NOW_MS - 4 * MINUTE_MS },
+          },
+        };
+        const state = thermostatStateFromRaw(raw);
+        expect([state?.house, state?.houseHolds]).toEqual([
+          {
+            mode: "away",
+            since: NOW_MS - 60 * MINUTE_MS,
+            reason: "presence",
+            emptySince: NOW_MS - 90 * MINUTE_MS,
+            presence: { occupied: false, unknownSince: NOW_MS - 2 * MINUTE_MS, lostAt: NOW_MS },
+            forced: { mode: "vacation", at: NOW_MS - MINUTE_MS, rule: "cleared", occupied: true },
+            planned: { from: NOW_MS + 60 * MINUTE_MS, until: NOW_MS + 120 * MINUTE_MS },
+            notifiedAt: NOW_MS - 59 * MINUTE_MS,
+          },
+          new Map([
+            [BUILDER_ROOM, { since: NOW_MS - 3 * MINUTE_MS, droppedAt: NOW_MS }],
+            ["bedroom", { since: NOW_MS - 4 * MINUTE_MS, droppedAt: undefined }],
+          ]),
+        ]);
+      });
+    });
+    describe("With house missing", () => {
+      it("is unreadable", () => {
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "house"))).toBeUndefined();
+      });
+    });
+    describe('With house.mode "holiday"', () => {
+      it("is unreadable", () => {
+        const house = { ...RAW_HOUSE, mode: "holiday" };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house })).toBeUndefined();
+      });
+    });
+    describe("With planned.until before planned.from", () => {
+      it("is unreadable", () => {
+        const house = { ...RAW_HOUSE, planned: { from: NOW_MS, until: NOW_MS - MINUTE_MS } };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house })).toBeUndefined();
+      });
+    });
+    describe('With house.reason "party", forced.rule "never", an unknown house key, or an instant that is -1 or not finite', () => {
+      it("is unreadable", () => {
+        const forced = { mode: "away", at: NOW_MS, rule: "never", occupied: true };
+        const houses = [
+          { ...RAW_HOUSE, reason: "party" },
+          { ...RAW_HOUSE, forced },
+          { ...RAW_HOUSE, extra: true },
+          { ...RAW_HOUSE, empty_since: -1 },
+          { ...RAW_HOUSE, since: Number.POSITIVE_INFINITY },
+        ];
+        for (const house of houses) {
+          expect(thermostatStateFromRaw({ ...RAW_EMPTY, house }), JSON.stringify(house)).toBe(
+            undefined,
+          );
+        }
       });
     });
   });

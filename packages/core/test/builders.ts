@@ -6,6 +6,9 @@ import {
   EMPTY_READINGS,
   EMPTY_THERMOSTAT_STATE,
   FRESH_STORED,
+  HOUSE_MODES,
+  HOUSE_REASONS,
+  INITIAL_HOUSE_STATE,
   PRESET_NAMES,
   SENT_KEPT,
   TRVZB_THERMOSTAT,
@@ -27,7 +30,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
 } from "../src/model.ts";
-import type { PresenceInput, TrackerReading } from "../src/presence.ts";
+import type { PresenceInput, PresenceVerdict, TrackerReading } from "../src/presence.ts";
 import type {
   Config,
   ContactRef,
@@ -38,6 +41,7 @@ import type {
   Event,
   ForcedUntil,
   HouseModeSetting,
+  HouseState,
   HouseModeSettings,
   QuietHours,
   AreaMembership,
@@ -761,6 +765,7 @@ export function makeWorld(
     now: BUILDER_NOW,
     thermostats: BUILDER_THERMOSTATS,
     outdoor: undefined,
+    presence: undefined,
     ...rest,
   };
 }
@@ -1161,9 +1166,34 @@ const arbSeasonState: fc.Arbitrary<SeasonState> = fc.record({
 
 const arbHold: fc.Arbitrary<SeasonHold> = fc.record({ since: instant, droppedAt: maybe(instant) });
 
+/** Any house state the reader accepts: a planned range ends after it starts. */
+export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
+  mode: fc.constantFrom(...HOUSE_MODES),
+  since: instant,
+  reason: fc.constantFrom(...HOUSE_REASONS),
+  emptySince: maybe(instant),
+  presence: maybe(
+    fc.record({ occupied: fc.boolean(), unknownSince: maybe(instant), lostAt: maybe(instant) }),
+  ),
+  forced: maybe(
+    fc.record({
+      mode: fc.constantFrom(...HOUSE_MODES),
+      at: instant,
+      rule: fc.constantFrom<ForcedUntil>("change", "cleared"),
+      occupied: fc.boolean(),
+    }),
+  ),
+  planned: maybe(
+    fc
+      .tuple(instant, fc.integer({ min: 1, max: 60 * 24 * 60 * 60 * 1000 }))
+      .map(([from, lengthMs]) => ({ from, until: from + lengthMs })),
+  ),
+  notifiedAt: maybe(instant),
+});
+
 /**
  * Any state `state.json` can hold: room thermostats, valve expectations, openings, the season's
- * force and gate, and the rooms' season holds.
+ * force and gate, the rooms' season holds, the house's mode and the rooms' house holds.
  */
 export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   rooms: mapOf(roomId, arbHeld),
@@ -1171,6 +1201,8 @@ export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   windows: mapOf(roomId, arbWindowOpening),
   season: arbSeasonState,
   holds: mapOf(roomId, arbHold),
+  house: arbHouseState,
+  houseHolds: mapOf(roomId, arbHold),
 });
 
 /** An opening that started ten minutes before `BUILDER_NOW` and is held by nothing else yet. */
@@ -1226,6 +1258,26 @@ export function makePresenceInput(options: Partial<PresenceInput> = {}): Presenc
     lostAt: undefined,
     readings: new Map(),
     zoneNames: new Map([["ha:zone.home", "Home"]]),
+    ...options,
+  };
+}
+
+// House-mode builders (plan 3d, Task 4) ----------------------------------------------------------
+
+/** `INITIAL_HOUSE_STATE` (home since 0, untracked, nothing saved) with the given fields. */
+export function makeHouseState(options: Partial<HouseState> = {}): HouseState {
+  return { ...INITIAL_HOUSE_STATE, ...options };
+}
+
+/** An occupied verdict by two reporting trackers, none counted home, with the given fields. */
+export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVerdict {
+  return {
+    tracked: true,
+    occupied: true,
+    reason: "trackers",
+    home: [],
+    reporting: 2,
+    latestChangeAt: undefined,
     ...options,
   };
 }

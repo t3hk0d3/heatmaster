@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   EMPTY_LEDGER,
   EMPTY_THERMOSTAT_STATE,
+  INITIAL_HOUSE_STATE,
   ledgerToRaw,
   storedFromRaw,
   storedToRaw,
@@ -101,6 +102,15 @@ function names(dir: string): string[] {
 
 function setAsideNames(dir: string, kind: string): string[] {
   return names(dir).filter((n) => n.startsWith(`${kind}.unreadable.`));
+}
+
+/** The sample state as a version 3 file held it: no `house`, no `house_holds`. */
+function v3Raw(): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(thermostatStateToRaw(sampleThermostats())).filter(
+      ([key]) => key !== "house" && key !== "house_holds",
+    ),
+  );
 }
 
 function jsonOf(file: string): Record<string, unknown> {
@@ -1228,7 +1238,7 @@ describe("stores", () => {
       describe("With a valid file holding an override", () => {
         it("ok with that override", async () => {
           const w = world();
-          put(stateFile(w), { version: 3, ...thermostatStateToRaw(overrideState()) });
+          put(stateFile(w), { version: 4, ...thermostatStateToRaw(overrideState()) });
           expect(await store(w).load()).toEqual({ state: "ok", thermostats: overrideState() });
         });
       });
@@ -1265,11 +1275,34 @@ describe("stores", () => {
       describe("With a v3 file with a force, a gate and a hold", () => {
         it("loads them", async () => {
           const w = world();
-          put(stateFile(w), { version: 3, ...thermostatStateToRaw(sampleThermostats()) });
+          put(stateFile(w), { version: 3, ...v3Raw() });
           const loaded = await store(w).load();
           expect([loaded.thermostats.season, loaded.thermostats.holds]).toEqual([
             sampleThermostats().season,
             sampleThermostats().holds,
+          ]);
+        });
+      });
+      describe("With a v3 state file", () => {
+        it("loads it home, untracked, with no house hold", async () => {
+          const w = world();
+          put(stateFile(w), { version: 3, ...v3Raw() });
+          const loaded = await store(w).load();
+          expect([loaded.state, loaded.thermostats.house, loaded.thermostats.houseHolds]).toEqual([
+            "ok",
+            INITIAL_HOUSE_STATE,
+            new Map(),
+          ]);
+        });
+      });
+      describe("With a v4 file with a house and a house hold", () => {
+        it("loads them", async () => {
+          const w = world();
+          put(stateFile(w), { version: 4, ...thermostatStateToRaw(sampleThermostats()) });
+          const loaded = await store(w).load();
+          expect([loaded.thermostats.house, loaded.thermostats.houseHolds]).toEqual([
+            sampleThermostats().house,
+            sampleThermostats().houseHolds,
           ]);
         });
       });
@@ -1285,23 +1318,23 @@ describe("stores", () => {
           expect((await store(w).load()).reason).toMatch(/^SyntaxError: /);
         });
       });
-      describe("With a v4 file", () => {
-        const v4 = { version: 4, rooms: {}, valves: {}, windows: {}, season: {}, holds: {} };
+      describe("With a v5 file", () => {
+        const v5 = { version: 5, ...thermostatStateToRaw(EMPTY_THERMOSTAT_STATE) };
         it("is unreadable", async () => {
           const w = world();
-          put(stateFile(w), v4);
+          put(stateFile(w), v5);
           expect((await store(w).load()).state).toBe("unreadable");
         });
         it("its reason names the version", async () => {
           const w = world();
-          put(stateFile(w), v4);
-          expect((await store(w).load()).reason).toContain("4");
+          put(stateFile(w), v5);
+          expect((await store(w).load()).reason).toContain("5");
         });
       });
       describe("With a valid file", () => {
         it("no reason", async () => {
           const w = world();
-          put(stateFile(w), { version: 3, ...thermostatStateToRaw(overrideState()) });
+          put(stateFile(w), { version: 4, ...thermostatStateToRaw(overrideState()) });
           expect((await store(w).load()).reason).toBeUndefined();
         });
       });
@@ -1312,7 +1345,7 @@ describe("stores", () => {
           const rooms = raw.rooms as Record<string, Record<string, unknown>>;
           const living = rooms.living_room ?? {};
           put(stateFile(w), {
-            version: 3,
+            version: 4,
             ...raw,
             rooms: { living_room: { ...living, kind: "boost" } },
           });
@@ -1324,7 +1357,7 @@ describe("stores", () => {
           const rooms = raw.rooms as Record<string, Record<string, unknown>>;
           const living = rooms.living_room ?? {};
           put(stateFile(w), {
-            version: 3,
+            version: 4,
             ...raw,
             rooms: { living_room: { ...living, kind: "boost" } },
           });
@@ -1335,7 +1368,7 @@ describe("stores", () => {
 
     describe("save", () => {
       describe("With any state", () => {
-        it("writes version 3 with season and holds", async () => {
+        it("writes version 4 with house and house_holds", async () => {
           const w = world();
           const first = store(w);
           await first.load();
@@ -1347,9 +1380,11 @@ describe("stores", () => {
             "windows",
             "season",
             "holds",
+            "house",
+            "house_holds",
           ]);
           expect(jsonOf(stateFile(w))).toEqual({
-            version: 3,
+            version: 4,
             ...thermostatStateToRaw(sampleThermostats()),
           });
           expect(await store(w).load()).toEqual({ state: "ok", thermostats: sampleThermostats() });
@@ -1403,12 +1438,14 @@ describe("stores", () => {
         it("state.json holds an empty state", async () => {
           const { w } = await resetUnreadable();
           expect(jsonOf(stateFile(w))).toEqual({
-            version: 3,
+            version: 4,
             rooms: {},
             valves: {},
             windows: {},
             season: {},
             holds: {},
+            house: { mode: "home", since: 0, reason: "untracked" },
+            house_holds: {},
           });
         });
         it("a later save succeeds", async () => {
@@ -1421,28 +1458,42 @@ describe("stores", () => {
   });
 
   describe("migrateStateFile", () => {
-    const empty = { rooms: {}, valves: {}, windows: {}, season: {}, holds: {} };
+    const empty = {
+      rooms: {},
+      valves: {},
+      windows: {},
+      season: {},
+      holds: {},
+      house: { mode: "home", since: 0, reason: "untracked" },
+      house_holds: {},
+    };
     describe("With version 1", () => {
-      it("returns version 3 with no opening, no force, no gate and no hold", () => {
+      it("returns version 4 with no opening, no force, no gate, no hold and the house home", () => {
         const file = { version: 1, rooms: {}, valves: {} };
-        expect(migrateStateFile(file)).toEqual({ version: 3, ...empty });
+        expect(migrateStateFile(file)).toEqual({ version: 4, ...empty });
       });
     });
     describe("With version 2", () => {
-      it("returns version 3 with no force, no gate and no hold", () => {
+      it("returns version 4 with no force, no gate, no hold and the house home", () => {
         const file = { version: 2, rooms: {}, valves: {}, windows: {} };
-        expect(migrateStateFile(file)).toEqual({ version: 3, ...empty });
+        expect(migrateStateFile(file)).toEqual({ version: 4, ...empty });
       });
     });
     describe("With version 3", () => {
+      it("returns version 4 with the house home, untracked, and no house hold", () => {
+        const file = { version: 3, rooms: {}, valves: {}, windows: {}, season: {}, holds: {} };
+        expect(migrateStateFile(file)).toEqual({ version: 4, ...empty });
+      });
+    });
+    describe("With version 4", () => {
       it("returns the file unchanged", () => {
-        const file = { version: 3, ...empty };
+        const file = { version: 4, ...empty };
         expect(migrateStateFile(file)).toEqual(file);
       });
     });
-    describe("With version 4 or no version", () => {
+    describe("With version 5 or no version", () => {
       it("throws", () => {
-        expect(() => migrateStateFile({ version: 4, ...empty })).toThrow();
+        expect(() => migrateStateFile({ version: 5, ...empty })).toThrow();
         expect(() => migrateStateFile({ rooms: {}, valves: {} })).toThrow();
       });
     });

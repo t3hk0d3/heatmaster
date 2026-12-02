@@ -484,7 +484,7 @@ function wrapLedger(store: LedgerStore, control: StoreControl): LedgerStore {
 // ---- a runtime under test ------------------------------------------------------------------------
 
 type Logged = Readonly<{
-  level: "info" | "warn" | "error";
+  level: "debug" | "info" | "warn" | "error";
   message: string;
   data: Readonly<Record<string, unknown>> | undefined;
 }>;
@@ -569,7 +569,12 @@ async function boot(
       logs.push(`${level} ${message}`);
       logged.push({ level, message, data });
     };
-  const log: RuntimeLog = { info: logAt("info"), warn: logAt("warn"), error: logAt("error") };
+  const log: RuntimeLog = {
+    debug: logAt("debug"),
+    info: logAt("info"),
+    warn: logAt("warn"),
+    error: logAt("error"),
+  };
   const rt = createRuntime({
     configStore: wrapConfig(createConfigStore(dataDir, clock), stores),
     ledgerStore: wrapLedger(createLedgerStore({ dataDir, publicDir }, clock, "test"), stores),
@@ -818,6 +823,14 @@ function execRig(
     },
     dismiss: (roomId) => {
       order.push(`dismiss ${roomId}`);
+      return Promise.resolve();
+    },
+    notifyAway: () => {
+      order.push("notifyAway");
+      return Promise.resolve();
+    },
+    dismissAway: () => {
+      order.push("dismissAway");
       return Promise.resolve();
     },
   };

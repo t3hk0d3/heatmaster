@@ -48,7 +48,8 @@ export type ChangeRefusedCode =
   | "schedule_in_use"
   | "room_unknown"
   | "state_unreadable"
-  | "schedule_unknown";
+  | "schedule_unknown"
+  | "vacation_range_invalid";
 
 /** A config change, restore or forget that cannot be done. */
 export class ChangeRefused extends Error {

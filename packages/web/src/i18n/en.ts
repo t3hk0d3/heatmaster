@@ -494,6 +494,7 @@ export const en = {
     "The saved room states cannot be read, so rooms cannot be changed. Start over to put every room back on its schedule.",
   "error.state_readable": "The saved room states can be read, so there is nothing to start over.",
   "error.schedule_unknown": "Schedule {scheduleId} does not exist.",
+  "error.vacation_range_invalid": "The vacation must end after it starts and after now.",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",

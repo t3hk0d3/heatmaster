@@ -29,6 +29,9 @@ const CLIMATE_ORIGIN: Origin = { source: "climate", valveId: undefined };
 /** The runtime's and the Home Assistant link's log lines go through Fastify's logger. */
 function runtimeLog(logger: FastifyBaseLogger): RuntimeLog & HaLog {
   return {
+    debug: (message, data) => {
+      logger.debug(data ?? {}, message);
+    },
     info: (message, data) => {
       logger.info(data ?? {}, message);
     },

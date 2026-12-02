@@ -1,9 +1,19 @@
 import { ChangeRefused } from "./change.ts";
 import { membershipsOf, roomWeek } from "./control.ts";
 import type { Effect, World } from "./control.ts";
+import { HOUSE_REASONS, INITIAL_HOUSE_STATE } from "./house-mode.ts";
+import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
 import type { HaChangeItem, Membership, StoredConfig } from "./ledger.ts";
-import { BOOST_DURATION_MS, END_RULES, PRESET_NAMES, SEASONS, effectivePresets } from "./model.ts";
+import {
+  BOOST_DURATION_MS,
+  END_RULES,
+  FORCED_UNTILS,
+  HOUSE_MODES,
+  PRESET_NAMES,
+  SEASONS,
+  effectivePresets,
+} from "./model.ts";
 import type {
   EndRule,
   ManualChange,
@@ -17,6 +27,8 @@ import type {
   WindowEnd,
   WindowPatch,
 } from "./model.ts";
+import { presenceStep } from "./presence.ts";
+import type { PresenceMemo } from "./presence.ts";
 import { activePoint } from "./schedule.ts";
 import { activeForce, forcedUntil } from "./season.ts";
 import type { ForcedSeason } from "./season.ts";
@@ -132,22 +144,32 @@ export type SeasonState = Readonly<{
   gate: GateState | undefined;
 }>;
 
-/** Everything `state.json` holds; `valves` is by valve id, `windows` and `holds` by room id. */
+/**
+ * Everything `state.json` holds; `valves` is by valve id, `windows`, `holds` and `houseHolds` (the
+ * Away and Vacation holds, H12) by room id; `house` is the house's mode (H5).
+ */
 export type ThermostatState = Readonly<{
   rooms: Thermostats;
   valves: ReadonlyMap<string, ValveExpectation>;
   windows: ReadonlyMap<string, WindowOpening>;
   season: SeasonState;
   holds: ReadonlyMap<string, SeasonHold>;
+  house: HouseState;
+  houseHolds: ReadonlyMap<string, SeasonHold>;
 }>;
 
-/** Every room on its schedule, no valve expectation, no opening, no force, no gate, no hold. */
+/**
+ * Every room on its schedule, no valve expectation, no opening, no force, no gate, no hold, and
+ * the house home and untracked (`INITIAL_HOUSE_STATE`).
+ */
 export const EMPTY_THERMOSTAT_STATE: ThermostatState = {
   rooms: new Map(),
   valves: new Map(),
   windows: new Map(),
   season: { forced: undefined, gate: undefined },
   holds: new Map(),
+  house: INITIAL_HOUSE_STATE,
+  houseHolds: new Map(),
 };
 
 /** How a change ends; `durationMs` undefined: the room's duration. */
@@ -300,6 +322,70 @@ export function seasonCommand(world: World, choice: SeasonChoice): readonly Effe
     forced = { season: choice, at: nowMs, until };
   }
   return [{ kind: "saveThermostats", state: { ...state, season: { ...state.season, forced } } }];
+}
+
+/**
+ * Forces a house mode or, with `auto`, lets presence and the planned range decide (H7). A mode
+ * saves `{ mode, at: nowMs, rule: forcedUntil, occupied }` in place of any force, `occupied` from
+ * the presence step at now over the saved memo; `auto` saves the house without its force. The mode
+ * itself changes at the next tick. Returns `[{ kind: "saveThermostats", state }]`, or `[]` for
+ * `auto` with no force. Refuses with `config_unreadable`, then `state_unreadable`.
+ */
+export function houseModeCommand(world: World, choice: HouseChoice): readonly Effect[] {
+  const config = world.configState === "ok" ? world.stored?.config : undefined;
+  if (config === undefined) throw new ChangeRefused("config_unreadable");
+  const state = world.thermostats;
+  if (state === undefined) throw new ChangeRefused("state_unreadable");
+  const { house } = state;
+  let forced: ForcedMode | undefined;
+  if (choice === "auto") {
+    if (house.forced === undefined) return [];
+  } else {
+    const nowMs = world.now.epochMilliseconds;
+    const settings = config.settings.houseModes;
+    const { verdict } = presenceStep(settings.presence, world.presence, house.presence, nowMs);
+    forced = { mode: choice, at: nowMs, rule: settings.forcedUntil, occupied: verdict.occupied };
+  }
+  return [{ kind: "saveThermostats", state: { ...state, house: { ...house, forced } } }];
+}
+
+const MINUTE_MS = 60 * 1000;
+
+/** The instant rounded up to the minute. */
+function minuteUp(ms: number): number {
+  return Math.ceil(ms / MINUTE_MS) * MINUTE_MS;
+}
+
+/**
+ * Saves the planned vacation (H16) or, with `range` undefined, clears it. `from` and `until` are
+ * rounded up to the minute and a `from` before now is raised to now; the range is then checked.
+ * Returns `[{ kind: "saveThermostats", state }]`, or `[]` when there is no range to clear. Refuses
+ * with `config_unreadable`, then `state_unreadable`, then `vacation_range_invalid` when `until` is
+ * not after `from` or not after now, or an instant is not finite.
+ */
+export function vacationCommand(
+  world: World,
+  range: PlannedVacation | undefined,
+): readonly Effect[] {
+  const config = world.configState === "ok" ? world.stored?.config : undefined;
+  if (config === undefined) throw new ChangeRefused("config_unreadable");
+  const state = world.thermostats;
+  if (state === undefined) throw new ChangeRefused("state_unreadable");
+  const { house } = state;
+  if (range === undefined) {
+    if (house.planned === undefined) return [];
+    return [
+      { kind: "saveThermostats", state: { ...state, house: { ...house, planned: undefined } } },
+    ];
+  }
+  const nowMs = world.now.epochMilliseconds;
+  const from = Math.max(minuteUp(range.from), nowMs);
+  const until = minuteUp(range.until);
+  if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from || until <= nowMs) {
+    throw new ChangeRefused("vacation_range_invalid");
+  }
+  const planned: PlannedVacation = { from, until };
+  return [{ kind: "saveThermostats", state: { ...state, house: { ...house, planned } } }];
 }
 
 type WindowChoice = Extract<RoomChoice, { kind: `window_${string}` }>;
@@ -587,6 +673,50 @@ function holdToRaw(hold: SeasonHold): Record<string, unknown> {
   return { since: hold.since, ...optional("dropped_at", hold.droppedAt) };
 }
 
+function presenceToRaw(presence: PresenceMemo | undefined): Record<string, unknown> | undefined {
+  if (presence === undefined) return undefined;
+  return instantsRaw(
+    {
+      occupied: presence.occupied,
+      ...optional("unknown_since", presence.unknownSince),
+      ...optional("lost_at", presence.lostAt),
+    },
+    "the presence memo",
+    ["unknown_since", "lost_at"],
+  );
+}
+
+function forcedModeToRaw(forced: ForcedMode | undefined): Record<string, unknown> | undefined {
+  if (forced === undefined) return undefined;
+  const raw = { mode: forced.mode, at: forced.at, rule: forced.rule, occupied: forced.occupied };
+  return instantsRaw(raw, "the forced house mode", ["at"]);
+}
+
+function plannedToRaw(planned: PlannedVacation | undefined): Record<string, unknown> | undefined {
+  if (planned === undefined) return undefined;
+  if (!(planned.until > planned.from)) {
+    throw new RangeError("the planned vacation does not end after it starts");
+  }
+  return instantsRaw({ from: planned.from, until: planned.until }, "the planned vacation");
+}
+
+function houseToRaw(house: HouseState): Record<string, unknown> {
+  return instantsRaw(
+    {
+      mode: house.mode,
+      since: house.since,
+      reason: house.reason,
+      ...optional("empty_since", house.emptySince),
+      ...optional("presence", presenceToRaw(house.presence)),
+      ...optional("forced", forcedModeToRaw(house.forced)),
+      ...optional("planned", plannedToRaw(house.planned)),
+      ...optional("notified_at", house.notifiedAt),
+    },
+    "the house",
+    ["since", "empty_since", "notified_at"],
+  );
+}
+
 /** Every number in `raw`, at any depth, is finite. */
 function allFinite(raw: unknown): boolean {
   if (typeof raw === "number") return Number.isFinite(raw);
@@ -602,10 +732,11 @@ function finiteRaw(raw: Record<string, unknown>, what: string): Record<string, u
 }
 
 /**
- * `{ rooms, valves, windows, season, holds }` of `state.json` (S2); the store adds `version`. Keys
- * left undefined are left out. Throws a RangeError for a state holding a number that is not finite
- * (JSON would write `null`, and the file could not be read back), or an opening, a forced season,
- * the gate or a season hold holding a negative instant.
+ * `{ rooms, valves, windows, season, holds, house, house_holds }` of `state.json` (S2, H2); the
+ * store adds `version`. Keys left undefined are left out. Throws a RangeError for a state holding a
+ * number that is not finite (JSON would write `null`, and the file could not be read back), an
+ * opening, a forced season, the gate, a season or house hold or the house holding a negative
+ * instant, or a planned vacation that does not end after it starts.
  */
 export function thermostatStateToRaw(state: ThermostatState): Record<string, unknown> {
   const rooms: Record<string, unknown> = {};
@@ -626,7 +757,19 @@ export function thermostatStateToRaw(state: ThermostatState): Record<string, unk
   for (const [roomId, hold] of state.holds) {
     holds[roomId] = instantsRaw(holdToRaw(hold), `the season hold of room ${roomId}`);
   }
-  return { rooms, valves, windows, season: seasonToRaw(state.season), holds };
+  const houseHolds: Record<string, unknown> = {};
+  for (const [roomId, hold] of state.houseHolds) {
+    houseHolds[roomId] = instantsRaw(holdToRaw(hold), `the house hold of room ${roomId}`);
+  }
+  return {
+    rooms,
+    valves,
+    windows,
+    season: seasonToRaw(state.season),
+    holds,
+    house: houseToRaw(state.house),
+    house_holds: houseHolds,
+  };
 }
 
 /** Thrown inside the reader on anything not well formed; never leaves this module. */
@@ -807,6 +950,50 @@ function holdFromRaw(value: unknown): SeasonHold {
   return { since: instant(obj.since), droppedAt: maybe(obj.dropped_at, instant) };
 }
 
+function presenceFromRaw(value: unknown): PresenceMemo {
+  const obj = objectOf(value, ["occupied"], ["unknown_since", "lost_at"]);
+  return {
+    occupied: flag(obj.occupied),
+    unknownSince: maybe(obj.unknown_since, instant),
+    lostAt: maybe(obj.lost_at, instant),
+  };
+}
+
+function forcedModeFromRaw(value: unknown): ForcedMode {
+  const obj = objectOf(value, ["mode", "at", "rule", "occupied"]);
+  return {
+    mode: oneOf(obj.mode, HOUSE_MODES),
+    at: instant(obj.at),
+    rule: oneOf(obj.rule, FORCED_UNTILS),
+    occupied: flag(obj.occupied),
+  };
+}
+
+function plannedFromRaw(value: unknown): PlannedVacation {
+  const obj = objectOf(value, ["from", "until"]);
+  const from = instant(obj.from);
+  const until = instant(obj.until);
+  return until > from ? { from, until } : malformed();
+}
+
+function houseFromRaw(value: unknown): HouseState {
+  const obj = objectOf(
+    value,
+    ["mode", "since", "reason"],
+    ["empty_since", "presence", "forced", "planned", "notified_at"],
+  );
+  return {
+    mode: oneOf(obj.mode, HOUSE_MODES),
+    since: instant(obj.since),
+    reason: oneOf(obj.reason, HOUSE_REASONS),
+    emptySince: maybe(obj.empty_since, instant),
+    presence: maybe(obj.presence, presenceFromRaw),
+    forced: maybe(obj.forced, forcedModeFromRaw),
+    planned: maybe(obj.planned, plannedFromRaw),
+    notifiedAt: maybe(obj.notified_at, instant),
+  };
+}
+
 /** An object keyed by id, each item read; a missing one is an empty map. */
 function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap<string, T> {
   if (value === undefined) return new Map();
@@ -815,20 +1002,28 @@ function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap
 }
 
 /**
- * Reads `{ rooms, valves, windows, season, holds }` of `state.json` (S2); undefined for anything
- * not well formed, including a missing `windows`, `season` or `holds` key, an unknown season or
- * gate state, an unknown key, or an instant of an opening, the season or a hold that is not finite
- * or is negative. A missing `rooms` or `valves` key is an empty map.
+ * Reads `{ rooms, valves, windows, season, holds, house, house_holds }` of `state.json` (S2, H2);
+ * undefined for anything not well formed, including a missing `windows`, `season`, `holds`,
+ * `house` or `house_holds` key, an unknown season, gate state, house mode, reason or force rule, a
+ * planned vacation that does not end after it starts, an unknown key, or an instant of an opening,
+ * the season, a hold or the house that is not finite or is negative. A missing `rooms` or `valves`
+ * key is an empty map.
  */
 export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefined {
   try {
-    const doc = objectOf(raw, ["windows", "season", "holds"], ["rooms", "valves"]);
+    const doc = objectOf(
+      raw,
+      ["windows", "season", "holds", "house", "house_holds"],
+      ["rooms", "valves"],
+    );
     return {
       rooms: mapFromRaw(doc.rooms, thermostatFromRaw),
       valves: mapFromRaw(doc.valves, expectationFromRaw),
       windows: mapFromRaw(doc.windows, openingFromRaw),
       season: seasonFromRaw(doc.season),
       holds: mapFromRaw(doc.holds, holdFromRaw),
+      house: houseFromRaw(doc.house),
+      houseHolds: mapFromRaw(doc.house_holds, holdFromRaw),
     };
   } catch (error) {
     if (error === MALFORMED) return undefined;

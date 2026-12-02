@@ -141,6 +141,7 @@ const HA_PREFIX = "ha:";
 
 /** Where the runtime logs; main passes the Fastify logger. */
 export type RuntimeLog = Readonly<{
+  debug(message: string, data?: Readonly<Record<string, unknown>>): void;
   info(message: string, data?: Readonly<Record<string, unknown>>): void;
   warn(message: string, data?: Readonly<Record<string, unknown>>): void;
   error(message: string, data?: Readonly<Record<string, unknown>>): void;
@@ -315,6 +316,10 @@ export type EffectContext = Readonly<{
   notify: (roomId: string) => Promise<void>;
   /** Dismisses it; never rejects. */
   dismiss: (roomId: string) => Promise<void>;
+  /** Posts the Away notice (H14). Never rejects: a failure is logged by the callee. */
+  notifyAway: () => Promise<void>;
+  /** Dismisses it; never rejects. */
+  dismissAway: () => Promise<void>;
 }>;
 
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
@@ -457,6 +462,15 @@ export async function executeEffects(
               ? context.notify(effect.roomId)
               : context.dismiss(effect.roomId)
           ).catch(() => undefined);
+          break;
+        }
+        case "notifyAway":
+        case "dismissAway": {
+          // As the window notices: never behind a failed save, and never awaited.
+          if (dropped) continue;
+          void (effect.kind === "notifyAway" ? context.notifyAway() : context.dismissAway()).catch(
+            () => undefined,
+          );
           break;
         }
         case "saveThermostats": {
@@ -1179,6 +1193,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),
       thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
       outdoor: ha?.outdoor(),
+      // The link reads the trackers from plan 3d's Task 8 on.
+      presence: undefined,
     };
   }
 
@@ -1388,6 +1404,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       },
       notify: notifyWindowOpen,
       dismiss: dismissWindowOpen,
+      notifyAway: () => awayNotice("notifyAway"),
+      dismissAway: () => awayNotice("dismissAway"),
     };
   }
 
@@ -1409,6 +1427,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     } catch (error) {
       log.warn("a window notification failed", { roomId, error: errorText(error) });
     }
+  }
+
+  /** The Away notice (H14): not sent yet; plan 3d's Task 8 posts and dismisses it. */
+  function awayNotice(kind: "notifyAway" | "dismissAway"): Promise<void> {
+    log.debug("the away notice is not sent yet", { effect: kind });
+    return Promise.resolve();
   }
 
   async function dismissWindowOpen(roomId: string): Promise<void> {

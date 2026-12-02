@@ -1604,7 +1604,12 @@ describe("api", () => {
         ha,
         clock,
         processTimeZone: "Europe/Amsterdam",
-        log: { info: () => undefined, warn: () => undefined, error: () => undefined },
+        log: {
+          debug: () => undefined,
+          info: () => undefined,
+          warn: () => undefined,
+          error: () => undefined,
+        },
       });
       const app = buildApi({
         runtime,

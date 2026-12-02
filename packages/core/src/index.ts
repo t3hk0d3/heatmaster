@@ -124,6 +124,15 @@ export type {
   PresenceVerdict,
   TrackerReading,
 } from "./presence.ts";
+export { HOUSE_REASONS, INITIAL_HOUSE_STATE, houseStep, vacationSpans } from "./house-mode.ts";
+export type {
+  ForcedMode,
+  HouseChoice,
+  HouseReason,
+  HouseState,
+  PlannedVacation,
+  VacationSpan,
+} from "./house-mode.ts";
 export {
   activeForce,
   forcedUntil,
@@ -321,6 +330,7 @@ export {
   valveSync,
 } from "./status.ts";
 export type {
+  HouseStatus,
   Problem,
   ProblemKind,
   RoomStatus,
@@ -406,6 +416,7 @@ export {
   defaultEnd,
   ended,
   endsAt,
+  houseModeCommand,
   roomLimits,
   sameThermostat,
   sameWanted,
@@ -413,6 +424,7 @@ export {
   thermostatCommand,
   thermostatStateFromRaw,
   thermostatStateToRaw,
+  vacationCommand,
   withRoomChoice,
 } from "./thermostat.ts";
 export type {

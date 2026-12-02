@@ -135,6 +135,7 @@ describe("i18n", () => {
           ].map((reason) => `problem.contact_label_unused.${reason}`),
           "error.contact_unknown",
           "error.contact_not_binary",
+          "error.vacation_range_invalid",
           ...["no_area", "area_not_room", "sensor_unknown", "sensor_not_temperature"].map(
             (reason) => `problem.sensor_label_unused.${reason}`,
           ),

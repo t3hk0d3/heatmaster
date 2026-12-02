@@ -1,10 +1,12 @@
 import { activePoint } from "./schedule.ts";
+import type { ForcedMode, HouseReason, PlannedVacation } from "./house-mode.ts";
 import type { Pending } from "./join.ts";
 import type { LabelOp } from "./labels.ts";
 import type { Membership } from "./ledger.ts";
-import type { EndRule, OutdoorMethod, Room, Season } from "./model.ts";
+import type { EndRule, HouseMode, OutdoorMethod, Room, Season } from "./model.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason, OutdoorReading } from "./outdoor.ts";
+import type { PresenceVerdict } from "./presence.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import type { ForcedSeason } from "./season.ts";
 import type { SeasonHoldStatus } from "./season-hold.ts";
@@ -155,6 +157,21 @@ export type SeasonStatus = Readonly<{
     windowMs: number;
     state: OutdoorReading["state"] | undefined;
   }>;
+}>;
+
+/**
+ * The house's mode after the tick's house step (H5–H7): the mode, since when and why, the forced
+ * mode and the planned range (each undefined when none), the presence verdict, and the instant
+ * the house last became empty by trackers.
+ */
+export type HouseStatus = Readonly<{
+  mode: HouseMode;
+  since: number;
+  reason: HouseReason;
+  forced: ForcedMode | undefined;
+  planned: PlannedVacation | undefined;
+  verdict: PresenceVerdict;
+  emptySince: number | undefined;
 }>;
 
 /** The subject id of system problems, except `transport_unusable` and `link_down`. */
