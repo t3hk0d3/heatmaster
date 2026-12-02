@@ -13,15 +13,19 @@ import {
   findProfile,
   fitted,
   forgetValve,
+  houseModeCommand,
   memberships,
   newState,
   planChange,
   restoreValve,
+  roomVacation,
   roomWeek,
   roomsOf,
   seasonCommand,
   thermostatCommand,
   tick,
+  trackerHome,
+  vacationCommand,
   validateConfig,
   withRecord,
   withRoomChoice,
@@ -42,11 +46,15 @@ import type {
   Effect,
   Event,
   ForcedSeason,
+  HouseChoice,
+  HouseState,
   Inbox,
   Ledger,
   Membership,
   Memory,
   Origin,
+  PlannedVacation,
+  PresenceInput,
   Room,
   RoomChoice,
   ContactInfo,
@@ -57,6 +65,7 @@ import type {
   ThermostatCommand,
   ThermostatState,
   TickResult,
+  TrackerReading,
   ValveSpec,
   World,
 } from "../../src/index.ts";
@@ -78,10 +87,14 @@ export type SimValveSetup = Readonly<
 
 export type SimSensorSetup = Readonly<{ ref: string; value: number; alive?: boolean }>;
 
+/** The home zone Home Assistant holds, named `Home` (a tracker in it shows `home`). */
+export const HOME_ZONE = "ha:zone.home";
+
 /**
  * `membership` is what Home Assistant says (areas and their valves); the house is live on it while
  * the `ha` link is up, and the config file's saved membership starts as it. No membership: no area
- * holds a valve.
+ * holds a valve. `trackers` are the presence trackers Home Assistant holds, by ref, with their
+ * state at the start (changed a day before it); none by default.
  */
 export type SimSetup = Readonly<{
   config: Config;
@@ -91,6 +104,7 @@ export type SimSetup = Readonly<{
   revision?: number;
   valves: readonly SimValveSetup[];
   sensors: readonly SimSensorSetup[];
+  trackers?: ReadonlyMap<string, string>;
   startMs?: number;
 }>;
 
@@ -180,6 +194,7 @@ export type SimDriver = Readonly<{
   importCopy: () => void;
   /** Copy files exist but none can be read: they may hide records, so a missing ledger locks. */
   corruptCopy: () => void;
+  /** A link goes down; the `ha` link takes the rooms' membership and presence with it. */
   linkDown: (name: string) => void;
   linkUp: (name: string) => void;
   /** Zigbee2MQTT restarts: the link is down for the next step, then the events and the replay. */
@@ -200,6 +215,22 @@ export type SimDriver = Readonly<{
    * as the runtime runs them; false when it is refused.
    */
   force: (choice: SeasonChoice) => boolean;
+  /**
+   * A house mode forced, or `auto`, from Home Assistant or the API (`houseModeCommand`): its effects
+   * run as the runtime runs them; false when it is refused.
+   */
+  house: (choice: HouseChoice) => boolean;
+  /**
+   * A planned vacation set, or cleared with undefined (`vacationCommand`): its effects run as the
+   * runtime runs them; false when it is refused.
+   */
+  vacation: (range: PlannedVacation | undefined) => boolean;
+  /**
+   * A tracker's state changes in Home Assistant. Its home value changes only between reporting
+   * states (H3); while the `ha` link is down Heatmaster sees nothing, and once it is back it reads
+   * the change from the history (H15), so the reading keeps the true instant.
+   */
+  setTracker: (ref: string, state: string) => void;
   restoreValve: (valveId: string) => void;
   forgetValve: (valveId: string) => void;
   /** The effects of one valve, optionally of one kind, with the time since the start. */
@@ -232,6 +263,18 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   for (const s of setup.sensors) {
     sensors.set(s.ref, { value: s.value, alive: s.alive ?? true, seenAt: startMs, pending: false });
   }
+  const zoneNames: ReadonlyMap<string, string | undefined> = new Map([[HOME_ZONE, "Home"]]);
+  /** A tracker's home value in `state`; undefined when the state does not report (H3). */
+  const homeOf = (ref: string, state: string | undefined): boolean | undefined =>
+    trackerHome(ref, { state, lastState: state, lastAt: undefined }, zoneNames);
+  /** What Home Assistant holds of each tracker (H3), as the link reads it once it is up. */
+  const trackers = new Map<string, TrackerReading>();
+  for (const [ref, state] of setup.trackers ?? []) {
+    const lastState = homeOf(ref, state) === undefined ? undefined : state;
+    trackers.set(ref, { state, lastState, lastAt: startMs - 24 * HOUR_MS });
+  }
+  /** When the `ha` link went down; read only while it is down. */
+  let haLostAt: number | undefined;
 
   let nowMs = startMs;
   let membership: AreaMembership = setup.membership ?? { rooms: new Map(), ignored: [] };
@@ -328,8 +371,14 @@ export function createSimDriver(setup: SimSetup): SimDriver {
         state: inbox.states.get(id),
       });
     }
-    // Rooms freeze on the saved membership while Home Assistant is down.
+    // Rooms freeze on the saved membership while Home Assistant is down, and presence is lost.
     const haUp = links.ha !== false;
+    const presence: PresenceInput = {
+      up: haUp,
+      lostAt: haUp ? undefined : haLostAt,
+      readings: new Map(trackers),
+      zoneNames,
+    };
     return {
       configState,
       stored,
@@ -349,7 +398,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       now: nowZoned(),
       thermostats,
       outdoor: undefined,
-      presence: undefined,
+      presence,
     };
   };
 
@@ -447,6 +496,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       }
       case "notifyWindowOpen":
       case "dismissWindowOpen":
+      case "notifyAway":
+      case "dismissAway":
         // Home Assistant notices: the simulator has no Home Assistant; the log keeps them.
         return;
     }
@@ -597,6 +648,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       ledger = copy;
     },
     linkDown(name) {
+      if (name === "ha" && links.ha !== false) haLostAt = nowMs;
       links[name] = false;
     },
     linkUp(name) {
@@ -655,6 +707,37 @@ export function createSimDriver(setup: SimSetup): SimDriver {
         if (!(error instanceof ChangeRefused)) throw error;
         return false;
       }
+    },
+    house(choice) {
+      deliver();
+      try {
+        executeAll(houseModeCommand(buildWorld(), choice));
+        return true;
+      } catch (error) {
+        if (!(error instanceof ChangeRefused)) throw error;
+        return false;
+      }
+    },
+    vacation(range) {
+      deliver();
+      try {
+        executeAll(vacationCommand(buildWorld(), range));
+        return true;
+      } catch (error) {
+        if (!(error instanceof ChangeRefused)) throw error;
+        return false;
+      }
+    },
+    setTracker(ref, state) {
+      const before = trackers.get(ref);
+      const home = homeOf(ref, state);
+      if (home === undefined) {
+        // Not reporting: the last reporting state and its change are kept.
+        trackers.set(ref, { state, lastState: before?.lastState, lastAt: before?.lastAt });
+        return;
+      }
+      const changed = homeOf(ref, before?.lastState) !== home;
+      trackers.set(ref, { state, lastState: state, lastAt: changed ? nowMs : before?.lastAt });
     },
     restoreValve(valveId) {
       executeAll(restoreValve(buildWorld(), valveId));
@@ -720,7 +803,8 @@ export function kindsOf(world: World): ReadonlyMap<string, Membership> {
 
 /**
  * The seven day texts a valve of the model should hold for the resolved room's week (`roomWeek`)
- * at `nowMs` under the active force `forced`, in the config's time zone, with no vacation.
+ * at `nowMs` under the active force `forced`, in the config's time zone, overlaid with the room's
+ * vacation under the saved house state `house` (`roomVacation`; none when undefined).
  */
 export function desiredTexts(
   config: Config,
@@ -729,12 +813,14 @@ export function desiredTexts(
   model: ValveModel,
   forced: ForcedSeason | undefined,
   nowMs: number,
+  house: HouseState | undefined,
 ): DayTexts {
   const room = rooms.find((r) => r.id === roomId);
   if (room === undefined) throw new Error(`no room ${roomId}`);
   const zone = config.settings.timezone ?? BUILDER_NOW.timeZoneId;
   const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone);
-  const resolved = roomWeek(config, room, forced, undefined, now);
+  const vacation = roomVacation(config, room, house, nowMs);
+  const resolved = roomWeek(config, room, forced, vacation, now);
   if (resolved === undefined) throw new Error(`no week for ${room.scheduleId}`);
   const spec = model === "trvzb" ? TRVZB_SPEC : TRV_ZBT_SPEC;
   const week = fitted(resolved, spec);
@@ -745,7 +831,7 @@ export function desiredTexts(
 
 /**
  * A valve whose own settings are what Heatmaster wants: the room's days at `nowMs` (the scenario
- * start by default, no force) in the owned group, the source external when the room has sensors,
+ * start by default, no force, no vacation) in the owned group, the source external when the room has sensors,
  * and the TRV-ZBT's active group and edit group 3. It reports only when it is asked, written to or
  * woken.
  */
@@ -758,7 +844,7 @@ export function inSyncValve(
   nowMs = SIM_START_MS,
 ): SimValveSetup {
   const room = rooms.find((r) => r.id === roomId);
-  const texts = desiredTexts(config, rooms, roomId, model, undefined, nowMs);
+  const texts = desiredTexts(config, rooms, roomId, model, undefined, nowMs, undefined);
   const select = (room?.sensors.length ?? 0) > 0 ? "remote_temperature" : "local_temperature";
   return {
     valveId,

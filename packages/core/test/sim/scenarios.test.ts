@@ -27,7 +27,7 @@ import {
   simRoom,
   valveIdOf,
 } from "./driver.ts";
-import { modelConfig, weekMissedAfterRelease, weeksMissedInRow } from "./faults.ts";
+import { TRACKER_REFS, modelConfig, weekMissedAfterRelease, weeksMissedInRow } from "./faults.ts";
 import {
   TRVZB_AUTO_TAKE_MS,
   TRVZB_WEEK_TAKE_MS,
@@ -175,6 +175,7 @@ function wantedTexts(
     model,
     activeForce(world.thermostats?.season.forced, nowMs),
     nowMs,
+    world.thermostats?.house,
   );
 }
 
@@ -509,7 +510,15 @@ describe("scenarios", () => {
         built.sim.valve(n).setup({
           days: {
             group: 1,
-            texts: desiredTexts(built.config, rooms, "new", "trvzb", undefined, built.sim.now()),
+            texts: desiredTexts(
+              built.config,
+              rooms,
+              "new",
+              "trvzb",
+              undefined,
+              built.sim.now(),
+              undefined,
+            ),
           },
         });
         built.sim.step(0);
@@ -1906,6 +1915,118 @@ describe("scenarios", () => {
         sim.restart();
         expect(sim.force("winter")).toBe(false);
         expect(sim.thermostats().season.forced).toBeUndefined();
+      });
+    });
+
+    describe("house", () => {
+      /** The plans' config, with no valve and both trackers home. */
+      const housed = (): SimDriver =>
+        createSimDriver({
+          config: modelConfig({ default: 0, alt: 1 }, false),
+          ledger: undefined,
+          valves: [],
+          sensors: [],
+          trackers: new Map(TRACKER_REFS.map((ref) => [ref, "home"])),
+        });
+      it("saves the forced mode with the occupied verdict", () => {
+        const sim = housed();
+        expect(sim.house("away")).toBe(true);
+        expect(sim.thermostats().house.forced).toEqual({
+          mode: "away",
+          at: SIM_START_MS,
+          rule: "change",
+          occupied: true,
+        });
+      });
+      it("clears it with auto", () => {
+        const sim = housed();
+        sim.house("vacation");
+        expect(sim.house("auto")).toBe(true);
+        expect(sim.thermostats().house.forced).toBeUndefined();
+      });
+      it("is refused while the config is unreadable", () => {
+        const sim = housed();
+        sim.loseConfig("corrupt");
+        sim.restart();
+        expect(sim.house("away")).toBe(false);
+        expect(sim.thermostats().house.forced).toBeUndefined();
+      });
+    });
+
+    describe("vacation", () => {
+      const housed = (): SimDriver =>
+        createSimDriver({
+          config: modelConfig({ default: 0, alt: 1 }, false),
+          ledger: undefined,
+          valves: [],
+          sensors: [],
+        });
+      it("saves the planned range", () => {
+        const sim = housed();
+        const range = { from: SIM_START_MS + HOUR_MS, until: SIM_START_MS + 3 * HOUR_MS };
+        expect(sim.vacation(range)).toBe(true);
+        expect(sim.thermostats().house.planned).toEqual(range);
+      });
+      it("clears it with undefined", () => {
+        const sim = housed();
+        sim.vacation({ from: SIM_START_MS + HOUR_MS, until: SIM_START_MS + 3 * HOUR_MS });
+        expect(sim.vacation(undefined)).toBe(true);
+        expect(sim.thermostats().house.planned).toBeUndefined();
+      });
+      it("is refused for a range that ends before it starts", () => {
+        const sim = housed();
+        expect(sim.vacation({ from: SIM_START_MS + HOUR_MS, until: SIM_START_MS })).toBe(false);
+        expect(sim.thermostats().house.planned).toBeUndefined();
+      });
+    });
+
+    describe("trackers", () => {
+      const tracked = (): SimDriver =>
+        createSimDriver({
+          config: modelConfig({ default: 0, alt: 1 }, false),
+          ledger: undefined,
+          valves: [],
+          sensors: [],
+          trackers: new Map([[TRACKER_REFS[0], "home"]]),
+        });
+      const reading = (sim: SimDriver) => sim.world().presence?.readings.get(TRACKER_REFS[0]);
+      it("start home, changed a day before the start", () => {
+        expect(reading(tracked())).toEqual({
+          state: "home",
+          lastState: "home",
+          lastAt: SIM_START_MS - 24 * HOUR_MS,
+        });
+      });
+      it("note a change of the home value at its instant", () => {
+        const sim = tracked();
+        sim.runTo(MINUTE_MS);
+        sim.setTracker(TRACKER_REFS[0], "not_home");
+        expect(reading(sim)).toEqual({
+          state: "not_home",
+          lastState: "not_home",
+          lastAt: SIM_START_MS + MINUTE_MS,
+        });
+      });
+      it("keep the last reporting state and its change through unavailable", () => {
+        const sim = tracked();
+        sim.runTo(MINUTE_MS);
+        sim.setTracker(TRACKER_REFS[0], "unavailable");
+        sim.runTo(2 * MINUTE_MS);
+        sim.setTracker(TRACKER_REFS[0], "home");
+        expect(reading(sim)).toEqual({
+          state: "home",
+          lastState: "home",
+          lastAt: SIM_START_MS - 24 * HOUR_MS,
+        });
+      });
+      it("go down with the ha link, which gives when it was lost", () => {
+        const sim = tracked();
+        sim.runTo(MINUTE_MS);
+        sim.linkDown("ha");
+        sim.runTo(2 * MINUTE_MS);
+        expect(sim.world().presence).toMatchObject({ up: false, lostAt: SIM_START_MS + MINUTE_MS });
+        sim.linkUp("ha");
+        expect(sim.world().presence).toMatchObject({ up: true, lostAt: undefined });
       });
     });
 

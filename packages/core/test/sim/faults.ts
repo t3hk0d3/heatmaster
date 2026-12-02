@@ -8,6 +8,7 @@ import type { SimDriver, SimSetup, LoggedEffect } from "./driver.ts";
 import type {
   AreaMembership,
   Config,
+  HouseChoice,
   Ledger,
   PresetName,
   Room,
@@ -51,6 +52,12 @@ export function sensorOf(room: RoomName): string {
   return `ha:sensor.${room}`;
 }
 
+/** The house's two presence trackers (tracker 0 and tracker 1); both home at the start. */
+export type Tracker = 0 | 1;
+export const TRACKER_REFS: readonly [string, string] = ["ha:person.one", "ha:person.two"];
+/** The Vacation °C of the `alt` schedule's own target. */
+export const ALT_VACATION_CELSIUS = 12;
+
 function point(time: string, preset: PresetName | number): SetPoint {
   return {
     time: Temporal.PlainTime.from(time),
@@ -88,7 +95,9 @@ export const SIM_SEASON_STARTS: readonly SeasonStart[] = [
 /**
  * A schedule of the variant `v`: Autumn/Spring runs its default week, `VARIANTS[v]`; Winter its own
  * week, the next variant; Summer its own week, the one after. So the three seasons differ on every
- * day, and a forced season changes every slot that holds another season's day.
+ * day, and a forced season changes every slot that holds another season's day. In the house modes
+ * `default` follows both; `alt` ignores Away and sets its own Vacation target,
+ * `ALT_VACATION_CELSIUS`.
  */
 function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
   const week = (shift: number) => weekOf(VARIANTS[(variant + shift) % VARIANTS.length] ?? []);
@@ -101,7 +110,16 @@ function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
       winter: { kind: "week", week: week(1) },
       summer: { kind: "week", week: week(2) },
     },
-    houseModes: {},
+    houseModes:
+      id === "alt"
+        ? {
+            away: { kind: "ignore" },
+            vacation: {
+              kind: "target",
+              target: { kind: "celsius", celsius: ALT_VACATION_CELSIUS },
+            },
+          }
+        : {},
   };
 }
 
@@ -152,7 +170,10 @@ export type Fault =
   | Readonly<{ k: "importCopy" }>
   | Readonly<{ k: "swap"; valve: Slot }>
   | Readonly<{ k: "rejoin"; valve: Slot }>
-  | Readonly<{ k: "sensor"; room: "a" | "b"; delta: number }>;
+  | Readonly<{ k: "sensor"; room: "a" | "b"; delta: number }>
+  | Readonly<{ k: "presence"; tracker: Tracker; state: "home" | "not_home" | "unavailable" }>
+  | Readonly<{ k: "house"; choice: HouseChoice }>
+  | Readonly<{ k: "vacation"; fromMin: number; lengthMin: number }>;
 
 /** What the two valves hold when Heatmaster first meets them. */
 export type Initial = Readonly<{
@@ -174,9 +195,14 @@ export type FaultPlan = Readonly<{ initial: Initial; steps: readonly Fault[]; tu
 /**
  * Which faults a plan draws from: `all`; `own`, without anything a person does at a valve, a
  * competing writer or a battery swap (P-own); `keep`, an `own` prefix, one knob turn or button
- * press, then faults that neither touch a valve by hand nor change rooms or stores (P-keep).
+ * press, then faults that neither touch a valve by hand nor change rooms or stores (P-keep);
+ * `house`, every fault but a request's fate and a competing writer, and as often a tracker's change
+ * followed by a wait of 10 or 40 min, so that Away starts and ends (house.writes).
  */
-export type Subset = "all" | "own" | "keep";
+export type Subset = "all" | "own" | "keep" | "house";
+
+/** Faults the `house` subset leaves out: a request's fate and a competing writer. */
+const NOT_HOUSE: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
 
 /** Faults that a person makes at a valve. */
 export const BY_HAND: ReadonlySet<Fault["k"]> = new Set(["knob", "button", "person"]);
@@ -303,6 +329,20 @@ const person: fc.Arbitrary<PersonKind> = fc.oneof(
 
 const seconds = fc.constantFrom(30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400);
 
+/** A tracker coming home, leaving, or no longer reporting. */
+const presenceFault: fc.Arbitrary<Fault> = fc
+  .record({
+    tracker: fc.constantFrom<Tracker>(0, 1),
+    state: fc.constantFrom<"home" | "not_home" | "unavailable">(
+      "home",
+      "home",
+      "not_home",
+      "not_home",
+      "unavailable",
+    ),
+  })
+  .map((r): Fault => ({ k: "presence", ...r }));
+
 function faultArbitrary(crashy: boolean): fc.Arbitrary<Fault> {
   const weight = (normal: number, heavy: number): number => (crashy ? heavy : normal);
   return fc.oneof(
@@ -396,6 +436,22 @@ function faultArbitrary(crashy: boolean): fc.Arbitrary<Fault> {
         })
         .map((r): Fault => ({ k: "sensor", ...r })),
     },
+    { weight: 12, arbitrary: presenceFault },
+    {
+      weight: 2,
+      arbitrary: fc
+        .constantFrom<HouseChoice>("auto", "home", "away", "vacation")
+        .map((choice): Fault => ({ k: "house", choice })),
+    },
+    {
+      weight: 2,
+      arbitrary: fc
+        .record({
+          fromMin: fc.constantFrom(-30, 0, 20, 90, 600, 1440, 4320),
+          lengthMin: fc.constantFrom(30, 120, 720, 1440, 2880, 10080),
+        })
+        .map((r): Fault => ({ k: "vacation", ...r })),
+    },
   );
 }
 
@@ -420,6 +476,19 @@ export function faultPlan(
       return fc.record({ initial, steps: steps(() => true, 4, 40), turn });
     case "own":
       return fc.record({ initial, steps: steps(ownFault, 4, 40), turn });
+    case "house": {
+      // A tracker's change, then long enough for Away to start (its 30 min delay) or not.
+      const settled = fc
+        .tuple(presenceFault, fc.constantFrom(600, 2400))
+        .map(([fault, s]): Fault[] => [fault, { k: "wait", seconds: s }]);
+      const other = faultArbitrary(crashy)
+        .filter((f) => !NOT_HOUSE.has(f.k))
+        .map((f): Fault[] => [f]);
+      const houseSteps = fc
+        .array(fc.oneof(other, settled), { minLength: 3, maxLength: 24, size: "large" })
+        .map((groups) => groups.flat());
+      return fc.record({ initial, steps: houseSteps, turn });
+    }
     case "keep":
       return fc
         .record({
@@ -495,10 +564,15 @@ export type StepInfo = Readonly<{
 /** A knob turn or button press at a valve: when, and what the valve showed right after it. */
 export type TurnMade = Readonly<{ at: number; valve: Slot; truth: ValveTruth }>;
 
+/** A fault of the plan, and when the rig applied it. */
+export type AppliedFault = Readonly<{ at: number; fault: Fault }>;
+
 export type Rig = Readonly<{
   sim: SimDriver;
   /** Every knob turn and button press the plan made, oldest first. */
   turns: readonly TurnMade[];
+  /** Every fault the rig applied, oldest first (a wait when it began). */
+  applied: readonly AppliedFault[];
   /** What the user last asked for: the config the rig submits. */
   model: () => Config;
   joins: readonly Join[];
@@ -551,7 +625,8 @@ function modelRooms(placement: Placement): readonly Room[] {
 
 /**
  * The document the user asks for: an entry for each of `a`, `b` and `c`, `b` on `alt`, each
- * schedule with its season weeks (`scheduleOf`), and the plans' season starts.
+ * schedule with its season weeks and house modes (`scheduleOf`), the plans' season starts, and the
+ * two trackers (`TRACKER_REFS`) with the default house-mode settings.
  */
 export function modelConfig(
   schedules: Readonly<Record<ScheduleName, Variant>>,
@@ -564,7 +639,11 @@ export function modelConfig(
     schedules: [scheduleOf("default", schedules.default), scheduleOf("alt", schedules.alt)],
   });
   const seasons = { ...made.settings.seasons, starts: SIM_SEASON_STARTS };
-  const config = { ...made, settings: { ...made.settings, seasons } };
+  const houseModes = {
+    ...made.settings.houseModes,
+    presence: { ...made.settings.houseModes.presence, trackers: TRACKER_REFS },
+  };
+  const config = { ...made, settings: { ...made.settings, seasons, houseModes } };
   return intervalMs === undefined
     ? config
     : { ...config, settings: { ...config.settings, externalWriteIntervalMs: intervalMs } };
@@ -615,6 +694,7 @@ export function createRig(start: Initial): Rig {
     ledger: { records: new Map(), released: [] },
     valves: factorySetup(start),
     sensors: ROOM_NAMES.filter((n) => n !== "c").map((n) => ({ ref: sensorOf(n), value: 20 })),
+    trackers: new Map(TRACKER_REFS.map((ref) => [ref, "home"])),
   });
   const state: FaultState = {
     fates: [[], []],
@@ -636,6 +716,7 @@ export function createRig(start: Initial): Rig {
   let movedInFlight = false;
   const joins: Join[] = [];
   const turns: TurnMade[] = [];
+  const applied: AppliedFault[] = [];
   let cut = false;
   const observers: ((info: StepInfo) => void)[] = [];
 
@@ -809,6 +890,7 @@ export function createRig(start: Initial): Rig {
   };
 
   const apply = (fault: Fault): void => {
+    applied.push({ at: sim.now(), fault });
     switch (fault.k) {
       case "wait":
         state.retry?.();
@@ -941,6 +1023,18 @@ export function createRig(start: Initial): Rig {
       case "rejoin":
         sim.rejoin(VALVE_IDS[fault.valve]);
         return;
+      case "presence":
+        sim.setTracker(TRACKER_REFS[fault.tracker], fault.state);
+        return;
+      case "house":
+        // Forcing a house mode is state, not config (H7): a refusal leaves nothing to undo.
+        sim.house(fault.choice);
+        return;
+      case "vacation": {
+        const from = sim.now() + fault.fromMin * MINUTE_MS;
+        sim.vacation({ from, until: from + fault.lengthMin * MINUTE_MS });
+        return;
+      }
     }
   };
 
@@ -959,6 +1053,7 @@ export function createRig(start: Initial): Rig {
   return {
     sim,
     turns,
+    applied,
     model: () => modelConfig(schedules, hold, intervalMs),
     joins,
     onStep: (fn) => {

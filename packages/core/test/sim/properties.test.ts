@@ -11,6 +11,8 @@ import {
   configToRaw,
   START_TOKENS,
   GROUPS,
+  REFILL_MS,
+  absenceCelsius,
   clampTarget,
   confirmedWeek,
   effectivePresets,
@@ -18,6 +20,7 @@ import {
   findProfile,
   fitted,
   groupOf,
+  houseModeSetting,
   reconcile,
   resolveRooms,
   resolveWeek,
@@ -25,6 +28,8 @@ import {
   roomVacation,
   roomWeek,
   sensorId,
+  vacationSpans,
+  vacationWeek,
   weekKey,
 } from "../../src/index.ts";
 import { Z2M_DAY_PAYLOAD, Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
@@ -32,6 +37,7 @@ import {
   HOUR_MS,
   MINUTE_MS,
   SIM_START_MS,
+  STEP_MS,
   createSimDriver,
   desiredTexts,
   inSyncValve,
@@ -40,11 +46,13 @@ import {
   resolvedRooms,
 } from "./driver.ts";
 import {
+  ALT_VACATION_CELSIUS,
   BY_HAND,
   MODELS,
   NOT_KEPT,
   ROOM_NAMES,
   SLOTS,
+  TRACKER_REFS,
   VALVE_IDS,
   createRig,
   faultPlan,
@@ -62,13 +70,18 @@ import type {
   Config,
   Effect,
   ForcedSeason,
+  HouseState,
   Ledger,
   Room,
+  RoomStatus,
   Season,
   SeasonStart,
   SettingKey,
   SettingValue,
   Thermostat,
+  ThermostatState,
+  TickResult,
+  ValveMemory,
   ValveRecord,
   Week,
   Weekday,
@@ -96,7 +109,8 @@ const IDS = [
   "convergence.values",
   "convergence.zbtDays",
   "convergence.releasing",
-  "convergence.composite",
+  "convergence.overlaid",
+  "convergence.away",
   "budget.perValve",
   "budget.perGroup",
   "budget.refreshBackoff",
@@ -120,6 +134,8 @@ const IDS = [
   "season.slots",
   "season.writes.held",
   "season.writes.dateChange",
+  "house.writes.held",
+  "house.writes.arrival",
 ] as const;
 type Id = (typeof IDS)[number];
 
@@ -452,6 +468,28 @@ function reportedOf(valve: SimValve): Record<string, unknown> {
 
 // Convergence ------------------------------------------------------------------------------------
 
+/**
+ * The Away °C a room's valves are held at, as the test reads H11 and D1 over the saved state: the
+ * house is in Away, the room's schedule does not ignore it, the room is on its schedule (an override
+ * runs exempt, a room that is off is not held), and neither its window nor its season hold holds
+ * the valves (`status`, the room's status after the tick). Undefined otherwise. The plans'
+ * schedules never ignore Vacation, so Vacation never puts a room in Away here.
+ */
+function awayCelsius(
+  config: Config,
+  room: Room,
+  state: ThermostatState,
+  status: RoomStatus | undefined,
+): number | undefined {
+  const schedule = config.schedules.find((s) => s.id === room.scheduleId);
+  if (state.house.mode !== "away" || schedule === undefined) return undefined;
+  if ((state.rooms.get(room.id) ?? SCHEDULE).kind !== "schedule") return undefined;
+  if (status?.window?.holdsValves === true || status?.season?.holdsValves === true) {
+    return undefined;
+  }
+  return absenceCelsius(config, room, houseModeSetting(schedule, "away"), "away");
+}
+
 function converge(rig: Rig, found: (id: Id, text: string) => void): void {
   const { sim } = rig;
   const world = sim.world();
@@ -468,6 +506,7 @@ function converge(rig: Rig, found: (id: Id, text: string) => void): void {
   const kinds = kindsOf(world);
   const nowMs = world.now.epochMilliseconds;
   const forced = activeForce(world.thermostats?.season.forced, nowMs);
+  const state = world.thermostats;
   for (const slot of SLOTS) {
     const valveId = VALVE_IDS[slot];
     const model = MODELS[slot];
@@ -478,20 +517,31 @@ function converge(rig: Rig, found: (id: Id, text: string) => void): void {
     const room = rooms.find((r) => r.valves.some((v) => v.valveId === valveId));
     if (room === undefined) continue;
     const truth = sim.valve(valveId).truth();
-    const wanted = desiredTexts(config, rooms, room.id, model, forced, nowMs);
+    const wanted = desiredTexts(config, rooms, room.id, model, forced, nowMs, state?.house);
     const days = truth.schedules[model === "trvzb" ? 1 : 3];
     const text = JSON.stringify(days);
     if (text !== JSON.stringify(wanted)) {
       const message = `${valveId} in ${room.id}: days ${text}, wanted ${JSON.stringify(wanted)}`;
       found(model === "trvzb" ? "convergence.values" : "convergence.zbtDays", message);
-      found("convergence.composite", message);
+      found("convergence.overlaid", message);
     }
     if (model === "trv_zbt" && truth.activeGroup !== 3) {
       found("convergence.values", `${valveId}: active group ${String(truth.activeGroup)}`);
     }
-    // Every room stays on its schedule in these plans, so its valves end in auto.
-    if (truth.mode !== "auto")
+    // Every room stays on its schedule in these plans, so its valves end in auto, or, in Away, in
+    // heat at the Away °C.
+    const status = sim.lastResult()?.rooms.get(room.id);
+    const away = state === undefined ? undefined : awayCelsius(config, room, state, status);
+    if (away !== undefined) {
+      if (truth.mode !== "heat" || truth.setpoint !== away) {
+        found(
+          "convergence.away",
+          `${valveId} in ${room.id}: ${truth.mode} ${String(truth.setpoint)} in Away, wanted heat ${String(away)}`,
+        );
+      }
+    } else if (truth.mode !== "auto") {
       found("mode.managed", `${valveId}: mode ${truth.mode} after quiesce`);
+    }
     const hasSensor = room.sensors.some((s) => sensorId(s).length > 0);
     // A valve that is off is not fed, so Heatmaster leaves its source alone.
     if (hasSensor && truth.mode === "off") continue;
@@ -550,13 +600,15 @@ function seasonOfDate(
  * The days a valve of the room should hold at `nowMs` by S3, computed apart from the core: slot
  * `d` holds the day of the season in force on the first date, from the date of
  * `nowMs − SCHEDULE_SKEW_MS`, whose weekday is `d`; a season run as `default` or `off` gives the
- * default week's day.
+ * default week's day. The room's vacation under the saved house state (`roomVacation`) is laid
+ * over it (`vacationWeek`, H9).
  */
 function seasonSlots(
   config: Config,
   room: Room,
   valveId: string,
   forced: ForcedSeason | undefined,
+  house: HouseState | undefined,
   nowMs: number,
   zone: string,
 ): DayTexts {
@@ -574,7 +626,14 @@ function seasonSlots(
     week[day] = setting.kind === "week" ? setting.week[day] : schedule.defaultWeek[day];
   }
   const spec = slotOf(valveId) === 0 ? TRVZB_SPEC : TRV_ZBT_SPEC;
-  const days = fitted(resolveWeek(week, effectivePresets(config, room)), spec).days;
+  const resolved = resolveWeek(week, effectivePresets(config, room));
+  const vacation = roomVacation(config, room, house, nowMs);
+  const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone);
+  const overlaid =
+    vacation === undefined
+      ? resolved
+      : vacationWeek(resolved, vacation.spans, vacation.celsius, now);
+  const days = fitted(overlaid, spec).days;
   const texts = {} as Record<Weekday, string>;
   for (const day of WEEKDAYS) texts[day] = encodeDay(days[day], spec.slotCount);
   return texts;
@@ -605,6 +664,7 @@ function checkSlots(sim: SimDriver, found: (id: Id, text: string) => void): void
         room,
         valveId,
         world.thermostats?.season.forced,
+        world.thermostats?.house,
         nowMs,
         world.now.timeZoneId,
       );
@@ -635,12 +695,13 @@ function daysWritten(valveId: string, effect: Effect): Partial<Record<Weekday, s
 /**
  * season.writes: in a plan without a fate or compete fault, at every tick, for each valve:
  * - held: no unmarked day write carries a day the valve's slot held just before the tick;
+ *   `heldId` is the id it is reported under (`house.writes.held` in a plan with house faults);
  * - dateChange: when the valve held the room's whole week of the tick before, and the week now
- *   differs from it only because time moved (the same config and saved force, read at both
- *   instants), the tick writes at most one slot to it.
+ *   differs from it only because time moved (the same config, saved force and vacation spans,
+ *   read at both instants), the tick writes at most one slot to it.
  * A write is marked when its record in the tick's memory says so (a start or a 24 h re-assert).
  */
-function watchSeasonWrites(rig: Rig, found: (id: Id, text: string) => void): void {
+function watchSeasonWrites(rig: Rig, heldId: Id, found: (id: Id, text: string) => void): void {
   const { sim } = rig;
   let before = new Map<string, DayTexts | undefined>();
   let previousMs: number | undefined;
@@ -659,9 +720,34 @@ function watchSeasonWrites(rig: Rig, found: (id: Id, text: string) => void): voi
       return false;
     }
     const saved = world.thermostats?.season.forced;
+    // The house the tick read, and the one it saved: a change of its spans is no date change.
+    const house = world.thermostats?.house;
+    const after = sim.thermostats().house;
+    if (
+      house === undefined ||
+      JSON.stringify(vacationSpans(house, nowMs)) !== JSON.stringify(vacationSpans(after, nowMs))
+    ) {
+      return false;
+    }
     const model = MODELS[slotOf(valveId)];
-    const was = desiredTexts(config, rooms, room.id, model, activeForce(saved, lastMs), lastMs);
-    const now = desiredTexts(config, rooms, room.id, model, activeForce(saved, nowMs), nowMs);
+    const was = desiredTexts(
+      config,
+      rooms,
+      room.id,
+      model,
+      activeForce(saved, lastMs),
+      lastMs,
+      house,
+    );
+    const now = desiredTexts(
+      config,
+      rooms,
+      room.id,
+      model,
+      activeForce(saved, nowMs),
+      nowMs,
+      house,
+    );
     const held = JSON.stringify(before.get(valveId));
     return JSON.stringify(was) !== JSON.stringify(now) && held === JSON.stringify(was);
   };
@@ -679,7 +765,7 @@ function watchSeasonWrites(rig: Rig, found: (id: Id, text: string) => void): voi
         slots += Object.keys(written).length;
         for (const [day, text] of Object.entries(written)) {
           if (held?.[day as Weekday] === text) {
-            found("season.writes.held", `${tag}: wrote ${day} ${text}, which it held`);
+            found(heldId, `${tag}: wrote ${day} ${text}, which it held`);
           }
         }
       }
@@ -735,7 +821,8 @@ function describeState(t: Thermostat): string {
 /**
  * What the room's thermostat becomes after a turn that left the valve showing `truth`, or
  * undefined where a known limit of the spec leaves it unseen: a TRV-ZBT on its schedule turned to
- * a value of its week, or while its desired week is not confirmed on it. A TRV-ZBT put in `auto`
+ * a value of its week, or while its desired week is not confirmed on it, or a valve turned to the
+ * Away hold's own `heat` at the Away °C in a room the hold holds (`awayCelsius`). A TRV-ZBT put in `auto`
  * from another mode while the room is not on its schedule takes the room back to it, as
  * `personThermostat` does.
  */
@@ -768,6 +855,13 @@ function expectedAfter(sim: SimDriver, turn: TurnMade): Thermostat | undefined {
     return { kind: "off", rule: "manual", endsAt: undefined, origin, since: 0 };
   }
   const current = thermostatOf(sim, room.id);
+  const state = world.thermostats;
+  const status = sim.lastResult()?.rooms.get(room.id);
+  const away =
+    config === undefined || state === undefined
+      ? undefined
+      : awayCelsius(config, room, state, status);
+  if (truth.mode === "heat" && truth.setpoint === away) return undefined;
   if (
     truth.mode === "auto" &&
     current.kind !== "schedule" &&
@@ -888,7 +982,8 @@ function watchThermostats(
 /**
  * P-one: once quiesced and idle long enough for the tokens to refill, a knob is turned; with
  * links up and no fault from then on, 3 min later every live valve of the room shows what the
- * room's thermostat wants of it: `heat` at an override's target, `off`, or `auto` on its schedule.
+ * room's thermostat wants of it: `heat` at an override's target, `off`, or `auto` on its schedule,
+ * which in Away is `heat` at the Away °C (`awayCelsius`).
  */
 function oneTurn(
   rig: Rig,
@@ -912,14 +1007,23 @@ function oneTurn(
   sim.valve(valveId).knob(clicks, sim.now());
   rig.advance(3 * MINUTE_MS, 5 * 1000);
   const t = thermostatOf(sim, placed.room.id);
-  const kinds = kindsOf(sim.world());
+  const world = sim.world();
+  const kinds = kindsOf(world);
+  const config = world.stored?.config;
+  const status = sim.lastResult()?.rooms.get(placed.room.id);
+  const away =
+    config === undefined || world.thermostats === undefined
+      ? undefined
+      : awayCelsius(config, placed.room, world.thermostats, status);
   for (const { valveId: id } of placed.room.valves) {
     if (kinds.get(id) !== "managed" || !sim.valve(id).isAwake()) continue;
     const truth = sim.valve(id).truth();
     const ok =
       t.kind === "override"
         ? truth.mode === "heat" && truth.setpoint === t.target
-        : truth.mode === (t.kind === "off" ? "off" : "auto");
+        : away !== undefined
+          ? truth.mode === "heat" && truth.setpoint === away
+          : truth.mode === (t.kind === "off" ? "off" : "auto");
     if (!ok) {
       found(
         "one.matches",
@@ -929,9 +1033,121 @@ function oneTurn(
   }
 }
 
+// House modes (plan 3d) ---------------------------------------------------------------------------
+
+/** Kinds of fault that change the house's presence, its forced mode or its planned vacation. */
+const HOUSE_FAULTS: ReadonlySet<Fault["k"]> = new Set(["presence", "house", "vacation"]);
+/** Faults that leave an arrival's check standing: a wait, a tracker, a room sensor. */
+const QUIET_FAULTS: ReadonlySet<Fault["k"]> = new Set(["wait", "presence", "sensor"]);
+
+/** How long until the valve holds `n` tokens (pacing), from its memory at `nowMs`. */
+function tokenWait(vm: ValveMemory | undefined, n: number, nowMs: number): number {
+  if (vm === undefined) return 0;
+  const level = Math.min(
+    BUCKET * REFILL_MS,
+    Math.round(vm.tokens * REFILL_MS) + Math.max(0, nowMs - vm.tokensAt),
+  );
+  return Math.max(0, n * REFILL_MS - level);
+}
+
+/** A valve the Away hold held when the house's occupants arrived, and when it must show it. */
+type ArrivalCheck = Readonly<{ valveId: string; roomId: string; at: number; dueAt: number }>;
+
+/**
+ * house.writes.arrival: in a plan without a fate or compete fault, when an arrival ends Away (the
+ * house goes from `away` to `home` by presence, on a verdict by trackers), every managed valve the Away hold
+ * held the tick before shows what its room's thermostat wants within one tick plus pacing: `heat`
+ * at an override's target, `off`, or `auto` at a value of today's desired day. Pacing allows a
+ * second tick and the wait for a second token, as a day write of the valve's own may take the
+ * arrival's tick (one group per valve per tick, the schedule first). A check is dropped when,
+ * before it is due, a fault other than a wait, a tracker or a sensor comes, the `z2m` link is down,
+ * the valve sleeps, writes are held, a store is unreadable, the valve leaves the room, or the house
+ * leaves Home; and when a window, a season hold or a house hold holds the room when it is due.
+ */
+function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
+  const { sim } = rig;
+  let previous: Readonly<{ result: TickResult; world: World }> | undefined;
+  let checks: ArrivalCheck[] = [];
+  rig.onStep(({ world, result }) => {
+    const nowMs = world.now.epochMilliseconds;
+    const before = previous;
+    previous = { result, world };
+    const config = world.stored?.config;
+    if (
+      before?.result.house?.mode === "away" &&
+      result.house?.mode === "home" &&
+      result.house.reason === "presence" &&
+      result.house.verdict.reason === "trackers"
+    ) {
+      for (const room of resolvedRooms(before.world)) {
+        if (before.result.rooms.get(room.id)?.house?.holdsValves !== true) continue;
+        for (const { valveId } of room.valves) {
+          const vm = world.memory.valves.get(valveId);
+          const dueAt = nowMs + 2 * STEP_MS + tokenWait(vm, 2, nowMs);
+          checks.push({ valveId, roomId: room.id, at: nowMs, dueAt });
+        }
+      }
+    }
+    const kinds = kindsOf(world);
+    const rooms = resolvedRooms(world);
+    const disturbed = (check: ArrivalCheck): boolean =>
+      rig.applied.some((a) => a.at >= check.at && !QUIET_FAULTS.has(a.fault.k)) ||
+      world.links.z2m === false ||
+      !sim.valve(check.valveId).isAwake() ||
+      config === undefined ||
+      config.settings.holdWrites ||
+      world.configState !== "ok" ||
+      world.ledger === undefined ||
+      result.house?.mode !== "home" ||
+      kinds.get(check.valveId) !== "managed" ||
+      rooms.find((r) => r.id === check.roomId)?.valves.some((v) => v.valveId === check.valveId) !==
+        true;
+    checks = checks.filter((check) => !disturbed(check));
+    const due = checks.filter((check) => nowMs >= check.dueAt);
+    checks = checks.filter((check) => nowMs < check.dueAt);
+    for (const check of due) {
+      const status = result.rooms.get(check.roomId);
+      const room = rooms.find((r) => r.id === check.roomId);
+      if (
+        config === undefined ||
+        room === undefined ||
+        status?.window?.holdsValves === true ||
+        status?.season?.holdsValves === true ||
+        status?.house !== undefined
+      ) {
+        continue;
+      }
+      const t = thermostatOf(sim, check.roomId);
+      const truth = sim.valve(check.valveId).truth();
+      let ok: boolean;
+      if (t.kind === "override") ok = truth.mode === "heat" && truth.setpoint === t.target;
+      else if (t.kind === "off") ok = truth.mode === "off";
+      else {
+        const forced = activeForce(world.thermostats?.season.forced, nowMs);
+        const vacation = roomVacation(config, room, world.thermostats?.house, nowMs);
+        const week = roomWeek(config, room, forced, vacation, world.now);
+        const spec = slotOf(check.valveId) === 0 ? TRVZB_SPEC : TRV_ZBT_SPEC;
+        const today =
+          week === undefined
+            ? []
+            : fitted(week, spec).days[WEEKDAYS[world.now.dayOfWeek - 1] ?? "mon"].map(
+                (p) => p.temperature,
+              );
+        ok = truth.mode === "auto" && today.includes(truth.setpoint);
+      }
+      if (!ok) {
+        found(
+          "house.writes.arrival",
+          `${check.valveId} in ${check.roomId}: ${truth.mode} ${String(truth.setpoint)} at ${world.now.toPlainDateTime().toString()}, ${String((nowMs - check.at) / 1000)}s after the arrival; the room is ${describeState(t)}`,
+        );
+      }
+    }
+  });
+}
+
 // Running a plan ---------------------------------------------------------------------------------
 
-/** The faults season.writes leaves out: a request's fate and a competing writer. */
+/** The faults season.writes and house.writes leave out: a request's fate and a competing writer. */
 const FATED: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
 
 const memo = new Map<string, Report>();
@@ -956,7 +1172,11 @@ function execute(
     add,
   );
   const thermostats = watchThermostats(rig, plan, add);
-  if (!plan.steps.some((s) => FATED.has(s.k))) watchSeasonWrites(rig, add);
+  if (!plan.steps.some((s) => FATED.has(s.k))) {
+    const house = plan.steps.some((s) => HOUSE_FAULTS.has(s.k));
+    watchSeasonWrites(rig, house ? "house.writes.held" : "season.writes.held", add);
+    watchArrivals(rig, add);
+  }
   watch(rig, add);
   // season.slots: at quiesce, and at every step of the idle hours before P-one's turn.
   let quiesced = false;
@@ -1037,9 +1257,13 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       propertyTest("no valve is left in releasing unless it is unreachable", [
         "convergence.releasing",
       ]);
-      propertyTest("every valve's slots equal the composite week at quiesce", [
-        "convergence.composite",
+      propertyTest("every valve's slots equal the room's overlaid week at quiesce", [
+        "convergence.overlaid",
       ]);
+      propertyTest(
+        "every valve of a room in away (not exempt, not held above) is in heat at the Away °C",
+        ["convergence.away"],
+      );
     });
   });
 
@@ -1059,6 +1283,21 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       propertyTest("no tick writes more than one slot per valve for a date change alone", [
         "season.writes.dateChange",
       ]);
+    });
+  });
+
+  describe("house.writes", () => {
+    describe("Without a fate or compete fault", () => {
+      propertyTest(
+        "no unmarked day write carries a day the valve's slot already holds",
+        ["house.writes.held"],
+        { subset: "house" },
+      );
+      propertyTest(
+        "an arrival reaches every valve's mode and setpoint within one tick plus pacing",
+        ["house.writes.arrival"],
+        { subset: "house" },
+      );
     });
   });
 
@@ -1548,17 +1787,21 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
           const days = daysWritten(valveId, effect);
           return Object.keys(days).length === 0 ? [] : [{ at, days }];
         });
-    /** The texts a valve of the room should hold at `nowMs` under `forced`, in the rig's config. */
+    /**
+     * The texts a valve of the room should hold at `nowMs` under `forced`, in the rig's config,
+     * with the vacation of the house state `house` (none when undefined).
+     */
     const textsAt = (
       rig: Rig,
       roomId: RoomName,
       slot: Slot,
       forced: ForcedSeason | undefined,
       nowMs: number,
+      house?: HouseState,
     ): DayTexts => {
       const config = rig.model();
       const rooms = resolveRooms(config, modelMembership(["a", "b"])).rooms;
-      return desiredTexts(config, rooms, roomId, MODELS[slot], forced, nowMs);
+      return desiredTexts(config, rooms, roomId, MODELS[slot], forced, nowMs, house);
     };
     const ROOM_OF: Readonly<Record<Slot, RoomName>> = { 0: "a", 1: "b" };
     /**
@@ -1814,6 +2057,266 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       );
     });
 
+    /** Each valve's room's Vacation °C: `a` follows the house's (frost), `b` (`alt`) its own. */
+    const vacationCelsius = (rig: Rig, slot: Slot): number =>
+      slot === 0 ? rig.model().presets.frost : ALT_VACATION_CELSIUS;
+    /** The thermostat writes (a mode or a setpoint) to a valve from `fromMs` to `toMs`. */
+    const thermostatWrites = (rig: Rig, valveId: string, fromMs: number, toMs: number) =>
+      rig.sim
+        .log()
+        .filter(({ at, effect }) => at >= fromMs && at <= toMs && valveOf(effect) === valveId)
+        .filter(({ effect }) => {
+          const payload = payloadOf(rig.sim, valveId, effect);
+          return (
+            effect.kind === "publishSetpoint" ||
+            (payload !== undefined &&
+              (Object.hasOwn(payload, Z2M_KEYS.mode) || Object.hasOwn(payload, Z2M_KEYS.setpoint)))
+          );
+        });
+    /** The day a valve runs today: its group's slot for the weekday of `now`. */
+    const runningToday = (
+      rig: Rig,
+      slot: Slot,
+      now: Temporal.ZonedDateTime,
+    ): string | undefined => {
+      const truth = rig.sim.valve(VALVE_IDS[slot]).truth();
+      const day = WEEKDAYS[now.dayOfWeek - 1] ?? "mon";
+      return truth.schedules[slot === 0 ? 1 : truth.activeGroup]?.[day];
+    };
+
+    // Into the next day: a range that ends on its start day composes room a's five-point winter day
+    // into seven points, so the day keeps its normal points (H9's six points). Home Assistant is
+    // down from 09:58 to 10:35 and Heatmaster restarts inside the range, at 10:30. (A restart just
+    // before the start makes the TRVZB's first message after it its own report at the 10:00 point,
+    // in the second of the start write, which that message cannot confirm (M14): plan 1 sends the
+    // week again.)
+    describe("With a planned range across a restart and the link down at its start", () => {
+      const setAt = msOf("2026-11-16T18:00");
+      const fromAt = msOf("2026-11-17T10:00");
+      const untilAt = msOf("2026-11-18T12:00");
+      const downAt = msOf("2026-11-17T09:58");
+      const restartAt = msOf("2026-11-17T10:30");
+      /** The restart's aftermath: two hours, well before the range's next date. */
+      const quietUntil = msOf("2026-11-17T12:30");
+      const plan: FaultPlan = {
+        initial,
+        steps: [
+          waitTo(STEPS_START_MS, "2026-11-16T18:00"),
+          {
+            k: "vacation",
+            fromMin: (fromAt - setAt) / MINUTE_MS,
+            lengthMin: (untilAt - fromAt) / MINUTE_MS,
+          },
+          waitTo(setAt, "2026-11-17T09:58"),
+          { k: "link", name: "ha", up: false },
+          waitTo(downAt, "2026-11-17T10:30"),
+          { k: "restart" },
+          waitTo(restartAt, "2026-11-17T10:35"),
+          { k: "link", name: "ha", up: true },
+          waitTo(msOf("2026-11-17T10:35"), "2026-11-18T12:30"),
+        ],
+      };
+      /** Per step inside the range, each valve that did not run at its room's Vacation °C. */
+      const notFlat: string[] = [];
+      /** The house state as saved, the step after the restart. */
+      let saved: HouseState | undefined;
+      const run = lazily(() =>
+        execute(plan, (watched, found) => {
+          slotsFrom(watched, found, "2026-11-16T15:00", "2026-11-18T12:30");
+          watched.onStep(({ world }) => {
+            const nowMs = world.now.epochMilliseconds;
+            if (nowMs === restartAt + STEP_MS) saved = watched.sim.thermostats().house;
+            if (nowMs < fromAt || nowMs >= untilAt) return;
+            for (const slot of SLOTS) {
+              const truth = watched.sim.valve(VALVE_IDS[slot]).truth();
+              if (truth.mode !== "auto" || truth.setpoint !== vacationCelsius(watched, slot)) {
+                notFlat.push(
+                  `${VALVE_IDS[slot]} at ${world.now.toPlainTime().toString()}: ${truth.mode} ${String(truth.setpoint)}`,
+                );
+              }
+            }
+          });
+        }),
+      );
+      it(
+        "the valves run the flat days from the start",
+        () => {
+          nothingBroken(run().report);
+          expect(saved?.planned).toEqual({ from: fromAt, until: untilAt });
+          expect(notFlat).toEqual([]);
+        },
+        PLAN_MS,
+      );
+      it(
+        "no write burst follows the restart",
+        () => {
+          const { rig } = run();
+          // The TRVZB: only its marked whole week, as at every start, which already carries the
+          // range's flat Tuesday. The TRV-ZBT, whose days are read back and were written ahead:
+          // nothing. Neither gets a mode or a setpoint.
+          const trvzb = dayWrites(rig, VALVE_IDS[0], restartAt, quietUntil);
+          expect(trvzb).toHaveLength(1);
+          const at = trvzb[0]?.at ?? 0;
+          expect(trvzb[0]?.days).toEqual(textsAt(rig, "a", 0, undefined, at, saved));
+          expect(dayWrites(rig, VALVE_IDS[1], restartAt, quietUntil)).toEqual([]);
+          for (const valveId of VALVE_IDS) {
+            expect(thermostatWrites(rig, valveId, restartAt, quietUntil), valveId).toEqual([]);
+          }
+        },
+        PLAN_MS,
+      );
+    });
+
+    describe("With away for 25 h, then an arrival at 23:30", () => {
+      const arrivalAt = msOf("2026-11-17T23:30");
+      const plan: FaultPlan = {
+        initial,
+        steps: [
+          waitTo(STEPS_START_MS, "2026-11-16T22:00"),
+          { k: "presence", tracker: 0, state: "not_home" },
+          { k: "presence", tracker: 1, state: "not_home" },
+          waitTo(msOf("2026-11-16T22:00"), "2026-11-17T23:30"),
+          { k: "presence", tracker: 0, state: "home" },
+          waitTo(arrivalAt, "2026-11-18T00:01"),
+        ],
+      };
+      /** The house's mode at every step. */
+      const modes: { at: number; mode: string | undefined }[] = [];
+      /** Each valve in auto at a day of its own while its room is in Vacation. */
+      const unconfirmed: string[] = [];
+      /** Each valve's Tuesday and Wednesday slots at 23:59:30. */
+      const slotsBefore: Partial<Record<Slot, Readonly<{ tue: string; wed: string }>>> = {};
+      const run = lazily(() =>
+        execute(plan, (watched) => {
+          watched.onStep(({ world, result }) => {
+            const nowMs = world.now.epochMilliseconds;
+            modes.push({ at: nowMs, mode: result.house?.mode });
+            if (nowMs === msOf("2026-11-17T23:59:30")) {
+              for (const slot of SLOTS) {
+                const truth = watched.sim.valve(VALVE_IDS[slot]).truth();
+                const days = truth.schedules[slot === 0 ? 1 : truth.activeGroup];
+                if (days !== undefined) slotsBefore[slot] = { tue: days.tue, wed: days.wed };
+              }
+            }
+            const house = watched.sim.thermostats().house;
+            for (const slot of SLOTS) {
+              const status = result.rooms.get(ROOM_OF[slot]);
+              if (status?.house?.mode !== "vacation") continue;
+              const truth = watched.sim.valve(VALVE_IDS[slot]).truth();
+              const wanted = textsAt(watched, ROOM_OF[slot], slot, undefined, nowMs, house);
+              const day = WEEKDAYS[world.now.dayOfWeek - 1] ?? "mon";
+              if (
+                truth.mode === "auto" &&
+                truth.setpoint !== vacationCelsius(watched, slot) &&
+                runningToday(watched, slot, world.now) !== wanted[day]
+              ) {
+                unconfirmed.push(
+                  `${VALVE_IDS[slot]} at ${world.now.toPlainTime().toString()}: auto ${String(truth.setpoint)}`,
+                );
+              }
+            }
+          });
+        }),
+      );
+      it(
+        "today's and tomorrow's slots return to normal",
+        () => {
+          const { report, rig } = run();
+          nothingBroken(report);
+          // Empty from the tick at 22:00:30: Away 30 min later, Vacation 24 h after that, home at
+          // the tick that sees the arrival.
+          const at = (text: string) => modes.find((m) => m.at === msOf(text))?.mode;
+          expect(at("2026-11-16T22:30")).toBe("home");
+          expect(at("2026-11-16T22:30:30")).toBe("away");
+          expect(at("2026-11-17T22:30")).toBe("away");
+          expect(at("2026-11-17T22:30:30")).toBe("vacation");
+          expect(at("2026-11-17T23:30")).toBe("vacation");
+          expect(at("2026-11-17T23:30:30")).toBe("home");
+          for (const slot of SLOTS) {
+            const normal = textsAt(rig, ROOM_OF[slot], slot, undefined, arrivalAt);
+            expect(slotsBefore[slot], VALVE_IDS[slot]).toEqual({
+              tue: normal.tue,
+              wed: normal.wed,
+            });
+          }
+        },
+        PLAN_MS,
+      );
+      it(
+        "no valve sits in auto at a normal-week point while its today's day is unconfirmed in a vacation",
+        () => {
+          run();
+          expect(unconfirmed).toEqual([]);
+        },
+        PLAN_MS,
+      );
+    });
+
+    describe("With every tracker unavailable for 15 min", () => {
+      const goneAt = msOf("2026-11-16T18:00");
+      const plan: FaultPlan = {
+        initial,
+        steps: [
+          waitTo(STEPS_START_MS, "2026-11-16T18:00"),
+          { k: "presence", tracker: 0, state: "unavailable" },
+          { k: "presence", tracker: 1, state: "unavailable" },
+          { k: "wait", seconds: 15 * 60 },
+          { k: "presence", tracker: 0, state: "home" },
+          { k: "presence", tracker: 1, state: "home" },
+          { k: "wait", seconds: 10 * 60 },
+        ],
+      };
+      /** The house's mode and reason at every step from the trackers' loss to their return. */
+      const seen: { at: number; mode: string | undefined; reason: string | undefined }[] = [];
+      const run = lazily(() =>
+        execute(plan, (watched) => {
+          watched.onStep(({ world, result }) => {
+            const nowMs = world.now.epochMilliseconds;
+            if (nowMs <= goneAt || nowMs > goneAt + 15 * MINUTE_MS) return;
+            seen.push({ at: nowMs, mode: result.house?.mode, reason: result.house?.reason });
+          });
+        }),
+      );
+      it(
+        "the house stays home until 10 min, then reports no_report",
+        () => {
+          nothingBroken(run().report);
+          // The first tick without a report is at 18:00:30: held for 10 min from it.
+          const firstSeen = goneAt + STEP_MS;
+          expect(seen.length).toBe(30);
+          for (const s of seen) {
+            const reason = s.at < firstSeen + 10 * MINUTE_MS ? "presence" : "no_report";
+            expect(s, String((s.at - goneAt) / 1000)).toEqual({ at: s.at, mode: "home", reason });
+          }
+        },
+        PLAN_MS,
+      );
+    });
+
+    describe("With a TRV-ZBT's button pressed to heat at 17 as Away is forced (seed 20261114, P-keep)", () => {
+      // The button's heat at the last manual 17 °C is the Away hold's own heat at the Away °C: the
+      // hold starting in that tick cannot tell it from its own value, so the turn is unseen.
+      const plan: FaultPlan = {
+        initial: { ...initial, intervalMin: 1 },
+        steps: [
+          { k: "place", valve: 1, room: "a" },
+          { k: "fate", valve: 0, on: "any", fate: "lose", delaySeconds: 0, count: 1 },
+          { k: "button", valve: 1 },
+          { k: "house", choice: "away" },
+          { k: "presence", tracker: 0, state: "home" },
+          { k: "wake", valve: 0 },
+        ],
+        turn: { valve: 0, clicks: 1 },
+      };
+      it(
+        "every property holds",
+        () => {
+          nothingBroken(execute(plan).report);
+        },
+        PLAN_MS,
+      );
+    });
+
     describe("With the schedules edited every 5 min for a day, so that only the tokens can stop the writes", () => {
       const edits: Fault[] = [];
       let dv = 0;
@@ -1920,6 +2423,7 @@ function settledSystem(): SimDriver {
       { ...inSyncValve(config, rooms, "b", VALVE_IDS[1], "trv_zbt"), selfReports: true },
     ],
     sensors: ROOM_NAMES.filter((n) => n !== "c").map((n) => ({ ref: sensorOf(n), value: 20 })),
+    trackers: new Map(TRACKER_REFS.map((ref) => [ref, "home"])),
   });
   // Until no valve is written to for 30 min.
   let quiet = 0;
