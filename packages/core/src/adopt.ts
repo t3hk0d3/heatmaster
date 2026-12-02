@@ -397,8 +397,9 @@ export function personThermostat(
 /**
  * The state with every sent write's `at`, every thermostat's `since`, every opening's instant, the
  * force's `at`, the gate's `since`, every hold's and house hold's instant, and the house's
- * instants (`clampHouse`) later than `nowMs` (the clock went back) set to `nowMs`; `state` itself
- * when there is none. A force's `until` is a date's start ahead by design and is kept.
+ * instants, its presence memo's included (`clampHouse`), later than `nowMs` (the clock went back)
+ * set to `nowMs`; `state` itself when there is none. A force's `until` is a date's start ahead by
+ * design and is kept.
  */
 export function clampThermostatState(state: ThermostatState, nowMs: number): ThermostatState {
   let changed = false;
@@ -451,13 +452,22 @@ function clampHolds(
 }
 
 /**
- * The house state with its `since`, `emptySince`, `notifiedAt` and the force's `at` not after
- * `nowMs`; itself if so. The planned range is ahead by design and is kept.
+ * The house state with its `since`, `emptySince`, `notifiedAt`, the force's `at` and the presence
+ * memo's `unknownSince` and `lostAt` not after `nowMs`; itself if so. The planned range is ahead by
+ * design and is kept.
  */
 function clampHouse(house: HouseState, nowMs: number): HouseState {
-  const { since, emptySince, notifiedAt, forced } = house;
+  const { since, emptySince, notifiedAt, forced, presence } = house;
   const late = (at: number | undefined): boolean => at !== undefined && at > nowMs;
-  if (!late(since) && !late(emptySince) && !late(notifiedAt) && !late(forced?.at)) return house;
+  const instants = [
+    since,
+    emptySince,
+    notifiedAt,
+    forced?.at,
+    presence?.unknownSince,
+    presence?.lostAt,
+  ];
+  if (!instants.some(late)) return house;
   const notAfter = (at: number | undefined): number | undefined =>
     at === undefined ? undefined : Math.min(at, nowMs);
   return {
@@ -466,6 +476,14 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
     emptySince: notAfter(emptySince),
     notifiedAt: notAfter(notifiedAt),
     forced: forced === undefined ? undefined : { ...forced, at: Math.min(forced.at, nowMs) },
+    presence:
+      presence === undefined
+        ? undefined
+        : {
+            ...presence,
+            unknownSince: notAfter(presence.unknownSince),
+            lostAt: notAfter(presence.lostAt),
+          },
   };
 }
 

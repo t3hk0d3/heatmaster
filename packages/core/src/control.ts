@@ -3,6 +3,7 @@ import type { JudgedValve } from "./adopt.ts";
 import {
   differing,
   fitted,
+  sameDayInKey,
   frostDesired,
   managedDesired,
   openWindowDesired,
@@ -1401,22 +1402,27 @@ function todayValues(days: ResolvedWeek, now: Temporal.ZonedDateTime): ReadonlyS
 
 /**
  * The valve's today's day is confirmed equal to `days`' (H10): it shows that day and, where its
- * days are read back, no day write waits for its answer and its edit group is its own; where they
- * are write-only, its whole week is confirmed (`confirmedWeek`); a valve with a schedule group
- * shows that group active.
+ * days are read back, its edit group is its own and no day write that may have carried today's day
+ * waits for its answer: a pending write carried it unless today's day of the week last confirmed
+ * on the valve (`saved`, its expectation's week) already equals the desired one (S12a; a write of
+ * another slot, H9's at 23:00 and 00:02, leaves today confirmed). Where the days are write-only,
+ * its whole week is confirmed (`confirmedWeek`); a valve with a schedule group shows that group
+ * active.
  */
 function todayConfirmed(
   spec: ValveSpec,
   vm: ValveMemory,
   state: DeviceState | undefined,
   days: ResolvedWeek,
+  saved: SavedWeek | undefined,
   now: Temporal.ZonedDateTime,
 ): boolean {
   if (state === undefined) return false;
   if (writeOnly(spec, "schedule")) return confirmedWeek(spec, vm, state, days) !== undefined;
   if (otherGroupActive(spec, state) || editGroupWrong(spec, state)) return false;
-  if (readBack(spec) && vm.groups.schedule?.mark?.writtenAt !== undefined) return false;
   const weekday = weekdayOf(now);
+  const pending = readBack(spec) && vm.groups.schedule?.mark?.writtenAt !== undefined;
+  if (pending && (saved === undefined || !sameDayInKey(saved.key, days, weekday))) return false;
   const key = DAY_KEYS[weekday];
   const observed = state.values[key];
   return observed !== undefined && valuesEqual(key, observed, days[weekday]);
@@ -1488,6 +1494,12 @@ function judgedValve(
   };
 }
 
+/** The week the valve's expectation saved for the room (R23), undefined for another room's. */
+function savedOfRoom(judged: JudgedValve, plan: RoomPlan): SavedWeek | undefined {
+  const e = judged.expectation;
+  return e?.roomId === plan.room.id ? e.week : undefined;
+}
+
 /**
  * The thermostat a room's valves follow: in Vacation an override that is not exempt (a change
  * saved under `ignore`) is followed as the schedule on the overlaid week (H12); otherwise the
@@ -1537,7 +1549,7 @@ function thermostatPart(
   else if (
     house.mode === "vacation" &&
     thermostat.kind === "schedule" &&
-    !todayConfirmed(spec, vm, state, days(), now)
+    !todayConfirmed(spec, vm, state, days(), savedOfRoom(judged, plan), now)
   ) {
     wanted = windowWanted(spec, "frost_heat", house.celsius);
   } else wanted = thermostatWanted(spec, thermostat, judged.ctx);

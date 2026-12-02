@@ -1557,6 +1557,22 @@ describe("adopt", () => {
         );
       });
     });
+    describe("With the house's presence memo instants later than now", () => {
+      it("each becomes now, and the memo's verdict is kept", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          house: {
+            ...EMPTY_THERMOSTAT_STATE.house,
+            presence: { occupied: false, unknownSince: nowMs + DAY_MS, lostAt: nowMs + DAY_MS },
+          },
+        };
+        expect(clampThermostatState(state, nowMs).house.presence).toEqual({
+          occupied: false,
+          unknownSince: nowMs,
+          lostAt: nowMs,
+        });
+      });
+    });
     describe("With nothing later than now", () => {
       it("returns the same state", () => {
         const state: ThermostatState = {

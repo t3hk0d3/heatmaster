@@ -112,6 +112,13 @@ export function weekKey(week: ResolvedWeek): string {
   ).join(";");
 }
 
+/** `week`'s `weekday` equals that day of the week whose `weekKey` text is `key` (`daysEqual`). */
+export function sameDayInKey(key: string, week: ResolvedWeek, weekday: Weekday): boolean {
+  const i = WEEKDAYS.indexOf(weekday);
+  const day = key.split(";")[i];
+  return day !== undefined && day === weekKey(week).split(";")[i];
+}
+
 /**
  * How many results `savedPointValues` keeps. Its inputs change only when a valve speaks or a week
  * is written, while it is asked every tick for every valve that keeps a previous week.

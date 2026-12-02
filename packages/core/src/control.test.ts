@@ -7045,6 +7045,76 @@ describe("control", () => {
       });
     });
 
+    describe("With a climate command in vacation under ignore and the valve reporting the flat day in auto", () => {
+      const base = inVacation("2026-12-15T14:30", "2026-12-15T15:30", SINCE, "ignore", ZBT_READ);
+      const [save] = thermostatCommand(
+        base,
+        BUILDER_ROOM,
+        { kind: "set_target", celsius: 22, end: undefined },
+        { source: "climate", valveId: undefined },
+      );
+      if (save?.kind !== "saveThermostats") throw new Error("expected saveThermostats");
+      const override = save.state.rooms.get(BUILDER_ROOM);
+      // Six ticks 30 s apart; before each the valve reports its days in auto at the flat day's 7.
+      let world: World = { ...base, thermostats: save.state };
+      const results: TickResult[] = [];
+      for (let i = 0; i < 6; i++) {
+        world = later(world, 30 * SECOND_MS);
+        world = deliver(
+          world,
+          groupThree({ ...daysShownBy(world), system_mode: "auto", setpoint: 7 }),
+          nowOf(world) - SECOND_MS,
+        );
+        const result = tick(world);
+        results.push(result);
+        world = next(world, result, 0);
+        for (const effect of valveEffects(result)) {
+          if (effect.kind === "publish" || effect.kind === "refresh") world = answer(world, effect);
+        }
+      }
+      it("adopts no person's change from the valve in auto on the flat day", () => {
+        for (const result of results) {
+          expect(stateAfter(result).rooms.get(BUILDER_ROOM)).toEqual(override);
+        }
+      });
+      it("publishes nothing to the valve's mode or setpoint", () => {
+        expect(thermostatWrites(results.flatMap((r) => r.effects))).toEqual([]);
+      });
+    });
+
+    describe("With a TRV-ZBT in an open vacation from 22:59 to 00:05", () => {
+      it("publishes no thermostat write while the next slot is flattened and the last restored", () => {
+        let world = inVacation(
+          "2026-12-15T22:00",
+          "2026-12-15T22:59",
+          SINCE,
+          "resume_heating",
+          ZBT_READ,
+        );
+        // A slow valve: after each day write it leaves the next two day asks unanswered.
+        const effects: Effect[] = [];
+        let unanswered = 0;
+        while (nowOf(world) <= msOf("2026-12-16T00:05")) {
+          const result = tick(world);
+          effects.push(...result.effects);
+          world = next(world, result, 0);
+          for (const effect of valveEffects(result)) {
+            if (effect.kind === "publish" && Object.keys(daysOf(effect)).length > 0) unanswered = 2;
+            if (effect.kind === "refresh" && effect.days && unanswered > 0) unanswered -= 1;
+            else if (effect.kind === "publish" || effect.kind === "refresh") {
+              world = answer(world, effect);
+            }
+          }
+          world = later(world, 30 * SECOND_MS);
+        }
+        expect(dayWrites(effects).map((e) => Object.keys(daysOf(e)))).toEqual([
+          ["day_wed"],
+          ["day_tue"],
+        ]);
+        expect(thermostatWrites(effects)).toEqual([]);
+      });
+    });
+
     describe("With away becoming vacation, the room following both", () => {
       const world = awayToVacation();
       const [first, second, third] = threeTicks(world);
