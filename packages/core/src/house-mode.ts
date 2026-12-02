@@ -115,9 +115,10 @@ function automaticMode(
   now: Temporal.ZonedDateTime,
 ): Readonly<{ mode: HouseMode; reason: HouseReason }> {
   const nowMs = now.epochMilliseconds;
-  // A held verdict has no reason of its own: Home keeps the previous one.
-  const homeReason =
-    REASON_OF[verdict.reason] ?? (previous.mode === "home" ? previous.reason : "presence");
+  // A held verdict has no reason of its own: Home keeps the previous one, but never `forced` once
+  // the force is gone (this function runs only without a force).
+  const kept = previous.mode === "home" && previous.reason !== "forced";
+  const homeReason = REASON_OF[verdict.reason] ?? (kept ? previous.reason : "presence");
   // (1) A planned range, unless a keep-home entity suspends it (a forced home never gets here).
   if (plannedActive(planned, nowMs) && verdict.reason !== "keep_home") {
     return { mode: "vacation", reason: "planned" };
@@ -139,8 +140,8 @@ function automaticMode(
   ) {
     return { mode: "vacation", reason: previous.reason };
   }
-  // (5) Away stays.
-  if (previous.mode === "away") return { mode: "away", reason: previous.reason };
+  // (5) Away stays, by presence (a dropped force does not leave reason `forced` behind).
+  if (previous.mode === "away") return { mode: "away", reason: "presence" };
   // (6) Away after its delay, outside the quiet hours.
   if (emptySince + delayMs <= nowMs && !inQuietHours(settings, now)) {
     return { mode: "away", reason: "presence" };

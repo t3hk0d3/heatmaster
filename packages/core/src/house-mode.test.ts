@@ -347,7 +347,52 @@ describe("house-mode", () => {
 
     describe("When the range ends", () => {
       it("drops the force", () => {
-        expect(step(suspended, OCCUPIED, wall("2026-11-16T18:00")).state.forced).toBeUndefined();
+        // The verdict matches the force's occupied value, so only the range's end can drop it.
+        expect(step(suspended, EMPTY, wall("2026-11-16T18:00")).state.forced).toBeUndefined();
+      });
+    });
+
+    describe("With home forced within the skew after the range's until", () => {
+      it("keeps the force", () => {
+        const late = { ...SUSPENDING, at: ms("2026-11-16T18:01") };
+        const state = makeHouseState({
+          mode: "home",
+          since: ms("2026-11-16T18:00"),
+          reason: "presence",
+          emptySince: ms("2026-11-16T18:00"),
+          forced: late,
+          planned: { from: ms("2026-11-16T10:00"), until: ms("2026-11-16T18:00") },
+        });
+        expect(step(state, EMPTY, wall("2026-11-16T18:01")).state.forced).toEqual(late);
+      });
+    });
+
+    describe("With away forced (rule change) and everyone gone, the force dropped", () => {
+      it("stays away, reason presence", () => {
+        const at = noon.epochMilliseconds - 10 * MINUTE_MS;
+        const state = makeHouseState({
+          mode: "away",
+          since: at,
+          reason: "forced",
+          forced: { mode: "away", at, rule: "change", occupied: true },
+        });
+        const next = step(state, EMPTY, noon).state;
+        expect([next.forced, next.mode, next.reason]).toEqual([undefined, "away", "presence"]);
+      });
+    });
+
+    describe("With home by reason forced, the force cleared, and a held verdict (occupied)", () => {
+      it("is home with reason presence", () => {
+        const lostAt = noon.epochMilliseconds - 3 * MINUTE_MS;
+        const state = makeHouseState({
+          mode: "home",
+          since: noon.epochMilliseconds - HOUR_MS,
+          reason: "forced",
+        });
+        const held = makeVerdict({ occupied: true, reason: "held" });
+        const memo = { occupied: true, unknownSince: lostAt, lostAt };
+        const next = step(state, held, noon, SETTINGS, memo).state;
+        expect([next.mode, next.reason]).toEqual(["home", "presence"]);
       });
     });
 
