@@ -1401,15 +1401,20 @@ function todayValues(days: ResolvedWeek, now: Temporal.ZonedDateTime): ReadonlyS
 }
 
 /**
- * The valve's today's day is confirmed equal to `days`' (H10): it shows that day and, where its
- * days are read back, its edit group is its own and no day write that may have carried today's day
- * waits for its answer: a pending write carried it unless today's day of the week last confirmed
- * on the valve (`saved`, its expectation's week) already equals the desired one (S12a; a write of
- * another slot, H9's at 23:00 and 00:02, leaves today confirmed). Where the days are write-only,
- * its whole week is confirmed (`confirmedWeek`); a valve with a schedule group shows that group
- * active.
+ * The valve's today's day must be held for `days`' today (H10): a day write that carried today's
+ * day waits for its answer, or the valve's last confirmed week is known and its today's day differs
+ * from `days`'. A week that is not known (after a start, before the TRV-ZBT's days are read back)
+ * holds nothing: the valve runs its own day until the answer or the write lands (fail warm).
+ * - Where the days are read back, a pending write carried today unless the week last confirmed on
+ *   the valve (`saved`, its expectation's week) already holds `days`' today (S12a; a write of
+ *   another slot, H9's at 23:00 and 00:02, does not). Otherwise the valve's own read-back today,
+ *   while its edit group is its own, is the known day; else `saved`'s. A valve running another
+ *   group runs none of these.
+ * - Where the days are write-only, a write carries the whole week: one recorded and not yet heard
+ *   is pending, a confirmed week (`confirmedWeek`) is `days`, and otherwise `saved` is the known
+ *   week.
  */
-function todayConfirmed(
+function todayHeld(
   spec: ValveSpec,
   vm: ValveMemory,
   state: DeviceState | undefined,
@@ -1417,15 +1422,22 @@ function todayConfirmed(
   saved: SavedWeek | undefined,
   now: Temporal.ZonedDateTime,
 ): boolean {
-  if (state === undefined) return false;
-  if (writeOnly(spec, "schedule")) return confirmedWeek(spec, vm, state, days) !== undefined;
-  if (otherGroupActive(spec, state) || editGroupWrong(spec, state)) return false;
   const weekday = weekdayOf(now);
+  const savedDiffers = saved !== undefined && !sameDayInKey(saved.key, days, weekday);
+  if (writeOnly(spec, "schedule")) {
+    if (confirmedWeek(spec, vm, state, days) !== undefined) return false;
+    const writes = (vm.groups.schedule?.writes ?? []).map((w) => w.at);
+    const heardAt = state?.heardAt;
+    const pending = writes.length > 0 && (heardAt === undefined || heardAt <= Math.max(...writes));
+    return pending || savedDiffers;
+  }
+  if (otherGroupActive(spec, state)) return true;
   const pending = readBack(spec) && vm.groups.schedule?.mark?.writtenAt !== undefined;
-  if (pending && (saved === undefined || !sameDayInKey(saved.key, days, weekday))) return false;
+  if (pending && (saved === undefined || savedDiffers)) return true;
   const key = DAY_KEYS[weekday];
-  const observed = state.values[key];
-  return observed !== undefined && valuesEqual(key, observed, days[weekday]);
+  const observed = editGroupWrong(spec, state) ? undefined : state?.values[key];
+  if (observed !== undefined) return !valuesEqual(key, observed, days[weekday]);
+  return savedDiffers;
 }
 
 /**
@@ -1520,8 +1532,8 @@ function followed(plan: RoomPlan, thermostat: Thermostat): Thermostat {
  * its valves, the mode and setpoint are the window's (W3); else, while the season's hold holds
  * them, the hold's (S7); else, while the Away hold holds them, `frost_heat` at the Away °C (D1);
  * otherwise the thermostat's (`followed`). In Vacation a valve that follows the schedule and whose
- * today's day is not yet confirmed equal to the overlaid one (`todayConfirmed`, `vm` having noted
- * this tick's days) is held the same way at the Vacation °C (H10).
+ * today's day must be held for the overlaid one (`todayHeld`, `vm` having noted this tick's days)
+ * is held the same way at the Vacation °C (H10).
  */
 function thermostatPart(
   spec: ValveSpec,
@@ -1549,7 +1561,7 @@ function thermostatPart(
   else if (
     house.mode === "vacation" &&
     thermostat.kind === "schedule" &&
-    !todayConfirmed(spec, vm, state, days(), savedOfRoom(judged, plan), now)
+    todayHeld(spec, vm, state, days(), savedOfRoom(judged, plan), now)
   ) {
     wanted = windowWanted(spec, "frost_heat", house.celsius);
   } else wanted = thermostatWanted(spec, thermostat, judged.ctx);

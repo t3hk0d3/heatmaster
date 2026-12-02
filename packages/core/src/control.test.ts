@@ -7209,6 +7209,97 @@ describe("control", () => {
       });
     });
 
+    describe("With a planned range across a restart and the link down at its start", () => {
+      // Heatmaster was down from 14:00 and starts at 15:00 with Home Assistant still down; the
+      // valve took the flat point at 14:00 by itself (M25). Its first answer after the start does
+      // not read its days back (an answer in the ask's own second, M14), a later one does.
+      it("publishes nothing before the valve's days are read back, nor after", () => {
+        const base = vacationWorld("2026-12-18T12:00", "2026-12-18T13:59:50", D2_HOUSE, ZBT_READ);
+        const days = daysShownBy(base);
+        const startMs = msOf("2026-12-18T15:00");
+        let world = frozen(
+          restarted({ ...withState(base, newState(startMs)), now: wall("2026-12-18T15:00") }),
+        );
+        const shown: SettingValues = {
+          ...without(stateOf(base).values, DAY_KEY_LIST),
+          system_mode: "auto",
+          setpoint: 7,
+        };
+        const effects: Effect[] = [];
+        let asks = 0;
+        while (nowOf(world) <= msOf("2026-12-18T15:10")) {
+          const result = tick(world);
+          effects.push(...result.effects);
+          world = next(world, result, 0);
+          for (const effect of valveEffects(result)) {
+            // Every message carries Zigbee2MQTT's cache, its days included. The first answer to
+            // the day ask comes in the ask's own second.
+            if (effect.kind === "refresh") {
+              asks += 1;
+              const atMs = nowOf(world) + (asks === 1 ? 0 : SECOND_MS);
+              world = deliver(world, groupThree({ ...days, ...shown }), atMs);
+            } else if (effect.kind === "publish") {
+              const echo = { ...days, ...shown, ...effect.values };
+              world = deliver(world, groupThree(echo), nowOf(world) + SECOND_MS);
+            }
+          }
+          world = later(world, 30 * SECOND_MS);
+        }
+        expect(asks).toBeGreaterThan(0);
+        expect(stateOf(world).values.day_fri).toEqual(days.day_fri);
+        expect(dayWrites(effects)).toEqual([]);
+        expect(thermostatWrites(effects)).toEqual([]);
+      });
+    });
+
+    describe("With a vacation forced mid-day on a TRV-ZBT whose day ask stays unanswered", () => {
+      /**
+       * Ticks every 30 s until `untilMs`. Without `answers` the valve is silent: only Zigbee2MQTT's
+       * echo of each publish comes a second later, with the old `last_seen`, and a day ask is not
+       * answered. With `answers` the valve answers each publish and refresh. Returns the last world
+       * and the thermostat writes.
+       */
+      const run = (from: World, untilMs: number, answers: boolean): [World, Effect[]] => {
+        let world = from;
+        const writes: Effect[] = [];
+        while (nowOf(world) <= untilMs) {
+          const result = tick(world);
+          writes.push(...thermostatWrites(result.effects));
+          world = next(world, result, 0);
+          for (const effect of valveEffects(result)) {
+            if (answers && (effect.kind === "publish" || effect.kind === "refresh")) {
+              world = answer(world, effect);
+            } else if (effect.kind === "publish") {
+              world = deliver(world, groupThree(effect.values), nowOf(world) + SECOND_MS, false);
+            }
+          }
+          world = later(world, 30 * SECOND_MS);
+        }
+        return [world, writes];
+      };
+      const base = vacationWorld(
+        "2026-12-15T10:00",
+        "2026-12-15T11:00",
+        makeHouseState(),
+        ZBT_READ,
+      );
+      const world = withHouse(
+        base,
+        makeHouseState({
+          forced: { mode: "vacation", at: nowOf(base), rule: "cleared", occupied: true },
+        }),
+      );
+      const [silent, held] = run(world, msOf("2026-12-15T11:10"), false);
+      // The asks back off (2 min, 10 min, then an hour): the next comes before 12:30.
+      const [, after] = run(silent, msOf("2026-12-15T12:30"), true);
+      it("holds heat at the Vacation °C while the flat today's write waits for its answer", () => {
+        expect(publishes(held).map((values) => values.system_mode)).toEqual(["heat"]);
+      });
+      it("publishes auto once the ask is answered", () => {
+        expect(publishes(after).map((values) => values.system_mode)).toEqual(["auto"]);
+      });
+    });
+
     describe("With a planned range and a restart inside it", () => {
       it("publishes nothing at start when the slots were written ahead", () => {
         const base = vacationWorld("2026-12-18T12:00", "2026-12-18T13:59:50", D2_HOUSE, ZBT_READ);
