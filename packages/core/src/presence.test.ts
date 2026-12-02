@@ -144,6 +144,18 @@ describe("presence", () => {
         expect(verdict).toMatchObject({ reason: "trackers", occupied: false, home: [] });
       });
     });
+    describe('With person state "Near Home" and zone.near_home known but not in homeZones', () => {
+      it("gives empty (only the listed home zones count)", () => {
+        const live = makePresenceInput({
+          readings: new Map([
+            [IGOR, reading("Near Home")],
+            [YULIA, reading("not_home")],
+          ]),
+          zoneNames: zonesWithNear,
+        });
+        expect(presenceStep(SETTINGS, live, undefined, NOW).verdict.occupied).toBe(false);
+      });
+    });
     describe("With igor unavailable and yulia not_home", () => {
       const { verdict } = presenceStep(
         SETTINGS,
@@ -252,6 +264,29 @@ describe("presence", () => {
         expect(memo).toBeUndefined();
       });
     });
+    describe("With keep-home turned off while no tracker reports, after a keep_home verdict", () => {
+      it("gives occupied, reason held", () => {
+        const first = presenceStep(
+          WITH_KEEP,
+          input({ [IGOR]: "not_home", [YULIA]: "not_home" }),
+          undefined,
+          NOW,
+        );
+        const on = presenceStep(
+          WITH_KEEP,
+          input({ [IGOR]: "not_home", [YULIA]: "not_home", [KEEP]: "on" }),
+          first.memo,
+          NOW + MINUTE_MS,
+        );
+        const off = presenceStep(
+          WITH_KEEP,
+          input({ [IGOR]: "unavailable", [YULIA]: "unavailable", [KEEP]: "off" }),
+          on.memo,
+          NOW + 2 * MINUTE_MS,
+        );
+        expect(off.verdict).toMatchObject({ occupied: true, reason: "held" });
+      });
+    });
     describe("With nothing changed", () => {
       it("returns the same memo object", () => {
         const live = input({ [IGOR]: "not_home", [YULIA]: "not_home" });
@@ -284,6 +319,19 @@ describe("presence", () => {
       it("raises tracker_missing for its ref", () => {
         const live = input({ [IGOR]: undefined, [YULIA]: "home" });
         expect(presenceProblems(SETTINGS, live, false)).toEqual([problemTrackerMissing(IGOR)]);
+      });
+    });
+    describe("With a tracker ref absent from readings while the link is up", () => {
+      it("raises tracker_missing for its ref", () => {
+        const live = input({ [YULIA]: "home" });
+        expect(presenceProblems(SETTINGS, live, false)).toEqual([problemTrackerMissing(IGOR)]);
+      });
+    });
+    describe("With no trackers configured and a home zone absent", () => {
+      it("raises nothing", () => {
+        const live = makePresenceInput({ zoneNames: new Map([["ha:zone.home", undefined]]) });
+        const none: PresenceSettings = { ...SETTINGS, trackers: [] };
+        expect(presenceProblems(none, live, false)).toEqual([]);
       });
     });
     describe("With a home zone absent", () => {

@@ -65,7 +65,7 @@ function domainOf(ref: string): string {
 /**
  * Whether a tracker counts as home (H3); undefined when it is ignored (unavailable, unknown or
  * absent). A `person`, `device_tracker` or `group` is home in state `home` or in the friendly name
- * of a listed home zone; any other domain is home in state `on`.
+ * of a listed home zone (`zoneNames` holds the listed home zones); any other domain is home in state `on`.
  */
 export function trackerHome(
   ref: string,
@@ -98,7 +98,10 @@ export function presenceStep(
 ): Readonly<{ verdict: PresenceVerdict; memo: PresenceMemo | undefined }> {
   const up = input?.up === true;
   const readings = input?.readings ?? new Map<string, TrackerReading>();
-  const zoneNames = input?.zoneNames ?? new Map<string, string | undefined>();
+  // Only the names of the listed home zones count, not every zone the link knows.
+  const zoneNames = new Map<string, string | undefined>(
+    settings.homeZones.map((ref) => [ref, input?.zoneNames.get(ref)]),
+  );
 
   const home: string[] = [];
   let reporting = 0;
@@ -127,7 +130,17 @@ export function presenceStep(
     latestChangeAt,
   });
 
-  if (keepHomeOn.length > 0) return { verdict: verdictOf(true, "keep_home"), memo };
+  if (keepHomeOn.length > 0) {
+    const next: PresenceMemo = {
+      occupied: true,
+      unknownSince: undefined,
+      lostAt: memo?.lostAt ?? (up ? undefined : input?.lostAt),
+    };
+    return {
+      verdict: verdictOf(true, "keep_home"),
+      memo: memoEquals(memo, next) ? memo : next,
+    };
+  }
   if (settings.trackers.length === 0) {
     return { verdict: { ...verdictOf(true, "untracked"), tracked: false }, memo };
   }
@@ -155,7 +168,8 @@ export function presenceStep(
 }
 
 /**
- * `tracker_missing` for a tracker or keep-home entity absent from Home Assistant, `zone_missing`
+ * `tracker_missing` for a tracker or keep-home entity absent from Home Assistant (no reading, or
+ * a reading with no state), `zone_missing`
  * for an absent home zone (only while trackers are configured, the only case a zone matters). None
  * while the house is frozen, the link is down or no link is configured.
  */
@@ -171,9 +185,7 @@ export function presenceProblems(
     if (seen.has(ref)) continue;
     seen.add(ref);
     const reading = input.readings.get(ref);
-    if (reading !== undefined && reading.state === undefined) {
-      problems.push(problemTrackerMissing(ref));
-    }
+    if (reading?.state === undefined) problems.push(problemTrackerMissing(ref));
   }
   if (settings.trackers.length > 0) {
     for (const ref of settings.homeZones) {
