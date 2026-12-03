@@ -260,9 +260,10 @@ are kept in `state.json` in `/data`. A missing file means every room is on its s
 valve is taken over. Since 0.4.0 the file also holds each room's open window (see
 [Open windows](#open-windows)), and since 0.5.0 the forced season, the outdoor gate and each room's
 season hold (see [Seasons](#seasons)), and since 0.6.0 the house mode, the forced mode and the
-vacation range (see [House modes](#house-modes)); it is version 4. A change made on a valve is saved before any valve is written for it, so a
-failed save is tried again with the same report on the next tick, and meanwhile no mode or setpoint
-is written; schedules, temperature pushes and frost protection go on.
+vacation range (see [House modes](#house-modes)); it is version 4. A change made on a valve is saved
+before any valve is written for it, so a failed save is tried again with the same report on the next
+tick, and meanwhile no mode or setpoint is written; schedules, temperature pushes and frost
+protection go on.
 
 If `state.json` cannot be read, Heatmaster writes **no mode or setpoint to any valve** and judges
 nothing, and a problem says so. It does not overwrite the file. The page then offers **Start over**
@@ -740,9 +741,11 @@ The house is in **Vacation** in two ways:
 
 - **A planned range**, `YYYY-MM-DD HH:MM` to `YYYY-MM-DD HH:MM` in the house time zone. Between the two
   times the house is in Vacation whatever the trackers say (a phone left at home does not matter) and an
-  arrival does not end it. A start in the past starts now; the end must be after the start and after now.
-  There is one range at a time. A forced Home suspends it (see below). When the range ends the mode is
-  what presence says then, with the Away delay counted from the end.
+  arrival does not end it. A start in the past starts now, or keeps the running range's start (so
+  moving only the end of a running range leaves today's days alone); the end must be after the start
+  and after now. There is one range at a time. A forced Home suspends it (see below). When the range
+  ends, or a running range is cleared or replaced by a later one, the mode is what presence says then,
+  with the Away delay counted from the end.
 - **After Away**: Away that has lasted `vacation.after_away_h` hours (1 to 336, default 24, or `off`)
   becomes Vacation. It ends when someone is home.
 
@@ -839,13 +842,14 @@ The "Heatmaster" device gets:
 - **`select.heatmaster_house_mode`** ("House mode" / "Режим дома"): `Auto`, `Home`, `Away`, `Vacation`
   (`Авто`, `Дома`, `Нет дома`, `Отпуск`). `Auto` unless forced; choosing a mode forces it.
 - **`sensor.heatmaster_house_mode`** ("House mode"): `home`, `away` or `vacation`. Attributes: `since`,
-  `reason` (`presence`, `forced`, `planned`, `after_away`, `keep_home`, `link_lost`), `forced`,
-  `forced_until`, `vacation_from`, `vacation_until`.
+  `reason` (`presence`, `forced`, `planned`, `after_away`, `keep_home`, `link_lost`, `no_report`,
+  `untracked`), `forced`, `forced_until`, `vacation_from`, `vacation_until`. `since` is empty until
+  the mode first changes after an install or an upgrade.
 - **`binary_sensor.heatmaster_occupied`** ("Occupied" / "Присутствие"): `on` while the house is occupied.
   Attributes: `home` (the trackers counted home), `empty_since`, `tracked`.
-- **`text.heatmaster_vacation`** ("Vacation" / "Отпуск"): the whole range in one entity, `YYYY-MM-DD HH:MM
-– YYYY-MM-DD HH:MM` in the house time zone, with a hyphen, an en dash or an em dash between; empty
-  clears it. A bad or inconsistent value is refused and the entity keeps the saved range. Home
+- **`text.heatmaster_vacation`** ("Vacation" / "Отпуск"): the whole range in one entity,
+  `YYYY-MM-DD HH:MM – YYYY-MM-DD HH:MM` in the house time zone, with a hyphen, an en dash or an em
+  dash between; empty clears it. A bad or inconsistent value is refused and the entity keeps the saved range. Home
   Assistant has no date-range entity over MQTT, so one text keeps a range from being half set.
 
 Each room's device gets the select "Change while away" / "Ручное изменение в отсутствие" (`Resume
@@ -861,10 +865,10 @@ line gives the hold: "Away: 17 °C", "Vacation until 20 Dec 18:00: 7 °C", "Away
 
 The config stays at document version 3; every house-mode key is an optional addition and a missing key
 takes its default (no trackers, so behaviour is unchanged until you list some). `state.json` moves to
-**version 4**: it also holds the mode and since when, when the house became empty, the forced mode and its
-rule, the planned range and which slots carry Vacation days. See [`state.json` and Start
-over](#statejson-and-start-over). Diagnostics redact the tracker and keep-home refs, presence and the
-vacation range.
+**version 4**: it also holds the mode and since when, when the house became empty, the forced mode
+and its rule, and the planned range; which slots carry Vacation days is not saved, but worked out
+again from them. See [`state.json` and Start over](#statejson-and-start-over). Diagnostics redact
+the tracker and keep-home refs, presence and the vacation range.
 
 Known limits of house modes:
 

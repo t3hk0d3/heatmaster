@@ -91,6 +91,21 @@ Known follow-ups left after 0.6.0.
 - **Renamed zones.** Zones are matched by friendly name; a renamed zone stops matching, and `zone_missing` only
   catches one whose entity is gone. Match by the zone's coordinates or entity id if Home Assistant ever reports it.
 - **A calendar trigger for Vacation** (main spec 5.6). The house has no vacation calendar; add one when it does.
+- **Arrivals while Heatmaster is down** are not seen: H5's continuity runs only after a Home Assistant link loss.
+  Could use the trackers' `last_changed`, or their history since the last save.
+- **Diagnostics** still show absence timing through `houseMode.since` (planned) and each room's house-hold `since`.
+- **`emptySince` survives removing every tracker**: listing them again while the house is empty gives an immediate
+  after-Away Vacation.
+- **DST:** a planned span under 1 h inside the repeated hour can stay flat until the day's next normal point.
+- **Refactors:** split `control.ts` (~2450 lines), `thermostat.ts` and `discovery.ts`; `roomStatus` and
+  `renderHeader` take positional parameters; duplicate weekday lookups, `sameDay`/`daysEqual`,
+  `valueInForce`/`activePoint`.
+- **Tests to tighten:** a malformed-input table for `parsePresenceHistory`; a tick-level pin for presence → house
+  through a lost link (a tracker change during the outage); a tracker first seen through the history gets no `lastAt`.
+- **Diagnostics redaction:** the last tick's `tracker_missing` subjects stay unredacted for one tick; redacted keys
+  can collide.
+- **Page:** the Russian "Дома · дома {n}" wording; the draft flashes back after Clear; a draft goes stale after a
+  change made elsewhere.
 
 ## Release process
 
@@ -111,7 +126,7 @@ Known follow-ups left after 0.6.0.
 
 - `packages/server/src/main.test.ts` "the seven days are published once…" is load-flaky (asserts ≤ 31 s simulated).
 - MQTT takeover tests use four real 150 ms sleeps.
-- The simulator's property budget (`SLOW_MS`, 120 s) does not cover the dev profile's 100 runs for every seed: with
+- The simulator's property budget (`SLOW_MS`, 240 s since 0.6.0) does not cover the dev profile's 100 runs for every seed: with
   seed 1481946975 the convergence property takes 155–170 s on its own. There is no way to pass a seed from the command
   line (`FC_PROFILE` sets only the CI seed).
 - No test for a failed save of the fresh-install config at start; the label-write merge copy is not updated by an
