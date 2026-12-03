@@ -161,8 +161,8 @@ function sameMemo(a: PresenceMemo | undefined, b: PresenceMemo | undefined): boo
  * One step of the house's mode (H5–H7, H14) over the presence verdict and the memo the presence
  * step returned (saved as `presence`):
  * - at the first verdict with the link back, `emptySince` continues through the loss unless a
- *   reporting tracker's home value changed at or after the loss, and the memo's `lostAt` is
- *   cleared;
+ *   reporting tracker's home value changed at or after the loss, which moves it to that change if
+ *   later (never earlier), and the memo's `lostAt` is cleared;
  * - `emptySince` is set when the house is empty by trackers and cleared by a verdict that says
  *   who is home;
  * - after a planned range's `until` the Away delay counts from `until`; the range is dropped once
@@ -197,7 +197,9 @@ export function houseStep(
       changed !== undefined &&
       changed >= memo.lostAt
     ) {
-      emptySince = changed;
+      // Only later: a raise made during the loss (a running range ended by hand or by its
+      // `until`) is not undone by an earlier tracker change.
+      emptySince = Math.max(emptySince, changed);
     }
     presence = { ...memo, lostAt: undefined };
   }

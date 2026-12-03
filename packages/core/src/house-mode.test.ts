@@ -459,6 +459,78 @@ describe("house-mode", () => {
       });
     });
 
+    // Link-back continuity never moves emptySince earlier than a raise made during the loss.
+    // The link is lost Monday 08:00, a tracker's home value changes at 09:00 (the latest change),
+    // and the link is back Tuesday 10:00 with the house empty: 09:00 + 30 min + 24 h has passed,
+    // 10:00 + 30 min + 24 h has not.
+    const LOST = ms("2026-11-16T08:00");
+    const CHANGED = ms("2026-11-16T09:00");
+    const ENDED = ms("2026-11-16T10:00");
+    const BACK = wall("2026-11-17T10:00");
+    const LINK_LOST = makeVerdict({ occupied: true, reason: "link_lost" });
+    const LOST_MEMO: PresenceMemo = { occupied: true, unknownSince: LOST, lostAt: LOST };
+    const EMPTY_BACK = makeVerdict({ occupied: false, latestChangeAt: CHANGED });
+    const backStep = (state: HouseState): HouseState =>
+      step(state, EMPTY_BACK, BACK, SETTINGS, memoOf(EMPTY_BACK, LOST)).state;
+    /** In a planned vacation since Sunday, everyone away since before it. */
+    const RANGE_FROM = ms("2026-11-15T07:00");
+
+    describe("With a running range cleared at 10:00 during a loss (emptySince raised to 10:00), the link back Tuesday 10:00 empty", () => {
+      // The state the outage's ticks leave after the clear: home by link_lost, emptySince 10:00.
+      const cleared = makeHouseState({
+        mode: "home",
+        since: ENDED,
+        reason: "link_lost",
+        emptySince: ENDED,
+        presence: LOST_MEMO,
+      });
+      it("does not go to vacation after_away", () => {
+        expect(backStep(cleared)).toMatchObject({ mode: "away", reason: "presence" });
+      });
+      it("keeps emptySince at the clear", () => {
+        expect(backStep(cleared).emptySince).toBe(ENDED);
+      });
+    });
+
+    describe("With a planned range ending on its own at 10:00 during a loss, the link back Tuesday 10:00 empty", () => {
+      const inRange = makeHouseState({
+        mode: "vacation",
+        since: RANGE_FROM,
+        reason: "planned",
+        emptySince: RANGE_FROM - HOUR_MS,
+        presence: LOST_MEMO,
+        planned: { from: RANGE_FROM, until: ENDED },
+      });
+      // The outage's ticks at 10:01 (emptySince raised to until) and 10:05 (range dropped).
+      const atEnd = step(inRange, LINK_LOST, wall("2026-11-16T10:01"), SETTINGS, LOST_MEMO).state;
+      const dropped = step(atEnd, LINK_LOST, wall("2026-11-16T10:05"), SETTINGS, LOST_MEMO).state;
+      it("drops the range with emptySince at its until", () => {
+        expect(dropped).toMatchObject({ planned: undefined, emptySince: ENDED });
+      });
+      it("does not go to vacation after_away", () => {
+        expect(backStep(dropped)).toMatchObject({ mode: "away", reason: "presence" });
+      });
+      it("keeps emptySince at the range's until", () => {
+        expect(backStep(dropped).emptySince).toBe(ENDED);
+      });
+    });
+
+    describe("With a tracker changed at 09:00 during a loss and nothing raised, the link back Tuesday 10:00 empty", () => {
+      const away = makeHouseState({
+        mode: "home",
+        since: LOST + 10 * MINUTE_MS,
+        reason: "link_lost",
+        emptySince: RANGE_FROM,
+        presence: LOST_MEMO,
+      });
+      it("sets emptySince to that change", () => {
+        expect(backStep(away).emptySince).toBe(CHANGED);
+      });
+      it("goes to vacation after_away (counted from the change)", () => {
+        expect(backStep(away)).toMatchObject({ mode: "vacation", reason: "after_away" });
+      });
+    });
+
     describe("With the link lost 11 min (occupied, link_lost) in away", () => {
       const lostAt = noon.epochMilliseconds - 11 * MINUTE_MS;
       const emptySince = noon.epochMilliseconds - 3 * HOUR_MS;
