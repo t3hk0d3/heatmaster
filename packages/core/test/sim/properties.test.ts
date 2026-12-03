@@ -100,7 +100,7 @@ import type {
   Variant,
 } from "./faults.ts";
 import type { SimDriver } from "./driver.ts";
-import type { DayTexts, SimValve } from "./valve.ts";
+import type { DayTexts, SimValve, ValveTruth } from "./valve.ts";
 
 // What one plan produces -----------------------------------------------------------------------
 
@@ -490,18 +490,21 @@ function awayCelsius(
   return absenceCelsius(config, room, houseModeSetting(schedule, "away"), "away");
 }
 
+/** The config while writes are not held and both stores are readable; undefined otherwise. */
+function writableConfig(world: World): Config | undefined {
+  const config = world.stored?.config;
+  return world.configState !== "ok" ||
+    world.ledger === undefined ||
+    config?.settings.holdWrites === true
+    ? undefined
+    : config;
+}
+
 function converge(rig: Rig, found: (id: Id, text: string) => void): void {
   const { sim } = rig;
   const world = sim.world();
-  if (
-    world.configState !== "ok" ||
-    world.stored === undefined ||
-    world.ledger === undefined ||
-    world.stored.config.settings.holdWrites
-  ) {
-    return;
-  }
-  const config = world.stored.config;
+  const config = writableConfig(world);
+  if (config === undefined) return;
   const rooms = resolvedRooms(world);
   const kinds = kindsOf(world);
   const nowMs = world.now.epochMilliseconds;
@@ -645,15 +648,8 @@ function seasonSlots(
  */
 function checkSlots(sim: SimDriver, found: (id: Id, text: string) => void): void {
   const world = sim.world();
-  const config = world.stored?.config;
-  if (
-    world.configState !== "ok" ||
-    config === undefined ||
-    world.ledger === undefined ||
-    config.settings.holdWrites
-  ) {
-    return;
-  }
+  const config = writableConfig(world);
+  if (config === undefined) return;
   const kinds = kindsOf(world);
   const nowMs = world.now.epochMilliseconds;
   for (const room of resolvedRooms(world)) {
@@ -1151,7 +1147,143 @@ function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
   });
 }
 
+// Child lock (plan 3e) ----------------------------------------------------------------------------
+
+/** The lock properties: they check the lock alone, over plans of their own (`lock` subset). */
+type LockId =
+  "lock.always" | "lock.whenAway" | "lock.off.writes" | "lock.off.shows" | "lock.noPolicy";
+
+/** The child locks among the effects: the valve each was published to, and its value. */
+function lockWrites(
+  effects: StepInfo["effects"],
+): readonly Readonly<{ valveId: string; value: SettingValue }>[] {
+  return effects.flatMap(({ effect }) =>
+    effect.kind === "publish" && effect.values.child_lock !== undefined
+      ? [{ valveId: effect.valveId, value: effect.values.child_lock }]
+      : [],
+  );
+}
+
+/**
+ * After quiesce, with the rooms' policies of `modelConfig`'s `childLocks`: the valves of `a`
+ * (`always`) are locked, and those of `b` (`when_away`) are locked while the house is in Away or
+ * Vacation, else unlocked. A house mode that changed at `modeSince`, less than an hour ago, may
+ * still wait for the pacing.
+ */
+function convergeLocks(
+  sim: SimDriver,
+  modeSince: number,
+  found: (id: LockId, text: string) => void,
+): void {
+  const world = sim.world();
+  if (writableConfig(world) === undefined) return;
+  const kinds = kindsOf(world);
+  const mode = world.thermostats?.house.mode;
+  for (const room of resolvedRooms(world)) {
+    for (const { valveId } of room.valves) {
+      if (kinds.get(valveId) !== "managed") continue;
+      const lock = sim.valve(valveId).truth().childLock;
+      if (room.id === "a" && lock !== "LOCK") found("lock.always", `${valveId} shows ${lock}`);
+      if (room.id !== "b" || sim.now() - modeSince < HOUR_MS) continue;
+      if (lock !== (mode === "home" ? "UNLOCK" : "LOCK")) {
+        found("lock.whenAway", `${valveId} shows ${lock} while the house is ${String(mode)}`);
+      }
+    }
+  }
+}
+
+/**
+ * While a valve is in room `c`, whose policy is `off`: no `child_lock` is published to it, and it
+ * keeps the lock it held when it entered, until an unlock fault unlocks it. A request sent to the
+ * valve before it entered (queued in a sleeping valve, or running late) may still change its lock.
+ */
+function watchOffRoom(rig: Rig, found: (id: LockId, text: string) => void): void {
+  const { sim } = rig;
+  type Shown = Readonly<{ lock: ValveTruth["childLock"]; inFlight: boolean }>;
+  const shownBy = (valveId: string): Shown => {
+    const valve = sim.valve(valveId);
+    return { lock: valve.truth().childLock, inFlight: valve.queued() > 0 };
+  };
+  /** Before the tick, so that a write of the tick that a valve enters in counts. */
+  const beforeTick = new Map<string, Shown>();
+  sim.beforeTick(() => {
+    for (const valveId of VALVE_IDS) beforeTick.set(valveId, shownBy(valveId));
+  });
+  const inside = new Map<string, Shown & Readonly<{ since: number }>>();
+  rig.onStep(({ world, effects }) => {
+    const off = resolvedRooms(world).find((room) => room.id === "c");
+    for (const valveId of VALVE_IDS) {
+      if (off?.valves.some((v) => v.valveId === valveId) !== true) {
+        inside.delete(valveId);
+        continue;
+      }
+      const at = `${String(sim.elapsed() / 1000)}s`;
+      for (const write of lockWrites(effects).filter((w) => w.valveId === valveId)) {
+        found("lock.off.writes", `${valveId} was sent ${JSON.stringify(write.value)} at ${at}`);
+      }
+      const now = shownBy(valveId);
+      const { since, lock, inFlight } = inside.get(valveId) ?? {
+        ...(beforeTick.get(valveId) ?? now),
+        since: sim.now(),
+      };
+      inside.set(valveId, { since, lock: now.lock, inFlight: inFlight && now.inFlight });
+      if (inFlight || now.lock === lock) continue;
+      const unlocked = rig.applied.some(
+        ({ at: appliedAt, fault }) =>
+          fault.k === "unlock" && VALVE_IDS[fault.valve] === valveId && appliedAt >= since,
+      );
+      if (now.lock !== "UNLOCK" || !unlocked) {
+        found("lock.off.shows", `${valveId} went from ${lock} to ${now.lock} at ${at}`);
+      }
+    }
+  });
+}
+
+/** Runs a plan over `modelConfig` with the `childLocks` policies, then quiesces. */
+function runLocks(plan: FaultPlan): ReadonlyMap<LockId, readonly string[]> {
+  const { found, add } = findings<LockId>();
+  const rig = createRig(plan.initial, { childLocks: true });
+  watchOffRoom(rig, add);
+  let mode = rig.sim.thermostats().house.mode;
+  let modeSince = rig.sim.now();
+  rig.onStep(() => {
+    const next = rig.sim.thermostats().house.mode;
+    if (next !== mode) modeSince = rig.sim.now();
+    mode = next;
+  });
+  rig.run(plan);
+  quiesce(rig.sim);
+  convergeLocks(rig.sim, modeSince, add);
+  return found;
+}
+
+/** Runs a plan over `modelConfig`'s default, which sets no policy, then quiesces. */
+function runWithoutPolicy(plan: FaultPlan): ReadonlyMap<LockId, readonly string[]> {
+  const { found, add } = findings<LockId>();
+  const rig = createRig(plan.initial);
+  rig.onStep(({ effects }) => {
+    for (const { valveId, value } of lockWrites(effects)) {
+      const at = `${String(rig.sim.elapsed() / 1000)}s`;
+      add("lock.noPolicy", `${valveId} was sent ${JSON.stringify(value)} at ${at}`);
+    }
+  });
+  rig.run(plan);
+  quiesce(rig.sim);
+  return found;
+}
+
 // Running a plan ---------------------------------------------------------------------------------
+
+/** What a run found, by property: at most five texts each. */
+function findings<K>(): Readonly<{ found: Map<K, string[]>; add: (id: K, text: string) => void }> {
+  const found = new Map<K, string[]>();
+  const add = (id: K, text: string): void => {
+    const list = found.get(id) ?? [];
+    if (list.length < 5) list.push(text);
+    found.set(id, list);
+  };
+  return { found, add };
+}
 
 /**
  * The ids a held day write is reported under: always `season.writes.held`, and also
@@ -1166,8 +1298,6 @@ function heldIds(plan: FaultPlan): readonly Id[] {
 /** The faults season.writes and house.writes leave out: a request's fate and a competing writer. */
 const FATED: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
 
-const memo = new Map<string, Report>();
-
 /**
  * `watch` is given the rig before the plan runs, to look at every step, and the report's `found`.
  */
@@ -1175,12 +1305,7 @@ function execute(
   plan: FaultPlan,
   watch: (rig: Rig, found: (id: Id, text: string) => void) => void = () => undefined,
 ): Readonly<{ report: Map<Id, string[]>; rig: Rig }> {
-  const found = new Map<Id, string[]>();
-  const add = (id: Id, text: string): void => {
-    const list = found.get(id) ?? [];
-    if (list.length < 5) list.push(text);
-    found.set(id, list);
-  };
+  const { found, add } = findings<Id>();
   const rig = createRig(plan.initial);
   observe(
     rig,
@@ -1211,25 +1336,36 @@ function execute(
   return { report: found, rig };
 }
 
-function reportOf(plan: FaultPlan): Report {
-  const key = JSON.stringify(plan);
-  const known = memo.get(key);
-  if (known !== undefined) return known;
-  const { report } = execute(plan);
-  memo.set(key, report);
-  if (memo.size > 400) memo.clear();
-  return report;
+/** `run`, whose result is kept for each plan: several properties read one run. */
+function memoized<T>(run: (plan: FaultPlan) => T): (plan: FaultPlan) => T {
+  const memo = new Map<string, T>();
+  return (plan) => {
+    const key = JSON.stringify(plan);
+    const known = memo.get(key);
+    if (known !== undefined) return known;
+    const result = run(plan);
+    memo.set(key, result);
+    if (memo.size > 400) memo.clear();
+    return result;
+  };
 }
+
+const reportOf = memoized((plan): Report => execute(plan).report);
+const lockReportOf = memoized(runLocks);
 
 const SEED = fc.readConfigureGlobal().seed ?? Math.floor(Math.random() * 2 ** 31);
 
 /** The plans are long (hours of simulated time each), so a dev run takes fewer than the global count. */
 const NUM_RUNS = Math.min(fc.readConfigureGlobal().numRuns ?? 100, 100);
 
-function holds(arbitrary: fc.Arbitrary<FaultPlan>, ids: readonly Id[]): void {
+function holds<K extends string>(
+  arbitrary: fc.Arbitrary<FaultPlan>,
+  ids: readonly K[],
+  run: (plan: FaultPlan) => ReadonlyMap<K, readonly string[]>,
+): void {
   fc.assert(
     fc.property(arbitrary, (plan) => {
-      const report = reportOf(plan);
+      const report = run(plan);
       for (const id of ids) expect(report.get(id) ?? [], id).toEqual([]);
     }),
     { seed: SEED, numRuns: NUM_RUNS },
@@ -1253,7 +1389,22 @@ function propertyTest(
   it(
     name,
     () => {
-      holds(faultPlan(options), ids);
+      holds(faultPlan(options), ids, reportOf);
+    },
+    SLOW_MS,
+  );
+}
+
+function lockPropertyTest(
+  name: string,
+  id: LockId,
+  run: (plan: FaultPlan) => ReadonlyMap<LockId, readonly string[]>,
+  options: { crashy?: boolean } = {},
+): void {
+  it(
+    name,
+    () => {
+      holds(faultPlan({ ...options, subset: "lock" }), [id], run);
     },
     SLOW_MS,
   );
@@ -1439,6 +1590,41 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       ["keep.value"],
       { subset: "keep" },
     );
+  });
+
+  describe("child lock", () => {
+    describe("convergence (modelConfig with childLocks)", () => {
+      describe("After quiesce, with writes not held and both stores readable", () => {
+        lockPropertyTest("every valve of a room on always shows LOCK", "lock.always", lockReportOf);
+        lockPropertyTest(
+          "every valve of a room on when_away shows LOCK while the house is away or vacation, else UNLOCK",
+          "lock.whenAway",
+          lockReportOf,
+        );
+      });
+      describe("While a valve is in a room on off", () => {
+        lockPropertyTest(
+          "Heatmaster publishes no child_lock to it",
+          "lock.off.writes",
+          lockReportOf,
+        );
+        lockPropertyTest(
+          "it shows the lock it held when it entered the off room, or the lock the last unlock fault set",
+          "lock.off.shows",
+          lockReportOf,
+        );
+      });
+    });
+    describe("no policy (modelConfig's default)", () => {
+      describe("With a config where every level is unset", () => {
+        lockPropertyTest(
+          "Heatmaster publishes no child_lock in the whole run",
+          "lock.noPolicy",
+          runWithoutPolicy,
+          { crashy: true },
+        );
+      });
+    });
   });
 
   describe("plans that fast-check does not reach often", () => {

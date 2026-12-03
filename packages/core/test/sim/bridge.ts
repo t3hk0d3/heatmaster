@@ -189,6 +189,8 @@ export function createSimBridge(): SimBridge {
       const rawOpenWindow = payload[Z2M_KEYS.openWindow];
       const openWindow =
         rawOpenWindow === "ON" ? "on" : rawOpenWindow === "OFF" ? "off" : undefined;
+      const rawLock = payload[Z2M_KEYS.childLock];
+      const childLock = rawLock === "LOCK" || rawLock === "UNLOCK" ? rawLock : undefined;
       const rawMode = payload[Z2M_KEYS.mode];
       const mode =
         rawMode === "off" || rawMode === "auto" || rawMode === "heat" ? rawMode : undefined;
@@ -208,6 +210,7 @@ export function createSimBridge(): SimBridge {
         select,
         frostProtection,
         openWindow,
+        childLock,
         mode,
         setpoint,
         external,
@@ -219,6 +222,7 @@ export function createSimBridge(): SimBridge {
         select === undefined &&
         frostProtection === undefined &&
         openWindow === undefined &&
+        childLock === undefined &&
         mode === undefined &&
         setpoint === undefined &&
         external === undefined

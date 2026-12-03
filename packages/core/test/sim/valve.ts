@@ -18,6 +18,7 @@ export type ValveWrite = Readonly<{
   select: SelectValue | undefined;
   frostProtection: number | undefined;
   openWindow: "on" | "off" | undefined;
+  childLock: ValveTruth["childLock"] | undefined;
   mode: ValveTruth["mode"] | undefined;
   setpoint: number | undefined;
   external: number | undefined;
@@ -49,6 +50,8 @@ export type ValveTruth = Readonly<{
   frostProtection: number;
   /** The valve's own open-window detection (M17). */
   openWindow: "on" | "off";
+  /** While `LOCK`, the valve ignores its knob and buttons. */
+  childLock: "LOCK" | "UNLOCK";
   select: SelectValue;
   activeGroup: number;
   schedules: Readonly<Record<number, DayTexts>>;
@@ -83,6 +86,8 @@ export type SimValveOptions = Readonly<{
   setpoint?: number;
   frostProtection?: number;
   openWindow?: "on" | "off";
+  /** `UNLOCK` by default. */
+  childLock?: ValveTruth["childLock"];
   /** The last setpoint set in `heat`, which `heat` without a setpoint returns to (M12). */
   manualSetpoint?: number;
   /** How far the valve's clock runs ahead of the house's (negative: behind); 0 by default. */
@@ -120,10 +125,14 @@ export type SimValve = Readonly<{
   /**
    * A person turns the knob by `clicks` steps of 0.5 °C (M11): a TRVZB's first click leaves `auto`
    * for `heat` at its last manual setpoint, and below 4 °C it is off; a TRV-ZBT's setpoint moves and
-   * its mode stays. The valve reports once the turn is confirmed. A valve that is off ignores it.
+   * its mode stays. The valve reports once the turn is confirmed. A valve that is off or locked
+   * ignores it.
    */
   knob: (clicks: number, nowMs: number) => void;
-  /** A TRV-ZBT's top button: `auto` to `heat` at the last manual setpoint, `heat` to `auto` (M11). */
+  /**
+   * A TRV-ZBT's top button: `auto` to `heat` at the last manual setpoint, `heat` to `auto` (M11). A
+   * valve that is off or locked ignores it.
+   */
   button: (nowMs: number) => void;
   /** Resets what a new battery resets, drops the queue, and reports. */
   batterySwap: (nowMs: number) => void;
@@ -191,6 +200,7 @@ export function reported(model: ValveModel, truth: ValveTruth): Record<string, u
     [Z2M_KEYS.setpoint]: truth.setpoint,
     [Z2M_KEYS.frost]: truth.frostProtection,
     [Z2M_KEYS.openWindow]: truth.openWindow === "on" ? "ON" : "OFF",
+    [Z2M_KEYS.childLock]: truth.childLock,
     [Z2M_KEYS.select]: truth.select,
     local_temperature: truth.localTemperature,
     running_state: "idle",
@@ -212,6 +222,7 @@ export function createSimValve(options: SimValveOptions): SimValve {
     manual: options.manualSetpoint ?? options.setpoint ?? 17,
     frostProtection: options.frostProtection ?? 7,
     openWindow: options.openWindow ?? "off",
+    childLock: options.childLock ?? "UNLOCK",
     select: options.select ?? "local_temperature",
     activeGroup: options.activeGroup ?? 1,
     external: undefined as number | undefined,
@@ -431,12 +442,17 @@ export function createSimValve(options: SimValveOptions): SimValve {
       if (model === "trvzb") takeAt = nowMs + TRVZB_WEEK_TAKE_MS;
       else takeSchedule(nowMs);
     }
-    const thermostat =
-      w.mode !== undefined || w.setpoint !== undefined || w.openWindow !== undefined;
-    // The first message after a mode, setpoint or open window write is the valve's, still showing
-    // the old state; Zigbee2MQTT's echo of the new state repeats its `last_seen` (M14, M17).
-    if (thermostat) speak({ cause: "write", keys: undefined, wroteDays: false }, nowMs);
+    const echoed =
+      w.mode !== undefined ||
+      w.setpoint !== undefined ||
+      w.openWindow !== undefined ||
+      w.childLock !== undefined;
+    // The first message after a mode, setpoint, open window or child lock write is the valve's,
+    // still showing the old state; Zigbee2MQTT's echo of the new state repeats its `last_seen`
+    // (M14, M17, M28).
+    if (echoed) speak({ cause: "write", keys: undefined, wroteDays: false }, nowMs);
     if (w.openWindow !== undefined) state.openWindow = w.openWindow;
+    if (w.childLock !== undefined) state.childLock = w.childLock;
     applyThermostat(w.mode, w.setpoint, nowMs);
     if (w.external !== undefined) {
       state.external = w.external;
@@ -445,7 +461,7 @@ export function createSimValve(options: SimValveOptions): SimValve {
       if (state.select === "remote_source_offline") state.select = "remote_temperature";
     }
     speak(
-      { cause: "write", keys: undefined, wroteDays: w.days !== undefined, echo: thermostat },
+      { cause: "write", keys: undefined, wroteDays: w.days !== undefined, echo: echoed },
       nowMs,
     );
   };
@@ -474,6 +490,7 @@ export function createSimValve(options: SimValveOptions): SimValve {
       setpoint: state.setpoint,
       frostProtection: state.frostProtection,
       openWindow: state.openWindow,
+      childLock: state.childLock,
       select: state.select,
       activeGroup: state.activeGroup,
       schedules: { ...schedules },
@@ -557,7 +574,7 @@ export function createSimValve(options: SimValveOptions): SimValve {
       if (awake) speak({ cause: "person", keys: undefined, wroteDays: false }, nowMs);
     },
     knob(clicks, nowMs) {
-      if (state.mode === "off" || clicks === 0) return;
+      if (state.childLock === "LOCK" || state.mode === "off" || clicks === 0) return;
       let left = Math.abs(clicks);
       const step = Math.sign(clicks) * KNOB_STEP;
       if (model === "trvzb" && state.mode !== "heat") {
@@ -579,7 +596,7 @@ export function createSimValve(options: SimValveOptions): SimValve {
       if (awake) speak({ cause: "person", keys: undefined, wroteDays: false }, nowMs);
     },
     button(nowMs) {
-      if (model !== "trv_zbt" || state.mode === "off") return;
+      if (model !== "trv_zbt" || state.childLock === "LOCK" || state.mode === "off") return;
       if (state.mode === "heat") {
         state.mode = "auto";
         const value = inForce(nowMs);

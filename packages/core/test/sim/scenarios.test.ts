@@ -27,7 +27,15 @@ import {
   simRoom,
   valveIdOf,
 } from "./driver.ts";
-import { TRACKER_REFS, modelConfig, weekMissedAfterRelease, weeksMissedInRow } from "./faults.ts";
+import {
+  SLOTS,
+  TRACKER_REFS,
+  VALVE_IDS,
+  createRig,
+  modelConfig,
+  weekMissedAfterRelease,
+  weeksMissedInRow,
+} from "./faults.ts";
 import {
   TRVZB_AUTO_TAKE_MS,
   TRVZB_WEEK_TAKE_MS,
@@ -36,6 +44,7 @@ import {
   reported,
 } from "./valve.ts";
 import type { SimDriver } from "./driver.ts";
+import type { Initial, Rig } from "./faults.ts";
 import type {
   Config,
   Effect,
@@ -1466,6 +1475,93 @@ describe("scenarios", () => {
     });
   });
 
+  describe("child lock", () => {
+    describe("fixed plans", () => {
+      type Locks = NonNullable<Initial["childLocks"]>;
+
+      /**
+       * Both valves in room `a`, whose policy is `always`, eight hours after they joined: both are
+       * locked, and their pacing has long recovered from the join.
+       */
+      function lockedRig(starts: Locks): Rig {
+        const initial: Initial = {
+          trvzbSelect: "local_temperature",
+          zbtSelect: "local_temperature",
+          zbtGroup: 1,
+          intervalMin: 5,
+          offsets: [0, 0],
+          childLocks: starts,
+        };
+        const rig = createRig(initial, { childLocks: true });
+        rig.run({
+          initial,
+          steps: [
+            { k: "place", valve: 1, room: "a" },
+            { k: "wait", seconds: (8 * HOUR_MS) / 1000 },
+          ],
+        });
+        expect(locksOf(rig)).toEqual(["LOCK", "LOCK"]);
+        return rig;
+      }
+
+      /** The lock each valve holds. */
+      function locksOf(rig: Rig): readonly ValveTruth["childLock"][] {
+        return VALVE_IDS.map((id) => rig.sim.valve(id).truth().childLock);
+      }
+
+      describe("With always and an unlock fault", () => {
+        it("the valve shows LOCK again within one tick plus pacing", () => {
+          const rig = lockedRig(["UNLOCK", "UNLOCK"]);
+          for (const valve of SLOTS) rig.apply({ k: "unlock", valve });
+          expect(locksOf(rig)).toEqual(["UNLOCK", "UNLOCK"]);
+          // The pacing allows a write at once, so the first tick makes it.
+          rig.step(STEP_MS);
+          expect(locksOf(rig)).toEqual(["LOCK", "LOCK"]);
+        });
+      });
+
+      describe("With a lock and knob turns on a locked valve", () => {
+        /** The knob of each valve and the TRV-ZBT's button, then ten minutes. */
+        function turned(): Readonly<{ rig: Rig; turnedAt: number }> {
+          const rig = lockedRig(["UNLOCK", "UNLOCK"]);
+          const turnedAt = rig.sim.now();
+          for (const valve of SLOTS) rig.apply({ k: "knob", valve, clicks: 6 });
+          rig.apply({ k: "button", valve: 1 });
+          rig.advance(10 * MINUTE_MS);
+          return { rig, turnedAt };
+        }
+
+        it("no adoption follows", () => {
+          const { rig, turnedAt } = turned();
+          const saved = rig.sim
+            .log()
+            .flatMap(({ at: savedAt, effect }) =>
+              effect.kind === "saveThermostats" && savedAt >= turnedAt
+                ? [...effect.state.rooms.values()]
+                : [],
+            );
+          expect(saved).toEqual([]);
+        });
+
+        it("the room stays on its schedule", () => {
+          const { rig } = turned();
+          expect(rig.sim.lastResult()?.rooms.get("a")?.thermostat).toEqual(SCHEDULE);
+          expect(VALVE_IDS.map((id) => rig.sim.valve(id).truth().mode)).toEqual(["auto", "auto"]);
+        });
+      });
+
+      describe("With always, then the valve taken out of management (its area ignored)", () => {
+        it("the valve ends with its starting lock", () => {
+          const starts: Locks = ["UNLOCK", "LOCK"];
+          const rig = lockedRig(starts);
+          rig.sim.setMembership({ rooms: new Map(), ignored: ["a"] });
+          rig.advance(3 * HOUR_MS);
+          expect(locksOf(rig)).toEqual(starts);
+        });
+      });
+    });
+  });
+
   describe("simulator", () => {
     // These check the stand-ins against the device notes, so the scenarios above mean something.
     function pair(): Built & Readonly<{ a: string; b: string }> {
@@ -1682,6 +1778,7 @@ describe("scenarios", () => {
         select: undefined,
         frostProtection: undefined,
         openWindow: undefined,
+        childLock: undefined,
         mode: undefined,
         setpoint: undefined,
         external: undefined,
@@ -1748,6 +1845,13 @@ describe("scenarios", () => {
             at: NOON_MS + TRVZB_WEEK_TAKE_MS,
             payload: { system_mode: "auto", occupied_heating_setpoint: 21 },
           });
+        });
+      });
+      describe("With an unlocked valve written LOCK", () => {
+        it("its first message still shows UNLOCK, and the echo shows LOCK", () => {
+          const { valve, reports } = alone("trvzb", "00:00/17", { mode: "auto", setpoint: 17 });
+          valve.receive({ kind: "write", write: write({ childLock: "LOCK" }) }, NOON_MS);
+          expect(reports.map((r) => r.payload.child_lock)).toEqual(["UNLOCK", "LOCK"]);
         });
       });
       describe("By default", () => {

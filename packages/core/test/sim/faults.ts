@@ -7,6 +7,7 @@ import { reported } from "./valve.ts";
 import type { SimDriver, SimSetup, LoggedEffect } from "./driver.ts";
 import type {
   AreaMembership,
+  ChildLockPolicy,
   Config,
   HouseChoice,
   Ledger,
@@ -99,7 +100,11 @@ export const SIM_SEASON_STARTS: readonly SeasonStart[] = [
  * `default` follows both; `alt` ignores Away and sets its own Vacation target,
  * `ALT_VACATION_CELSIUS`.
  */
-function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
+function scheduleOf(
+  id: ScheduleName,
+  variant: Variant,
+  childLock: ChildLockPolicy | undefined,
+): Schedule {
   const week = (shift: number) => weekOf(VARIANTS[(variant + shift) % VARIANTS.length] ?? []);
   return {
     id,
@@ -120,7 +125,7 @@ function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
             },
           }
         : {},
-    childLock: undefined,
+    childLock,
   };
 }
 
@@ -171,6 +176,8 @@ export type Fault =
   | Readonly<{ k: "importCopy" }>
   | Readonly<{ k: "swap"; valve: Slot }>
   | Readonly<{ k: "rejoin"; valve: Slot }>
+  /** A person sets the valve's child lock to `UNLOCK` through Zigbee2MQTT. */
+  | Readonly<{ k: "unlock"; valve: Slot }>
   | Readonly<{ k: "sensor"; room: "a" | "b"; delta: number }>
   | Readonly<{ k: "presence"; tracker: Tracker; state: "home" | "not_home" | "unavailable" }>
   | Readonly<{ k: "house"; choice: HouseChoice }>
@@ -185,6 +192,8 @@ export type Initial = Readonly<{
   intervalMin: number;
   /** How far each valve's clock runs from the house's, in ms (TRVZB, TRV-ZBT). */
   offsets: readonly [number, number];
+  /** Each valve's child lock (TRVZB, TRV-ZBT); both `UNLOCK` by default. */
+  childLocks?: readonly [ValveTruth["childLock"], ValveTruth["childLock"]];
 }>;
 
 /** A knob turned after quiesce, for P-one. */
@@ -198,9 +207,12 @@ export type FaultPlan = Readonly<{ initial: Initial; steps: readonly Fault[]; tu
  * competing writer or a battery swap (P-own); `keep`, an `own` prefix, one knob turn or button
  * press, then faults that neither touch a valve by hand nor change rooms or stores (P-keep);
  * `house`, every fault but a request's fate and a competing writer, and as often a tracker's change
- * followed by a wait of 10 or 40 min, so that Away starts and ends (house.writes).
+ * followed by a wait of 10 or 40 min, so that Away starts and ends (house.writes); `lock`, every
+ * fault and an unlock in Zigbee2MQTT, with more of what moves a lock, and valves that start locked
+ * or not (the child lock). Only `lock` draws unlocks and locked valves, so that the other plans
+ * keep every knob turn.
  */
-export type Subset = "all" | "own" | "keep" | "house";
+export type Subset = "all" | "own" | "keep" | "house" | "lock";
 
 /** Faults the `house` subset leaves out: a request's fate and a competing writer. */
 const NOT_HOUSE: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
@@ -208,7 +220,7 @@ const NOT_HOUSE: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
 /** Faults that a person makes at a valve. */
 export const BY_HAND: ReadonlySet<Fault["k"]> = new Set(["knob", "button", "person"]);
 /** Kinds of fault P-own leaves out. */
-export const NOT_OWN: ReadonlySet<Fault["k"]> = new Set([...BY_HAND, "compete", "swap"]);
+export const NOT_OWN: ReadonlySet<Fault["k"]> = new Set([...BY_HAND, "compete", "swap", "unlock"]);
 
 /**
  * A fault P-own covers. That includes a lost, late or queued day write to the TRV-ZBT: its days
@@ -330,6 +342,24 @@ const person: fc.Arbitrary<PersonKind> = fc.oneof(
 
 const seconds = fc.constantFrom(30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400);
 
+const childLock = fc.constantFrom<ValveTruth["childLock"]>("LOCK", "UNLOCK");
+const lockInitial: fc.Arbitrary<Initial> = fc
+  .tuple(initial, fc.tuple(childLock, childLock))
+  .map(([start, childLocks]) => ({ ...start, childLocks }));
+
+/**
+ * What the `lock` plans draw more of: an unlock, a rejoin, a valve changing rooms, and a forced
+ * house mode, which may last until quiesce.
+ */
+const lockFault: fc.Arbitrary<Fault> = fc.oneof(
+  slot.map((valve): Fault => ({ k: "unlock", valve })),
+  slot.map((valve): Fault => ({ k: "rejoin", valve })),
+  fc.record({ valve: slot, room }).map((r): Fault => ({ k: "place", ...r })),
+  fc
+    .constantFrom<HouseChoice>("home", "away", "vacation")
+    .map((choice): Fault => ({ k: "house", choice })),
+);
+
 /** A tracker coming home, leaving, or no longer reporting. */
 const presenceFault: fc.Arbitrary<Fault> = fc
   .record({
@@ -343,6 +373,11 @@ const presenceFault: fc.Arbitrary<Fault> = fc
     ),
   })
   .map((r): Fault => ({ k: "presence", ...r }));
+
+/** A tracker's change, then long enough for Away to start (its 30 min delay) or not. */
+const presenceSettled: fc.Arbitrary<Fault[]> = fc
+  .tuple(presenceFault, fc.constantFrom(600, 2400))
+  .map(([fault, s]): Fault[] => [fault, { k: "wait", seconds: s }]);
 
 function faultArbitrary(crashy: boolean): fc.Arbitrary<Fault> {
   const weight = (normal: number, heavy: number): number => (crashy ? heavy : normal);
@@ -478,17 +513,27 @@ export function faultPlan(
     case "own":
       return fc.record({ initial, steps: steps(ownFault, 4, 40), turn });
     case "house": {
-      // A tracker's change, then long enough for Away to start (its 30 min delay) or not.
-      const settled = fc
-        .tuple(presenceFault, fc.constantFrom(600, 2400))
-        .map(([fault, s]): Fault[] => [fault, { k: "wait", seconds: s }]);
       const other = faultArbitrary(crashy)
         .filter((f) => !NOT_HOUSE.has(f.k))
         .map((f): Fault[] => [f]);
       const houseSteps = fc
-        .array(fc.oneof(other, settled), { minLength: 3, maxLength: 24, size: "large" })
+        .array(fc.oneof(other, presenceSettled), { minLength: 3, maxLength: 24, size: "large" })
         .map((groups) => groups.flat());
       return fc.record({ initial, steps: houseSteps, turn });
+    }
+    case "lock": {
+      const other = faultArbitrary(crashy).map((f): Fault[] => [f]);
+      const lockSteps = fc
+        .array(
+          fc.oneof(
+            { weight: 8, arbitrary: other },
+            { weight: 1, arbitrary: presenceSettled },
+            { weight: 2, arbitrary: lockFault.map((f): Fault[] => [f]) },
+          ),
+          { minLength: 4, maxLength: 40, size: "large" },
+        )
+        .map((groups) => groups.flat());
+      return fc.record({ initial: lockInitial, steps: lockSteps });
     }
     case "keep":
       return fc
@@ -601,6 +646,7 @@ function factorySetup(plan: Initial): SimSetup["valves"] {
       select: plan.trvzbSelect,
       activeGroup: 1,
       clockOffsetMs: plan.offsets[0],
+      childLock: plan.childLocks?.[0] ?? "UNLOCK",
     },
     {
       valveId: VALVE_IDS[1],
@@ -609,6 +655,7 @@ function factorySetup(plan: Initial): SimSetup["valves"] {
       select: plan.zbtSelect,
       activeGroup: plan.zbtGroup,
       clockOffsetMs: plan.offsets[1],
+      childLock: plan.childLocks?.[1] ?? "UNLOCK",
     },
   ];
 }
@@ -624,20 +671,32 @@ function modelRooms(placement: Placement): readonly Room[] {
   ).map((r) => ({ ...r, scheduleId: r.id === "b" ? "alt" : "default" }));
 }
 
+/** `childLocks`: the rooms have child-lock policies (`modelConfig`). */
+export type ModelOptions = Readonly<{ childLocks?: boolean }>;
+
 /**
  * The document the user asks for: an entry for each of `a`, `b` and `c`, `b` on `alt`, each
  * schedule with its season weeks and house modes (`scheduleOf`), the plans' season starts, and the
- * two trackers (`TRACKER_REFS`) with the default house-mode settings.
+ * two trackers (`TRACKER_REFS`) with the default house-mode settings. No level sets a child-lock
+ * policy, unless `childLocks` is true: then room `a` is on `always` and schedule `alt` (room `b`'s)
+ * on `when_away`, and room `c` stays on `off`.
  */
 export function modelConfig(
   schedules: Readonly<Record<ScheduleName, Variant>>,
   hold: boolean,
   intervalMs?: number,
+  options: ModelOptions = {},
 ): Config {
+  const locks = options.childLocks === true;
   const made = makeConfig({
-    rooms: modelRooms([null, null]),
+    rooms: modelRooms([null, null]).map((r): Room =>
+      locks && r.id === "a" ? { ...r, childLock: "always", childLockSource: "room" } : r,
+    ),
     holdWrites: hold,
-    schedules: [scheduleOf("default", schedules.default), scheduleOf("alt", schedules.alt)],
+    schedules: [
+      scheduleOf("default", schedules.default, undefined),
+      scheduleOf("alt", schedules.alt, locks ? "when_away" : undefined),
+    ],
   });
   const seasons = { ...made.settings.seasons, starts: SIM_SEASON_STARTS };
   const houseModes = {
@@ -680,15 +739,15 @@ function bindingDecode(
  * The rig for a plan's initial state: both valves in the factory state, Heatmaster just started.
  * Home Assistant has the TRVZB in `a` and the TRV-ZBT in `b`; the config has no schedule yet, so
  * no room is managed until the first document with schedules joins both valves. Later joins are
- * the tick's, as Home Assistant moves the devices.
+ * the tick's, as Home Assistant moves the devices. `options` are those of every `modelConfig`.
  */
-export function createRig(start: Initial): Rig {
+export function createRig(start: Initial, options: ModelOptions = {}): Rig {
   let placement: [RoomName | null, RoomName | null] = ["a", "b"];
   let schedules: Record<ScheduleName, Variant> = { default: 0, alt: 1 };
   let hold = false;
   const levels: Record<string, number> = { a: 20, b: 20 };
   const intervalMs = start.intervalMin * MINUTE_MS;
-  const config = modelConfig(schedules, hold, intervalMs);
+  const config = modelConfig(schedules, hold, intervalMs, options);
   const sim = createSimDriver({
     config: { ...config, schedules: [], defaultScheduleId: undefined, rooms: new Map() },
     membership: modelMembership(placement),
@@ -772,7 +831,7 @@ export function createRig(start: Initial): Rig {
    */
   const submit = (): boolean => {
     sim.deliver();
-    const asked = modelConfig(schedules, hold, intervalMs);
+    const asked = modelConfig(schedules, hold, intervalMs, options);
     const result = sim.planChange(configToRaw(asked));
     if (!result.ok) return false;
     // A crash that cut the change leaves the saved revision behind the planned one.
@@ -1024,6 +1083,9 @@ export function createRig(start: Initial): Rig {
       case "rejoin":
         sim.rejoin(VALVE_IDS[fault.valve]);
         return;
+      case "unlock":
+        sim.personWrites(VALVE_IDS[fault.valve], { [Z2M_KEYS.childLock]: "UNLOCK" });
+        return;
       case "presence":
         sim.setTracker(TRACKER_REFS[fault.tracker], fault.state);
         return;
@@ -1055,7 +1117,7 @@ export function createRig(start: Initial): Rig {
     sim,
     turns,
     applied,
-    model: () => modelConfig(schedules, hold, intervalMs),
+    model: () => modelConfig(schedules, hold, intervalMs, options),
     joins,
     onStep: (fn) => {
       observers.push(fn);
