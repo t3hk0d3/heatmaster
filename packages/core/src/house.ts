@@ -1,3 +1,4 @@
+import { effectiveChildLock } from "./child-lock.ts";
 import type { ConfigState, StoredConfig } from "./ledger.ts";
 import type {
   Config,
@@ -258,7 +259,7 @@ export function sameMembership(
 /**
  * One Room per room of the membership, in area-id order: its schedule is the entry's, else the
  * default; its sensors and presets are the entry's, none without one; its override end rule, duration and window settings
- * are the entry's, else the house's (also its season-off and house-mode change settings); its contacts are the entry's. No room when the config has
+ * are the entry's, else the house's (also its season-off and house-mode change settings); its contacts are the entry's; its child lock is the first set among the entry, the schedule and the house. No room when the config has
  * no schedule. `unused` lists the entries that are no room (all of them without a membership).
  */
 export function resolveRooms(
@@ -276,6 +277,11 @@ export function resolveRooms(
     const scheduleId = entry?.scheduleId ?? config.defaultScheduleId;
     // Validation requires a default schedule whenever there is a schedule.
     if (area === undefined || scheduleId === undefined) continue;
+    const childLock = effectiveChildLock(
+      entry,
+      config.schedules.find((schedule) => schedule.id === scheduleId),
+      config.settings,
+    );
     rooms.push({
       id: areaId,
       name: area.name,
@@ -289,6 +295,8 @@ export function resolveRooms(
       window: mergeWindow(config.settings.window, entry?.window ?? NO_WINDOW_PATCH),
       seasonOff: mergeSeasonOff(config.settings.seasonOff, entry?.seasonOff ?? NO_SEASON_OFF_PATCH),
       houseModeChange: entry?.houseModeChange ?? config.settings.houseModeChange,
+      childLock: childLock.policy,
+      childLockSource: childLock.source,
     });
   }
   return { rooms, unused };

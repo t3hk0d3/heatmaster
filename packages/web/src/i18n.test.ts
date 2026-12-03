@@ -105,7 +105,9 @@ describe("i18n", () => {
             "window_setting",
             "season_off_setting",
             "house_mode_setting",
+            "child_lock_setting",
           ].map((kind) => `ha_changes.item.${kind}`),
+          "ha_changes.item.child_lock_setting.house",
           ...["no_area", "area_duplicate", "area_id_invalid"].map(
             (reason) => `upgrade.dropped.${reason}`,
           ),

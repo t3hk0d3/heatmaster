@@ -55,6 +55,7 @@ import {
   thermostatStateFromRaw,
   thermostatStateToRaw,
   vacationCommand,
+  withHouseChildLock,
   withRoomChoice,
 } from "./thermostat.ts";
 import type {
@@ -119,6 +120,8 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
     houseModeChange: "resume_heating",
+    childLock: "off",
+    childLockSource: "house",
     ...fields,
   };
 }
@@ -198,8 +201,22 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
   const config: Config = {
     ...EMPTY_CONFIG,
     schedules: [
-      { id: "default", name: "Default", defaultWeek: DEFAULT_WEEK, seasons: {}, houseModes: {} },
-      { id: "night", name: "Night", defaultWeek: NIGHT_WEEK, seasons: {}, houseModes: {} },
+      {
+        id: "default",
+        name: "Default",
+        defaultWeek: DEFAULT_WEEK,
+        seasons: {},
+        houseModes: {},
+        childLock: undefined,
+      },
+      {
+        id: "night",
+        name: "Night",
+        defaultWeek: NIGHT_WEEK,
+        seasons: {},
+        houseModes: {},
+        childLock: undefined,
+      },
     ],
     defaultScheduleId: "default",
     rooms: new Map([
@@ -215,6 +232,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
+          childLock: undefined,
           ...entry,
         },
       ],
@@ -580,6 +598,7 @@ describe("thermostat", () => {
               defaultWeek: { ...weekOf(day), sun: [] },
               seasons: {},
               houseModes: {},
+              childLock: undefined,
             },
           ];
           const world = roomWorld({ schedules });
@@ -996,6 +1015,7 @@ describe("thermostat", () => {
             window: NO_WINDOW_PATCH,
             seasonOff: NO_SEASON_OFF_PATCH,
             houseModeChange: undefined,
+            childLock: undefined,
           });
         });
       });
@@ -1036,6 +1056,93 @@ describe("thermostat", () => {
           );
           expect(next).toBe(stored);
         });
+      });
+    });
+
+    describe("child_lock", () => {
+      const item = (value: string): HaChangeItem => ({
+        kind: "child_lock_setting",
+        areaId: BUILDER_ROOM,
+        entityId: undefined,
+        scheduleId: undefined,
+        rule: undefined,
+        setting: "child_lock",
+        value,
+      });
+      describe("With child_lock always on a room without one", () => {
+        const stored = storedWith();
+        const next = withRoomChoice(
+          stored,
+          BUILDER_ROOM,
+          { kind: "child_lock", policy: "always" },
+          NOW_MS,
+        );
+        it("sets the entry's childLock always and makes a new revision", () => {
+          expect([entryOf(next)?.childLock, next.revision]).toEqual([
+            "always",
+            stored.revision + 1,
+          ]);
+        });
+        it("logs a child_lock_setting item with value always and the room's area id", () => {
+          expect(next.haChanges.at(-1)?.items).toEqual([item("always")]);
+        });
+      });
+      describe("With child_lock undefined on a room that has always", () => {
+        const next = withRoomChoice(
+          storedWith({ childLock: "always" }),
+          BUILDER_ROOM,
+          { kind: "child_lock", policy: undefined },
+          NOW_MS,
+        );
+        it("clears the entry's childLock", () => {
+          expect(entryOf(next)?.childLock).toBeUndefined();
+        });
+        it("logs value default", () => {
+          expect(next.haChanges.at(-1)?.items).toEqual([item("default")]);
+        });
+      });
+      describe("With child_lock always on a room that already has always", () => {
+        it("returns stored itself", () => {
+          const stored = storedWith({ childLock: "always" });
+          const next = withRoomChoice(
+            stored,
+            BUILDER_ROOM,
+            { kind: "child_lock", policy: "always" },
+            NOW_MS,
+          );
+          expect(next).toBe(stored);
+        });
+      });
+    });
+  });
+
+  describe("withHouseChildLock", () => {
+    describe("With when_away while the house has off", () => {
+      const stored = storedWith();
+      const next = withHouseChildLock(stored, "when_away", NOW_MS);
+      it("sets settings.childLock when_away and makes a new revision", () => {
+        expect([next.config.settings.childLock, next.revision]).toEqual([
+          "when_away",
+          stored.revision + 1,
+        ]);
+      });
+      it("logs a child_lock_setting item with no area id", () => {
+        const item: HaChangeItem = {
+          kind: "child_lock_setting",
+          areaId: undefined,
+          entityId: undefined,
+          scheduleId: undefined,
+          rule: undefined,
+          setting: "child_lock",
+          value: "when_away",
+        };
+        expect(next.haChanges.at(-1)?.items).toEqual([item]);
+      });
+    });
+    describe("With the same value", () => {
+      it("returns stored itself", () => {
+        const stored = storedWith();
+        expect(withHouseChildLock(stored, "off", NOW_MS)).toBe(stored);
       });
     });
   });

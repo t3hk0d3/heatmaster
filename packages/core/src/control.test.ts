@@ -421,7 +421,14 @@ function withWeekDay(world: World, day: ResolvedDay): World {
   const config = {
     ...stored.config,
     schedules: [
-      { id: BUILDER_SCHEDULE, name: "Other", defaultWeek: week, seasons: {}, houseModes: {} },
+      {
+        id: BUILDER_SCHEDULE,
+        name: "Other",
+        defaultWeek: week,
+        seasons: {},
+        houseModes: {},
+        childLock: undefined,
+      },
     ],
   };
   return { ...world, stored: { ...stored, config } };
@@ -1851,6 +1858,7 @@ describe("control", () => {
               defaultWeek: weekOf(hot),
               seasons: {},
               houseModes: {},
+              childLock: undefined,
             },
           ],
         };
@@ -2535,6 +2543,7 @@ describe("control", () => {
           defaultWeek: weekOf(OTHER_DAY.map((p) => ({ ...p, preset: undefined }))),
           seasons: {},
           houseModes: {},
+          childLock: undefined,
         };
         const config = {
           ...stored.config,
@@ -2557,6 +2566,7 @@ describe("control", () => {
           defaultWeek: weekOf(THIRD_DAY.map((p) => ({ ...p, preset: undefined }))),
           seasons: {},
           houseModes: {},
+          childLock: undefined,
         };
         const entry = (scheduleId: string): RoomEntry => ({
           scheduleId,
@@ -2568,6 +2578,7 @@ describe("control", () => {
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
+          childLock: undefined,
         });
         const config = {
           ...stored.config,
@@ -5331,6 +5342,7 @@ describe("control", () => {
       summer: { kind: "week", week: weekFrom(SUMMER_TEXTS) },
     },
     houseModes: {},
+    childLock: undefined,
   };
 
   /** Summer forced at 12:00 on 2026-11-30, until 2026-12-01 00:00 (S4). */
@@ -5351,6 +5363,7 @@ describe("control", () => {
     defaultWeek: weekFrom(textsBy(() => "00:00/18 07:00/21 22:00/18")),
     seasons: {},
     houseModes: {},
+    childLock: undefined,
   };
   /** D2's planned range: Fri 2026-12-18 14:00 to Sun 2026-12-27 18:00. */
   const D2_RANGE = { from: msOf("2026-12-18T14:00"), until: msOf("2026-12-27T18:00") };
@@ -5370,6 +5383,8 @@ describe("control", () => {
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
     houseModeChange: "resume_heating",
+    childLock: "off",
+    childLockSource: "house",
   };
 
   /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
@@ -5514,6 +5529,8 @@ describe("control", () => {
           window: DEFAULT_WINDOW_SETTINGS,
           seasonOff: DEFAULT_SEASON_OFF,
           houseModeChange: "resume_heating",
+          childLock: "off",
+          childLockSource: "house",
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
         const week = roomWeek(config, room, undefined, undefined, wall("2026-11-30T12:00"));

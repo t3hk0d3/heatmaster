@@ -30,6 +30,7 @@ const NIGHT: Schedule = {
   defaultWeek: weekOf([]),
   seasons: {},
   houseModes: {},
+  childLock: undefined,
 };
 
 /** The builder config (default schedule `default`) plus `night`, with the given entries. */
@@ -52,6 +53,7 @@ const OFFICE_ENTRY: RoomEntry = {
   window: NO_WINDOW_PATCH,
   seasonOff: NO_SEASON_OFF_PATCH,
   houseModeChange: undefined,
+  childLock: undefined,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -81,6 +83,8 @@ describe("house", () => {
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
       houseModeChange: "resume_heating",
+      childLock: "off",
+      childLockSource: "house",
     });
 
     describe("With rooms that each list their own valves", () => {
@@ -336,6 +340,32 @@ describe("house", () => {
   });
 
   describe("resolveRooms", () => {
+    describe("With a room on the default schedule, which says always", () => {
+      const room = (): Room | undefined => {
+        const base = makeConfig();
+        const config: Config = {
+          ...base,
+          schedules: base.schedules.map((schedule) =>
+            schedule.id === base.defaultScheduleId
+              ? { ...schedule, childLock: "always" }
+              : schedule,
+          ),
+        };
+        return resolveRooms(config, makeMembership({ hall: [A] })).rooms[0];
+      };
+      it("gives the room always from schedule", () => {
+        expect([room()?.childLock, room()?.childLockSource]).toEqual(["always", "schedule"]);
+      });
+    });
+
+    describe("With a room whose entry says when_away", () => {
+      it("gives the room when_away from room", () => {
+        const config = configWith({ office: { ...OFFICE_ENTRY, childLock: "when_away" } });
+        const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
+        expect([room?.childLock, room?.childLockSource]).toEqual(["when_away", "room"]);
+      });
+    });
+
     describe("With a house house_mode_change ignore and no room value", () => {
       it("gives the room ignore", () => {
         const base = configWith({ office: OFFICE_ENTRY });
@@ -403,6 +433,8 @@ describe("house", () => {
             window: DEFAULT_WINDOW_SETTINGS,
             seasonOff: DEFAULT_SEASON_OFF,
             houseModeChange: "resume_heating",
+            childLock: "off",
+            childLockSource: "house",
           },
         ]);
       });
@@ -453,6 +485,8 @@ describe("house", () => {
             window: DEFAULT_WINDOW_SETTINGS,
             seasonOff: DEFAULT_SEASON_OFF,
             houseModeChange: "resume_heating",
+            childLock: "off",
+            childLockSource: "house",
           },
         ]);
       });
@@ -595,6 +629,8 @@ describe("house", () => {
             window: DEFAULT_WINDOW_SETTINGS,
             seasonOff: DEFAULT_SEASON_OFF,
             houseModeChange: "resume_heating",
+            childLock: "off",
+            childLockSource: "house",
           },
         ]);
       });

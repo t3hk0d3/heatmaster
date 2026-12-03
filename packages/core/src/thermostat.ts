@@ -15,6 +15,7 @@ import {
   effectivePresets,
 } from "./model.ts";
 import type {
+  ChildLockPolicy,
   EndRule,
   ManualChange,
   PresetName,
@@ -198,7 +199,9 @@ export type RoomChoice =
   | Readonly<{ kind: "window_manual_change"; manualChange: ManualChange }>
   | Readonly<{ kind: "season_off_action"; action: SeasonOffAction }>
   | Readonly<{ kind: "season_manual_change"; manualChange: ManualChange }>
-  | Readonly<{ kind: "house_manual_change"; manualChange: ManualChange }>;
+  | Readonly<{ kind: "house_manual_change"; manualChange: ManualChange }>
+  /** `undefined` is "Default": the entry sets nothing. */
+  | Readonly<{ kind: "child_lock"; policy: ChildLockPolicy | undefined }>;
 
 /** The temperatures a room's targets are held in, inclusive. */
 export type RoomLimits = Readonly<{ min: number; max: number }>;
@@ -485,6 +488,22 @@ function seasonOffEdit(
   };
 }
 
+/** The change item of a child-lock choice: `areaId` undefined for the house, no policy is "default". */
+function childLockItem(
+  areaId: string | undefined,
+  policy: ChildLockPolicy | undefined,
+): HaChangeItem {
+  return {
+    kind: "child_lock_setting",
+    areaId,
+    entityId: undefined,
+    scheduleId: undefined,
+    rule: undefined,
+    setting: "child_lock",
+    value: policy ?? "default",
+  };
+}
+
 /**
  * The stored config with the room's entry changed by the choice (created when missing), saved as a
  * Home Assistant change through `withHaEdit` (R13). The default schedule clears `scheduleId`. A
@@ -543,6 +562,10 @@ export function withRoomChoice(
       setting: edit.setting,
       value: edit.value,
     };
+  } else if (choice.kind === "child_lock") {
+    if (entry.childLock === choice.policy) return stored;
+    changed = { ...entry, childLock: choice.policy };
+    item = childLockItem(roomId, choice.policy);
   } else if (choice.kind === "house_manual_change") {
     if (entry.houseModeChange === choice.manualChange) return stored;
     changed = { ...entry, houseModeChange: choice.manualChange };
@@ -573,6 +596,27 @@ export function withRoomChoice(
   const rooms = new Map(config.rooms);
   rooms.set(roomId, changed);
   return withHaEdit(stored, { config: { ...config, rooms }, items: [item] }, nowMs);
+}
+
+/**
+ * The stored config with the house's child-lock policy set, as a Home Assistant change with one
+ * item that has no area. The same policy returns `stored` itself.
+ */
+export function withHouseChildLock(
+  stored: StoredConfig,
+  policy: ChildLockPolicy,
+  nowMs: number,
+): StoredConfig {
+  const config = stored.config;
+  if (config.settings.childLock === policy) return stored;
+  return withHaEdit(
+    stored,
+    {
+      config: { ...config, settings: { ...config.settings, childLock: policy } },
+      items: [childLockItem(undefined, policy)],
+    },
+    nowMs,
+  );
 }
 
 // Raw form ---------------------------------------------------------------------------------------

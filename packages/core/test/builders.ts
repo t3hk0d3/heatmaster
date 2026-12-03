@@ -52,6 +52,7 @@ import type {
   HouseInput,
   Inbox,
   ManualChange,
+  ChildLockPolicy,
   Origin,
   OutdoorFallback,
   OutdoorMethod,
@@ -295,6 +296,7 @@ const arbSeasonSettings: fc.Arbitrary<SeasonSettings> = fc.record({
 
 const seasonOffAction = fc.constantFrom<SeasonOffAction>("frost_heat", "off");
 const manualChange = fc.constantFrom<ManualChange>("resume_heating", "ignore");
+const childLockPolicy = fc.constantFrom<ChildLockPolicy>("off", "always", "when_away");
 
 const arbSeasonOffSettings: fc.Arbitrary<SeasonOffSettings> = fc.record({
   action: seasonOffAction,
@@ -410,6 +412,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         seasonOff: arbSeasonOffSettings,
         houseModes: arbHouseModeSettings,
         houseModeChange: manualChange,
+        childLock: childLockPolicy,
       }),
       presets: fc.record({
         comfort: halfDegree,
@@ -433,14 +436,19 @@ export const arbConfig: fc.Arbitrary<Config> = fc
             minLength: scheduleIds.length,
             maxLength: scheduleIds.length,
           }),
+          fc.array(maybe(childLockPolicy), {
+            minLength: scheduleIds.length,
+            maxLength: scheduleIds.length,
+          }),
         )
-        .map(([names, weeks, seasons, houseModes]) =>
+        .map(([names, weeks, seasons, houseModes, childLocks]) =>
           scheduleIds.map((id, i): Schedule => ({
             id,
             name: names[i] ?? "x",
             defaultWeek: weeks[i] ?? weekOf([]),
             seasons: seasons[i] ?? {},
             houseModes: houseModes[i] ?? {},
+            childLock: childLocks[i],
           })),
         ),
       defaultScheduleId:
@@ -466,6 +474,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               window: arbWindowPatch,
               seasonOff: arbSeasonOffPatch,
               houseModeChange: maybe(manualChange),
+              childLock: maybe(childLockPolicy),
             }),
           ),
         )
@@ -643,7 +652,14 @@ export function seasonSchedule(
   seasons: Schedule["seasons"],
   defaultWeek: Week = markedWeek(0),
 ): Schedule {
-  return { id: BUILDER_SCHEDULE, name: "Default", defaultWeek, seasons, houseModes: {} };
+  return {
+    id: BUILDER_SCHEDULE,
+    name: "Default",
+    defaultWeek,
+    seasons,
+    houseModes: {},
+    childLock: undefined,
+  };
 }
 
 /** The same day on all seven weekdays. */
@@ -671,6 +687,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         window: windowPatchOf(room.window),
         seasonOff: room.seasonOff,
         houseModeChange: room.houseModeChange,
+        childLock: room.childLockSource === "room" ? room.childLock : undefined,
       },
     ]),
   );
@@ -708,6 +725,7 @@ export function makeConfig(
       defaultWeek: weekOf(BUILDER_WEEK_DAY),
       seasons: {},
       houseModes: {},
+      childLock: undefined,
     },
   ];
   return {
@@ -873,6 +891,8 @@ export function makeManaged(
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
     houseModeChange: DEFAULT_SETTINGS.houseModeChange,
+    childLock: DEFAULT_SETTINGS.childLock,
+    childLockSource: "house",
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

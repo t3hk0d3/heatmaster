@@ -304,6 +304,8 @@ export const en = {
   "ha_changes.item.window_setting": "Window setting {setting} in {area}: {value}",
   "ha_changes.item.season_off_setting": "Season setting {setting} in {area}: {value}",
   "ha_changes.item.house_mode_setting": "House-mode setting {setting} in {area}: {value}",
+  "ha_changes.item.child_lock_setting": "Child lock in {area}: {value}",
+  "ha_changes.item.child_lock_setting.house": "House child lock: {value}",
 
   "upgrade.title": "Configuration converted",
   "upgrade.intro":

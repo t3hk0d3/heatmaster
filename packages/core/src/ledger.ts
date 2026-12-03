@@ -45,7 +45,8 @@ export type HaChangeKind =
   | "override_end"
   | "window_setting"
   | "season_off_setting"
-  | "house_mode_setting";
+  | "house_mode_setting"
+  | "child_lock_setting";
 
 export type HaChangeItem = Readonly<{
   kind: HaChangeKind;
@@ -54,9 +55,9 @@ export type HaChangeItem = Readonly<{
   scheduleId: string | undefined;
   /** The end rule an `override_end` item chose. */
   rule: EndRule | undefined;
-  /** The raw key a `window_setting`, `season_off_setting` or `house_mode_setting` item changed, such as `temperature.end`. */
+  /** The raw key a `window_setting`, `season_off_setting`, `house_mode_setting` or `child_lock_setting` item changed, such as `temperature.end`. */
   setting: string | undefined;
-  /** The raw value a `window_setting`, `season_off_setting` or `house_mode_setting` item chose, as text. */
+  /** The raw value a `window_setting`, `season_off_setting`, `house_mode_setting` or `child_lock_setting` item chose, as text. */
   value: string | undefined;
 }>;
 
@@ -528,6 +529,7 @@ const HA_CHANGE_KINDS: readonly HaChangeKind[] = [
   "window_setting",
   "season_off_setting",
   "house_mode_setting",
+  "child_lock_setting",
 ];
 const DROPPED_ROOM_REASONS: readonly DroppedRoomReason[] = [
   "no_area",

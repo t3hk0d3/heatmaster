@@ -72,6 +72,8 @@ const ROOM: Room = {
   window: DEFAULT_WINDOW_SETTINGS,
   seasonOff: DEFAULT_SEASON_OFF,
   houseModeChange: "resume_heating",
+  childLock: "off",
+  childLockSource: "house",
 };
 
 // States ------------------------------------------------------------------------------------------

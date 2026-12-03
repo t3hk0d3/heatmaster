@@ -62,6 +62,8 @@ function roomsWith(valveIds: readonly string[]): readonly Room[] {
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
       houseModeChange: "resume_heating",
+      childLock: "off",
+      childLockSource: "house",
     },
   ];
 }
@@ -163,6 +165,7 @@ const arbHaChangeItem: fc.Arbitrary<HaChangeItem> = fc.record({
     "window_setting",
     "season_off_setting",
     "house_mode_setting",
+    "child_lock_setting",
   ),
   areaId: fc.option(text, { nil: undefined }),
   entityId: fc.option(text, { nil: undefined }),
@@ -808,6 +811,28 @@ describe("ledger", () => {
         });
       });
       it("round-trips through storedToRaw", () => {
+        expect(storedFromRaw(raw)).toEqual(value);
+      });
+    });
+    describe("With a stored config whose ha_changes hold a child_lock_setting change for a room and one for the house", () => {
+      const item = (areaId: string | undefined, value: string): HaChangeItem => ({
+        kind: "child_lock_setting",
+        areaId,
+        entityId: undefined,
+        scheduleId: undefined,
+        rule: undefined,
+        setting: "child_lock",
+        value,
+      });
+      const value: StoredConfig = {
+        ...aFullStored(),
+        haChanges: [
+          { revision: 11, at: T0, items: [item("office", "always")] },
+          { revision: 12, at: T0 + 1, items: [item(undefined, "when_away")] },
+        ],
+      };
+      it("reads back equal to the stored config", () => {
+        const raw: unknown = JSON.parse(JSON.stringify(storedToRaw(value)));
         expect(storedFromRaw(raw)).toEqual(value);
       });
     });

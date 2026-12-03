@@ -41,6 +41,7 @@ const DAY: Schedule = {
   defaultWeek: weekOf([]),
   seasons: {},
   houseModes: {},
+  childLock: undefined,
 };
 const NIGHT: Schedule = {
   id: "night",
@@ -48,6 +49,7 @@ const NIGHT: Schedule = {
   defaultWeek: weekOf([]),
   seasons: {},
   houseModes: {},
+  childLock: undefined,
 };
 const DAY_LABEL = "heatmaster_schedule_day";
 const NIGHT_LABEL = "heatmaster_schedule_night";
@@ -70,6 +72,7 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     window: NO_WINDOW_PATCH,
     seasonOff: NO_SEASON_OFF_PATCH,
     houseModeChange: undefined,
+    childLock: undefined,
   };
 }
 
@@ -126,6 +129,7 @@ const EVE: Schedule = {
   defaultWeek: weekOf([]),
   seasons: {},
   houseModes: {},
+  childLock: undefined,
 };
 const EVE_LABEL = "heatmaster_schedule_eve";
 const OFFICE_T = "sensor.office_t";
@@ -290,6 +294,7 @@ describe("labels", () => {
         defaultWeek: weekOf([]),
         seasons: {},
         houseModes: {},
+        childLock: undefined,
       };
       const plan = mirrorLabels(configOf({}, [workWeek]), NO_MEMBERSHIP, makeSnapshot());
       it("createLabel names heatmaster_schedule_work_week", () => {

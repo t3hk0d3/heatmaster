@@ -120,6 +120,7 @@ function scheduleOf(id: ScheduleName, variant: Variant): Schedule {
             },
           }
         : {},
+    childLock: undefined,
   };
 }
 

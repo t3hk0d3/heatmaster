@@ -125,6 +125,8 @@ function room(id: string, valveIds: readonly string[], sensors: readonly SensorR
     window: DEFAULT_WINDOW_SETTINGS,
     seasonOff: DEFAULT_SEASON_OFF,
     houseModeChange: "resume_heating",
+    childLock: "off",
+    childLockSource: "house",
   };
 }
 

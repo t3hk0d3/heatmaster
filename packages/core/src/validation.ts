@@ -7,6 +7,7 @@ import {
 } from "./house.ts";
 import {
   AFTER_LIMITS,
+  CHILD_LOCK_POLICIES,
   ConfigError,
   DEFAULT_HOUSE_MODES,
   DEFAULT_PRESETS,
@@ -31,6 +32,7 @@ import {
 import type {
   AbsenceMode,
   AwaySettings,
+  ChildLockPolicy,
   Config,
   ConfigIssue,
   ContactRef,
@@ -190,6 +192,7 @@ export type RawSettings = Readonly<{
   season_off?: RawSeasonOff;
   house_modes?: RawHouseModes;
   house_mode_change?: "resume_heating" | "ignore";
+  child_lock?: ChildLockPolicy;
 }>;
 
 /** A day plan: "HH:MM" to a temperature or a preset name. */
@@ -212,6 +215,7 @@ export type RawSchedule = Readonly<{
   week: readonly RawWeekBlock[];
   seasons?: RawScheduleSeasons;
   house_modes?: RawScheduleHouseModes;
+  child_lock?: ChildLockPolicy;
 }>;
 
 export type RawSensor = Readonly<{ ref: string; weight?: number }>;
@@ -228,6 +232,7 @@ export type RawRoomEntry = Readonly<{
   window?: RawWindow;
   season_off?: RawSeasonOff;
   house_mode_change?: "resume_heating" | "ignore";
+  child_lock?: ChildLockPolicy;
 }>;
 
 /** `rooms` is keyed by Home Assistant area id. */
@@ -548,6 +553,20 @@ function parseEndRule(report: Report, path: string, value: unknown): EndRule | u
     report(path, "override_end_unsupported", 'the end rule is "next_change", "timer" or "manual"');
   }
   return rule;
+}
+
+/** A child-lock policy, or undefined when the key is missing (or reported). */
+function parseChildLock(report: Report, path: string, value: unknown): ChildLockPolicy | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    typeInvalid(report, path, "a text");
+    return undefined;
+  }
+  const policy = CHILD_LOCK_POLICIES.find((candidate) => candidate === value);
+  if (policy === undefined) {
+    report(path, "child_lock_unsupported", 'the child lock is "off", "always" or "when_away"');
+  }
+  return policy;
 }
 
 /** Whole minutes of an override duration, or undefined when the key is missing. */
@@ -1053,6 +1072,7 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     "season_off",
     "house_modes",
     "house_mode_change",
+    "child_lock",
   ]);
   const interval = parseWholeMinutes(
     report,
@@ -1114,6 +1134,7 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     read(obj, "house_mode_change"),
     MANUAL_CHANGES,
   );
+  const childLock = parseChildLock(report, at(path, "child_lock"), read(obj, "child_lock"));
 
   return {
     externalWriteIntervalMs: interval * MS_PER_MINUTE,
@@ -1131,6 +1152,7 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     seasonOff,
     houseModes,
     houseModeChange: houseModeChange ?? DEFAULT_SETTINGS.houseModeChange,
+    childLock: childLock ?? DEFAULT_SETTINGS.childLock,
   };
 }
 
@@ -1374,7 +1396,14 @@ function parseSchedules(
   let complete = isList(value) || value === undefined;
   const schedules = list.map((item, index): Schedule => {
     const itemPath = atIndex(path, index);
-    const obj = asObject(report, itemPath, item, ["id", "name", "week", "seasons", "house_modes"]);
+    const obj = asObject(report, itemPath, item, [
+      "id",
+      "name",
+      "week",
+      "seasons",
+      "house_modes",
+      "child_lock",
+    ]);
     const rawId = requiredKey(report, itemPath, obj, "id");
     const id = parseId(report, at(itemPath, "id"), rawId);
     if (typeof rawId !== "string") complete = false;
@@ -1419,7 +1448,8 @@ function parseSchedules(
       at(itemPath, "house_modes"),
       read(obj, "house_modes"),
     );
-    return { id, name, defaultWeek, seasons, houseModes };
+    const childLock = parseChildLock(report, at(itemPath, "child_lock"), read(obj, "child_lock"));
+    return { id, name, defaultWeek, seasons, houseModes, childLock };
   });
   return { schedules, ids, complete };
 }
@@ -1547,6 +1577,7 @@ function parseEntry(
     "window",
     "season_off",
     "house_mode_change",
+    "child_lock",
   ]);
   const rawSchedule = read(obj, "schedule");
   let scheduleId: string | undefined;
@@ -1594,6 +1625,7 @@ function parseEntry(
       read(obj, "house_mode_change"),
       MANUAL_CHANGES,
     ),
+    childLock: parseChildLock(report, at(path, "child_lock"), read(obj, "child_lock")),
   };
 }
 
@@ -1876,6 +1908,7 @@ function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(Object.keys(window).length === 0 ? {} : { window }),
     ...(Object.keys(seasonOff).length === 0 ? {} : { season_off: seasonOff }),
     ...(entry.houseModeChange === undefined ? {} : { house_mode_change: entry.houseModeChange }),
+    ...(entry.childLock === undefined ? {} : { child_lock: entry.childLock }),
   };
 }
 
@@ -1897,6 +1930,7 @@ export function configToRaw(config: Config): RawConfig {
       season_off: seasonOffToRaw(settings.seasonOff),
       house_modes: houseModesToRaw(settings.houseModes),
       house_mode_change: settings.houseModeChange,
+      child_lock: settings.childLock,
     },
     presets: presetsToRaw(config.presets),
     schedules: config.schedules.map((schedule) => ({
@@ -1909,6 +1943,7 @@ export function configToRaw(config: Config): RawConfig {
       ...(Object.keys(schedule.houseModes).length === 0
         ? {}
         : { house_modes: scheduleHouseModesToRaw(schedule.houseModes) }),
+      ...(schedule.childLock === undefined ? {} : { child_lock: schedule.childLock }),
     })),
     ...(config.defaultScheduleId === undefined
       ? {}

@@ -162,6 +162,7 @@ describe("validation", () => {
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
+          childLock: undefined,
         });
       });
 
@@ -186,6 +187,7 @@ describe("validation", () => {
           seasonOff: DEFAULT_SEASON_OFF,
           houseModes: DEFAULT_HOUSE_MODES,
           houseModeChange: "resume_heating",
+          childLock: "off",
         });
         expect(config.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
         expect(config.rooms.get("a")?.sensors[0]?.weight).toBe(1);
@@ -924,6 +926,7 @@ describe("validation", () => {
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
+          childLock: undefined,
         });
       });
 
@@ -982,6 +985,7 @@ describe("validation", () => {
           window: NO_WINDOW_PATCH,
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
+          childLock: undefined,
         });
       });
     });
@@ -1167,6 +1171,75 @@ describe("validation", () => {
     });
   });
 
+  describe("validateConfig (child lock)", () => {
+    const SETTINGS_KEY = ["settings", "child_lock"] as const;
+    const SCHEDULE_KEY = ["schedules", 0, "child_lock"] as const;
+    const ROOM_KEY = [...ROOM, "child_lock"] as const;
+    const KEYS: readonly (readonly [string, Path, string])[] = [
+      ["settings", SETTINGS_KEY, "settings.child_lock"],
+      ["a schedule", SCHEDULE_KEY, "schedules[0].child_lock"],
+      ["a room", ROOM_KEY, "rooms.living_room.child_lock"],
+    ];
+
+    describe("With no child_lock anywhere", () => {
+      const config = (): Config => validateConfig(validRaw());
+      it("gives settings.childLock off", () => {
+        expect(config().settings.childLock).toBe("off");
+      });
+      it("gives every schedule childLock undefined", () => {
+        expect(config().schedules.map((schedule) => schedule.childLock)).toEqual([
+          undefined,
+          undefined,
+        ]);
+      });
+      it("gives every room entry childLock undefined", () => {
+        expect([...config().rooms.values()].map((entry) => entry.childLock)).toEqual([
+          undefined,
+          undefined,
+        ]);
+      });
+    });
+    describe('With settings.child_lock "when_away"', () => {
+      it("sets settings.childLock when_away", () => {
+        expect(validateConfig(patched([...SETTINGS_KEY], "when_away")).settings.childLock).toBe(
+          "when_away",
+        );
+      });
+    });
+    describe('With a schedule\'s child_lock "always"', () => {
+      it("sets that schedule's childLock always", () => {
+        const config = validateConfig(patched([...SCHEDULE_KEY], "always"));
+        expect(config.schedules.map((schedule) => schedule.childLock)).toEqual([
+          "always",
+          undefined,
+        ]);
+      });
+    });
+    describe('With a room\'s child_lock "off"', () => {
+      it("sets that entry's childLock off", () => {
+        const config = validateConfig(patched([...ROOM_KEY], "off"));
+        expect(config.rooms.get("living_room")?.childLock).toBe("off");
+        expect(config.rooms.get("office")?.childLock).toBeUndefined();
+      });
+    });
+    describe('With child_lock "whenAway" (at settings, a schedule or a room)', () => {
+      it.each(KEYS)(
+        "throws ConfigError with child_lock_unsupported at that key (%s)",
+        (_label, path, issuePath) => {
+          expectIssue(patched([...path], "whenAway"), "child_lock_unsupported", issuePath);
+        },
+      );
+    });
+    describe("With child_lock true (at settings, a schedule or a room)", () => {
+      it.each(KEYS)(
+        "throws ConfigError with type_invalid at that key (%s)",
+        (_label, path, issuePath) => {
+          expectIssue(patched([...path], true), "type_invalid", issuePath);
+        },
+      );
+    });
+  });
+
   describe("configToRaw", () => {
     describe("Property: for every arbConfig", () => {
       fcTest.prop([arbConfig])("validateConfig(configToRaw(config)) equals config", (config) => {
@@ -1201,6 +1274,34 @@ describe("validation", () => {
         });
       });
     });
+    describe("With settings.childLock off and nothing else set", () => {
+      it('writes settings.child_lock "off" and no schedule or room child_lock', () => {
+        const raw = configToRaw(validateConfig(validRaw()));
+        expect(raw.settings?.child_lock).toBe("off");
+        expect(raw.schedules?.map((schedule) => Object.keys(schedule))).not.toContainEqual(
+          expect.arrayContaining(["child_lock"]),
+        );
+        expect(
+          Object.values(raw.rooms ?? {}).map((entry) => Object.keys(entry)),
+        ).not.toContainEqual(expect.arrayContaining(["child_lock"]));
+      });
+    });
+    describe("With a schedule always and a room off", () => {
+      const withSchedule = validateConfig({
+        ...patched([...ROOM, "child_lock"], "off"),
+        schedules: [
+          { ...validRaw().schedules?.[0], child_lock: "always" },
+          validRaw().schedules?.[1],
+        ],
+      });
+      it("writes both, and they read back equal", () => {
+        const raw = configToRaw(withSchedule);
+        expect(raw.schedules?.[0]?.child_lock).toBe("always");
+        expect(raw.rooms?.living_room?.child_lock).toBe("off");
+        expect(validateConfig(raw)).toEqual(withSchedule);
+      });
+    });
+
     describe("With the house settings", () => {
       it("the settings carry override_end and override_duration_min always", () => {
         const settings = configToRaw(validateConfig(validRaw())).settings;
@@ -1416,6 +1517,8 @@ describe("validation", () => {
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
       houseModeChange: "resume_heating",
+      childLock: "off",
+      childLockSource: "house",
     };
 
     describe("With a room that sets comfort only", () => {

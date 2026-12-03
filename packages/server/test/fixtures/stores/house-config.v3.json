@@ -63,7 +63,8 @@
           "vacation": { "after_away_h": 24, "target": "frost" },
           "forced_until": "change"
         },
-        "house_mode_change": "resume_heating"
+        "house_mode_change": "resume_heating",
+        "child_lock": "off"
       },
       "presets": {
         "comfort": 21,

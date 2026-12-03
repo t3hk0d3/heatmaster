@@ -207,6 +207,8 @@ export const ru: Dictionary = {
   "ha_changes.item.window_setting": "Настройка окна {setting} в {area}: {value}",
   "ha_changes.item.season_off_setting": "Настройка вне сезона {setting} в {area}: {value}",
   "ha_changes.item.house_mode_setting": "Настройка отсутствия {setting} в {area}: {value}",
+  "ha_changes.item.child_lock_setting": "Защита от детей в {area}: {value}",
+  "ha_changes.item.child_lock_setting.house": "Защита от детей для дома: {value}",
 
   "upgrade.title": "Конфигурация преобразована",
   "upgrade.intro":

@@ -84,6 +84,8 @@ export type Schedule = Readonly<{
   defaultWeek: Week;
   seasons: Readonly<Partial<Record<Season, SeasonSetting>>>;
   houseModes: Readonly<Partial<Record<AbsenceMode, HouseModeSetting>>>;
+  /** Undefined: the house value. */
+  childLock: ChildLockPolicy | undefined;
 }>;
 
 export type Presets = Readonly<{ comfort: number; eco: number; frost: number; boost: number }>;
@@ -215,6 +217,14 @@ export type SeasonOffPatch = Readonly<{
   [K in keyof SeasonOffSettings]: SeasonOffSettings[K] | undefined;
 }>;
 
+/** When a room's valves are child-locked: never touched, always, or while the house is away. */
+export type ChildLockPolicy = "off" | "always" | "when_away";
+
+export const CHILD_LOCK_POLICIES: readonly ChildLockPolicy[] = ["off", "always", "when_away"];
+
+/** The level a room's effective child-lock policy comes from. */
+export type ChildLockSource = "room" | "schedule" | "house";
+
 /** The quiet hours of Away: from `from` to `to` in the house zone; `from > to` wraps midnight. */
 export type QuietHours = Readonly<{ from: Temporal.PlainTime; to: Temporal.PlainTime }>;
 
@@ -267,6 +277,8 @@ export type RoomEntry = Readonly<{
   seasonOff: SeasonOffPatch;
   /** Undefined: the house value. */
   houseModeChange: ManualChange | undefined;
+  /** Undefined: the schedule's, else the house's. */
+  childLock: ChildLockPolicy | undefined;
 }>;
 
 /**
@@ -291,6 +303,10 @@ export type Room = Readonly<{
   seasonOff: SeasonOffSettings;
   /** The entry's value, else the house's. */
   houseModeChange: ManualChange;
+  /** The first policy set among the entry, the schedule and the house. */
+  childLock: ChildLockPolicy;
+  /** The level `childLock` comes from. */
+  childLockSource: ChildLockSource;
 }>;
 
 export type Settings = Readonly<{
@@ -318,6 +334,8 @@ export type Settings = Readonly<{
   houseModes: HouseModeSettings;
   /** What a person's change does in an absence mode, in a room whose entry does not say. */
   houseModeChange: ManualChange;
+  /** The house's child-lock policy; a schedule or a room entry may override it. */
+  childLock: ChildLockPolicy;
 }>;
 
 /** `rooms` holds the entries, keyed by area id; entries for areas that are no room are kept. */
@@ -415,6 +433,7 @@ export const DEFAULT_SETTINGS: Settings = {
   seasonOff: DEFAULT_SEASON_OFF,
   houseModes: DEFAULT_HOUSE_MODES,
   houseModeChange: "resume_heating",
+  childLock: "off",
 };
 
 /** Defaults (writes held), no schedule, no default schedule, no entry. */

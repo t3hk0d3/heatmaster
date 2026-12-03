@@ -17,6 +17,7 @@ export {
   absenceCelsius,
   houseModeSetting,
   EMPTY_CONFIG,
+  CHILD_LOCK_POLICIES,
   END_RULES,
   FORCED_UNTILS,
   HOUSE_MODES,
@@ -38,6 +39,8 @@ export type {
   AbsenceMode,
   AfterLimit,
   AwaySettings,
+  ChildLockPolicy,
+  ChildLockSource,
   Config,
   ConfigIssue,
   ContactRef,
@@ -81,6 +84,7 @@ export type {
   WindowSettings,
   WindowTarget,
 } from "./model.ts";
+export { effectiveChildLock } from "./child-lock.ts";
 export {
   AREA_ID_PATTERN,
   CONFIG_VERSION,
@@ -432,6 +436,7 @@ export {
   thermostatStateFromRaw,
   thermostatStateToRaw,
   vacationCommand,
+  withHouseChildLock,
   withRoomChoice,
 } from "./thermostat.ts";
 export type {
