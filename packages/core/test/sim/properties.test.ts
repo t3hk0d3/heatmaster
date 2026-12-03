@@ -695,13 +695,17 @@ function daysWritten(valveId: string, effect: Effect): Partial<Record<Weekday, s
 /**
  * season.writes: in a plan without a fate or compete fault, at every tick, for each valve:
  * - held: no unmarked day write carries a day the valve's slot held just before the tick;
- *   `heldId` is the id it is reported under (`house.writes.held` in a plan with house faults);
+ *   reported under each of `heldIds` (`heldIds(plan)`);
  * - dateChange: when the valve held the room's whole week of the tick before, and the week now
  *   differs from it only because time moved (the same config, saved force and vacation spans,
  *   read at both instants), the tick writes at most one slot to it.
  * A write is marked when its record in the tick's memory says so (a start or a 24 h re-assert).
  */
-function watchSeasonWrites(rig: Rig, heldId: Id, found: (id: Id, text: string) => void): void {
+function watchSeasonWrites(
+  rig: Rig,
+  heldIds: readonly Id[],
+  found: (id: Id, text: string) => void,
+): void {
   const { sim } = rig;
   let before = new Map<string, DayTexts | undefined>();
   let previousMs: number | undefined;
@@ -765,7 +769,7 @@ function watchSeasonWrites(rig: Rig, heldId: Id, found: (id: Id, text: string) =
         slots += Object.keys(written).length;
         for (const [day, text] of Object.entries(written)) {
           if (held?.[day as Weekday] === text) {
-            found(heldId, `${tag}: wrote ${day} ${text}, which it held`);
+            for (const id of heldIds) found(id, `${tag}: wrote ${day} ${text}, which it held`);
           }
         }
       }
@@ -1072,13 +1076,15 @@ function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
     const nowMs = world.now.epochMilliseconds;
     const before = previous;
     previous = { result, world };
-    const config = world.stored?.config;
-    if (
+    const arrived =
       before?.result.house?.mode === "away" &&
       result.house?.mode === "home" &&
       result.house.reason === "presence" &&
-      result.house.verdict.reason === "trackers"
-    ) {
+      result.house.verdict.reason === "trackers";
+    // Most steps have nothing to check: skip the rooms and memberships they would cost.
+    if (!arrived && checks.length === 0) return;
+    const config = world.stored?.config;
+    if (arrived) {
       for (const room of resolvedRooms(before.world)) {
         if (before.result.rooms.get(room.id)?.house?.holdsValves !== true) continue;
         for (const { valveId } of room.valves) {
@@ -1147,6 +1153,16 @@ function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
 
 // Running a plan ---------------------------------------------------------------------------------
 
+/**
+ * The ids a held day write is reported under: always `season.writes.held`, and also
+ * `house.writes.held` in a plan with house faults, so neither property skips such plans.
+ */
+function heldIds(plan: FaultPlan): readonly Id[] {
+  return plan.steps.some((s) => HOUSE_FAULTS.has(s.k))
+    ? ["season.writes.held", "house.writes.held"]
+    : ["season.writes.held"];
+}
+
 /** The faults season.writes and house.writes leave out: a request's fate and a competing writer. */
 const FATED: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
 
@@ -1173,8 +1189,7 @@ function execute(
   );
   const thermostats = watchThermostats(rig, plan, add);
   if (!plan.steps.some((s) => FATED.has(s.k))) {
-    const house = plan.steps.some((s) => HOUSE_FAULTS.has(s.k));
-    watchSeasonWrites(rig, house ? "house.writes.held" : "season.writes.held", add);
+    watchSeasonWrites(rig, heldIds(plan), add);
     watchArrivals(rig, add);
   }
   watch(rig, add);
@@ -1223,11 +1238,11 @@ function holds(arbitrary: fc.Arbitrary<FaultPlan>, ids: readonly Id[]): void {
 
 /**
  * Per-test timeouts. The first property over each kind of plan runs the plans; the others read the
- * memo. Measured under `FC_PROFILE=ci` (50 runs, plan 3c): those first properties take up to 71 s,
+ * memo. Measured under `FC_PROFILE=ci` (50 runs, plan 3d): those first properties take up to 89 s,
  * the fixed plans below up to 4 s. The dev profile's 100 capped runs take about twice as long and
  * may exceed the budget on a slow machine.
  */
-const SLOW_MS = 120 * 1000;
+const SLOW_MS = 240 * 1000;
 const PLAN_MS = 20 * 1000;
 
 function propertyTest(
@@ -1283,6 +1298,28 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       propertyTest("no tick writes more than one slot per valve for a date change alone", [
         "season.writes.dateChange",
       ]);
+    });
+  });
+
+  describe("heldIds", () => {
+    const initial = {
+      trvzbSelect: "local_temperature",
+      zbtSelect: "local_temperature",
+      zbtGroup: 1,
+      intervalMin: 5,
+      offsets: [0, 0],
+    } as const;
+    describe("With a plan without house faults", () => {
+      it("reports held writes under season.writes.held", () => {
+        const plan: FaultPlan = { initial, steps: [{ k: "wait", seconds: 60 }] };
+        expect(heldIds(plan)).toEqual(["season.writes.held"]);
+      });
+    });
+    describe("With a plan with a house fault", () => {
+      it("reports held writes under season.writes.held and house.writes.held", () => {
+        const plan: FaultPlan = { initial, steps: [{ k: "house", choice: "away" }] };
+        expect(heldIds(plan)).toEqual(["season.writes.held", "house.writes.held"]);
+      });
     });
   });
 
