@@ -1524,18 +1524,22 @@ describe("render", () => {
     const lineOf = (house: HouseView | undefined, language: "en" | "ru" = "en") =>
       header(house, language).querySelector(".house-mode")?.textContent;
     describe("With home and two home", () => {
-      it('shows "Home · 2 home"', () => {
-        expect(lineOf(houseView({ home: ["person.a", "person.b"] }))).toBe("Home · 2 home");
+      it('shows "Home · 2 home (by presence)"', () => {
+        expect(lineOf(houseView({ home: ["person.a", "person.b"] }))).toBe(
+          "Home · 2 home (by presence)",
+        );
       });
     });
     describe("With away since 09:40", () => {
-      it('shows "Away since 09:40" in the house zone', () => {
-        expect(lineOf(houseView({ mode: "away", since: AT_0940 }))).toBe("Away since 09:40");
+      it('shows "Away since 09:40 (by presence)" in the house zone', () => {
+        expect(lineOf(houseView({ mode: "away", since: AT_0940 }))).toBe(
+          "Away since 09:40 (by presence)",
+        );
       });
     });
     describe("With away since an unknown time", () => {
-      it('shows "Away" and no since', () => {
-        expect(lineOf(houseView({ mode: "away", since: 0 }))).toBe("Away");
+      it('shows "Away (by presence)" and no since', () => {
+        expect(lineOf(houseView({ mode: "away", since: 0 }))).toBe("Away (by presence)");
       });
     });
     describe("With a planned vacation until 2026-12-27 18:00", () => {
@@ -1560,7 +1564,71 @@ describe("render", () => {
     });
     describe("With russian", () => {
       it("shows the line in Russian", () => {
-        expect(lineOf(houseView({ mode: "away", since: AT_0940 }), "ru")).toBe("Нет дома с 09:40");
+        expect(lineOf(houseView({ mode: "away", since: AT_0940 }), "ru")).toBe(
+          "Нет дома с 09:40 (по присутствию)",
+        );
+      });
+    });
+    describe("With home and no trackers set (untracked)", () => {
+      it('shows "Home (no trackers set)"', () => {
+        expect(lineOf(houseView({ reason: "untracked", tracked: false }))).toBe(
+          "Home (no trackers set)",
+        );
+      });
+    });
+    describe("With home by a keep-home entity", () => {
+      it('shows "Home since 09:40 (kept home)"', () => {
+        expect(lineOf(houseView({ reason: "keep_home", since: AT_0940 }))).toBe(
+          "Home since 09:40 (kept home)",
+        );
+      });
+    });
+    describe("With home since the Home Assistant link was lost", () => {
+      it('shows "Home since 09:40 (Home Assistant link lost)"', () => {
+        expect(lineOf(houseView({ reason: "link_lost", since: AT_0940 }))).toBe(
+          "Home since 09:40 (Home Assistant link lost)",
+        );
+      });
+    });
+    describe("With home since no tracker reports", () => {
+      it('shows "Home since 09:40 (no tracker reports)"', () => {
+        expect(lineOf(houseView({ reason: "no_report", since: AT_0940 }))).toBe(
+          "Home since 09:40 (no tracker reports)",
+        );
+      });
+    });
+    describe("With vacation after a long absence", () => {
+      it('shows "Vacation since 09:40 (after a long absence)"', () => {
+        expect(lineOf(houseView({ mode: "vacation", reason: "after_away", since: AT_0940 }))).toBe(
+          "Vacation since 09:40 (after a long absence)",
+        );
+      });
+    });
+    describe("With russian and every reason", () => {
+      it("shows each reason in Russian", () => {
+        const all: readonly HouseView["reason"][] = [
+          "untracked",
+          "presence",
+          "keep_home",
+          "link_lost",
+          "no_report",
+          "forced",
+          "planned",
+          "after_away",
+        ];
+        const reasons = all.map((reason) =>
+          lineOf(houseView({ mode: "away", reason, since: 0 }), "ru"),
+        );
+        expect(reasons).toEqual([
+          "Нет дома (трекеры не заданы)",
+          "Нет дома (по присутствию)",
+          "Нет дома (включено удержание дома)",
+          "Нет дома (нет связи с Home Assistant)",
+          "Нет дома (трекеры не сообщают)",
+          "Нет дома (принудительно)",
+          "Нет дома (по плану)",
+          "Нет дома (после долгого отсутствия)",
+        ]);
       });
     });
     describe("With no house", () => {

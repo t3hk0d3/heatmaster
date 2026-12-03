@@ -152,8 +152,8 @@ function outdoorText(outdoor: SeasonView["outdoor"], language: Language, t: Tran
 }
 
 /**
- * The header's house line: the mode with the people home, since when, whether it was forced, or
- * the planned vacation's end. A `since` of 0 is unknown and is not shown.
+ * The header's house line: the mode with the people home, since when, or the planned vacation's
+ * end; then why the house is in its mode. A `since` of 0 is unknown and is not shown.
  */
 function houseText(
   house: HouseView,
@@ -162,8 +162,19 @@ function houseText(
   t: Translate,
   nowMs: number,
 ): string {
+  const why = t(`house.reason.${house.reason}`);
+  return t("house.header.why", { line: houseLine(house, timeZone, language, t, nowMs), why });
+}
+
+function houseLine(
+  house: HouseView,
+  timeZone: string,
+  language: Language,
+  t: Translate,
+  nowMs: number,
+): string {
   const mode = t(`house.mode.${house.mode}`);
-  if (house.forced) return t("house.header.forced", { mode });
+  if (house.forced) return mode;
   if (house.mode === "vacation" && house.reason === "planned" && house.planned !== undefined) {
     return t("house.header.planned", {
       until: formatDateTimeIn(house.planned.until, timeZone, language),

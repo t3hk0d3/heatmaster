@@ -126,9 +126,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   function render(): void {
     const t = translator(language);
     document.documentElement.lang = language;
-    headerBox.replaceChildren(
-      renderHeader(state, status, language, t, Date.now(), vacationDraft, busy),
-    );
+    placeHeader(renderHeader(state, status, language, t, Date.now(), vacationDraft, busy));
     noticeBox.replaceChildren(
       ...(state === undefined ? [renderPlaceholder(t("app.loading"))] : []),
       ...(startError === undefined ? [] : [renderError(startError, t)]),
@@ -168,6 +166,39 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
         }
       }
     }
+  }
+
+  /**
+   * Puts the new header in place. While a vacation field has focus its control is kept, the rest
+   * of the header replaced around it: a `datetime-local` field's half-typed value is not in its
+   * `value`, so a redraw would lose it, and the focus with it.
+   */
+  function placeHeader(next: HTMLElement): void {
+    const current = headerBox.firstElementChild;
+    const kept = current?.querySelector(".vacation");
+    const fresh = next.querySelector(".vacation");
+    const focused = document.activeElement;
+    if (
+      current == null ||
+      kept == null ||
+      fresh === null ||
+      !(focused instanceof HTMLInputElement) ||
+      !kept.contains(focused)
+    ) {
+      headerBox.replaceChildren(next);
+      return;
+    }
+    // The kept control's buttons and fields take the new control's state (busy, labels aside).
+    const freshControls = fresh.querySelectorAll("button, input");
+    kept.querySelectorAll("button, input").forEach((control, index) => {
+      const disabled = freshControls[index]?.hasAttribute("disabled") ?? false;
+      control.toggleAttribute("disabled", disabled);
+    });
+    const children = [...next.children];
+    const at = children.indexOf(fresh);
+    for (const child of [...current.children]) if (child !== kept) child.remove();
+    kept.before(...children.slice(0, at));
+    kept.after(...children.slice(at + 1));
   }
 
   function renderPlaceholder(text: string): HTMLElement {
@@ -391,15 +422,22 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     }
   }
 
-  function onChange(event: Event): void {
+  /** Keeps the vacation fields as typed when `event` comes from one; returns whether it did. */
+  function keptDraft(event: Event): boolean {
     const target = event.target;
-    if (target instanceof HTMLInputElement && target.dataset.field?.startsWith("vacation-")) {
-      vacationDraft = {
-        from: fieldValue("vacation-from"),
-        until: fieldValue("vacation-until"),
-      };
-      return;
+    if (!(target instanceof HTMLInputElement) || !target.dataset.field?.startsWith("vacation-")) {
+      return false;
     }
+    vacationDraft = {
+      from: fieldValue("vacation-from"),
+      until: fieldValue("vacation-until"),
+    };
+    return true;
+  }
+
+  function onChange(event: Event): void {
+    if (keptDraft(event)) return;
+    const target = event.target;
     if (!(target instanceof HTMLInputElement) || target.type !== "checkbox") return;
     if (target.dataset.action !== "overwrite") return;
     editor = overwriteToggled(editor, target.checked);
@@ -407,14 +445,14 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   }
 
   function onInput(event: Event): void {
-    if (event.target !== textarea) return;
+    if (keptDraft(event) || event.target !== textarea) return;
     editor = edited(editor, textarea.value);
     render();
   }
 
   root.addEventListener("click", onClick);
   root.addEventListener("change", onChange);
-  textarea.addEventListener("input", onInput);
+  root.addEventListener("input", onInput);
 
   let eventSeen = false;
   const events = deps.connect({
@@ -455,7 +493,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
       events.close();
       root.removeEventListener("click", onClick);
       root.removeEventListener("change", onChange);
-      textarea.removeEventListener("input", onInput);
+      root.removeEventListener("input", onInput);
     },
   };
 }

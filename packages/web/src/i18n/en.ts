@@ -4,6 +4,7 @@ import type {
   Evidence,
   HaChangeKind,
   HouseMode,
+  HouseReason,
   LabelOp,
   Liveness,
   Membership,
@@ -62,7 +63,8 @@ type CodedKey =
   | `evidence.${Evidence}`
   | `room.window.note.${WindowNote}`
   | `season.${Season}`
-  | `house.mode.${HouseMode}`;
+  | `house.mode.${HouseMode}`
+  | `house.reason.${HouseReason}`;
 
 type ErrorCode =
   | ChangeRefusedCode
@@ -183,8 +185,16 @@ export const en = {
   "house.mode.vacation": "Vacation",
   "house.header.home": "Home · {n} home",
   "house.header.since": "{mode} since {since}",
-  "house.header.forced": "{mode} (forced)",
-  "house.header.planned": "Vacation until {until} (planned)",
+  "house.header.planned": "Vacation until {until}",
+  "house.header.why": "{line} ({why})",
+  "house.reason.untracked": "no trackers set",
+  "house.reason.presence": "by presence",
+  "house.reason.keep_home": "kept home",
+  "house.reason.link_lost": "Home Assistant link lost",
+  "house.reason.no_report": "no tracker reports",
+  "house.reason.forced": "forced",
+  "house.reason.planned": "planned",
+  "house.reason.after_away": "after a long absence",
   "house.vacation.title": "Vacation",
   "house.vacation.from": "From",
   "house.vacation.until": "Until",

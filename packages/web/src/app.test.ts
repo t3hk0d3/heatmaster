@@ -622,6 +622,50 @@ describe("app", () => {
           expect(field(page, "vacation-from").value).toBe("2026-12-20T10:00");
         });
       });
+      describe("When a state message arrives while a focused field is typed into (input, no change)", () => {
+        /** A page in the document (so a field can hold focus), typed into without a change event. */
+        const typed = async (): Promise<
+          Readonly<{ page: ReturnType<typeof setup>; input: HTMLInputElement }>
+        > => {
+          const page = setup({ state: withHouse() });
+          document.body.append(page.root);
+          await settle();
+          const input = field(page, "vacation-from");
+          input.focus();
+          input.value = "2026-12-20T10:00";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          page.emit(withHouse());
+          return { page, input };
+        };
+        it("keeps the typed value", async () => {
+          const { page } = await typed();
+          expect(field(page, "vacation-from").value).toBe("2026-12-20T10:00");
+          page.root.remove();
+        });
+        it("keeps the focused element", async () => {
+          const { page, input } = await typed();
+          expect(field(page, "vacation-from")).toBe(input);
+          expect(document.activeElement).toBe(input);
+          page.root.remove();
+        });
+        it("still updates the rest of the header", async () => {
+          const { page } = await typed();
+          page.status("live");
+          expect(page.text()).toContain(en["header.status.live"]);
+          page.root.remove();
+        });
+      });
+      describe("When a state message arrives after a field was typed into and left (input, no change)", () => {
+        it("keeps the typed value", async () => {
+          const page = setup({ state: withHouse() });
+          await settle();
+          const input = field(page, "vacation-until");
+          input.value = "2026-12-27T18:00";
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          page.emit(withHouse());
+          expect(field(page, "vacation-until").value).toBe("2026-12-27T18:00");
+        });
+      });
     });
 
     describe("When resume is pressed", () => {
