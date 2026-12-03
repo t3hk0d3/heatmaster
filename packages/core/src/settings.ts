@@ -7,6 +7,9 @@ import type { ThermostatAdapter } from "./thermostat-adapter.ts";
 export type ValveMode = "off" | "auto" | "heat";
 export type SensorSource = "internal" | "external";
 export type Toggle = "on" | "off";
+export type LockState = "locked" | "unlocked";
+
+export const LOCK_STATES: readonly LockState[] = ["locked", "unlocked"];
 
 export type SettingKey =
   | "day_mon"
@@ -21,7 +24,8 @@ export type SettingKey =
   | "frost_protection"
   | "system_mode"
   | "setpoint"
-  | "open_window";
+  | "open_window"
+  | "child_lock";
 
 /** The day key of each weekday. */
 export const DAY_KEYS: Readonly<Record<Weekday, SettingKey>> = {
@@ -36,7 +40,8 @@ export const DAY_KEYS: Readonly<Record<Weekday, SettingKey>> = {
 
 /**
  * Every setting key: the seven days in weekday order, then the active group, the source, the frost
- * protection temperature, the mode, the setpoint (°C) and the valve's own open-window detection.
+ * protection temperature, the mode, the setpoint (°C), the valve's own open-window detection and
+ * its child lock.
  */
 export const SETTING_KEYS: readonly SettingKey[] = [
   ...WEEKDAYS.map((d) => DAY_KEYS[d]),
@@ -46,11 +51,18 @@ export const SETTING_KEYS: readonly SettingKey[] = [
   "system_mode",
   "setpoint",
   "open_window",
+  "child_lock",
 ];
 
 /** `schedule` is the seven days; `thermostat` is the mode and the setpoint. */
 export type Group =
-  "schedule" | "active_group" | "sensor_source" | "frost_protection" | "thermostat" | "open_window";
+  | "schedule"
+  | "active_group"
+  | "sensor_source"
+  | "frost_protection"
+  | "thermostat"
+  | "open_window"
+  | "child_lock";
 
 export const GROUPS: readonly Group[] = [
   "schedule",
@@ -59,6 +71,7 @@ export const GROUPS: readonly Group[] = [
   "frost_protection",
   "thermostat",
   "open_window",
+  "child_lock",
 ];
 
 const SCHEDULE_KEYS: readonly SettingKey[] = WEEKDAYS.map((d) => DAY_KEYS[d]);
@@ -70,6 +83,7 @@ export function groupOf(key: SettingKey): Group {
     case "sensor_source":
     case "frost_protection":
     case "open_window":
+    case "child_lock":
       return key;
     case "system_mode":
     case "setpoint":
@@ -90,8 +104,8 @@ export function members(group: Group): readonly SettingKey[] {
   }
 }
 
-/** A day, a group number, a temperature (°C), a sensor source, a mode, or a toggle. */
-export type SettingValue = ResolvedDay | number | SensorSource | ValveMode | Toggle;
+/** A day, a group number, a temperature (°C), a sensor source, a mode, a toggle, or a lock state. */
+export type SettingValue = ResolvedDay | number | SensorSource | ValveMode | Toggle | LockState;
 
 /** A missing key means "unknown". A key is either absent or holds a value. */
 export type SettingValues = Readonly<Partial<Record<SettingKey, SettingValue>>>;
@@ -140,8 +154,9 @@ export type Activation = "none" | "setpoint";
  *   message after a write is the sign that it took. The core reads `none` only in the tick's
  *   candidates, schedule trust and setpoint write.
  * - `maxAgeMs`: how long a cached value is trusted before the group is marked again; `undefined`
- *   means never by age.
- * - `capture` false: the group's original is not captured and not restored.
+ *   means never by age (`open_window` and `child_lock`, which the valve repeats in its messages).
+ * - `capture` false: the generic join and release neither capture nor restore the group's
+ *   original (`child_lock` keeps its own original, taken and restored by its policy).
  * - `readable` false: a refresh does not return the group's value.
  * - `atomic` true: whenever one desired member differs, every desired member is sent, in one
  *   message.

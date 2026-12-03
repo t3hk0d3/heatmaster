@@ -99,9 +99,11 @@ const arbValueFor = (key: SettingKey): fc.Arbitrary<SettingValue | null> => {
           ? fc.constantFrom("off" as const, "auto" as const, "heat" as const)
           : key === "open_window"
             ? fc.constantFrom("on" as const, "off" as const)
-            : key === "setpoint" || key === "frost_protection"
-              ? halfDegree
-              : arbDay;
+            : key === "child_lock"
+              ? fc.constantFrom("locked" as const, "unlocked" as const)
+              : key === "setpoint" || key === "frost_protection"
+                ? halfDegree
+                : arbDay;
   return fc.option(value, { nil: null });
 };
 const arbOriginals = fc
@@ -512,6 +514,33 @@ describe("ledger", () => {
         const ledger = ledgerOf(record(V1, { originals: { open_window: null } }));
         const raw: unknown = JSON.parse(JSON.stringify(ledgerToRaw(ledger)));
         expect(ledgerFromRaw(raw).records.get(V1)?.originals).toEqual({ open_window: null });
+      });
+    });
+    describe('With originals.child_lock "unlocked"', () => {
+      it("reads it as unlocked and writes it back the same", () => {
+        const ledger = ledgerOf(record(V1, { originals: { child_lock: "unlocked" } }));
+        const raw: unknown = JSON.parse(JSON.stringify(ledgerToRaw(ledger)));
+        expect(ledgerFromRaw(raw).records.get(V1)?.originals).toEqual({ child_lock: "unlocked" });
+        expect(JSON.stringify(ledgerToRaw(ledgerFromRaw(raw)))).toBe(JSON.stringify(raw));
+      });
+    });
+    describe("With a record without child_lock", () => {
+      it("reads it as valid with no child_lock original", () => {
+        const raw: unknown = JSON.parse(JSON.stringify(ledgerToRaw(ledgerOf(record(V1, {})))));
+        expect(ledgerFromRaw(raw).records.get(V1)?.originals.child_lock).toBeUndefined();
+      });
+    });
+    describe('With originals.child_lock "open"', () => {
+      it("rejects the record", () => {
+        const raw = aRawLedger();
+        const records = raw.records as Record<string, Record<string, unknown>>;
+        const bad = {
+          ...raw,
+          records: { [V1]: { ...records[V1], originals: { child_lock: "open" } } },
+        };
+        const error = thrown(() => ledgerFromRaw(bad));
+        expect(error).toBeInstanceOf(LedgerError);
+        expect((error as LedgerError).path).toBe(`records.${V1}.originals.child_lock`);
       });
     });
     describe("With an open_window original 3", () => {

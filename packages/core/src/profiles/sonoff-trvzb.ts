@@ -44,6 +44,7 @@ export const TRVZB_SPEC: ValveSpec = {
     groupSpec({ group: "frost_protection", evidence: "acked", capture: true, readable: true }),
     groupSpec({ group: "thermostat", evidence: "acked", capture: true, readable: true }),
     groupSpec({ group: "open_window", evidence: "acked", capture: true, readable: true }),
+    groupSpec({ group: "child_lock", evidence: "acked", capture: false, readable: true }),
   ],
   activation: "none",
   externalSensor: true,

@@ -44,6 +44,7 @@ export const ru: Dictionary = {
   "group.frost_protection": "температура защиты от замерзания",
   "group.thermostat": "режим и целевая температура",
   "group.open_window": "обнаружение открытого окна",
+  "group.child_lock": "защита от детей",
 
   "rooms.title": "Комнаты",
   "rooms.none": "Пока ни в одной зоне Home Assistant нет клапана, поэтому комнат нет.",
@@ -296,6 +297,7 @@ export const ru: Dictionary = {
   "setting.system_mode": "Режим",
   "setting.setpoint": "Целевая температура",
   "setting.open_window": "Обнаружение открытого окна",
+  "setting.child_lock": "Защита от детей",
 
   "evidence.acked": "подтверждено клапаном",
   "evidence.echoed": "как сообщил Zigbee2MQTT",

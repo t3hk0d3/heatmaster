@@ -100,6 +100,7 @@ const NONE: Readonly<Record<Group, undefined>> = {
   frost_protection: undefined,
   thermostat: undefined,
   open_window: undefined,
+  child_lock: undefined,
 };
 
 function unmarked(at = T0): ValveMemory {

@@ -233,6 +233,27 @@ for (const { model, binding, select } of BINDINGS) {
           expect(values.open_window ?? null).toBe(null);
         });
       });
+      describe('With child_lock "LOCK" in a payload', () => {
+        it("shows child_lock locked", () => {
+          expect(binding.decode({ child_lock: "LOCK" }).values.child_lock).toBe("locked");
+        });
+      });
+      describe('With child_lock "UNLOCK"', () => {
+        it("shows child_lock unlocked", () => {
+          expect(binding.decode({ child_lock: "UNLOCK" }).values.child_lock).toBe("unlocked");
+        });
+      });
+      describe('With child_lock "SOMETHING"', () => {
+        it("leaves child_lock unknown", () => {
+          const values = binding.decode({ child_lock: "SOMETHING" }).values;
+          expect(values.child_lock ?? null).toBe(null);
+        });
+      });
+      describe("With a payload without child_lock", () => {
+        it("leaves child_lock unknown", () => {
+          expect(Object.hasOwn(binding.decode({ battery: 80 }).values, "child_lock")).toBe(false);
+        });
+      });
       describe("With none of the three keys", () => {
         it("none of the three values is present", () => {
           const values = binding.decode({ battery: 80 }).values;
@@ -263,6 +284,16 @@ for (const { model, binding, select } of BINDINGS) {
           expect(binding.encode({ open_window: "off" })).toEqual({ open_window: "OFF" });
         });
       });
+      describe("With child_lock locked", () => {
+        it('sends child_lock "LOCK"', () => {
+          expect(binding.encode({ child_lock: "locked" })).toEqual({ child_lock: "LOCK" });
+        });
+      });
+      describe("With child_lock unlocked", () => {
+        it('sends child_lock "UNLOCK"', () => {
+          expect(binding.encode({ child_lock: "unlocked" })).toEqual({ child_lock: "UNLOCK" });
+        });
+      });
       describe('With system_mode "cool"', () => {
         it("throws RangeError", () => {
           expect(() => binding.encode({ system_mode: "cool" as ValveMode })).toThrow(RangeError);
@@ -278,13 +309,18 @@ for (const { model, binding, select } of BINDINGS) {
     describe("encodeRefresh", () => {
       describe("By default", () => {
         it("asks for system_mode, occupied_heating_setpoint and frost_protection_temperature with the sensor select", () => {
-          expect(binding.encodeRefresh(false)).toEqual({
+          expect(binding.encodeRefresh(false)).toMatchObject({
             ...select,
             system_mode: "",
             occupied_heating_setpoint: "",
             frost_protection_temperature: "",
             open_window: "",
           });
+        });
+      });
+      describe("When M29 found that get answers on both models", () => {
+        it("asks for child_lock", () => {
+          expect(binding.encodeRefresh(false)).toMatchObject({ child_lock: "" });
         });
       });
     });

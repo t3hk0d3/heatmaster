@@ -5,14 +5,15 @@ import { SETTING_KEYS, groupOf } from "./settings.ts";
 import { configToRaw, validateConfig } from "./validation.ts";
 import type { Config, ConfigIssue, EndRule, Room } from "./model.ts";
 import type { ResolvedDay, ResolvedPoint } from "./schedule.ts";
-import type { SettingKey, SettingValue, ValveMode } from "./settings.ts";
+import type { LockState, SettingKey, SettingValue, ValveMode } from "./settings.ts";
 
 /** How many released records the ledger keeps, newest first. */
 const RELEASED_KEPT = 50;
 
 /**
- * A valve's captured originals. `originals` holds only keys of groups whose `capture` is true in
- * the valve's spec; `null` means "could not be read, accepted by an admin".
+ * A valve's captured originals. `originals` holds keys of groups whose `capture` is true in the
+ * valve's spec, plus `child_lock`, which its policy captures (C3) and release restores (C5); `null`
+ * means "could not be read, accepted by an admin".
  */
 export type ValveRecord = Readonly<{
   valveId: string;
@@ -267,6 +268,10 @@ function isMode(value: unknown): value is ValveMode {
   return value === "off" || value === "auto" || value === "heat";
 }
 
+function isLock(value: unknown): value is LockState {
+  return value === "locked" || value === "unlocked";
+}
+
 function valueToRaw(path: string, key: SettingKey, value: SettingValue | null): unknown {
   if (value === null) return null;
   switch (groupOf(key)) {
@@ -289,6 +294,8 @@ function valueToRaw(path: string, key: SettingKey, value: SettingValue | null): 
       return isMode(value) ? value : writeFail(path, "expected off, auto or heat");
     case "open_window":
       return value === "on" || value === "off" ? value : writeFail(path, "expected on or off");
+    case "child_lock":
+      return isLock(value) ? value : writeFail(path, "expected locked or unlocked");
   }
 }
 
@@ -395,6 +402,8 @@ function valueFromRaw(path: string, key: SettingKey, value: unknown): SettingVal
       return isMode(value) ? value : fail(path, "expected off, auto or heat");
     case "open_window":
       return value === "on" || value === "off" ? value : fail(path, "expected on or off");
+    case "child_lock":
+      return isLock(value) ? value : fail(path, "expected locked or unlocked");
   }
 }
 

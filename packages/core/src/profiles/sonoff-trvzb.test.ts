@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DAY_KEYS, EMPTY_READINGS } from "../settings.ts";
 import { WEEKDAYS } from "../model.ts";
 import { decodeDay } from "./sonoff-codec.ts";
-import { TRVZB_BINDING as binding } from "./sonoff-trvzb.ts";
+import { TRVZB_BINDING as binding, TRVZB_SPEC } from "./sonoff-trvzb.ts";
 import type { ResolvedDay } from "../schedule.ts";
 
 function fixture(name: string): Record<string, unknown> {
@@ -149,8 +149,27 @@ describe("TRVZB binding", () => {
             occupied_heating_setpoint: "",
             frost_protection_temperature: "",
             open_window: "",
+            child_lock: "",
           });
         }
+      });
+    });
+  });
+});
+
+describe("TRVZB_SPEC", () => {
+  describe("groups", () => {
+    describe("For the child_lock group", () => {
+      it("is acked, readable, not captured, last in the write order", () => {
+        expect(TRVZB_SPEC.groups.at(-1)).toMatchObject({
+          group: "child_lock",
+          evidence: "acked",
+          capture: false,
+          readable: true,
+        });
+      });
+      it("has maxAgeMs undefined", () => {
+        expect(TRVZB_SPEC.groups.at(-1)?.maxAgeMs).toBeUndefined();
       });
     });
   });

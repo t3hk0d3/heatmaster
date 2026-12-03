@@ -153,6 +153,7 @@ describe("settings", () => {
           "system_mode",
           "setpoint",
           "open_window",
+          "child_lock",
         ]);
         expect(GROUPS).toEqual([
           "schedule",
@@ -161,6 +162,7 @@ describe("settings", () => {
           "frost_protection",
           "thermostat",
           "open_window",
+          "child_lock",
         ]);
       });
     });
@@ -175,6 +177,14 @@ describe("settings", () => {
       it("returns open_window", () => {
         expect(groupOf("open_window")).toBe("open_window");
         expect(members("open_window")).toEqual(["open_window"]);
+      });
+    });
+    describe("With child_lock", () => {
+      it("groupOf gives child_lock", () => {
+        expect(groupOf("child_lock")).toBe("child_lock");
+      });
+      it("members(child_lock) is [child_lock]", () => {
+        expect(members("child_lock")).toEqual(["child_lock"]);
       });
     });
     describe("For frost_protection", () => {

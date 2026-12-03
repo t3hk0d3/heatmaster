@@ -46,10 +46,11 @@ describe("profiles index", () => {
           expect(schedule?.evidence).toBe(zbt ? "acked" : "echoed");
         }
       });
-      it("every group of every spec but open_window has a maximum age of 24 h", () => {
+      it("every group of every spec but open_window and child_lock has a maximum age of 24 h", () => {
         for (const { spec } of ALL_SPECS)
           for (const g of spec.groups)
-            if (g.group !== "open_window") expect(g.maxAgeMs).toBe(24 * HOUR_MS);
+            if (g.group !== "open_window" && g.group !== "child_lock")
+              expect(g.maxAgeMs).toBe(24 * HOUR_MS);
       });
       it("every spec lists schedule before active_group", () => {
         for (const { spec } of ALL_SPECS) {
@@ -81,14 +82,14 @@ describe("profiles index", () => {
   });
   describe("specs", () => {
     const tail = (groups: readonly { group: string }[]): readonly string[] =>
-      groups.slice(-3, -1).map((g) => g.group);
+      groups.slice(-4, -2).map((g) => g.group);
     describe("TRVZB", () => {
-      it("frost range 4–35, groups end with frost_protection, thermostat, then open_window", () => {
+      it("frost range 4–35, groups end with frost_protection, thermostat, then open_window, then child_lock", () => {
         expect([TRVZB_SPEC.frostMinTemp, TRVZB_SPEC.frostMaxTemp]).toEqual([4, 35]);
         expect(tail(TRVZB_SPEC.groups)).toEqual(["frost_protection", "thermostat"]);
       });
-      it("groups list open_window after thermostat, acked, captured, readable", () => {
-        expect(TRVZB_SPEC.groups.at(-1)).toEqual({
+      it("groups list open_window after thermostat, acked, captured, readable, then child_lock", () => {
+        expect(TRVZB_SPEC.groups.at(-2)).toEqual({
           group: "open_window",
           evidence: "acked",
           maxAgeMs: undefined,
@@ -102,12 +103,12 @@ describe("profiles index", () => {
       });
     });
     describe("TRV-ZBT", () => {
-      it("frost range 5–15, groups end with frost_protection, thermostat, then open_window", () => {
+      it("frost range 5–15, groups end with frost_protection, thermostat, then open_window, then child_lock", () => {
         expect([TRV_ZBT_SPEC.frostMinTemp, TRV_ZBT_SPEC.frostMaxTemp]).toEqual([5, 15]);
         expect(tail(TRV_ZBT_SPEC.groups)).toEqual(["frost_protection", "thermostat"]);
       });
-      it("groups list open_window after thermostat, acked, captured, readable", () => {
-        expect(TRV_ZBT_SPEC.groups.at(-1)).toEqual({
+      it("groups list open_window after thermostat, acked, captured, readable, then child_lock", () => {
+        expect(TRV_ZBT_SPEC.groups.at(-2)).toEqual({
           group: "open_window",
           evidence: "acked",
           maxAgeMs: undefined,

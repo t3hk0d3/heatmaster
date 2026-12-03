@@ -19,7 +19,7 @@ import {
   storedToRaw,
   thermostatStateToRaw,
 } from "@heatmaster/core";
-import type { Ledger, Thermostat, ThermostatState } from "@heatmaster/core";
+import type { Ledger, Thermostat, ThermostatState, ValveRecord } from "@heatmaster/core";
 import { rejectionOf } from "../test/rejection.ts";
 import { createManualClock } from "../test/manual-clock.ts";
 import {
@@ -86,6 +86,23 @@ function put(file: string, content: unknown): void {
 
 function ledgerFile(ledger: Ledger, version = 1): unknown {
   return { version, data: ledgerToRaw(ledger) };
+}
+
+function ledgerOf(valveId: string, originals: ValveRecord["originals"]): Ledger {
+  return {
+    records: new Map([[valveId, record(valveId, originals, "sonoff_trvzb")]]),
+    released: [],
+  };
+}
+
+/** A ledger file whose only record holds the child lock original "bogus". */
+function bogusLockFile(): unknown {
+  const data = ledgerToRaw(ledgerOf("z2m:0x1", { child_lock: "locked" })) as {
+    records: Record<string, { originals: Record<string, unknown> }>;
+  };
+  const raw = data.records["z2m:0x1"];
+  if (raw !== undefined) raw.originals.child_lock = "bogus";
+  return { version: 1, data };
 }
 
 function copyFile(ledger: Ledger): unknown {
@@ -638,6 +655,36 @@ describe("LedgerStore", () => {
       }
     });
 
+    describe("With a ledger whose record holds originals.child_lock locked, on a TRVZB", () => {
+      const ledger = ledgerOf("z2m:0x1", { child_lock: "locked" });
+      it("returns an equal Ledger", async () => {
+        const w = world();
+        put(w.file("ledger.json"), ledgerFile(ledger));
+        expect(await w.ledger.load(false)).toEqual(ledger);
+      });
+      it("leaves the store open: a later save works", async () => {
+        const w = world();
+        put(w.file("ledger.json"), ledgerFile(ledger));
+        await w.ledger.load(false);
+        await w.ledger.save(ledger);
+        expect(await w.ledger.load(true)).toEqual(ledger);
+      });
+    });
+
+    describe('With a ledger whose record holds originals.child_lock "bogus"', () => {
+      it("returns undefined", async () => {
+        const w = world();
+        put(w.file("ledger.json"), bogusLockFile());
+        expect(await w.ledger.load(false)).toBeUndefined();
+      });
+      it("locks the store", async () => {
+        const w = world();
+        put(w.file("ledger.json"), bogusLockFile());
+        await w.ledger.load(false);
+        expect(await rejectionOf(w.ledger.save(EMPTY_LEDGER))).toBeInstanceOf(StoreLocked);
+      });
+    });
+
     describe("With a ledger whose originals cannot be written back to a valve", () => {
       const bad: [string, Ledger][] = [
         [
@@ -830,6 +877,33 @@ describe("LedgerStore", () => {
         put(w.copy("originals.2.json"), copyFile(ledgerWith(2)));
         await w.ledger.load(true);
         expect((await w.ledger.importCopy()).records.size).toBe(2);
+      });
+    });
+
+    describe("With no ledger and a copy whose record holds originals.child_lock unlocked", () => {
+      it("returns a Ledger equal to the copy", async () => {
+        const w = world();
+        const copy = ledgerOf("z2m:0x1", { child_lock: "unlocked" });
+        put(w.file("ledger.json"), "junk");
+        put(w.copy("originals.json"), copyFile(copy));
+        await w.ledger.load(false);
+        expect(await w.ledger.importCopy()).toEqual(copy);
+      });
+    });
+
+    describe('With no ledger and the only copy\'s record holding originals.child_lock "bogus"', () => {
+      it("refuses with no_originals_copy", async () => {
+        const w = world();
+        put(w.file("ledger.json"), "junk");
+        put(w.copy("originals.json"), {
+          version: 1,
+          written_at: "x",
+          heatmaster: "x",
+          data: (bogusLockFile() as { data: unknown }).data,
+        });
+        await w.ledger.load(false);
+        const error = await rejectionOf(w.ledger.importCopy());
+        expect((error as HeatmasterError).code).toBe("no_originals_copy");
       });
     });
 

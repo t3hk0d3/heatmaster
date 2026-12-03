@@ -153,6 +153,15 @@ describe("i18n", () => {
         }
       });
     });
+    describe("The child lock setting texts", () => {
+      it("exist in both languages", () => {
+        for (const language of ["en", "ru"] as const) {
+          for (const key of ["group.child_lock", "setting.child_lock"]) {
+            expect(Object.hasOwn(DICTIONARIES[language], key), `${language} ${key}`).toBe(true);
+          }
+        }
+      });
+    });
     describe("The room state texts", () => {
       it("exist in both languages", () => {
         const keys = [

@@ -292,8 +292,10 @@ async function setAside(source: string, kind: string, clock: Clock): Promise<voi
 }
 
 /**
- * Whether every original in the record can be written back to a valve: a captured group of its
- * profile, and for the active group a number from 1 to 3 (the Sonoff encoders throw otherwise).
+ * Whether every original in the record can be written back to a valve: a group that release
+ * restores, which is a captured group of its profile, or `child_lock` where the profile has that
+ * group and the value is `locked` or `unlocked`; and for the active group a number from 1 to 3 (the
+ * Sonoff encoders throw otherwise).
  */
 function restorable(record: ValveRecord): boolean {
   const profile = PROFILES.find((p) => p.key === record.profile);
@@ -313,7 +315,11 @@ function restorable(record: ValveRecord): boolean {
         s.groups.some((g) => g.group === group),
       );
       const groupSpec = spec?.groups.find((g) => g.group === group);
-      if (!groupSpec?.capture) return false;
+      if (group === "child_lock") {
+        if (groupSpec === undefined || !(value === "locked" || value === "unlocked")) return false;
+      } else if (!groupSpec?.capture) {
+        return false;
+      }
     }
   }
   return true;

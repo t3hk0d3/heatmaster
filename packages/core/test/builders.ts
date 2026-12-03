@@ -516,7 +516,7 @@ function groupSpec(
   return {
     group,
     evidence,
-    maxAgeMs: group === "open_window" ? undefined : 24 * HOUR_MS,
+    maxAgeMs: group === "open_window" || group === "child_lock" ? undefined : 24 * HOUR_MS,
     capture: captured,
     readable,
     atomic: group === "thermostat",
@@ -548,6 +548,7 @@ export function makeSpec(model: "trvzb" | "trv_zbt"): ValveSpec {
         groupSpec("frost_protection", "acked", true, true),
         groupSpec("thermostat", "acked", true, true),
         groupSpec("open_window", "acked", true, true),
+        groupSpec("child_lock", "acked", false, true),
       ],
       thermostat: TRVZB_THERMOSTAT,
     };
@@ -568,6 +569,7 @@ export function makeSpec(model: "trvzb" | "trv_zbt"): ValveSpec {
       groupSpec("frost_protection", "acked", true, true),
       groupSpec("thermostat", "acked", true, true),
       groupSpec("open_window", "acked", true, true),
+      groupSpec("child_lock", "acked", false, true),
     ],
     thermostat: TRV_ZBT_THERMOSTAT,
   };

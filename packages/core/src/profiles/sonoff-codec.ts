@@ -5,6 +5,7 @@ import type { Weekday } from "../model.ts";
 import type { ResolvedDay, ResolvedPoint } from "../schedule.ts";
 import type {
   GroupSpec,
+  LockState,
   Readings,
   SensorSource,
   SettingKey,
@@ -75,6 +76,7 @@ export const Z2M_KEYS = {
   mode: "system_mode",
   frost: "frost_protection_temperature",
   openWindow: "open_window",
+  childLock: "child_lock",
   activeGroup: "schedule_active_group",
   editGroup: "schedule_group_to_edit",
 } as const;
@@ -128,6 +130,19 @@ function checkToggle(value: unknown): "ON" | "OFF" {
   throw new RangeError(`unknown toggle: ${JSON.stringify(value)}`);
 }
 
+function parseLock(value: unknown): LockState | undefined {
+  if (value === "LOCK") return "locked";
+  if (value === "UNLOCK") return "unlocked";
+  return undefined;
+}
+
+/** A lock state to write, as Zigbee2MQTT spells it. Throws `RangeError` for anything else. */
+function checkLock(value: unknown): "LOCK" | "UNLOCK" {
+  if (value === "locked") return "LOCK";
+  if (value === "unlocked") return "UNLOCK";
+  throw new RangeError(`unknown lock state: ${JSON.stringify(value)}`);
+}
+
 /** A temperature to write: a finite number. Throws `RangeError` for anything else. */
 function checkTemperature(value: unknown): number {
   const n = finite(value);
@@ -136,8 +151,8 @@ function checkTemperature(value: unknown): number {
 }
 
 /**
- * The frost protection temperature, the mode, the setpoint and the open window detection of
- * `values`, in that order, for the keys present. Throws `RangeError` for a value of the wrong kind.
+ * The frost protection temperature, the mode, the setpoint, the open window detection and the
+ * child lock of `values`, in that order, for the keys present. Throws `RangeError` for a value of the wrong kind.
  */
 export function encodeThermostat(values: SettingValues): Record<string, unknown> {
   const message: Record<string, unknown> = {};
@@ -147,29 +162,36 @@ export function encodeThermostat(values: SettingValues): Record<string, unknown>
   if (values.setpoint !== undefined) message[Z2M_KEYS.setpoint] = checkTemperature(values.setpoint);
   if (values.open_window !== undefined)
     message[Z2M_KEYS.openWindow] = checkToggle(values.open_window);
+  if (values.child_lock !== undefined) message[Z2M_KEYS.childLock] = checkLock(values.child_lock);
   return message;
 }
 
-/** The refresh keys of the frost protection, thermostat and open window groups, each with an empty text. */
+/**
+ * The refresh keys of the frost protection, thermostat, open window and child lock groups, each
+ * with an empty text. A `get` of `child_lock` is answered on both models (M29).
+ */
 export const THERMOSTAT_REFRESH: Readonly<Record<string, string>> = {
   [Z2M_KEYS.mode]: "",
   [Z2M_KEYS.setpoint]: "",
   [Z2M_KEYS.frost]: "",
   [Z2M_KEYS.openWindow]: "",
+  [Z2M_KEYS.childLock]: "",
 };
 
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * A group of a spec; every group but `open_window` is trusted for 24 h before it is marked again,
- * and only the `thermostat` group is atomic.
+ * A group of a spec; every group but `open_window` and `child_lock`, which the valve repeats in its
+ * messages (M29), is trusted for 24 h before it is marked again, and only the `thermostat` group is
+ * atomic.
  */
 export function groupSpec(
   spec: Pick<GroupSpec, "group" | "evidence" | "capture" | "readable">,
 ): GroupSpec {
   return {
     ...spec,
-    maxAgeMs: spec.group === "open_window" ? undefined : 24 * HOUR_MS,
+    maxAgeMs:
+      spec.group === "open_window" || spec.group === "child_lock" ? undefined : 24 * HOUR_MS,
     atomic: spec.group === "thermostat",
   };
 }
@@ -237,6 +259,7 @@ export function decodeCommon(
   decodeKey(values, "system_mode", payload, Z2M_KEYS.mode, parseMode);
   decodeKey(values, "setpoint", payload, Z2M_KEYS.setpoint, finite);
   decodeKey(values, "open_window", payload, Z2M_KEYS.openWindow, parseToggle);
+  decodeKey(values, "child_lock", payload, Z2M_KEYS.childLock, parseLock);
   const editGroup = parseGroup(payload[Z2M_KEYS.editGroup]);
   return { values, readings: readings(payload, editGroup) };
 }

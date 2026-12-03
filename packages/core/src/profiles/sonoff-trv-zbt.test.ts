@@ -126,6 +126,7 @@ describe("TRV-ZBT binding", () => {
           occupied_heating_setpoint: "",
           frost_protection_temperature: "",
           open_window: "",
+          child_lock: "",
           schedule_group_to_edit: "",
           weekly_schedule_monday: "",
         });
@@ -140,6 +141,7 @@ describe("TRV-ZBT binding", () => {
           occupied_heating_setpoint: "",
           frost_protection_temperature: "",
           open_window: "",
+          child_lock: "",
         });
       });
     });
@@ -180,6 +182,19 @@ describe("TRV-ZBT binding", () => {
 
 describe("TRV_ZBT_SPEC", () => {
   describe("groups", () => {
+    describe("For the child_lock group", () => {
+      it("is acked, readable, not captured, last in the write order", () => {
+        expect(TRV_ZBT_SPEC.groups.at(-1)).toMatchObject({
+          group: "child_lock",
+          evidence: "acked",
+          capture: false,
+          readable: true,
+        });
+      });
+      it("has maxAgeMs undefined", () => {
+        expect(TRV_ZBT_SPEC.groups.at(-1)?.maxAgeMs).toBeUndefined();
+      });
+    });
     describe("For the schedule group", () => {
       it("lists it as acked, readable, not captured", () => {
         expect(TRV_ZBT_SPEC.groups.find((g) => g.group === "schedule")).toEqual({
