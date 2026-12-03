@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { makeConfig, weekOf } from "../test/builders.ts";
-import { effectiveChildLock } from "./child-lock.ts";
+import { childLockStep, effectiveChildLock } from "./child-lock.ts";
 import { EMPTY_ENTRY } from "./labels.ts";
 import type { ChildLockPolicy, RoomEntry, Schedule, Settings } from "./model.ts";
 
@@ -71,6 +71,117 @@ describe("child-lock", () => {
           policy: "when_away",
           source: "house",
         });
+      });
+    });
+  });
+
+  describe("childLockStep", () => {
+    describe("With off and no original", () => {
+      const step = childLockStep("off", "home", "locked", undefined);
+      it("wants nothing", () => {
+        expect(step.wanted).toBeUndefined();
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With off and original locked", () => {
+      const step = childLockStep("off", "home", "locked", "locked");
+      it("wants nothing", () => {
+        expect(step.wanted).toBeUndefined();
+      });
+      it("drops the original", () => {
+        expect(step.edit).toEqual({ kind: "drop" });
+      });
+    });
+    describe("With always, no original, shown locked", () => {
+      const step = childLockStep("always", "home", "locked", undefined);
+      it("wants locked", () => {
+        expect(step.wanted).toBe("locked");
+      });
+      it("captures locked", () => {
+        expect(step.edit).toEqual({ kind: "capture", value: "locked" });
+      });
+    });
+    describe("With always, no original, shown unlocked", () => {
+      const step = childLockStep("always", "home", "unlocked", undefined);
+      it("wants locked", () => {
+        expect(step.wanted).toBe("locked");
+      });
+      it("captures unlocked", () => {
+        expect(step.edit).toEqual({ kind: "capture", value: "unlocked" });
+      });
+    });
+    describe("With always, no original, nothing shown", () => {
+      const step = childLockStep("always", "home", undefined, undefined);
+      it("wants nothing", () => {
+        expect(step.wanted).toBeUndefined();
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With always and original unlocked", () => {
+      const step = childLockStep("always", "home", "unlocked", "unlocked");
+      it("wants locked", () => {
+        expect(step.wanted).toBe("locked");
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With always, the house mode unknown, original locked", () => {
+      const step = childLockStep("always", undefined, "unlocked", "locked");
+      it("wants locked", () => {
+        expect(step.wanted).toBe("locked");
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With when_away, the house away, original unlocked, shown unlocked", () => {
+      const step = childLockStep("when_away", "away", "unlocked", "unlocked");
+      it("wants locked", () => {
+        expect(step.wanted).toBe("locked");
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With when_away, the house vacation, original locked, shown unlocked", () => {
+      const step = childLockStep("when_away", "vacation", "unlocked", "locked");
+      it("wants locked", () => {
+        expect(step.wanted).toBe("locked");
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With when_away, the house home, original locked, shown locked", () => {
+      const step = childLockStep("when_away", "home", "locked", "locked");
+      it("wants unlocked", () => {
+        expect(step.wanted).toBe("unlocked");
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With when_away, the house mode unknown, no original, shown locked", () => {
+      const step = childLockStep("when_away", undefined, "locked", undefined);
+      it("wants nothing", () => {
+        expect(step.wanted).toBeUndefined();
+      });
+      it("captures locked", () => {
+        expect(step.edit).toEqual({ kind: "capture", value: "locked" });
+      });
+    });
+    describe("With when_away, the house mode unknown, original unlocked", () => {
+      const step = childLockStep("when_away", undefined, "locked", "unlocked");
+      it("wants nothing", () => {
+        expect(step.wanted).toBeUndefined();
+      });
+      it("keeps the ledger", () => {
+        expect(step.edit).toEqual({ kind: "keep" });
       });
     });
   });

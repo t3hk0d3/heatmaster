@@ -71,6 +71,7 @@ import {
   WEEKDAYS,
 } from "./model.ts";
 import type {
+  ChildLockPolicy,
   Config,
   HouseMode,
   ManualChange,
@@ -98,6 +99,7 @@ import type { ForcedSeason } from "./season.ts";
 import { DAY_KEYS, EMPTY_READINGS, groupOf } from "./settings.ts";
 import type {
   Group,
+  LockState,
   Readings,
   SettingKey,
   SettingValue,
@@ -7373,6 +7375,435 @@ describe("control", () => {
           .filter((w) => w.valveId === V)
           .map((w) => w.values);
         expect(planned).toEqual(publishes(valveEffects(tick(world), V)));
+      });
+    });
+  });
+
+  // The child lock (plan 3e, Task 4) -----------------------------------------------------------
+
+  /** The room's own child-lock policy set. */
+  function withPolicy(world: World, policy: ChildLockPolicy, roomId = BUILDER_ROOM): World {
+    return withRooms(world, (rooms) =>
+      rooms.map((room) =>
+        room.id === roomId ? { ...room, childLock: policy, childLockSource: "room" } : room,
+      ),
+    );
+  }
+
+  /** The valve's ledger record with a `child_lock` original. */
+  function withLockOriginal(world: World, value: LockState, valveId = V): World {
+    const ledger = world.ledger ?? EMPTY_LEDGER;
+    const record = ledger.records.get(valveId);
+    if (record === undefined) throw new Error(`no record for ${valveId}`);
+    const records = new Map(ledger.records);
+    records.set(valveId, { ...record, originals: { ...record.originals, child_lock: value } });
+    return { ...world, ledger: { ...ledger, records } };
+  }
+
+  /**
+   * The settled TRVZB in the builder room on `policy`, showing `shown` (undefined: it has not shown
+   * its lock), with `original` in its record.
+   */
+  function lockWorld(
+    policy: ChildLockPolicy,
+    shown: LockState | undefined,
+    original?: LockState,
+  ): World {
+    const base = withPolicy(equalWorld(), policy);
+    const showing = shown === undefined ? base : withValues(base, { child_lock: shown });
+    return original === undefined ? showing : withLockOriginal(showing, original);
+  }
+
+  /** The ledger the tick saved, undefined when it saved none. */
+  function savedLedger(result: TickResult): Ledger | undefined {
+    const save = result.effects.findLast((e) => e.kind === "saveLedger");
+    return save?.kind === "saveLedger" ? save.ledger : undefined;
+  }
+
+  /** The `child_lock` original of the valve in the ledger the tick saved, which must be there. */
+  function savedLock(result: TickResult, valveId = V): unknown {
+    const record = savedLedger(result)?.records.get(valveId);
+    if (record === undefined) throw new Error(`no saved record for ${valveId}`);
+    return record.originals.child_lock;
+  }
+
+  /** The tick saved a record of the valve without a `child_lock` original. */
+  function savedWithoutLock(result: TickResult, valveId = V): boolean {
+    const record = savedLedger(result)?.records.get(valveId);
+    return record !== undefined && !Object.hasOwn(record.originals, "child_lock");
+  }
+
+  /** `next` with the ledger the tick saved. */
+  function nextSaved(world: World, result: TickResult, ms: number): World {
+    return { ...next(world, result, ms), ledger: savedLedger(result) ?? world.ledger };
+  }
+
+  /** The `child_lock` values published, to one valve or to any. */
+  function lockWrites(effects: readonly Effect[], valveId?: string): readonly unknown[] {
+    return effects.flatMap((e) =>
+      e.kind === "publish" &&
+      (valveId === undefined || e.valveId === valveId) &&
+      e.values.child_lock !== undefined
+        ? [e.values.child_lock]
+        : [],
+    );
+  }
+
+  /** The world with no message from the valve since the start; its cached values are kept. */
+  function unobserved(world: World): World {
+    return withState(world, { ...stateOf(world), messageAt: undefined });
+  }
+
+  /**
+   * The pair of `goingAway` in a room on `when_away` whose schedule ignores Away, so only the lock
+   * follows the house; both valves show `shown`.
+   */
+  function lockGoingAway(shown: LockState): World {
+    const world = withPolicy(goingAway({ away: { kind: "ignore" } }), "when_away");
+    const locked = withValues(world, { child_lock: shown }, V);
+    // The TRV-ZBT shows the week's value now, so it has no thermostat write of its own.
+    return withValues(locked, { child_lock: shown, setpoint: 20 }, V2);
+  }
+
+  /** The pair of `lockGoingAway`, locked while the house was away, with Igor just home again. */
+  function lockComingHome(): World {
+    let world = lockGoingAway("locked");
+    for (const id of [V, V2]) world = withLockOriginal(world, "unlocked", id);
+    const left = nowOf(world) - 90 * MINUTE_MS;
+    const away = emptyHouse("away", nowOf(world) - HOUR_MS, left);
+    return withIgor(withHouse(world, away), "home", nowOf(world));
+  }
+
+  /** The valve moved from the builder room into the new room `kitchen` on `policy`. */
+  function movedTo(world: World, policy: ChildLockPolicy): World {
+    const membership = storedOf(world).membership;
+    const moved = withRooms(world, (rooms) =>
+      rooms.flatMap((room): readonly Room[] => [
+        { ...room, valves: [] },
+        {
+          ...room,
+          id: "kitchen",
+          name: "Kitchen",
+          valves: room.valves,
+          childLock: policy,
+          childLockSource: "room",
+        },
+      ]),
+    );
+    return { ...moved, stored: { ...storedOf(moved), membership } };
+  }
+
+  /** The valves the tick's saved config releases; the config must have been saved. */
+  function savedReleasing(result: TickResult): readonly string[] {
+    const save = result.effects.find((e) => e.kind === "saveConfig");
+    if (save?.kind !== "saveConfig") throw new Error("expected saveConfig");
+    return [...save.stored.releasing.keys()];
+  }
+
+  /** Ticks every minute for `minutes`, the valve heard each time showing what it showed. */
+  function unheeded(world: World, minutes: number): readonly [World, TickResult] {
+    let current = world;
+    let result = tick(current);
+    for (let i = 0; i < minutes; i++) {
+      current = hear(nextSaved(current, result, MINUTE_MS));
+      result = tick(current);
+    }
+    return [current, result];
+  }
+
+  describe("tick — child lock", () => {
+    describe("With every level unset, both models, valves showing locked", () => {
+      const world = withValues(
+        withValues(pairWorld(), { child_lock: "locked" }, V),
+        { child_lock: "locked" },
+        V2,
+      );
+      const [, effects] = drive(world, 10, 3 * MINUTE_MS);
+      it("publishes no child_lock on any tick", () => {
+        expect(lockWrites(effects)).toEqual([]);
+      });
+      it("saves no ledger for the lock", () => {
+        expect(kindsOf(effects)).not.toContain("saveLedger");
+      });
+    });
+
+    describe("With always and a valve showing locked", () => {
+      const result = tick(lockWorld("always", "locked"));
+      it("saves the ledger with originals.child_lock locked, in the first tick", () => {
+        expect(savedLock(result)).toBe("locked");
+      });
+      it("publishes no child_lock", () => {
+        expect(lockWrites(result.effects)).toEqual([]);
+      });
+    });
+
+    describe("With always and a valve showing locked, then showing unlocked", () => {
+      const world = lockWorld("always", "locked");
+      const unlocked = hear(nextSaved(world, tick(world), MINUTE_MS), { child_lock: "unlocked" });
+      const result = tick(unlocked);
+      it("publishes child_lock locked", () => {
+        expect(lockWrites(result.effects)).toEqual(["locked"]);
+      });
+      it("keeps originals.child_lock locked", () => {
+        const after = nextSaved(unlocked, result, 0);
+        expect(after.ledger?.records.get(V)?.originals.child_lock).toBe("locked");
+      });
+    });
+
+    describe("With always, a valve showing unlocked, then the lock write's echo showing locked", () => {
+      const world = lockWorld("always", "unlocked");
+      const first = tick(world);
+      const echoed = hear(nextSaved(world, first, SECOND_MS), { child_lock: "locked" });
+      const result = tick(echoed);
+      it("starts no adoption", () => {
+        expect(saveIndex(result)).toBe(-1);
+        expect(expectationAfter(result)).toEqual(world.thermostats?.valves.get(V));
+      });
+      it("leaves the room's thermostat as it was", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.thermostat).toEqual(SCHEDULE);
+      });
+    });
+
+    // M28: the first message after a lock write is heard and still carries the old value; the new
+    // value follows 1–2 ms later under the same last_seen.
+    describe("With always and a lock write whose first message still shows unlocked", () => {
+      const world = lockWorld("always", "unlocked");
+      const first = tick(world);
+      const stale = hear(nextSaved(world, first, SECOND_MS), { child_lock: "unlocked" });
+      const between = tick(stale);
+      const followed = withValues(next(stale, between, 2), { child_lock: "locked" });
+      const [, effects] = drive(followed, 10, MINUTE_MS);
+      it("publishes child_lock once", () => {
+        const all = [...first.effects, ...between.effects, ...effects];
+        expect(lockWrites(all)).toEqual(["locked"]);
+      });
+      it("raises no setting_not_holding", () => {
+        expect(problemsOf(between, "setting_not_holding")).toEqual([]);
+      });
+      it("keeps originals.child_lock unlocked", () => {
+        expect(stale.ledger?.records.get(V)?.originals.child_lock).toBe("unlocked");
+        expect(kindsOf([...between.effects, ...effects])).not.toContain("saveLedger");
+      });
+    });
+
+    describe("With always and a valve that has not shown child_lock", () => {
+      const result = tick(lockWorld("always", undefined));
+      it("publishes no child_lock", () => {
+        expect(lockWrites(result.effects)).toEqual([]);
+      });
+      it("saves no capture", () => {
+        expect(savedLedger(result)).toBeUndefined();
+      });
+    });
+
+    describe("With always and a valve that has not shown child_lock, then showing unlocked", () => {
+      const world = lockWorld("always", undefined);
+      const shown = hear(nextSaved(world, tick(world), MINUTE_MS), { child_lock: "unlocked" });
+      const result = tick(shown);
+      it("saves originals.child_lock unlocked", () => {
+        expect(savedLock(result)).toBe("unlocked");
+      });
+      it("publishes child_lock locked", () => {
+        expect(lockWrites(result.effects)).toEqual(["locked"]);
+      });
+    });
+
+    describe("With always, no original, the valve not observed", () => {
+      it("saves no capture", () => {
+        expect(savedLedger(tick(unobserved(lockWorld("always", "unlocked"))))).toBeUndefined();
+      });
+    });
+
+    describe("With when_away, the house turning away", () => {
+      it("publishes child_lock locked to every valve of the room", () => {
+        const result = tick(lockGoingAway("unlocked"));
+        expect(lockWrites(result.effects, V)).toEqual(["locked"]);
+        expect(lockWrites(result.effects, V2)).toEqual(["locked"]);
+      });
+    });
+
+    describe("With when_away, the house coming home", () => {
+      it("publishes child_lock unlocked", () => {
+        const result = tick(lockComingHome());
+        expect(result.house?.mode).toBe("home");
+        expect(lockWrites(result.effects, V)).toEqual(["unlocked"]);
+        expect(lockWrites(result.effects, V2)).toEqual(["unlocked"]);
+      });
+    });
+
+    describe("With when_away, writes held and the house turning away", () => {
+      const open = lockGoingAway("unlocked");
+      const result = tick(held(open));
+      it("publishes nothing", () => {
+        expect(publishes(result.effects)).toEqual([]);
+      });
+      it("saves the capture", () => {
+        expect(savedLock(result, V)).toBe("unlocked");
+        expect(savedLock(result, V2)).toBe("unlocked");
+      });
+      it("publishes child_lock locked in the first tick after the hold ends", () => {
+        const after = tick(nextSaved(open, result, MINUTE_MS));
+        expect(lockWrites(after.effects, V)).toEqual(["locked"]);
+        expect(lockWrites(after.effects, V2)).toEqual(["locked"]);
+      });
+    });
+
+    describe("With a room switched from always to off, with originals.child_lock unlocked, the valve locked", () => {
+      const result = tick(lockWorld("off", "locked", "unlocked"));
+      it("publishes no child_lock", () => {
+        expect(lockWrites(result.effects)).toEqual([]);
+      });
+      it("saves the ledger without child_lock", () => {
+        expect(savedWithoutLock(result)).toBe(true);
+      });
+    });
+
+    describe("With a room switched from always to off while the valve is not observed", () => {
+      it("saves the ledger without child_lock", () => {
+        const result = tick(unobserved(lockWorld("off", "locked", "unlocked")));
+        expect(savedWithoutLock(result)).toBe(true);
+      });
+    });
+
+    describe("With a room on always, then off, then always again, the valve showing unlocked by then", () => {
+      const always = lockWorld("always", "locked");
+      const off = withPolicy(nextSaved(always, tick(always), MINUTE_MS), "off");
+      const atOff = tick(off);
+      const again = withPolicy(nextSaved(off, atOff, MINUTE_MS), "always");
+      it("saves the ledger without child_lock at off", () => {
+        expect(savedWithoutLock(atOff)).toBe(true);
+      });
+      it("saves originals.child_lock unlocked at the second always", () => {
+        expect(savedLock(tick(hear(again, { child_lock: "unlocked" })))).toBe("unlocked");
+      });
+    });
+
+    describe("With a valve moved from an always room into an off room, with originals.child_lock unlocked", () => {
+      const result = tick(movedTo(lockWorld("always", "locked", "unlocked"), "off"));
+      it("starts no release", () => {
+        expect(savedReleasing(result)).toEqual([]);
+      });
+      it("publishes no child_lock", () => {
+        expect(lockWrites(result.effects)).toEqual([]);
+      });
+      it("saves the ledger without child_lock", () => {
+        expect(savedWithoutLock(result)).toBe(true);
+      });
+    });
+
+    describe("With a valve moved from an always room into a when_away room, with originals.child_lock unlocked", () => {
+      const world = movedTo(lockWorld("always", "locked", "unlocked"), "when_away");
+      const result = tick(world);
+      it("starts no release", () => {
+        expect(savedReleasing(result)).toEqual([]);
+      });
+      it("keeps originals.child_lock unlocked", () => {
+        const after = nextSaved(world, result, 0);
+        expect(after.ledger?.records.get(V)?.originals.child_lock).toBe("unlocked");
+      });
+    });
+
+    describe("With a releasing valve whose record holds child_lock unlocked, the valve locked", () => {
+      const world = released(lockWorld("always", "locked", "unlocked"));
+      const first = tick(world);
+      /** The release `RELEASE_HOLD_MS` later, the valve heard showing `shown` a minute in. */
+      const afterHold = (shown: LockState): TickResult => {
+        const heard = hear(next(world, first, MINUTE_MS), { child_lock: shown });
+        const second = tick(heard);
+        const spoke = hear(next(heard, second, RELEASE_HOLD_MS));
+        return tick(spoke);
+      };
+      it("publishes child_lock unlocked", () => {
+        expect(lockWrites(first.effects)).toEqual(["unlocked"]);
+      });
+      it("does not finish while the valve shows locked", () => {
+        expect(saves(afterHold("locked"))).toEqual([]);
+      });
+      it("finishes after the hold once it shows unlocked", () => {
+        const result = afterHold("unlocked");
+        expect(savedLedger(result)?.records.has(V)).toBe(false);
+        expect(savedReleasing(result)).toEqual([]);
+      });
+      it("keeps no child_lock desired key in the valve's memory once finished", () => {
+        expect(vmOf(afterHold("unlocked")).groups.child_lock?.desiredKey).toBeUndefined();
+      });
+    });
+
+    describe("With a releasing valve without a lock original", () => {
+      it("finishes without regard to child_lock", () => {
+        const world = released(lockWorld("off", "locked"));
+        const heard = hear(next(world, tick(world), RELEASE_HOLD_MS), { child_lock: "unlocked" });
+        expect(savedLedger(tick(heard))?.records.has(V)).toBe(false);
+      });
+    });
+
+    describe("With a valve waiting to join under always", () => {
+      const result = tick({
+        ...withState(
+          lockWorld("always", "unlocked"),
+          makeState({ values: { child_lock: "unlocked" } }),
+        ),
+        ledger: EMPTY_LEDGER,
+      });
+      it("publishes no child_lock", () => {
+        expect(result.pending.map((p) => p.valveId)).toEqual([V]);
+        expect(lockWrites(result.effects)).toEqual([]);
+      });
+      it("saves no capture", () => {
+        expect(savedLedger(result)).toBeUndefined();
+      });
+    });
+
+    describe("With always, a written lock that never reads back", () => {
+      it("raises setting_not_holding for child_lock", () => {
+        const [, result] = unheeded(lockWorld("always", "unlocked"), 20);
+        expect(problemsOf(result, "setting_not_holding").map((p) => p.data.setting)).toEqual([
+          "child_lock",
+        ]);
+      });
+    });
+
+    describe("With always, a written lock that never reads back, then the room switched to off", () => {
+      it("raises no setting_not_holding for child_lock after the switch", () => {
+        const [world, result] = unheeded(lockWorld("always", "unlocked"), 20);
+        const off = withPolicy(nextSaved(world, result, MINUTE_MS), "off");
+        expect(problemsOf(tick(off), "setting_not_holding")).toEqual([]);
+      });
+    });
+  });
+
+  describe("preview — child lock", () => {
+    describe("With always, no original, a valve showing unlocked", () => {
+      it("lists a child_lock locked write for the valve", () => {
+        expect(preview(lockWorld("always", "unlocked"))).toContainEqual({
+          valveId: V,
+          values: { child_lock: "locked" },
+          current: { child_lock: "unlocked" },
+        });
+      });
+    });
+  });
+
+  describe("status — child lock", () => {
+    describe("With a valve showing unlocked in a room on when_away from schedule", () => {
+      const base = withValues(equalWorld(), { child_lock: "unlocked" });
+      const stored = storedOf(base);
+      const schedules = stored.config.schedules.map((schedule): Schedule => ({
+        ...schedule,
+        childLock: "when_away",
+      }));
+      const result = tick({
+        ...base,
+        stored: { ...stored, config: { ...stored.config, schedules } },
+      });
+      it("gives the valve childLock unlocked", () => {
+        expect(statusOf(result).childLock).toBe("unlocked");
+      });
+      it("gives the room childLock when_away", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.childLock).toBe("when_away");
+      });
+      it("gives the room childLockSource schedule", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.childLockSource).toBe("schedule");
       });
     });
   });

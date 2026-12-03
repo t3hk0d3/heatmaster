@@ -84,7 +84,8 @@ export type {
   WindowSettings,
   WindowTarget,
 } from "./model.ts";
-export { effectiveChildLock } from "./child-lock.ts";
+export { childLockStep, effectiveChildLock } from "./child-lock.ts";
+export type { ChildLockStep, LockEdit } from "./child-lock.ts";
 export {
   AREA_ID_PATTERN,
   CONFIG_VERSION,
@@ -259,6 +260,7 @@ export {
   WINDOW_MS,
   charge,
   chargeAsk,
+  dropDesired,
   exportBucket,
   importBucket,
   importFreeAsk,

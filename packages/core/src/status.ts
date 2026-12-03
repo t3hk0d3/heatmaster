@@ -4,14 +4,22 @@ import type { ForcedMode, HouseReason, PlannedVacation } from "./house-mode.ts";
 import type { Pending } from "./join.ts";
 import type { LabelOp } from "./labels.ts";
 import type { Membership } from "./ledger.ts";
-import type { EndRule, HouseMode, OutdoorMethod, Room, Season } from "./model.ts";
+import type {
+  ChildLockPolicy,
+  ChildLockSource,
+  EndRule,
+  HouseMode,
+  OutdoorMethod,
+  Room,
+  Season,
+} from "./model.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason, OutdoorReading } from "./outdoor.ts";
 import type { PresenceVerdict } from "./presence.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import type { ForcedSeason } from "./season.ts";
 import type { SeasonHoldStatus } from "./season-hold.ts";
-import type { Group, ValveMode } from "./settings.ts";
+import type { Group, LockState, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
 import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
 
@@ -72,7 +80,8 @@ export type SyncState = "in_sync" | "pending" | "not_holding" | "unverified" | "
 
 /**
  * `mode`, `setpoint`, `running` and `battery` are readings; `target` is the setpoint the valve is
- * wanted at, or its schedule's value now while it is wanted in `auto` without one.
+ * wanted at, or its schedule's value now while it is wanted in `auto` without one. `childLock` is
+ * the lock the valve shows.
  */
 export type ValveStatus = Readonly<{
   valveId: string;
@@ -85,6 +94,7 @@ export type ValveStatus = Readonly<{
   running: boolean | undefined;
   sync: SyncState;
   battery: number | undefined;
+  childLock: LockState | undefined;
 }>;
 
 /**
@@ -118,7 +128,7 @@ export type WindowStatus = Readonly<{
  * room has no active opening. `season` undefined: the room is not held by the season (plan 3c).
  * `house` undefined: the room has no house mode (plan 3d). `heating` is false while an opening or
  * the season's hold holds the valves; while the Away hold does, the valves say, as they heat to the
- * Away °C.
+ * Away °C. `childLock` is the room's policy and `childLockSource` the level that set it.
  */
 export type RoomStatus = Readonly<{
   roomId: string;
@@ -137,6 +147,8 @@ export type RoomStatus = Readonly<{
   window: WindowStatus | undefined;
   season: SeasonHoldStatus | undefined;
   house: HouseHoldStatus | undefined;
+  childLock: ChildLockPolicy;
+  childLockSource: ChildLockSource;
   valves: readonly ValveStatus[];
 }>;
 
@@ -275,6 +287,8 @@ export function roomStatus(
     window,
     season,
     house,
+    childLock: room.childLock,
+    childLockSource: room.childLockSource,
     valves,
   };
 }

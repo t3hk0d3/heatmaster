@@ -1,5 +1,7 @@
 import { adopt, recorded, savedWeek, scheduledAuto, withWeek, withWritten } from "./adopt.ts";
 import type { JudgedValve } from "./adopt.ts";
+import { childLockStep } from "./child-lock.ts";
+import type { ChildLockStep, LockEdit } from "./child-lock.ts";
 import {
   differing,
   fitted,
@@ -38,7 +40,15 @@ import {
   sensorId,
   windowTargetCelsius,
 } from "./model.ts";
-import type { AbsenceMode, Config, Room, Season, SeasonOffSettings, Weekday } from "./model.ts";
+import type {
+  AbsenceMode,
+  Config,
+  HouseMode,
+  Room,
+  Season,
+  SeasonOffSettings,
+  Weekday,
+} from "./model.ts";
 import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
 import { aggregateOutdoor, gateStep, heatingVerdict, outdoorProblems } from "./outdoor.ts";
@@ -46,6 +56,7 @@ import type { GateReason, OutdoorReading } from "./outdoor.ts";
 import {
   charge,
   chargeAsk,
+  dropDesired,
   mayAsk,
   maySpend,
   mayWrite,
@@ -76,10 +87,10 @@ import {
   seasonHoldStep,
 } from "./season-hold.ts";
 import type { HoldReason, SeasonHoldStatus } from "./season-hold.ts";
-import { DAY_KEYS, groupOf, members, valueKey, valuesEqual } from "./settings.ts";
+import { DAY_KEYS, groupOf, isLockState, members, valueKey, valuesEqual } from "./settings.ts";
 import type {
   Group,
-  Readings,
+  LockState,
   SensorSource,
   SettingKey,
   SettingValue,
@@ -1272,11 +1283,13 @@ function roomProblems(plan: RoomPlan, world: World): readonly Problem[] {
 
 // One valve --------------------------------------------------------------------------------------
 
+/** `houseMode` is the house's mode after its step; undefined when it did not step. */
 type Context = Readonly<{
   world: World;
   nowMs: number;
   held: boolean;
   config: Config | undefined;
+  houseMode: HouseMode | undefined;
 }>;
 
 /**
@@ -1292,12 +1305,14 @@ type ValveThermostat = Readonly<{
 /**
  * `expectation`: the valve's expectation after the tick (undefined: not judged).
  * `openWindowOriginal`: the `open_window` value to record as the valve's original, when this
- * tick writes the key for the first time (W8).
+ * tick writes the key for the first time (W8). `lockEdit`: what to do with the valve's `child_lock`
+ * original (C3, C4).
  */
 type ValveRun = Readonly<{
   vm: ValveMemory;
   expectation: ValveExpectation | undefined;
   openWindowOriginal: Toggle | undefined;
+  lockEdit: LockEdit;
   push: Effect | undefined;
   action: Effect | undefined;
   finished: boolean;
@@ -1591,6 +1606,38 @@ function openWindowFor(
   return state?.values.open_window === undefined ? {} : desired;
 }
 
+/** The lock the valve shows, as `state` holds it. */
+function lockOf(state: DeviceState | undefined): LockState | undefined {
+  const shown = state?.values.child_lock;
+  return isLockState(shown) ? shown : undefined;
+}
+
+/**
+ * A managed valve's child lock under its room's policy (`childLockStep`). A valve that is not
+ * observed shows nothing.
+ */
+function childLockFor(
+  room: Room,
+  houseMode: HouseMode | undefined,
+  view: DeviceView,
+  record: ValveRecord | undefined,
+): ChildLockStep {
+  const shown = isObservable(view) ? lockOf(view.state) : undefined;
+  const original = record?.originals.child_lock;
+  return childLockStep(
+    room.childLock,
+    houseMode,
+    shown,
+    isLockState(original) ? original : undefined,
+  );
+}
+
+function childLockDesired(step: ChildLockStep | undefined): Desired {
+  return step?.wanted === undefined
+    ? {}
+    : { child_lock: { value: step.wanted, reason: "child_lock" } };
+}
+
 /**
  * The expectation once the valve matches `wanted` (R22): the wanted state is confirmed, with the
  * setpoint it shows recorded and its week saved (`recorded`, `savedWeek`). Between two scheduled
@@ -1757,6 +1804,19 @@ function runValve(
   };
   const managedDays = managedPlan !== undefined && week !== undefined;
 
+  const record = world.ledger?.records.get(valveId);
+  const lock =
+    managedPlan === undefined
+      ? undefined
+      : childLockFor(managedPlan.room, ctx.houseMode, view, record);
+  const lockEdit: LockEdit = lock?.edit ?? { kind: "keep" };
+  const released: Desired =
+    kind === "releasing" && record !== undefined ? releaseDesired(spec, record) : {};
+  // A lock nobody wants any more cannot fail to hold.
+  if (lock?.wanted === undefined && released.child_lock === undefined) {
+    vm = dropDesired(vm, "child_lock");
+  }
+
   if (!isObservable(view) || state === undefined) {
     const days = asksDays(spec, vm, state, managedDays, nowMs);
     const action = canRead && readable && mayAsk(vm, nowMs) ? ask(days) : undefined;
@@ -1771,6 +1831,7 @@ function runValve(
       vm,
       expectation: thermostat?.expectation,
       openWindowOriginal: undefined,
+      lockEdit,
       push: undefined,
       action,
       finished: false,
@@ -1782,7 +1843,6 @@ function runValve(
     };
   }
 
-  const record = world.ledger?.records.get(valveId);
   let desired: Desired = {};
   let wanted: ThermostatWanted | undefined;
   let matches: boolean | undefined;
@@ -1792,13 +1852,17 @@ function runValve(
       : undefined;
     [desired, vm] = managedFor(spec, managedPlan.week, state, source, vm);
     const part = thermostatPart(spec, managedPlan, thermostat?.judged, state, vm, world.now);
-    const own = { ...part.desired, ...openWindowFor(spec, record, managedPlan.room, state) };
+    const own = {
+      ...part.desired,
+      ...openWindowFor(spec, record, managedPlan.room, state),
+      ...childLockDesired(lock),
+    };
     desired = { ...desired, ...own };
     vm = noteAll(vm, spec, own);
     wanted = part.wanted;
     matches = part.matches;
-  } else if (kind === "releasing" && record !== undefined) {
-    desired = releaseDesired(spec, record);
+  } else if (kind === "releasing") {
+    desired = released;
     vm = noteAll(vm, spec, desired);
   }
   const cands = candidates(spec, desired, state, vm, false, matches);
@@ -1929,6 +1993,7 @@ function runValve(
       orderedAt !== undefined &&
       heardAt > orderedAt;
     finished = holdPassed && heardSince;
+    if (finished) vm = dropDesired(vm, "child_lock");
     if (
       holdPassed &&
       !heardSince &&
@@ -1964,6 +2029,7 @@ function runValve(
     vm,
     expectation,
     openWindowOriginal,
+    lockEdit,
     push,
     action,
     finished,
@@ -1979,12 +2045,13 @@ function runValve(
 
 function readingsOf(
   state: DeviceState | undefined,
-): Pick<Readings, "mode" | "setpoint" | "running" | "battery"> {
+): Pick<ValveStatus, "mode" | "setpoint" | "running" | "battery" | "childLock"> {
   return {
     mode: state?.readings.mode,
     setpoint: state?.readings.setpoint,
     running: state?.readings.running,
     battery: state?.readings.battery,
+    childLock: lockOf(state),
   };
 }
 
@@ -2018,16 +2085,34 @@ function systemProblems(world: World, kinds: ReadonlyMap<string, Membership>): P
   return problems;
 }
 
-/** The ledger with each valve's `open_window` original recorded (W8); itself when there is none. */
-function withOpenWindowOriginals(ledger: Ledger, originals: ReadonlyMap<string, Toggle>): Ledger {
-  if (originals.size === 0) return ledger;
+/** A change of a record's originals: each key is set, or removed when its value is `undefined`. */
+type OriginalsPatch = Readonly<Partial<Record<SettingKey, SettingValue | undefined>>>;
+
+/**
+ * The ledger with each valve's originals patched; itself when there is no edit. A valve without a
+ * record is skipped.
+ */
+function withOriginalEdits(ledger: Ledger, edits: ReadonlyMap<string, OriginalsPatch>): Ledger {
+  if (edits.size === 0) return ledger;
   const records = new Map(ledger.records);
-  for (const [valveId, value] of originals) {
+  for (const [valveId, patch] of edits) {
     const record = records.get(valveId);
     if (record === undefined) continue;
-    records.set(valveId, { ...record, originals: { ...record.originals, open_window: value } });
+    const patched = Object.entries({ ...record.originals, ...patch });
+    const originals: ValveRecord["originals"] = Object.fromEntries(
+      patched.filter(([, value]) => value !== undefined),
+    );
+    records.set(valveId, { ...record, originals });
   }
   return { ...ledger, records };
+}
+
+/** The ledger with each valve's `open_window` original recorded (W8); itself when there is none. */
+function withOpenWindowOriginals(ledger: Ledger, originals: ReadonlyMap<string, Toggle>): Ledger {
+  return withOriginalEdits(
+    ledger,
+    new Map([...originals].map(([valveId, value]) => [valveId, { open_window: value }])),
+  );
 }
 
 /** Drops later problems with an id already listed. */
@@ -2130,9 +2215,10 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   const judging = judgeRooms(world, planned, kinds, expired, nowMs);
   const plans = stepRooms(judging.plans, planned, nowMs);
   const roomOf = roomOfValves(resolved);
-  const ctx: Context = { world, nowMs, held, config };
+  const ctx: Context = { world, nowMs, held, config, houseMode: house?.status.mode };
   const expectations = new Map<string, ValveExpectation>();
   const originals = new Map<string, Toggle>();
+  const lockEdits = new Map<string, OriginalsPatch>();
 
   const valves = new Map<string, ValveMemory>();
   const statuses = new Map<string, ValveStatus>();
@@ -2205,6 +2291,10 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     valves.set(valveId, run.vm);
     if (run.expectation !== undefined) expectations.set(valveId, run.expectation);
     if (run.openWindowOriginal !== undefined) originals.set(valveId, run.openWindowOriginal);
+    if (run.lockEdit.kind !== "keep") {
+      const value = run.lockEdit.kind === "capture" ? run.lockEdit.value : undefined;
+      lockEdits.set(valveId, { child_lock: value });
+    }
     if (run.push !== undefined) valveEffects.push(run.push);
     if (run.action !== undefined) valveEffects.push(run.action);
     if (run.finished) finished.push(valveId);
@@ -2221,8 +2311,9 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   }
 
   const saves: Effect[] = [];
-  if ((finished.length > 0 || originals.size > 0) && world.ledger !== undefined) {
-    let ledger = withOpenWindowOriginals(world.ledger, originals);
+  const edited = originals.size > 0 || lockEdits.size > 0;
+  if ((finished.length > 0 || edited) && world.ledger !== undefined) {
+    let ledger = withOriginalEdits(withOpenWindowOriginals(world.ledger, originals), lockEdits);
     for (const valveId of finished) ledger = withoutRecord(ledger, valveId, nowMs, false);
     saves.push({ kind: "saveLedger", ledger }, { kind: "writeOriginalsCopy", ledger });
   }
@@ -2398,6 +2489,8 @@ export function preview(world: World): readonly PlannedWrite[] {
     const plan = kind === "managed" ? plans.get(roomOf.get(valveId) ?? "") : undefined;
     const record = world.ledger?.records.get(valveId);
     if (kind === "managed" ? plan === undefined : record === undefined) continue;
+    const lock =
+      plan === undefined ? undefined : childLockFor(plan.room, house?.status.mode, view, record);
     let state = view.state ?? newState(nowMs);
     // Groups asserted too long ago are marked, as in tick.
     let vm = markByAge(
@@ -2418,7 +2511,11 @@ export function preview(world: World): readonly PlannedWrite[] {
         const expectation = world.thermostats?.valves.get(valveId);
         const judged = judgedValve(valveId, spec, plan, state, vm, expectation, world.now);
         const part = thermostatPart(spec, plan, judged, state, vm, world.now);
-        const own = { ...part.desired, ...openWindowFor(spec, record, plan.room, state) };
+        const own = {
+          ...part.desired,
+          ...openWindowFor(spec, record, plan.room, state),
+          ...childLockDesired(lock),
+        };
         desired = { ...desired, ...own };
         vm = noteAll(vm, spec, own);
         matches = part.matches;

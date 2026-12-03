@@ -221,6 +221,9 @@ describe("desired", () => {
   });
 
   describe("releaseDesired", () => {
+    /** The TRVZB with its child lock, which the generic capture leaves alone. */
+    const LOCKING: ValveSpec = { ...TRVZB, groups: [...TRVZB.groups, group("child_lock")] };
+
     describe("With a TRVZB record holding a sensor source", () => {
       it("sensor_source is present with reason release and no other key is", () => {
         const desired = releaseDesired(
@@ -251,6 +254,20 @@ describe("desired", () => {
           record({ active_group: null, sensor_source: "internal" }),
         );
         expect(Object.hasOwn(desired, "active_group")).toBe(false);
+      });
+    });
+
+    describe("With a record holding child_lock unlocked", () => {
+      it("wants child_lock unlocked with reason release", () => {
+        const desired = releaseDesired(LOCKING, record({ child_lock: "unlocked" }));
+        expect(desired).toEqual({ child_lock: { value: "unlocked", reason: "release" } });
+      });
+    });
+
+    describe("With a record without child_lock", () => {
+      it("wants no child_lock", () => {
+        const desired = releaseDesired(LOCKING, record({ sensor_source: "internal" }));
+        expect(Object.hasOwn(desired, "child_lock")).toBe(false);
       });
     });
 

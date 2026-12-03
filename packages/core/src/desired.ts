@@ -2,7 +2,7 @@ import { WEEKDAYS } from "./model.ts";
 import type { SeasonOffAction, ValveDetection, Weekday, WindowAction } from "./model.ts";
 import { roundHalfUp } from "./rounding.ts";
 import { activePoint, fitWeek, normalizeDay } from "./schedule.ts";
-import { DAY_KEYS, SETTING_KEYS, members, valuesEqual } from "./settings.ts";
+import { DAY_KEYS, SETTING_KEYS, isLockState, members, valuesEqual } from "./settings.ts";
 import type { ValveRecord } from "./ledger.ts";
 import type { DeviceState } from "./observation.ts";
 import type { FittedWeek, ResolvedDay, ResolvedPoint, ResolvedWeek } from "./schedule.ts";
@@ -27,7 +27,8 @@ export type Reason =
   | "release"
   | "thermostat"
   | "frost"
-  | "window";
+  | "window"
+  | "child_lock";
 
 export type DesiredValue = Readonly<{ value: SettingValue; reason: Reason }>;
 
@@ -76,7 +77,8 @@ export function managedDesired(
 
 /**
  * The captured originals to restore. The schedule is never restored, and the setpoint only when the
- * captured mode is `heat`: a setpoint written to a TRVZB in `auto` moves it to `heat`.
+ * captured mode is `heat`: a setpoint written to a TRVZB in `auto` moves it to `heat`. The child
+ * lock's own original is restored too (C5).
  */
 export function releaseDesired(spec: ValveSpec, record: ValveRecord): Desired {
   const desired: Partial<Record<SettingKey, DesiredValue>> = {};
@@ -88,6 +90,10 @@ export function releaseDesired(spec: ValveSpec, record: ValveRecord): Desired {
       if (original !== null && original !== undefined)
         desired[key] = { value: original, reason: "release" };
     }
+  }
+  const lock = record.originals.child_lock;
+  if (hasGroup(spec, "child_lock") && isLockState(lock)) {
+    desired.child_lock = { value: lock, reason: "release" };
   }
   return desired;
 }

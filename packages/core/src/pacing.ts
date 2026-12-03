@@ -108,6 +108,13 @@ export function noteDesired(vm: ValveMemory, group: Group, desiredKey: string): 
   return withGroup(vm, group, { ...gm, desiredKey, writes: [] });
 }
 
+/** Nothing is wanted of the group any more: forgets its desired key and its writes. */
+export function dropDesired(vm: ValveMemory, group: Group): ValveMemory {
+  const gm = vm.groups[group];
+  if (gm === undefined || (gm.desiredKey === undefined && gm.writes.length === 0)) return vm;
+  return withGroup(vm, group, { ...gm, desiredKey: undefined, writes: [] });
+}
+
 export function mayWrite(vm: ValveMemory, group: Group, nowMs: number): boolean {
   const gm = vm.groups[group];
   const times = gm === undefined ? [] : recent(gm, nowMs).map((w) => w.at);

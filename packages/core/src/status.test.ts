@@ -103,6 +103,7 @@ function valve(over: Partial<ValveStatus> = {}): ValveStatus {
     running: undefined,
     sync: "in_sync",
     battery: undefined,
+    childLock: undefined,
     ...over,
   };
 }
