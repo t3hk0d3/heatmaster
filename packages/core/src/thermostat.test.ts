@@ -13,6 +13,7 @@ import {
   makeSpec,
   makeThermostat,
   makeTrackerReading,
+  makeVerdict,
   points,
   weekOf,
   windowPatchOf,
@@ -20,7 +21,7 @@ import {
 import { ChangeRefused } from "./change.ts";
 import type { Effect, World } from "./control.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH } from "./house.ts";
-import { INITIAL_HOUSE_STATE } from "./house-mode.ts";
+import { INITIAL_HOUSE_STATE, houseStep } from "./house-mode.ts";
 import type { HouseState } from "./house-mode.ts";
 import { FRESH_STORED } from "./ledger.ts";
 import type { HaChangeItem, StoredConfig } from "./ledger.ts";
@@ -31,7 +32,16 @@ import {
   DEFAULT_WINDOW_SETTINGS,
   EMPTY_CONFIG,
 } from "./model.ts";
-import type { Config, Presets, Room, RoomEntry, Schedule, SetPoint, Week } from "./model.ts";
+import type {
+  Config,
+  HouseModeSettings,
+  Presets,
+  Room,
+  RoomEntry,
+  Schedule,
+  SetPoint,
+  Week,
+} from "./model.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import {
   EMPTY_THERMOSTAT_STATE,
@@ -787,6 +797,113 @@ describe("thermostat", () => {
         expect(vacationCommand(world(house), undefined)).toEqual([
           { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
         ]);
+      });
+    });
+
+    // A running range that ends by hand ends now: the Away delay counts from now (spec).
+    const DAY_MS = 24 * 60 * MINUTE_MS;
+    const SETTINGS: HouseModeSettings = {
+      ...DEFAULT_HOUSE_MODES,
+      presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: ["ha:person.igor"] },
+    };
+    const EMPTY = makeVerdict({ occupied: false, reporting: 1 });
+    const EMPTY_MEMO = { occupied: false, unknownSince: undefined, lostAt: undefined };
+    /** The saved house of the only effect, a `saveThermostats`. */
+    const savedHouse = (effects: readonly Effect[]): HouseState => {
+      const [effect] = effects;
+      if (effects.length !== 1 || effect?.kind !== "saveThermostats") {
+        throw new Error("expected one saveThermostats");
+      }
+      return effect.state.house;
+    };
+    /** The house after `houseStep` at `minutes` after now, everyone still away. */
+    const stepped = (house: HouseState, minutes: number): HouseState =>
+      houseStep(house, EMPTY, EMPTY_MEMO, SETTINGS, BUILDER_NOW.add({ minutes })).state;
+    /** A range running since three days ago for four more days. */
+    const ACTIVE = { from: NOW_MS - 3 * DAY_MS, until: NOW_MS + 4 * DAY_MS };
+    /** In the planned vacation, everyone away since just before it began. */
+    const AWAY_3_DAYS = makeHouseState({
+      mode: "vacation",
+      since: ACTIVE.from,
+      reason: "planned",
+      emptySince: ACTIVE.from - 60 * MINUTE_MS,
+      presence: EMPTY_MEMO,
+      planned: ACTIVE,
+    });
+
+    describe("With an active planned range cleared while everyone has been away 3 days", () => {
+      const house = savedHouse(vacationCommand(world(AWAY_3_DAYS), undefined));
+      it("clears the planned range", () => {
+        expect(house.planned).toBeUndefined();
+      });
+      it("raises emptySince to now", () => {
+        expect(house.emptySince).toBe(NOW_MS);
+      });
+      it("goes home at the next step, not vacation after_away", () => {
+        expect(stepped(house, 0)).toMatchObject({ mode: "home", reason: "presence" });
+      });
+      it("goes away by presence after the delay", () => {
+        expect(stepped(house, 30)).toMatchObject({ mode: "away", reason: "presence" });
+      });
+    });
+
+    describe("With an active planned range replaced by a later range while everyone has been away 3 days", () => {
+      const later = { from: NOW_MS + 2 * DAY_MS, until: NOW_MS + 5 * DAY_MS };
+      const house = savedHouse(vacationCommand(world(AWAY_3_DAYS), later));
+      it("saves the later range", () => {
+        expect(house.planned).toEqual(later);
+      });
+      it("raises emptySince to now", () => {
+        expect(house.emptySince).toBe(NOW_MS);
+      });
+      it("goes home at the next step, not vacation after_away", () => {
+        expect(stepped(house, 0)).toMatchObject({ mode: "home", reason: "presence" });
+      });
+      it("goes away by presence after the delay", () => {
+        expect(stepped(house, 30)).toMatchObject({ mode: "away", reason: "presence" });
+      });
+    });
+
+    describe("With a planned range for next week cleared while everyone has been away 3 days", () => {
+      it("keeps emptySince", () => {
+        const planned = { from: NOW_MS + 7 * DAY_MS, until: NOW_MS + 9 * DAY_MS };
+        const away = makeHouseState({ ...AWAY_3_DAYS, mode: "away", reason: "presence", planned });
+        const house = savedHouse(vacationCommand(world(away), undefined));
+        expect(house.emptySince).toBe(away.emptySince);
+      });
+    });
+
+    describe("With an active planned range cleared while someone is home", () => {
+      it("leaves emptySince unset", () => {
+        const home = makeHouseState({ planned: ACTIVE });
+        expect(savedHouse(vacationCommand(world(home), undefined)).emptySince).toBeUndefined();
+      });
+    });
+
+    describe("With an active planned range and only its until changed", () => {
+      const until = NOW_MS + 6 * DAY_MS;
+      const house = savedHouse(vacationCommand(world(AWAY_3_DAYS), { from: ACTIVE.from, until }));
+      it("keeps the saved from", () => {
+        expect(house.planned).toEqual({ from: ACTIVE.from, until });
+      });
+      it("keeps emptySince (the range does not end)", () => {
+        expect(house.emptySince).toBe(AWAY_3_DAYS.emptySince);
+      });
+    });
+
+    describe("With an active planned range and a new from between the saved from and now", () => {
+      it("keeps the saved from", () => {
+        const range = { from: NOW_MS - DAY_MS, until: ACTIVE.until };
+        const house = savedHouse(vacationCommand(world(AWAY_3_DAYS), range));
+        expect(house.planned?.from).toBe(ACTIVE.from);
+      });
+    });
+
+    describe("With an active planned range and a new from an hour from now", () => {
+      it("saves the new from", () => {
+        const range = { from: NOW_MS + 60 * MINUTE_MS, until: ACTIVE.until };
+        const house = savedHouse(vacationCommand(world(AWAY_3_DAYS), range));
+        expect(house.planned?.from).toBe(NOW_MS + 60 * MINUTE_MS);
       });
     });
   });

@@ -1,7 +1,7 @@
 import { ChangeRefused } from "./change.ts";
 import { membershipsOf, roomVacation, roomWeek } from "./control.ts";
 import type { Effect, World } from "./control.ts";
-import { HOUSE_REASONS, INITIAL_HOUSE_STATE } from "./house-mode.ts";
+import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.ts";
 import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
 import type { HaChangeItem, Membership, StoredConfig } from "./ledger.ts";
@@ -361,6 +361,9 @@ function minuteUp(ms: number): number {
 /**
  * Saves the planned vacation (H16) or, with `range` undefined, clears it. `from` and `until` are
  * rounded up to the minute and a `from` before now is raised to now; the range is then checked.
+ * While the saved range is running, a `from` at or before now keeps the saved `from` (an edit of
+ * the end only does not move the start), and a clear or a later `from` ends the running range now:
+ * `emptySince` is raised to now, so the Away delay counts from the range's end (spec).
  * Returns `[{ kind: "saveThermostats", state }]`, or `[]` when there is no range to clear. Refuses
  * with `config_unreadable`, then `state_unreadable`, then `vacation_range_invalid` when `until` is
  * not after `from` or not after now, or an instant is not finite.
@@ -374,20 +377,28 @@ export function vacationCommand(
   const state = world.thermostats;
   if (state === undefined) throw new ChangeRefused("state_unreadable");
   const { house } = state;
+  const nowMs = world.now.epochMilliseconds;
+  const running = plannedActive(house.planned, nowMs) ? house.planned : undefined;
+  const continues = running !== undefined && range !== undefined && range.from <= nowMs;
+  // A running range that ends here ends now.
+  const emptySince =
+    running !== undefined && !continues && house.emptySince !== undefined
+      ? Math.max(house.emptySince, nowMs)
+      : house.emptySince;
   if (range === undefined) {
     if (house.planned === undefined) return [];
-    return [
-      { kind: "saveThermostats", state: { ...state, house: { ...house, planned: undefined } } },
-    ];
+    const cleared = { ...house, planned: undefined, emptySince };
+    return [{ kind: "saveThermostats", state: { ...state, house: cleared } }];
   }
-  const nowMs = world.now.epochMilliseconds;
-  const from = Math.max(minuteUp(range.from), nowMs);
+  const from = continues ? running.from : Math.max(minuteUp(range.from), nowMs);
   const until = minuteUp(range.until);
   if (!Number.isFinite(from) || !Number.isFinite(until) || until <= from || until <= nowMs) {
     throw new ChangeRefused("vacation_range_invalid");
   }
   const planned: PlannedVacation = { from, until };
-  return [{ kind: "saveThermostats", state: { ...state, house: { ...house, planned } } }];
+  return [
+    { kind: "saveThermostats", state: { ...state, house: { ...house, planned, emptySince } } },
+  ];
 }
 
 type WindowChoice = Extract<RoomChoice, { kind: `window_${string}` }>;

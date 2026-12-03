@@ -86,7 +86,8 @@ const UNKNOWN: readonly PresenceVerdict["reason"][] = ["held", "link_lost", "no_
 /** Verdict reasons that say who is home: they clear `emptySince` and end a force by `change`. */
 const KNOWN: readonly PresenceVerdict["reason"][] = ["trackers", "keep_home"];
 
-function plannedActive(planned: PlannedVacation | undefined, nowMs: number): boolean {
+/** Whether the planned range is running at `nowMs`: `from ≤ now < until`. */
+export function plannedActive(planned: PlannedVacation | undefined, nowMs: number): boolean {
   return planned !== undefined && planned.from <= nowMs && nowMs < planned.until;
 }
 

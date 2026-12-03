@@ -112,6 +112,7 @@ import {
   SCHEDULE,
   SENT_RETIRE_MS,
   thermostatCommand,
+  vacationCommand,
 } from "./thermostat.ts";
 import type {
   GateState,
@@ -7297,6 +7298,23 @@ describe("control", () => {
       });
       it("publishes auto once the ask is answered", () => {
         expect(publishes(after).map((values) => values.system_mode)).toEqual(["auto"]);
+      });
+    });
+
+    describe("With an active planned range and only its until changed at 16:00", () => {
+      it("writes no today's slot", () => {
+        const world = vacationWorld("2026-12-18T15:00", "2026-12-18T16:00", D2_HOUSE);
+        const [save] = vacationCommand(world, {
+          from: D2_RANGE.from,
+          until: msOf("2026-12-28T18:00"),
+        });
+        if (save?.kind !== "saveThermostats") throw new Error("expected a saveThermostats");
+        const edited = { ...world, thermostats: save.state };
+        const [, effects] = timed(edited, msOf("2026-12-18T16:05"), 30 * SECOND_MS);
+        const today = dayWrites(effects.map(({ effect }) => effect)).filter(
+          (effect) => "day_fri" in daysOf(effect),
+        );
+        expect(today).toEqual([]);
       });
     });
 
