@@ -166,3 +166,39 @@ and its `/set` topic logged every message.
 - Seen: every valve write after the first waited for a token (one per 30 min), so a forced season or
   a closed gate reaches a valve up to 30 min late when the valve has just been written. The room's
   entities show the hold at once.
+
+## Plan 3d (0.6.0): house modes, room Кабинет (2026-12-03, local time CET)
+
+Кабинет's valve is `heating/mancave` (TRVZB); every message on its topics was recorded with its
+`last_seen`. Mancave's day is `00:00/18 07:00/22 23:00/18`.
+
+- Install (01:34): the app updated from 0.5.0. `state.json` was migrated to v4: the house was
+  `home`, reason `untracked`, `since` unknown (the sensor showed no `since`, not 1970). The four
+  house entities appeared on the Heatmaster device (`select.heatmaster_house_mode` on "Auto",
+  `sensor.heatmaster_house_mode`, `binary_sensor.heatmaster_occupied`, `text.heatmaster_vacation`
+  empty) and "Change while away" on Кабинет's device ("Resume heating"). No problems.
+- Presence (01:35, revision 16): trackers `ha:person.igor`, `ha:person.yulia`; home zones
+  `ha:zone.home`, `ha:zone.near_home`. No valve write. Occupied went `on`, `tracked`, both people in
+  `home`; the house reason became `presence`. No `tracker_missing` or `zone_missing`.
+- Forced Away (01:35:27): the select to "Away". Heatmaster wrote `{heat, 17}` (eco) at once; the
+  valve showed `heat 17` 1 s later (with M14's brief `heat 18`, `heat 7` on the way). The climate's
+  `house_mode` was `away`; the house sensor `away`, `forced`, until `change`.
+- Person's change in Away: setpoint 21 by `/set` at 01:35:50. The room became an override at 21
+  (origin the valve, ending at the next change) with the house hold `resumed`. Heatmaster wrote
+  nothing back.
+- Back (01:37): schedule resumed, then "Auto" 3 s later. The resume came first, so the still-forced
+  Away wrote `{heat, 17}` once (01:37:00); "Auto" then wrote `system_mode: auto` (01:37:03), and the
+  valve showed `auto 18` 2 s later. Choosing "Auto" first would have saved that write.
+- Planned vacation (01:37:19): the text set to `2026-12-03 01:55 – 2026-12-03 02:15`. One write,
+  Thursday alone: `00:00/18 01:55/7 02:15/18 07:00/22 23:00/18` (five points); no other day. The
+  valve stayed `auto 18`.
+  - At 01:55:01 the house sensor went `vacation`, reason `planned`, with the range; the climate's
+    `house_mode` `vacation`, target 7. The valve sent no report of its own; a `get` at 01:56:50
+    answered `auto 7`. Heatmaster wrote nothing at the start.
+  - At 02:15:31 the valve reported `auto 18` on its own (31 s after the minute, as M25's TRVZB).
+  - At 02:17:21 (the end plus 2 min) the range was dropped and Thursday written back once
+    (`00:00/18 07:00/22 23:00/18`). The text entity went empty, the house `home` by `presence`.
+- End (02:20): "Auto", the text empty, Кабинет `in_sync` on its schedule, no problems. The trackers
+  stay configured (the user's choice).
+- Seen: the TRVZB moves to a point written ahead without reporting it; only the next report or a
+  `get` shows it. Heatmaster judges the valve from its days and mode, so this needs nothing.
