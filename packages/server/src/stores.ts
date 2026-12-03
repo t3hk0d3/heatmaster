@@ -21,6 +21,7 @@ import {
   PROFILES,
   SETTING_KEYS,
   groupOf,
+  isLockState,
   ledgerFromRaw,
   ledgerToRaw,
   storedFromRaw,
@@ -316,7 +317,7 @@ function restorable(record: ValveRecord): boolean {
       );
       const groupSpec = spec?.groups.find((g) => g.group === group);
       if (group === "child_lock") {
-        if (groupSpec === undefined || !(value === "locked" || value === "unlocked")) return false;
+        if (groupSpec === undefined || !isLockState(value)) return false;
       } else if (!groupSpec?.capture) {
         return false;
       }

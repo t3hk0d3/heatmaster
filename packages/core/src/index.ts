@@ -170,6 +170,7 @@ export {
   EMPTY_READINGS,
   GROUPS,
   LOCK_STATES,
+  isLockState,
   SETTING_KEYS,
   describeValue,
   groupOf,

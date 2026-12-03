@@ -17,6 +17,16 @@ import {
 
 describe("settings", () => {
   describe("valuesEqual", () => {
+    describe("With locked and locked", () => {
+      it("is true", () => {
+        expect(valuesEqual("child_lock", "locked", "locked")).toBe(true);
+      });
+    });
+    describe("With locked and unlocked", () => {
+      it("is false", () => {
+        expect(valuesEqual("child_lock", "locked", "unlocked")).toBe(false);
+      });
+    });
     describe("With two days that differ only by repeats", () => {
       it("returns true", () => {
         const a = points("00:00/17 07:00/20 12:00/20 22:00/17");
@@ -90,6 +100,11 @@ describe("settings", () => {
   });
 
   describe("describeValue", () => {
+    describe("With child_lock locked", () => {
+      it('gives "locked"', () => {
+        expect(describeValue("child_lock", "locked")).toBe("locked");
+      });
+    });
     describe("With a day of two points", () => {
       it('returns ["00:00/17", "07:00/20"]', () => {
         expect(describeValue("day_mon", points("00:00/17 07:00/20"))).toEqual([

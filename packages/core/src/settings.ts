@@ -11,6 +11,11 @@ export type LockState = "locked" | "unlocked";
 
 export const LOCK_STATES: readonly LockState[] = ["locked", "unlocked"];
 
+/** Whether `value` is one of `LOCK_STATES`. */
+export function isLockState(value: unknown): value is LockState {
+  return LOCK_STATES.some((state) => state === value);
+}
+
 export type SettingKey =
   | "day_mon"
   | "day_tue"
@@ -154,7 +159,8 @@ export type Activation = "none" | "setpoint";
  *   message after a write is the sign that it took. The core reads `none` only in the tick's
  *   candidates, schedule trust and setpoint write.
  * - `maxAgeMs`: how long a cached value is trusted before the group is marked again; `undefined`
- *   means never by age (`open_window` and `child_lock`, which the valve repeats in its messages).
+ *   means never by age (`open_window`, and `child_lock`, which Zigbee2MQTT repeats from its cache in
+ *   every message).
  * - `capture` false: the generic join and release neither capture nor restore the group's
  *   original (`child_lock` keeps its own original, taken and restored by its policy).
  * - `readable` false: a refresh does not return the group's value.

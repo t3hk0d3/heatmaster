@@ -152,7 +152,8 @@ function checkTemperature(value: unknown): number {
 
 /**
  * The frost protection temperature, the mode, the setpoint, the open window detection and the
- * child lock of `values`, in that order, for the keys present. Throws `RangeError` for a value of the wrong kind.
+ * child lock of `values`, in that order, for the keys present. Throws `RangeError` for a value of
+ * the wrong kind.
  */
 export function encodeThermostat(values: SettingValues): Record<string, unknown> {
   const message: Record<string, unknown> = {};
@@ -181,9 +182,9 @@ export const THERMOSTAT_REFRESH: Readonly<Record<string, string>> = {
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * A group of a spec; every group but `open_window` and `child_lock`, which the valve repeats in its
- * messages (M29), is trusted for 24 h before it is marked again, and only the `thermostat` group is
- * atomic.
+ * A group of a spec; every group but `open_window` and `child_lock` is trusted for 24 h before it is
+ * marked again (`child_lock` is never marked by age: Zigbee2MQTT repeats it from its cache in every
+ * message, M29), and only the `thermostat` group is atomic.
  */
 export function groupSpec(
   spec: Pick<GroupSpec, "group" | "evidence" | "capture" | "readable">,

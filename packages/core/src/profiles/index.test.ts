@@ -82,11 +82,16 @@ describe("profiles index", () => {
   });
   describe("specs", () => {
     const tail = (groups: readonly { group: string }[]): readonly string[] =>
-      groups.slice(-4, -2).map((g) => g.group);
+      groups.slice(-4).map((g) => g.group);
     describe("TRVZB", () => {
       it("frost range 4–35, groups end with frost_protection, thermostat, then open_window, then child_lock", () => {
         expect([TRVZB_SPEC.frostMinTemp, TRVZB_SPEC.frostMaxTemp]).toEqual([4, 35]);
-        expect(tail(TRVZB_SPEC.groups)).toEqual(["frost_protection", "thermostat"]);
+        expect(tail(TRVZB_SPEC.groups)).toEqual([
+          "frost_protection",
+          "thermostat",
+          "open_window",
+          "child_lock",
+        ]);
       });
       it("groups list open_window after thermostat, acked, captured, readable, then child_lock", () => {
         expect(TRVZB_SPEC.groups.at(-2)).toEqual({
@@ -105,7 +110,12 @@ describe("profiles index", () => {
     describe("TRV-ZBT", () => {
       it("frost range 5–15, groups end with frost_protection, thermostat, then open_window, then child_lock", () => {
         expect([TRV_ZBT_SPEC.frostMinTemp, TRV_ZBT_SPEC.frostMaxTemp]).toEqual([5, 15]);
-        expect(tail(TRV_ZBT_SPEC.groups)).toEqual(["frost_protection", "thermostat"]);
+        expect(tail(TRV_ZBT_SPEC.groups)).toEqual([
+          "frost_protection",
+          "thermostat",
+          "open_window",
+          "child_lock",
+        ]);
       });
       it("groups list open_window after thermostat, acked, captured, readable, then child_lock", () => {
         expect(TRV_ZBT_SPEC.groups.at(-2)).toEqual({

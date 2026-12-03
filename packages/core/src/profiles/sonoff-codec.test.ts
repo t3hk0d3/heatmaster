@@ -309,12 +309,13 @@ for (const { model, binding, select } of BINDINGS) {
     describe("encodeRefresh", () => {
       describe("By default", () => {
         it("asks for system_mode, occupied_heating_setpoint and frost_protection_temperature with the sensor select", () => {
-          expect(binding.encodeRefresh(false)).toMatchObject({
+          expect(binding.encodeRefresh(false)).toEqual({
             ...select,
             system_mode: "",
             occupied_heating_setpoint: "",
             frost_protection_temperature: "",
             open_window: "",
+            child_lock: "",
           });
         });
       });
