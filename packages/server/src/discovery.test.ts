@@ -1256,6 +1256,12 @@ describe("discovery", () => {
         });
       });
     });
+    describe("With the initial house (home since 0, untracked)", () => {
+      it("publishes since null, not 1970", () => {
+        const initial = { ...AWAY, mode: "home", since: 0, reason: "untracked" } as const;
+        expect(housePayload(initial).since).toBeNull();
+      });
+    });
     describe("With no house status", () => {
       it("publishes no house state", () => {
         expect(stateMessages(view()).has(HOUSE_TOPIC)).toBe(false);

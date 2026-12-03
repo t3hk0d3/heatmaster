@@ -895,7 +895,8 @@ function housePayload(
   return {
     select: texts.houseModeOptions[house.forced ? house.mode : "auto"],
     mode: house.mode,
-    since: zonedIsoOrNull(house.since, timeZone),
+    // The initial house is home since 0 (an upgrade or a fresh install): no instant to show.
+    since: zonedIsoOrNull(house.since === 0 ? undefined : house.since, timeZone),
     reason: house.reason,
     forced: house.forced,
     forced_until: house.forcedRule ?? null,

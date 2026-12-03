@@ -1750,6 +1750,79 @@ describe("ha-link", () => {
       );
     });
 
+    describe("With a load after a loss and the trackers' history not answered", () => {
+      /** Back after the loss at 12:00, the history read received and left unanswered. */
+      async function waiting(): Promise<World> {
+        const w = await present();
+        w.ha.failNext("stall:history/history_during_period");
+        await backAfterLoss(w);
+        return w;
+      }
+
+      it(
+        "returns up false with lostAt 12:00 while the read is out",
+        async () => {
+          const w = await waiting();
+          expect(w.link.state()).toBe("up");
+          expect(w.link.presence()).toMatchObject({ up: false, lostAt: T });
+        },
+        SLOW,
+      );
+
+      it(
+        "keeps each tracker's lastState and lastAt from before the loss while the read is out",
+        async () => {
+          const w = await waiting();
+          // Yulia came home at 12:20, which the reloaded state shows; the history has not said so.
+          expect(readingOf(w, YULIA)).toEqual({
+            state: "home",
+            lastState: "not_home",
+            lastAt: TEN,
+          });
+        },
+        SLOW,
+      );
+
+      it(
+        "returns up true with lostAt undefined once the read times out after 10 s",
+        async () => {
+          const w = await waiting();
+          w.clock.advance(HA_LABEL_TIMEOUT_MS);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          expect(w.link.presence()?.lostAt).toBeUndefined();
+          expect(readingOf(w, YULIA)).toMatchObject({ lastState: "home", lastAt: TWELVE_THIRTY });
+        },
+        SLOW,
+      );
+    });
+
+    describe("With a tracker unavailable before the loss and home in the history with no change", () => {
+      it(
+        "sets its lastAt to the load time",
+        async () => {
+          const w = await present();
+          // Yulia's phone goes off at 11:00: the kept value stays not_home. The history from 12:00
+          // starts in unavailable, so its only reporting row is 12:20's home: no change in it.
+          w.ha.setState(YULIA, "unavailable", {}, ELEVEN);
+          await until(() => {
+            expect(readingOf(w, YULIA)).toMatchObject({ state: "unavailable" });
+          });
+          await backAfterLoss(w);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          expect(readingOf(w, YULIA)).toEqual({
+            state: "home",
+            lastState: "home",
+            lastAt: TWELVE_THIRTY,
+          });
+        },
+        SLOW,
+      );
+    });
+
     describe("With the history call failing", () => {
       async function failedBackfill(): Promise<World> {
         const w = await present();
