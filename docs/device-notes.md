@@ -59,6 +59,10 @@ Short list; the sections below hold the measurements. Fixtures: `packages/core/t
     - A `person` in a zone other than Home has the zone's **friendly name** as its state (`Near Home`); in Home it is `home`, even inside a larger zone that contains Home.
     - **A Home Assistant restart resets `last_changed`** of `person` and `device_tracker` entities to the restart's time while the state stays the same, and passes through no `unavailable` or `unknown`. A last change of state must come from the history, by comparing consecutive states, not from `last_changed`.
     - The history API repeats a state with a new `last_changed` across a restart, and with `include_start_time_state` adds a row at the window's start; neither is a change.
+29. **Child lock (M28, M29, 2026-12-03).**
+    - A write of `child_lock` is confirmed in 0.3–2.5 s on both models and changes no other key.
+    - The first message after a write often carries the **old** value with a fresh `last_seen`; the new value follows 1–2 ms later.
+    - Every message carries `child_lock`, from Zigbee2MQTT's cache. A `get` is answered on both models.
 
 ## Restore cards
 
@@ -410,3 +414,17 @@ Cards taken at 17:57: `heating/mancave` `auto` 22, all days `00:00/18 07:00/22 2
 - **Across the 2026-12-01 restart:** `person.igor` stayed `home` with no `unavailable` or `unknown` row, but its `last_changed` moved from 10:45:01 (the real arrival) to **11:48:30** (during the restart); `person.yulia` the same (11:48:30, her last real change being 2026-11-30 12:41:56). The phones' `device_tracker` entities likewise got a new `last_changed` (11:48:40). The history repeats the state with the new `last_changed`.
 - **Result:** `last_changed` is reset by a restart. Task 8 builds variant B (H15): a tracker's last home-value change comes from the history, comparing consecutive states.
 
+## Child lock (plan 3e, Task 1, 2026-12-03, UTC)
+
+Tools: `lockseq.mjs` (timed writes and a `get` on both valves, every message logged for 35 min, 21:40–22:15) and `lockdiff.mjs` (the same writes with every changed key listed, 21:55). Both valves were `LOCK` before; both were `LOCK` again at the end (last messages 22:14:22 and 22:15:03).
+
+### M28: write and echo
+- **`UNLOCK` at 21:40:24.8:** confirmed by the TRVZB after 0.3 s and by the TRV-ZBT after 1.5 s. **`LOCK` at 21:41:49.8:** after 1.5 s and 0.7 s.
+- **Again at 21:55:50.7 and 21:56:20.7:** confirmed after 2.1–2.5 s on both.
+- **The message before the new value:** in 7 of the 8 writes a message with the old value and a fresh `last_seen` came 1–2 ms before the one with the new value.
+- **Other keys:** comparing whole messages (without `last_seen`, `linkquality` and the update keys) around the 21:55 and 21:56 writes, only `child_lock` changed on either model.
+
+### M29: periodic messages and `get`
+- **Periodic messages:** all 60 messages (30 per valve) carried `child_lock`. Zigbee2MQTT sends its whole cached state in every message, so this does not show that the valve reported it.
+- **`get`** of `{"child_lock": ""}` at 21:55:22.7 and 22:14:19.8: answered by the TRVZB after 1.3 s and 2.7 s, by the TRV-ZBT after 2.3 s and 0.5 s, with a fresh `last_seen`.
+- **Result (C7):** `maxAgeMs` is `undefined`; `child_lock` joins `THERMOSTAT_REFRESH`; a lock write changes no other key.
