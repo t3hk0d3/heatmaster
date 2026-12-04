@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.0
+
+- Child lock. Each room holds its valves' `child_lock` to a policy: `off` (the default; the lock is never
+  touched), `always`, or `when_away` (locked while the house is Away or Vacation, unlocked while it is Home).
+  A locked valve ignores its knob and buttons; changes through Home Assistant or Zigbee2MQTT still work.
+- The policy is set per room (`rooms.<area>.child_lock`), per schedule (`schedules[].child_lock`) or for the
+  house (`settings.child_lock`, `off` unless set). A room takes the first one set: room, schedule, house. There
+  is no setting per valve; a valve that needs its own policy goes into a room of its own.
+- The valve's own lock is saved when a policy first applies, with no write, and put back when the valve
+  leaves Heatmaster's management. Under `off` the lock is never written and the saved lock is dropped. A valve
+  moved into another managed room follows that room's policy instead of being released. A lock undone in
+  Zigbee2MQTT is written again, and again after a rejoin or a Home Assistant restart. "Stop writing" holds the
+  writes.
+- A lock undone three times within 24 hours, by a person too, raises the problem "does not keep its child lock"
+  (the same rule as for `open_window`).
+- Home Assistant: the select "Child lock" on the Heatmaster device (house) and on each room's device
+  (`Default`, `Off`, `Always`, `When away`), both config changes. The page shows each room's policy and where it
+  comes from, and each valve's lock.
+- **Upgrade:** the config stays at version 3 and the new key is optional; with no policy set nothing is written
+  or saved. `state.json` is unchanged. **A downgrade to 0.6.x needs every policy unset and no `child_lock`
+  original left in the ledger.** 0.6.0 also refuses the config's `settings.child_lock` key (written at every
+  config save from 0.7.0) and a saved `child_lock_setting` change, so restore the app's backup, as for 0.6.0.
+  Take a backup before upgrading.
+
 ## 0.6.0
 
 - The house has a mode: Home, Away or Vacation. Presence comes from Home Assistant:

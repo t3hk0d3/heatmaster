@@ -17,6 +17,8 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [House modes](https://github.com/t3hk0d3/heatmaster#house-modes): presence from trackers and zones, Away,
   Vacation (planned ranges and after Away), what each schedule does, a person's change, forcing a mode,
   the entities
+- [Child lock](https://github.com/t3hk0d3/heatmaster#child-lock): the three policies, room, schedule and house levels,
+  the saved original lock, release, a lock undone by hand, the entities
 - [Install as an app](https://github.com/t3hk0d3/heatmaster#install-as-an-app)
 - [First run](https://github.com/t3hk0d3/heatmaster#first-run)
 - [Labels](https://github.com/t3hk0d3/heatmaster#labels)
@@ -25,6 +27,7 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Upgrading to 0.4.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-040)
 - [Upgrading to 0.5.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-050)
 - [Upgrading to 0.6.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-060)
+- [Upgrading to 0.7.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-070)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
@@ -55,6 +58,15 @@ and rooms drop to the `eco` target after the house has been empty for 30 minutes
 or 24 hours of Away drops them to `frost`, written into the valves' days. Each schedule can follow, ignore
 or set its own target per mode. Nothing changes until you list trackers or set a range. `state.json` moves
 to version 4, so **a downgrade to 0.5.x needs "Start over"** (or the app's backup restored).
+
+**Child lock.** From 0.7.0 each room can hold its valves' child lock: `off` (the default, the lock is never
+touched), `always`, or `when_away` (locked while the house is Away or Vacation). Set it per room, per
+schedule or for the house (`child_lock` in the config, or the "Child lock" selects); a room takes its
+own value, else its schedule's, else the house's. A locked valve ignores its knob and buttons, while
+changes through Home Assistant or Zigbee2MQTT still work. The valve's own lock is saved when a policy
+first applies and put back when the valve leaves Heatmaster. A lock undone three times within 24 hours,
+by a person too, raises "does not keep its child lock". With no policy set nothing changes. **A downgrade
+to 0.6.x needs every policy unset and the app's backup restored.**
 
 **Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
 `panel_admin` to every other user.

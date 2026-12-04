@@ -12,7 +12,7 @@ thermostat, and Heatmaster sets the valves' mode (see [The room thermostat](#the
 Since 0.4.0 a room drops to freeze protection while a window is open (see [Open windows](#open-windows)).
 Since 0.5.0 the heating follows the season: a schedule can run a week of its own in each season, Summer
 is off unless a schedule opts in, and a warm spell in Autumn/Spring turns heating off (see
-[Seasons](#seasons)).
+[Seasons](#seasons)). Since 0.7.0 it can hold each room's child lock (see [Child lock](#child-lock)).
 Every problem it detects is shown on its page and as Home Assistant entities. It runs as a Home
 Assistant app (add-on) or as a plain container.
 
@@ -878,6 +878,114 @@ Known limits of house modes:
   zone whose entity is gone.
 - There is no calendar trigger for Vacation, and no preheating before the end of a range.
 
+## Child lock
+
+Since 0.7.0 Heatmaster can hold each valve's child lock (`child_lock`) to a policy per room. A locked
+valve ignores its knob and buttons. Changes made through Home Assistant or Zigbee2MQTT still work and
+are taken as usual, so the room's thermostat and the page keep working with the lock on.
+
+### Policies
+
+| Policy      | What it does                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------------- |
+| `off`       | Heatmaster never touches the lock. This is the default.                                                  |
+| `always`    | The valves are locked.                                                                                   |
+| `when_away` | Locked while the house is Away or Vacation, unlocked while it is Home (see [House modes](#house-modes)). |
+
+While the house mode is not known (its state file cannot be read), `when_away` leaves the lock as it
+is, and `always` still holds.
+
+### Where a policy comes from
+
+A room takes the first one that is set, in this order: the room's own `child_lock`, its schedule's
+`child_lock`, then `settings.child_lock` for the house. The house level always has a value, `off` unless
+you set it. Nothing changes after an upgrade until you set a policy somewhere.
+
+| Level    | Key                       | Values                       | Default            | HA     |
+| -------- | ------------------------- | ---------------------------- | ------------------ | ------ |
+| Room     | `rooms.<area>.child_lock` | `off`, `always`, `when_away` | none: use schedule | select |
+| Schedule | `schedules[].child_lock`  | `off`, `always`, `when_away` | none: use house    |        |
+| House    | `settings.child_lock`     | `off`, `always`, `when_away` | `off`              | select |
+
+```yaml
+settings:
+  child_lock: "off"
+schedules:
+  - id: kids
+    name: Kids
+    child_lock: when_away
+    week:
+      - days: all
+        temperature:
+          "00:00": 18
+          "07:00": 21
+          "21:00": 18
+  - id: main
+    name: Main
+    week:
+      - days: all
+        temperature:
+          "00:00": 17
+default_schedule: main
+rooms:
+  nursery:
+    schedule: kids
+  playroom:
+    schedule: kids
+    child_lock: "off"
+```
+
+Here the nursery follows its schedule and is locked while the house is empty. The playroom uses the
+same schedule and overrides it with `off`, so its valves are left alone. Quote `"off"` in YAML: some
+parsers read a bare `off` as false. A value that is not `off`, `always` or `when_away` is a config
+error (`child_lock_unsupported`). There is no lock setting per valve; a valve that needs a different
+policy goes into a room of its own.
+
+### The valve's own lock
+
+- **The original is saved when a policy first applies.** When a room's policy is `always` or
+  `when_away`, and the valve has shown its lock, what it shows is saved as its original lock. Nothing
+  is written for that. A valve that is already locked under `always` is never written, and its
+  original is `locked`. A valve that has not reported its lock yet is not locked until it does.
+- **`off` never writes the lock.** When a room's policy turns `off`, the valve keeps whatever lock it
+  has and the saved original is dropped. Going `off`, then `always` again, saves the lock the valve
+  has at that moment.
+- **Release puts the original back.** When a valve leaves Heatmaster's management (its area gets the
+  label `heatmaster_ignore`, or it has no area), its saved lock is written back, and the release waits
+  until the valve reports it. A valve with no saved lock is released without touching the lock.
+- **A move into another managed room is not a release.** The new room's policy applies: under `off`
+  the original is dropped and nothing is written, under `always` or `when_away` it is kept.
+- **Unlocked by hand.** Someone who unlocks a valve in Zigbee2MQTT sees it locked again when Heatmaster
+  next sees it unlocked; the lock is also written again after a rejoin and a Home Assistant restart.
+  Writes are paced like every other write (see [What Heatmaster does to a valve](#what-heatmaster-does-to-a-valve)),
+  and "Stop writing" holds them. The original is still saved while writes are held.
+- **A lock that does not stay.** If the lock is undone three times within 24 hours, the problem
+  "Valve ... does not keep its child lock" is raised. A person unlocking it counts, as with the valve's
+  `open_window` setting: Heatmaster cannot tell a person from a fault. It goes when the lock holds for
+  24 hours, or when the room's policy is `off`.
+
+### In Home Assistant and on the page
+
+- **`select.heatmaster_child_lock`** on the "Heatmaster" device ("Child lock" / "Защита от детей"):
+  `Off`, `Always`, `When away` (`Выкл.`, `Всегда`, `Когда никого нет`). It is the house policy,
+  `settings.child_lock`, and a config change.
+- **`select.heatmaster_<room id>_child_lock`** on each room's device ("Child lock"): `Default`, `Off`,
+  `Always`, `When away` (`По умолчанию`, then the same three). It shows the room's own value and
+  "Default" when the room has none; choosing "Default" clears the room's value, so the room takes its
+  schedule's or the house's. It is a config change too, like "Override ends".
+- **The page** shows each room's policy and where it comes from ("Child lock: when away (from schedule
+  Kids)", "Child lock: always (house default)", "Child lock: off") and the lock each valve reports
+  ("locked", "unlocked"). The API views carry them as `childLock` and `childLockSource` on a room and
+  `childLock` on a valve (`locked` or `unlocked`).
+- A change to the policy appears in the list of changes made in Home Assistant as "Child lock in
+  <room>: ..." or "House child lock: ...".
+
+### Config and state
+
+The config stays at version 3; `child_lock` is an optional key in `settings`, in a schedule and in a
+room's entry. The saved original is kept with the valve's other originals (`originals.child_lock` in the
+ledger, copied to `originals.json`), and `state.json` is unchanged.
+
 ## Example config
 
 ```yaml
@@ -1131,6 +1239,17 @@ leave` to keep it as it is.
 - New entities: the "Heatmaster" device gets "House mode" (select and sensor), "Occupied" and "Vacation";
   each room gets "Change while away".
 
+## Upgrading to 0.7.0
+
+- With no `child_lock` set anywhere nothing changes: no lock is written and none is saved.
+- The config stays at version 3 and the new key is optional. `state.json` is unchanged.
+- **A downgrade to 0.6.x needs every policy unset and no `child_lock` original left in the ledger**
+  (a valve's saved original is dropped when its room goes `off`, or put back when it is released).
+  0.6.0 also refuses the config's `settings.child_lock` key (written in full the first time 0.7.0
+  saves the config) and a saved `child_lock_setting` change, so restore the app's backup instead.
+  Take a backup before upgrading.
+- New entities: the "Heatmaster" device gets "Child lock"; each room gets "Child lock".
+
 ## Pending valves
 
 A valve that is in a room but fails a join check is listed under "Valves waiting to join a room"
@@ -1145,8 +1264,9 @@ restored when it leaves. Without it the valve stays pending, unwritten.
 
 It overwrites the valve's schedule, and sends it again at every start, after a rejoin, after a
 Zigbee2MQTT restart and once a day. **The valve's old schedule is not saved and not put back.**
-The sensor source (and on TRV-ZBT the active group) is saved and put back on release. Since 0.3.0
-it also sets the valve's mode and setpoint to follow the room's state, and its frost protection.
+The sensor source (and on TRV-ZBT the active group) is saved and put back on release. Since 0.7.0, in a
+room with a child-lock policy it also holds the valve's `child_lock`, see [Child lock](#child-lock).
+Since 0.3.0 it also sets the valve's mode and setpoint to follow the room's state, and its frost protection.
 **The valve's `system_mode`, setpoint and frost protection** are saved when it joins and put back
 on release, with one exception: **the setpoint is put back only when the original mode was `heat`**,
 because a setpoint written to a TRVZB in `auto` would switch it to `heat`.
