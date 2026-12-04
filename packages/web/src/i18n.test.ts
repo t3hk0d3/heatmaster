@@ -164,6 +164,26 @@ describe("i18n", () => {
         }
       });
     });
+    describe("The room child lock texts", () => {
+      it("exist in both languages", () => {
+        const keys = [
+          "room.child_lock.off",
+          "room.child_lock.always",
+          "room.child_lock.when_away",
+          "room.child_lock.always.room",
+          "room.child_lock.when_away.room",
+          "room.child_lock.from.schedule",
+          "room.child_lock.from.house",
+          "valve.child_lock.locked",
+          "valve.child_lock.unlocked",
+        ];
+        for (const language of ["en", "ru"] as const) {
+          for (const key of keys) {
+            expect(Object.hasOwn(DICTIONARIES[language], key), `${language} ${key}`).toBe(true);
+          }
+        }
+      });
+    });
     describe("The room state texts", () => {
       it("exist in both languages", () => {
         const keys = [

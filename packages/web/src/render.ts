@@ -308,6 +308,11 @@ function renderValveRow(valve: ValveView, t: Translate): HTMLElement {
   if (valve.battery !== undefined) {
     row.append(textElement("span", t("valve.battery", { percent: valve.battery })));
   }
+  if (valve.childLock !== undefined) {
+    row.append(
+      textElement("span", t(`valve.child_lock.${valve.childLock}`), { class: "valve-lock" }),
+    );
+  }
   if (!valve.supported) row.append(textElement("span", t("valve.not_supported")));
   if (valve.stranded === true) row.append(textElement("p", t("valve.stranded")));
   row.append(valveButtons(valve, t));
@@ -487,6 +492,25 @@ function renderRoomHouse(
   );
 }
 
+/** The child lock line: the effective policy, and where it comes from unless the room sets it. */
+function renderRoomChildLock(room: RoomView, t: Translate): HTMLElement | undefined {
+  const policy = room.childLock;
+  if (policy === undefined) return undefined;
+  const source = room.childLockSource;
+  let line: string;
+  if (policy === "off") {
+    line = t("room.child_lock.off");
+  } else if (source === "schedule") {
+    const name = room.scheduleName ?? room.scheduleId ?? "";
+    line = t(`room.child_lock.${policy}`, { from: t("room.child_lock.from.schedule", { name }) });
+  } else if (source === "house") {
+    line = t(`room.child_lock.${policy}`, { from: t("room.child_lock.from.house") });
+  } else {
+    line = t(`room.child_lock.${policy}.room`);
+  }
+  return textElement("p", line, { class: "room-child-lock" });
+}
+
 function renderRoomState(
   room: RoomView,
   state: StateView,
@@ -556,6 +580,8 @@ function renderRoom(
   if (seasonLine !== undefined) article.append(seasonLine);
   const houseLine = renderRoomHouse(room, state, language, t);
   if (houseLine !== undefined) article.append(houseLine);
+  const childLockLine = renderRoomChildLock(room, t);
+  if (childLockLine !== undefined) article.append(childLockLine);
   if (room.thermostat !== undefined && room.thermostat.kind !== "schedule") {
     article.append(button(t("room.resume"), "resume", { "data-room-id": room.roomId }));
   }
@@ -667,10 +693,14 @@ export function renderHaChanges(state: StateView, language: Language, t: Transla
     const lines = el("ul", {});
     for (const entry of change.items) {
       const area = entry.areaId === undefined ? "" : roomName(state, entry.areaId);
+      const key =
+        entry.kind === "child_lock_setting" && entry.areaId === undefined
+          ? "ha_changes.item.child_lock_setting.house"
+          : (`ha_changes.item.${entry.kind}` as const);
       lines.append(
         textElement(
           "li",
-          t(`ha_changes.item.${entry.kind}`, {
+          t(key, {
             area,
             entity: entry.entityId ?? "",
             setting: entry.setting ?? "",

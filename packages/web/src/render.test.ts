@@ -8,6 +8,7 @@ import type {
   SettingKey,
   StateView,
   ThermostatView,
+  ValveView,
   WindowSettingsView,
 } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
@@ -467,6 +468,42 @@ describe("render", () => {
         expect(entries[1]).toContain(stamp(older));
         expect(entries[1]).toContain("Sensor sensor.t1 added to Hall");
         expect(text(out)).toContain(en["ha_changes.title"]);
+      });
+    });
+    describe("With a child_lock_setting item for room Kids, value always", () => {
+      it('shows "Child lock in Kids: always"', () => {
+        const state = stateView({
+          rooms: [roomView({ roomId: "kids", name: "Kids" })],
+          haChanges: [
+            {
+              revision: 6,
+              at: 0,
+              items: [
+                {
+                  kind: "child_lock_setting",
+                  areaId: "kids",
+                  setting: "child_lock",
+                  value: "always",
+                },
+              ],
+            },
+          ],
+        });
+        expect(text(renderHaChanges(state, "en", t))).toContain("Child lock in Kids: always");
+      });
+    });
+    describe("With a child_lock_setting item without an area, value when_away", () => {
+      it('shows "House child lock: when_away"', () => {
+        const state = stateView({
+          haChanges: [
+            {
+              revision: 6,
+              at: 0,
+              items: [{ kind: "child_lock_setting", setting: "child_lock", value: "when_away" }],
+            },
+          ],
+        });
+        expect(text(renderHaChanges(state, "en", t))).toContain("House child lock: when_away");
       });
     });
     describe("With no HA change", () => {
@@ -1738,6 +1775,79 @@ describe("render", () => {
     describe("With no house mode", () => {
       it("shows no house line", () => {
         expect(lineOf(undefined)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("renderRooms child lock line", () => {
+    const lineOf = (room: Partial<RoomView>, language: "en" | "ru" = "en"): string | undefined =>
+      renderRooms(
+        stateView({ rooms: [roomView(room)] }),
+        language,
+        translator(language),
+      ).querySelector(".room-child-lock")?.textContent;
+    describe("With when_away from schedule Kids", () => {
+      it('shows "Child lock: when away (from schedule Kids)"', () => {
+        expect(
+          lineOf({
+            childLock: "when_away",
+            childLockSource: "schedule",
+            scheduleId: "kids",
+            scheduleName: "Kids",
+          }),
+        ).toBe("Child lock: when away (from schedule Kids)");
+      });
+    });
+    describe("With always from house", () => {
+      it('shows "Child lock: always (house default)"', () => {
+        expect(lineOf({ childLock: "always", childLockSource: "house" })).toBe(
+          "Child lock: always (house default)",
+        );
+      });
+    });
+    describe("With always from room", () => {
+      it('shows "Child lock: always"', () => {
+        expect(lineOf({ childLock: "always", childLockSource: "room" })).toBe("Child lock: always");
+      });
+    });
+    describe("With off from house", () => {
+      it('shows "Child lock: off"', () => {
+        expect(lineOf({ childLock: "off", childLockSource: "house" })).toBe("Child lock: off");
+      });
+    });
+    describe("With the room not resolved", () => {
+      it("shows no child lock line", () => {
+        expect(lineOf({})).toBeUndefined();
+      });
+    });
+    describe("With russian", () => {
+      it("shows the line in Russian", () => {
+        expect(lineOf({ childLock: "always", childLockSource: "house" }, "ru")).toBe(
+          "Защита от детей: всегда (по умолчанию для дома)",
+        );
+      });
+    });
+  });
+
+  describe("renderRooms valve lock", () => {
+    const rowOf = (valve: Partial<ValveView>): string | undefined =>
+      renderRooms(
+        stateView({
+          rooms: [roomView({ valveIds: [ID] })],
+          valves: [valveView({ valveId: ID, ...valve })],
+        }),
+        "en",
+        t,
+      ).querySelector(".valve")?.textContent;
+    describe("With a valve showing locked", () => {
+      it('its row shows "locked"', () => {
+        expect(rowOf({ childLock: "locked" })).toContain("locked");
+        expect(rowOf({ childLock: "locked" })).not.toContain("unlocked");
+      });
+    });
+    describe("With a valve whose lock is unknown", () => {
+      it("its row shows no lock", () => {
+        expect(rowOf({})).not.toContain("locked");
       });
     });
   });
