@@ -2090,6 +2090,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       result[valveId] = {
         tokens: vm.tokens,
         tokensAt: vm.tokensAt,
+        lockTokens: vm.lockTokens,
+        lockTokensAt: vm.lockTokensAt,
         lastWriteAt: vm.lastWriteAt,
         marks,
         writes24h: writes,

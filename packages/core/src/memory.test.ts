@@ -78,6 +78,9 @@ describe("memory", () => {
         expect(vm.tokens).toBe(START_TOKENS);
         expect(vm.tokensAt).toBe(T0);
       });
+      it("lockTokens is START_TOKENS and lockTokensAt is now", () => {
+        expect([vm.lockTokens, vm.lockTokensAt]).toEqual([START_TOKENS, T0]);
+      });
       it("every group of the spec is marked at now, with no askedAt and no writtenAt", () => {
         for (const gs of SPEC.groups) {
           expect(vm.groups[gs.group]?.mark).toEqual({

@@ -1153,6 +1153,9 @@ function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
 type LockId =
   "lock.always" | "lock.whenAway" | "lock.off.writes" | "lock.off.shows" | "lock.noPolicy";
 
+/** A valve shows the lock its room wants this soon after the house's mode changed. */
+const LOCK_FOLLOWS_MS = 2 * MINUTE_MS;
+
 /** The child locks among the effects: the valve each was published to, and its value. */
 function lockWrites(
   effects: StepInfo["effects"],
@@ -1167,14 +1170,9 @@ function lockWrites(
 /**
  * After quiesce, with the rooms' policies of `modelConfig`'s `childLocks`: the valves of `a`
  * (`always`) are locked, and those of `b` (`when_away`) are locked while the house is in Away or
- * Vacation, else unlocked. A house mode that changed at `modeSince`, less than an hour ago, may
- * still wait for the pacing.
+ * Vacation, else unlocked.
  */
-function convergeLocks(
-  sim: SimDriver,
-  modeSince: number,
-  found: (id: LockId, text: string) => void,
-): void {
+function convergeLocks(sim: SimDriver, found: (id: LockId, text: string) => void): void {
   const world = sim.world();
   if (writableConfig(world) === undefined) return;
   const kinds = kindsOf(world);
@@ -1184,7 +1182,7 @@ function convergeLocks(
       if (kinds.get(valveId) !== "managed") continue;
       const lock = sim.valve(valveId).truth().childLock;
       if (room.id === "a" && lock !== "LOCK") found("lock.always", `${valveId} shows ${lock}`);
-      if (room.id !== "b" || sim.now() - modeSince < HOUR_MS) continue;
+      if (room.id !== "b") continue;
       if (lock !== (mode === "home" ? "UNLOCK" : "LOCK")) {
         found("lock.whenAway", `${valveId} shows ${lock} while the house is ${String(mode)}`);
       }
@@ -1242,7 +1240,7 @@ function watchOffRoom(rig: Rig, found: (id: LockId, text: string) => void): void
 /** Runs a plan over `modelConfig` with the `childLocks` policies, then quiesces. */
 function runLocks(plan: FaultPlan): ReadonlyMap<LockId, readonly string[]> {
   const { found, add } = findings<LockId>();
-  const rig = createRig(plan.initial, { childLocks: true });
+  const rig = createRig(plan.initial, { childLocks: "always" });
   watchOffRoom(rig, add);
   let mode = rig.sim.thermostats().house.mode;
   let modeSince = rig.sim.now();
@@ -1253,7 +1251,9 @@ function runLocks(plan: FaultPlan): ReadonlyMap<LockId, readonly string[]> {
   });
   rig.run(plan);
   quiesce(rig.sim);
-  convergeLocks(rig.sim, modeSince, add);
+  // A mode that changed right at the end has had no tick to be followed in yet.
+  while (rig.sim.now() - modeSince < LOCK_FOLLOWS_MS) rig.step(STEP_MS);
+  convergeLocks(rig.sim, add);
   return found;
 }
 

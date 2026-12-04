@@ -671,15 +671,15 @@ function modelRooms(placement: Placement): readonly Room[] {
   ).map((r) => ({ ...r, scheduleId: r.id === "b" ? "alt" : "default" }));
 }
 
-/** `childLocks`: the rooms have child-lock policies (`modelConfig`). */
-export type ModelOptions = Readonly<{ childLocks?: boolean }>;
+/** `childLocks`: the rooms have child-lock policies, room `a` this one (`modelConfig`). */
+export type ModelOptions = Readonly<{ childLocks?: Exclude<ChildLockPolicy, "off"> }>;
 
 /**
  * The document the user asks for: an entry for each of `a`, `b` and `c`, `b` on `alt`, each
  * schedule with its season weeks and house modes (`scheduleOf`), the plans' season starts, and the
  * two trackers (`TRACKER_REFS`) with the default house-mode settings. No level sets a child-lock
- * policy, unless `childLocks` is true: then room `a` is on `always` and schedule `alt` (room `b`'s)
- * on `when_away`, and room `c` stays on `off`.
+ * policy, unless `childLocks` is set: then room `a` is on it and schedule `alt` (room `b`'s) on
+ * `when_away`, and room `c` stays on `off`.
  */
 export function modelConfig(
   schedules: Readonly<Record<ScheduleName, Variant>>,
@@ -687,15 +687,15 @@ export function modelConfig(
   intervalMs?: number,
   options: ModelOptions = {},
 ): Config {
-  const locks = options.childLocks === true;
+  const locks = options.childLocks;
   const made = makeConfig({
     rooms: modelRooms([null, null]).map((r): Room =>
-      locks && r.id === "a" ? { ...r, childLock: "always", childLockSource: "room" } : r,
+      locks !== undefined && r.id === "a" ? { ...r, childLock: locks, childLockSource: "room" } : r,
     ),
     holdWrites: hold,
     schedules: [
       scheduleOf("default", schedules.default, undefined),
-      scheduleOf("alt", schedules.alt, locks ? "when_away" : undefined),
+      scheduleOf("alt", schedules.alt, locks === undefined ? undefined : "when_away"),
     ],
   });
   const seasons = { ...made.settings.seasons, starts: SIM_SEASON_STARTS };

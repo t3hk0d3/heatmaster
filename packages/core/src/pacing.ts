@@ -1,5 +1,5 @@
 import { since, type GroupMemory, type ValveMemory, type WriteRecord } from "./memory.ts";
-import type { Group, ValveSpec } from "./settings.ts";
+import type { Group, SettingValues, ValveSpec } from "./settings.ts";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -10,22 +10,31 @@ export const SPACING_MS = 2 * 1000;
 export const BACKOFF_MS: readonly number[] = [2 * MINUTE_MS, 10 * MINUTE_MS, HOUR_MS, 6 * HOUR_MS];
 /** Writes of one desired value count for this long. */
 export const WINDOW_MS = 24 * HOUR_MS;
-/** Most tokens a valve holds. */
+/** Most tokens a valve holds in each bucket. */
 export const BUCKET = 6;
 /** One token comes back after this long. */
 export const REFILL_MS = 30 * MINUTE_MS;
+/** Lock tokens that writing `locked` leaves: for the unlock at coming home and one retry of it. */
+export const LOCK_RESERVE = 2;
 /** Unmarked writes of one value in the window after which the setting is not holding. */
 export const NOT_HOLDING_AFTER = 3;
 
 /**
- * Tokens at `nowMs` in whole milliseconds of refill (one token = `REFILL_MS`), so that a sum of
- * refills that reaches a whole token is not lost to rounding.
+ * The level at `nowMs` of a bucket that held `tokens` at `at`, in whole milliseconds of refill (one
+ * token = `REFILL_MS`), so that a sum of refills that reaches a whole token is not lost to rounding.
  */
+function levelMs(tokens: number, at: number, nowMs: number): number {
+  return Math.min(BUCKET * REFILL_MS, Math.round(tokens * REFILL_MS) + since(at, nowMs));
+}
+
+/** The level of the bucket that every write and refresh but the child lock's is paid from. */
 function tokenMs(vm: ValveMemory, nowMs: number): number {
-  return Math.min(
-    BUCKET * REFILL_MS,
-    Math.round(vm.tokens * REFILL_MS) + since(vm.tokensAt, nowMs),
-  );
+  return levelMs(vm.tokens, vm.tokensAt, nowMs);
+}
+
+/** The level of the child lock's own bucket, so that lock writes never hold a heating write. */
+function lockTokenMs(vm: ValveMemory, nowMs: number): number {
+  return levelMs(vm.lockTokens, vm.lockTokensAt, nowMs);
 }
 
 /**
@@ -37,12 +46,14 @@ export function exportBucket(vm: ValveMemory, nowMs: number): number {
 }
 
 /**
- * Sets the bucket from a stamp made by `exportBucket`. A stamp later than a whole empty bucket
- * away (the clock went back) counts as exactly that far; one not after `nowMs` is a full bucket.
+ * Sets the bucket from a stamp made by `exportBucket`, and the lock's bucket, which has no stamp of
+ * its own, to the same level. A stamp later than a whole empty bucket away (the clock went back)
+ * counts as exactly that far; one not after `nowMs` is a full bucket.
  */
 export function importBucket(vm: ValveMemory, bucketFullAt: number, nowMs: number): ValveMemory {
   const missing = Math.min(BUCKET * REFILL_MS, Math.max(0, bucketFullAt - nowMs));
-  return { ...vm, tokens: (BUCKET * REFILL_MS - missing) / REFILL_MS, tokensAt: nowMs };
+  const tokens = (BUCKET * REFILL_MS - missing) / REFILL_MS;
+  return { ...vm, tokens, tokensAt: nowMs, lockTokens: tokens, lockTokensAt: nowMs };
 }
 
 function hasToken(vm: ValveMemory, nowMs: number): boolean {
@@ -57,6 +68,28 @@ function take(vm: ValveMemory, nowMs: number): ValveMemory {
     tokensAt: nowMs,
     lastWriteAt: nowMs,
   };
+}
+
+/** Takes one lock token and stamps the request. */
+function takeLock(vm: ValveMemory, nowMs: number): ValveMemory {
+  return {
+    ...vm,
+    lockTokens: (lockTokenMs(vm, nowMs) - REFILL_MS) / REFILL_MS,
+    lockTokensAt: nowMs,
+    lastWriteAt: nowMs,
+  };
+}
+
+/** Whether the group's bucket pays for a write of `values`: `locked` leaves the `LOCK_RESERVE`. */
+function affordable(
+  vm: ValveMemory,
+  group: Group,
+  values: SettingValues | undefined,
+  nowMs: number,
+): boolean {
+  if (group !== "child_lock") return hasToken(vm, nowMs);
+  const needed = values?.child_lock === "unlocked" ? 1 : LOCK_RESERVE + 1;
+  return lockTokenMs(vm, nowMs) >= needed * REFILL_MS;
 }
 
 function spaced(vm: ValveMemory, nowMs: number): boolean {
@@ -115,14 +148,20 @@ export function dropDesired(vm: ValveMemory, group: Group): ValveMemory {
   return withGroup(vm, group, { ...gm, desiredKey: undefined, writes: [] });
 }
 
-export function mayWrite(vm: ValveMemory, group: Group, nowMs: number): boolean {
+/** `values` are those to write; only the child lock's matter: `locked` needs more lock tokens. */
+export function mayWrite(
+  vm: ValveMemory,
+  group: Group,
+  nowMs: number,
+  values?: SettingValues,
+): boolean {
   const gm = vm.groups[group];
   const times = gm === undefined ? [] : recent(gm, nowMs).map((w) => w.at);
-  return spaced(vm, nowMs) && hasToken(vm, nowMs) && backedOff(times, nowMs);
+  return spaced(vm, nowMs) && affordable(vm, group, values, nowMs) && backedOff(times, nowMs);
 }
 
 export function charge(vm: ValveMemory, group: Group, nowMs: number, marked: boolean): ValveMemory {
-  const taken = take(vm, nowMs);
+  const taken = group === "child_lock" ? takeLock(vm, nowMs) : take(vm, nowMs);
   const gm = vm.groups[group];
   if (gm === undefined) return taken;
   const m = gm.mark;

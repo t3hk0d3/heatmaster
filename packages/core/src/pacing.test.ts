@@ -37,7 +37,7 @@ function groupSpec(group: Group, readable: boolean): GroupSpec {
   };
 }
 
-/** Shaped like a TRV-ZBT: schedule unreadable, active_group and sensor_source readable. */
+/** Shaped like a TRV-ZBT: schedule unreadable, the other groups readable. */
 const TRV_ZBT: ValveSpec = {
   profile: "sonoff_trv_zbt",
   minTemp: 4,
@@ -52,6 +52,7 @@ const TRV_ZBT: ValveSpec = {
     groupSpec("schedule", false),
     groupSpec("active_group", true),
     groupSpec("sensor_source", true),
+    groupSpec("child_lock", true),
   ],
   activation: "none",
   externalSensor: true,
@@ -205,6 +206,57 @@ describe("pacing", () => {
     describe("With nowMs 1 h before the last write", () => {
       it("returns false: zero elapsed is under the spacing", () => {
         expect(mayWrite(writes([0], "active_group"), "schedule", T0 - HOUR_MS)).toBe(false);
+      });
+    });
+  });
+
+  describe("mayWrite / charge for child_lock", () => {
+    const LOCKED = { child_lock: "locked" } as const;
+    const UNLOCKED = { child_lock: "unlocked" } as const;
+    /** A memory with `lockTokens` lock tokens, and `tokens` shared ones, at T0. */
+    const holding = (lockTokens: number, tokens = BUCKET): ValveMemory => ({
+      ...unmarked(),
+      tokens,
+      lockTokens,
+      lockTokensAt: T0,
+    });
+    describe("With an empty shared bucket and a full lock bucket", () => {
+      const vm = holding(BUCKET, 0);
+      it("allows writing unlocked", () => {
+        expect(mayWrite(vm, "child_lock", T0, UNLOCKED)).toBe(true);
+      });
+      it("allows writing locked", () => {
+        expect(mayWrite(vm, "child_lock", T0, LOCKED)).toBe(true);
+      });
+    });
+    describe("With one child_lock write charged", () => {
+      it("leaves the shared bucket as it was", () => {
+        const vm = charge(holding(BUCKET), "child_lock", T0, false);
+        expect([vm.tokens, vm.tokensAt]).toEqual([BUCKET, T0]);
+        expect(vm.lockTokens).toBe(BUCKET - 1);
+      });
+    });
+    describe("With one heating write charged", () => {
+      it("leaves the lock bucket as it was", () => {
+        const vm = charge(holding(BUCKET), "active_group", T0, false);
+        expect([vm.lockTokens, vm.lockTokensAt]).toEqual([BUCKET, T0]);
+        expect(vm.tokens).toBe(BUCKET - 1);
+      });
+    });
+    describe("With 2 lock tokens left", () => {
+      const vm = holding(2);
+      it("refuses writing locked", () => {
+        expect(mayWrite(vm, "child_lock", T0, LOCKED)).toBe(false);
+      });
+      it("allows writing unlocked", () => {
+        expect(mayWrite(vm, "child_lock", T0, UNLOCKED)).toBe(true);
+      });
+    });
+    describe("With 0 lock tokens left", () => {
+      it("refuses writing unlocked until one token is back after REFILL_MS", () => {
+        const vm = holding(0);
+        expect(mayWrite(vm, "child_lock", T0 + REFILL_MS - 1, UNLOCKED)).toBe(false);
+        expect(mayWrite(vm, "child_lock", T0 + REFILL_MS, UNLOCKED)).toBe(true);
       });
     });
   });
@@ -673,6 +725,12 @@ describe("pacing — the bucket stamp", () => {
         expect(mayWrite(vm, "sensor_source", T0 + 3 * SPACING_MS)).toBe(false);
         expect(mayWrite(vm, "schedule", T0 + REFILL_MS / 2 - SECOND_MS)).toBe(false);
         expect(mayWrite(vm, "schedule", T0 + REFILL_MS / 2)).toBe(true);
+      });
+    });
+    describe("With a stamp that leaves 2 tokens", () => {
+      it("gives the lock bucket 2 tokens", () => {
+        const vm = importBucket(unmarked(), T0 + (BUCKET - 2) * REFILL_MS, T0);
+        expect([vm.lockTokens, vm.lockTokensAt]).toEqual([2, T0]);
       });
     });
     describe("With bucketFullAt > now + BUCKET * REFILL_MS", () => {

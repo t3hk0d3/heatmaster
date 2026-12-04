@@ -254,6 +254,7 @@ export type { GroupMemory, Mark, Memory, RoomMemory, ValveMemory, WriteRecord } 
 export {
   BACKOFF_MS,
   BUCKET,
+  LOCK_RESERVE,
   NOT_HOLDING_AFTER,
   REFILL_MS,
   SPACING_MS,

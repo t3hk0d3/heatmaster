@@ -30,11 +30,15 @@ export type GroupMemory = Readonly<{
  * `firstAsk` is true until the memory's first refresh. That ask needs no token when the bucket is
  * empty and no free ask went out in the last `REFILL_MS` (`freeAskAt`, kept across a restart), so a
  * valve whose bucket ran dry before a restart is still asked to report at the start.
+ * `tokens` pay for every write and refresh but the child lock's, which has a bucket of its own:
+ * `lockTokens`, counted at `lockTokensAt`.
  */
 export type ValveMemory = Readonly<{
   groups: Readonly<Partial<Record<Group, GroupMemory>>>;
   tokens: number;
   tokensAt: number;
+  lockTokens: number;
+  lockTokensAt: number;
   lastWriteAt: number | undefined;
   asks: readonly number[];
   firstAsk: boolean;
@@ -58,7 +62,7 @@ export type Memory = Readonly<{
 
 export const EMPTY_MEMORY: Memory = { valves: new Map(), rooms: new Map(), trails: new Map() };
 
-/** Tokens a valve starts with (*provisional*). */
+/** Tokens a valve starts with in each bucket (*provisional*). */
 export const START_TOKENS = 4;
 
 /** Elapsed time from `at` to `nowMs`; a clock that went back counts as zero. */
@@ -100,6 +104,8 @@ export function newValveMemory(spec: ValveSpec, nowMs: number): ValveMemory {
     groups,
     tokens: START_TOKENS,
     tokensAt: nowMs,
+    lockTokens: START_TOKENS,
+    lockTokensAt: nowMs,
     lastWriteAt: undefined,
     asks: [],
     firstAsk: true,
@@ -140,6 +146,7 @@ export function clampToNow(vm: ValveMemory, nowMs: number): ValveMemory {
   return {
     ...clamped,
     tokensAt: notAfter(vm.tokensAt, nowMs),
+    lockTokensAt: notAfter(vm.lockTokensAt, nowMs),
     lastWriteAt: notAfter(vm.lastWriteAt, nowMs),
     asks: vm.asks.map((at) => notAfter(at, nowMs)),
     freeAskAt: notAfter(vm.freeAskAt, nowMs),

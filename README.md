@@ -957,8 +957,11 @@ policy goes into a room of its own.
   the original is dropped and nothing is written, under `always` or `when_away` it is kept.
 - **Unlocked by hand.** Someone who unlocks a valve in Zigbee2MQTT sees it locked again when Heatmaster
   next sees it unlocked; the lock is also written again after a rejoin and a Home Assistant restart.
-  Writes are paced like every other write (see [What Heatmaster does to a valve](#what-heatmaster-does-to-a-valve)),
-  and "Stop writing" holds them. The original is still saved while writes are held.
+  "Stop writing" holds these writes. The original is still saved while writes are held.
+- **Lock writes never delay the heating.** They have a write budget of their own (see
+  [What Heatmaster does to a valve](#what-heatmaster-does-to-a-valve)), and part of it is kept for
+  unlocking. With many Away/Home changes in a short time a valve may stay unlocked while you are away,
+  but it is unlocked promptly when you come home.
 - **A lock that does not stay.** If the lock is undone three times within 24 hours, the problem
   "Valve ... does not keep its child lock" is raised. A person unlocking it counts, as with the valve's
   `open_window` setting: Heatmaster cannot tell a person from a fault. It goes when the lock holds for
@@ -1278,6 +1281,8 @@ start, a valve's first ask to report needs no token when its bucket is empty, at
 30 minutes per valve (the time is kept in the same file), so a change made on the valve while
 Heatmaster was stopped is seen at once. If that file cannot be read, every valve starts with an
 empty bucket and no free ask for 30 minutes, and the page shows a problem.
+Child-lock writes take nothing from this bucket. They have a second one of the same size, which starts at
+the first one's level after a restart; locking a valve leaves 2 of its requests for unlocking it again.
 
 TRV-ZBT: Heatmaster uses schedule group 3 and does not save what it held. A valve whose active
 group is already 3 can join; its group 3 is overwritten. Since 0.5.0 its days are read back from

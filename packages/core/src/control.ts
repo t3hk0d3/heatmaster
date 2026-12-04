@@ -1920,7 +1920,7 @@ function runValve(
       (s) =>
         !(settling && s.group === "thermostat") &&
         !(wrongGroup && s.group === "schedule") &&
-        mayWrite(vm, s.group, nowMs),
+        mayWrite(vm, s.group, nowMs, s.values),
     );
     if (pick !== undefined) {
       action = { kind: "publish", valveId, values: pick.values };

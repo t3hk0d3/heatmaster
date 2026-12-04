@@ -7631,6 +7631,14 @@ describe("control", () => {
       });
     });
 
+    describe("With when_away and an empty shared bucket, the house coming home", () => {
+      it("publishes child_lock unlocked", () => {
+        const world = lockComingHome();
+        const empty = updateVm(world, (vm) => ({ ...vm, tokens: 0, tokensAt: nowOf(world) }));
+        expect(lockWrites(tick(empty).effects, V)).toEqual(["unlocked"]);
+      });
+    });
+
     describe("With when_away, writes held and the house turning away", () => {
       const open = lockGoingAway("unlocked");
       const result = tick(held(open));

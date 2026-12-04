@@ -65,8 +65,9 @@ schedule or for the house (`child_lock` in the config, or the "Child lock" selec
 own value, else its schedule's, else the house's. A locked valve ignores its knob and buttons, while
 changes through Home Assistant or Zigbee2MQTT still work. The valve's own lock is saved when a policy
 first applies and put back when the valve leaves Heatmaster. A lock undone three times within 24 hours,
-by a person too, raises "does not keep its child lock". With no policy set nothing changes. **A downgrade
-to 0.6.x needs every policy unset and the app's backup restored.**
+by a person too, raises "does not keep its child lock". With many Away/Home changes in a short time a
+valve may stay unlocked while you are away, but it is unlocked promptly when you come home. With no policy
+set nothing changes. **A downgrade to 0.6.x needs every policy unset and the app's backup restored.**
 
 **Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
 `panel_admin` to every other user.

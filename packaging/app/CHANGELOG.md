@@ -13,6 +13,8 @@
   moved into another managed room follows that room's policy instead of being released. A lock undone in
   Zigbee2MQTT is written again, and again after a rejoin or a Home Assistant restart. "Stop writing" holds the
   writes.
+- Lock writes have a write budget of their own, so they never delay a heating write. With many Away/Home changes
+  in a short time a valve may stay unlocked while you are away, but it is unlocked promptly when you come home.
 - A lock undone three times within 24 hours, by a person too, raises the problem "does not keep its child lock"
   (the same rule as for `open_window`).
 - Home Assistant: the select "Child lock" on the Heatmaster device (house) and on each room's device

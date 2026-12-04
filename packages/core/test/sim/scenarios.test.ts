@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import {
   BUCKET,
   REFILL_MS,
@@ -43,8 +43,8 @@ import {
   factoryWeek,
   reported,
 } from "./valve.ts";
-import type { SimDriver } from "./driver.ts";
-import type { Initial, Rig } from "./faults.ts";
+import type { LoggedEffect, SimDriver } from "./driver.ts";
+import type { Initial, ModelOptions, Rig } from "./faults.ts";
 import type {
   Config,
   Effect,
@@ -1478,21 +1478,21 @@ describe("scenarios", () => {
   describe("child lock", () => {
     describe("fixed plans", () => {
       type Locks = NonNullable<Initial["childLocks"]>;
+      const start: Initial = {
+        trvzbSelect: "local_temperature",
+        zbtSelect: "local_temperature",
+        zbtGroup: 1,
+        intervalMin: 5,
+        offsets: [0, 0],
+      };
 
       /**
        * Both valves in room `a`, whose policy is `always`, eight hours after they joined: both are
        * locked, and their pacing has long recovered from the join.
        */
       function lockedRig(starts: Locks): Rig {
-        const initial: Initial = {
-          trvzbSelect: "local_temperature",
-          zbtSelect: "local_temperature",
-          zbtGroup: 1,
-          intervalMin: 5,
-          offsets: [0, 0],
-          childLocks: starts,
-        };
-        const rig = createRig(initial, { childLocks: true });
+        const initial: Initial = { ...start, childLocks: starts };
+        const rig = createRig(initial, { childLocks: "always" });
         rig.run({
           initial,
           steps: [
@@ -1505,8 +1505,9 @@ describe("scenarios", () => {
       }
 
       /** The lock each valve holds. */
-      function locksOf(rig: Rig): readonly ValveTruth["childLock"][] {
-        return VALVE_IDS.map((id) => rig.sim.valve(id).truth().childLock);
+      function locksOf(rig: Rig): Locks {
+        const [first, second] = VALVE_IDS;
+        return [rig.sim.valve(first).truth().childLock, rig.sim.valve(second).truth().childLock];
       }
 
       describe("With always and an unlock fault", () => {
@@ -1557,6 +1558,128 @@ describe("scenarios", () => {
           rig.sim.setMembership({ rooms: new Map(), ignored: ["a"] });
           rig.advance(3 * HOUR_MS);
           expect(locksOf(rig)).toEqual(starts);
+        });
+      });
+
+      describe("room on when_away that follows Away", () => {
+        const WHEN_AWAY: ModelOptions = { childLocks: "when_away" };
+
+        type Outings = Readonly<{
+          /** Both valves' locks just before each return, and 2 min after it. */
+          before: readonly Locks[];
+          after: readonly Locks[];
+          /** Each valve's publishes but the child lock's, with their times. */
+          heating: readonly LoggedEffect[];
+        }>;
+
+        /**
+         * Both valves in room `a`, under `locks`, 20 hours after they joined, so that their buckets
+         * are full. `away` and `home` then take the house away and back in turn, `times` times, and
+         * `homeMs` pass at home each time.
+         */
+        function changes(
+          locks: ModelOptions,
+          times: number,
+          away: (rig: Rig) => void,
+          home: (rig: Rig) => void,
+          homeMs: number,
+        ): Outings {
+          const rig = createRig(start, locks);
+          rig.run({
+            initial: start,
+            steps: [
+              { k: "place", valve: 1, room: "a" },
+              { k: "wait", seconds: (20 * HOUR_MS) / 1000 },
+            ],
+          });
+          const startedAt = rig.sim.now();
+          const shown: { before: Locks[]; after: Locks[] } = { before: [], after: [] };
+          for (let i = 0; i < times; i++) {
+            away(rig);
+            shown.before.push(locksOf(rig));
+            home(rig);
+            rig.advance(2 * MINUTE_MS);
+            shown.after.push(locksOf(rig));
+            rig.advance(homeMs - 2 * MINUTE_MS);
+          }
+          rig.advance(HOUR_MS);
+          const heating = rig.sim
+            .log()
+            .filter(
+              ({ at, effect }) =>
+                at >= startedAt &&
+                effect.kind === "publish" &&
+                effect.values.child_lock === undefined,
+            );
+          return { ...shown, heating };
+        }
+
+        /** 35 min away (Away starts after 30 min), then 5 min home, four times. */
+        function outings(locks: ModelOptions): Outings {
+          const trackers = (rig: Rig, state: "home" | "not_home"): void => {
+            for (const tracker of [0, 1] as const) rig.apply({ k: "presence", tracker, state });
+          };
+          return changes(
+            locks,
+            4,
+            (rig) => {
+              trackers(rig, "not_home");
+              rig.advance(35 * MINUTE_MS);
+            },
+            (rig) => {
+              trackers(rig, "home");
+            },
+            5 * MINUTE_MS,
+          );
+        }
+
+        /** Away and Home forced in turn every 5 min: four changes, ending at Home. */
+        function forced(locks: ModelOptions): Outings {
+          return changes(
+            locks,
+            2,
+            (rig) => {
+              rig.apply({ k: "house", choice: "away" });
+              rig.advance(5 * MINUTE_MS);
+            },
+            (rig) => {
+              rig.apply({ k: "house", choice: "home" });
+            },
+            5 * MINUTE_MS,
+          );
+        }
+
+        const locked: Locks = ["LOCK", "LOCK"];
+        const unlocked: Locks = ["UNLOCK", "UNLOCK"];
+
+        describe("With 4 outings of 35 min away and 5 min home, Away after 30 min", () => {
+          let run: Outings;
+          beforeAll(() => {
+            run = outings(WHEN_AWAY);
+          });
+          it("each valve gets its heating writes (mode, setpoint, schedule) at the same times as in the same plan without a lock policy", () => {
+            expect(run.heating.length).toBeGreaterThanOrEqual(16);
+            expect(run.heating).toEqual(outings({}).heating);
+          });
+          it("each valve shows UNLOCK within 2 min of each return", () => {
+            expect(run.before).toEqual([locked, locked, locked, locked]);
+            expect(run.after).toEqual([unlocked, unlocked, unlocked, unlocked]);
+          });
+        });
+
+        describe("With Away and Home forced in turn every 5 min, four changes, ending at Home", () => {
+          let run: Outings;
+          beforeAll(() => {
+            run = forced(WHEN_AWAY);
+          });
+          it("each valve shows UNLOCK within 2 min of the last change", () => {
+            expect(run.before).toEqual([locked, locked]);
+            expect(run.after.at(-1)).toEqual(unlocked);
+          });
+          it("the heating writes match the same plan without a lock policy", () => {
+            expect(run.heating.length).toBeGreaterThanOrEqual(8);
+            expect(run.heating).toEqual(forced({}).heating);
+          });
         });
       });
     });
