@@ -190,7 +190,9 @@ export type RoomSnapshot = Readonly<{
   seasonOff: SeasonOffSettings | undefined;
   /** The room's merged change-while-away setting; undefined while the room is not resolved. */
   houseModeChange: ManualChange | undefined;
-  /** The room entry's own child-lock policy; undefined when it has none or the config is unreadable. */
+  /**
+   * The room entry's own child-lock policy; undefined when it has none or the config is unreadable.
+   */
   childLockSetting: ChildLockPolicy | undefined;
   status: RoomStatus | undefined;
 }>;
@@ -1882,6 +1884,23 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     raise(outcome);
   }
 
+  /** Saves the config a Home Assistant select's choice makes, if it changes; then a tick. */
+  function configChoice(choose: (current: StoredConfig) => StoredConfig): Promise<void> {
+    if (!started || stopping) return Promise.reject(notStarted());
+    return withLock(async () => {
+      requireStarted();
+      const current = readableStored();
+      if (current === undefined) throw new ChangeRefused("config_unreadable");
+      const next = choose(current);
+      if (next === current) return;
+      const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
+      refollow();
+      await runTick();
+      if (outcome.stores.config === true) mirrorApplied();
+      raise(outcome);
+    });
+  }
+
   // ---- snapshot -------------------------------------------------------------------------------
 
   function deviceLiveness(deviceId: string, nowMs: number): Liveness {
@@ -2164,23 +2183,6 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     // One plain JSON value: no undefined, no Map, nothing shared with the runtime's state.
     const plain = JSON.parse(JSON.stringify(result)) as unknown;
     return redactRefs(plain, refs) as Readonly<Record<string, unknown>>;
-  }
-
-  /** Saves the config a Home Assistant select's choice makes, if it changes anything; then a tick. */
-  function configChoice(choose: (current: StoredConfig) => StoredConfig): Promise<void> {
-    if (!started || stopping) return Promise.reject(notStarted());
-    return withLock(async () => {
-      requireStarted();
-      const current = readableStored();
-      if (current === undefined) throw new ChangeRefused("config_unreadable");
-      const next = choose(current);
-      if (next === current) return;
-      const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
-      refollow();
-      await runTick();
-      if (outcome.stores.config === true) mirrorApplied();
-      raise(outcome);
-    });
   }
 
   // ---- the public value -----------------------------------------------------------------------

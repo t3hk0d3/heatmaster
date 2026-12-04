@@ -1256,60 +1256,32 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     })();
   }
 
-  /** The Season select's command: its option text in the entity language. */
-  function onSeasonCommand(topic: string, payload: Buffer, retained: boolean): void {
-    const text = payload.toString("utf8");
-    const options = latest === undefined ? undefined : ENTITY_TEXTS[latest.language].seasonOptions;
-    const choice = SEASON_CHOICES.find((candidate) => options?.[candidate] === text);
-    if (retained || choice === undefined) {
-      warn("a season command was ignored", { topic, payload: text, retained });
-      return;
-    }
-    void (async () => {
-      try {
-        await deps.seasonChoice(choice);
-      } catch (error) {
-        warn("a season command was refused", { topic, payload: text, err: String(error) });
+  /**
+   * The handler of a house select's command: its option text in the entity language. `what` names
+   * the select in the warnings.
+   */
+  function onHouseSelect<Choice extends string>(
+    what: string,
+    choices: readonly Choice[],
+    optionsOf: (texts: EntityTexts) => Readonly<Record<NoInfer<Choice>, string>>,
+    choose: (choice: NoInfer<Choice>) => Promise<unknown>,
+  ): (topic: string, payload: Buffer, retained: boolean) => void {
+    return (topic, payload, retained) => {
+      const text = payload.toString("utf8");
+      const options = latest === undefined ? undefined : optionsOf(ENTITY_TEXTS[latest.language]);
+      const choice = choices.find((candidate) => options?.[candidate] === text);
+      if (retained || choice === undefined) {
+        warn(`a ${what} command was ignored`, { topic, payload: text, retained });
+        return;
       }
-    })();
-  }
-
-  /** The House mode select's command: its option text in the entity language. */
-  function onHouseModeCommand(topic: string, payload: Buffer, retained: boolean): void {
-    const text = payload.toString("utf8");
-    const options =
-      latest === undefined ? undefined : ENTITY_TEXTS[latest.language].houseModeOptions;
-    const choice = HOUSE_CHOICES.find((candidate) => options?.[candidate] === text);
-    if (retained || choice === undefined) {
-      warn("a house mode command was ignored", { topic, payload: text, retained });
-      return;
-    }
-    void (async () => {
-      try {
-        await deps.houseChoice(choice);
-      } catch (error) {
-        warn("a house mode command was refused", { topic, payload: text, err: String(error) });
-      }
-    })();
-  }
-
-  /** The house's Child lock select's command: its option text in the entity language. */
-  function onChildLockCommand(topic: string, payload: Buffer, retained: boolean): void {
-    const text = payload.toString("utf8");
-    const options =
-      latest === undefined ? undefined : ENTITY_TEXTS[latest.language].childLockOptions;
-    const policy = CHILD_LOCK_POLICIES.find((candidate) => options?.[candidate] === text);
-    if (retained || policy === undefined) {
-      warn("a child lock command was ignored", { topic, payload: text, retained });
-      return;
-    }
-    void (async () => {
-      try {
-        await deps.houseChildLock(policy);
-      } catch (error) {
-        warn("a child lock command was refused", { topic, payload: text, err: String(error) });
-      }
-    })();
+      void (async () => {
+        try {
+          await choose(choice);
+        } catch (error) {
+          warn(`a ${what} command was refused`, { topic, payload: text, err: String(error) });
+        }
+      })();
+    };
   }
 
   /** Sends the house state again, so the Vacation text shows the saved range after a refusal. */
@@ -1359,10 +1331,34 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
           });
         }),
         mqtt.subscribe(ROOM_COMMANDS_FILTER, onRoomCommand),
-        mqtt.subscribe(SEASON_COMMAND_TOPIC, onSeasonCommand),
-        mqtt.subscribe(HOUSE_MODE_COMMAND_TOPIC, onHouseModeCommand),
+        mqtt.subscribe(
+          SEASON_COMMAND_TOPIC,
+          onHouseSelect(
+            "season",
+            SEASON_CHOICES,
+            (texts) => texts.seasonOptions,
+            (choice) => deps.seasonChoice(choice),
+          ),
+        ),
+        mqtt.subscribe(
+          HOUSE_MODE_COMMAND_TOPIC,
+          onHouseSelect(
+            "house mode",
+            HOUSE_CHOICES,
+            (texts) => texts.houseModeOptions,
+            (choice) => deps.houseChoice(choice),
+          ),
+        ),
         mqtt.subscribe(VACATION_COMMAND_TOPIC, onVacationCommand),
-        mqtt.subscribe(CHILD_LOCK_COMMAND_TOPIC, onChildLockCommand),
+        mqtt.subscribe(
+          CHILD_LOCK_COMMAND_TOPIC,
+          onHouseSelect(
+            "child lock",
+            CHILD_LOCK_POLICIES,
+            (texts) => texts.childLockOptions,
+            (policy) => deps.houseChildLock(policy),
+          ),
+        ),
         mqtt.subscribe(
           `${options.prefix}/device/${DISCOVERY_NODE}/+/config`,
           (topic, payload, retained) => {
