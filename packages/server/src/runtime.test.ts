@@ -4272,6 +4272,35 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a room entry childLock always", () => {
+      it("gives the room childLockSetting always", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await rig.rt.roomChoice("living", { kind: "child_lock", policy: "always" });
+        expect(rig.rt.snapshot().rooms.map((room) => room.childLockSetting)).toEqual(["always"]);
+      });
+    });
+
+    describe("With settings.childLock when_away", () => {
+      it("gives childLock when_away", async () => {
+        const config = raw();
+        const document = {
+          ...config,
+          settings: { ...config.settings, child_lock: "when_away" },
+        } as RawConfig;
+        housesOf.set(document, DEFAULT_HOUSE);
+        const rig = await boot({ seed: { config: document, ledger: [record(A)] } });
+        expect(rig.rt.snapshot().childLock).toBe("when_away");
+      });
+    });
+
+    describe("With an unreadable config", () => {
+      it("gives childLock undefined", async () => {
+        const rig = await boot({ seed: { config: "unreadable" } });
+        expect(rig.rt.snapshot().configState).toBe("unreadable");
+        expect(rig.rt.snapshot().childLock).toBeUndefined();
+      });
+    });
+
     describe("With a valve whose device has no area", () => {
       it("unassigned lists it with reason no_area", async () => {
         const house = haSnapshot({ living: [A] });
@@ -5888,6 +5917,43 @@ describe("runtime", () => {
         await rig.rt.roomChoice("living", { kind: "schedule", scheduleId: "main" });
         expect(rig.stores.calls).toEqual([]);
         expect(rig.rt.snapshot().revision).toBe(1);
+      });
+    });
+  });
+
+  describe("houseChildLock", () => {
+    describe("With a readable config", () => {
+      it("saves a new revision with settings.childLock set", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await rig.rt.houseChildLock("always");
+        const saved = storedFromRaw(readJson(path.join(rig.dataDir, "config.json")).data);
+        expect(saved.revision).toBe(2);
+        expect(saved.config.settings.childLock).toBe("always");
+      });
+
+      it("ticks", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        expect(roomStatus(rig, "living")?.childLock).toBe("off");
+        await rig.rt.houseChildLock("always");
+        expect(roomStatus(rig, "living")?.childLock).toBe("always");
+      });
+    });
+
+    describe("With the same value", () => {
+      it("saves nothing", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await rig.rt.houseChildLock("off");
+        expect(rig.stores.calls).toEqual([]);
+        expect(rig.rt.snapshot().revision).toBe(1);
+      });
+    });
+
+    describe("With an unreadable config", () => {
+      it("refuses with config_unreadable", async () => {
+        const rig = await boot({ seed: { config: "unreadable" } });
+        const error = await rejectionOf(rig.rt.houseChildLock("always"));
+        expect(error).toBeInstanceOf(ChangeRefused);
+        expect(codeOf(error)).toBe("config_unreadable");
       });
     });
   });

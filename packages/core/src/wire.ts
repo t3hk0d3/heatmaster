@@ -10,6 +10,8 @@ import type { ConfigState, DroppedRoomReason, HaChangeKind, Membership } from ".
 import type {
   AbsenceMode,
   AfterLimit,
+  ChildLockPolicy,
+  ChildLockSource,
   EndRule,
   ForcedUntil,
   HouseMode,
@@ -25,7 +27,7 @@ import type {
 } from "./model.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason } from "./outdoor.ts";
-import type { Evidence, SettingKey, ValveMode } from "./settings.ts";
+import type { Evidence, LockState, SettingKey, ValveMode } from "./settings.ts";
 import type { ProblemKind, Severity, Subject, SyncState, WindowNote } from "./status.ts";
 
 /** `message` is English, for logs and `curl`. The web page shows its own text for the `code`. */
@@ -214,6 +216,11 @@ export type RoomView = Readonly<{
   house?: HouseHoldView;
   /** The room's merged change-while-away setting; left out while the room is not resolved. */
   houseModeChange?: ManualChange;
+  /** The room's effective policy and the level it comes from; left out while it is not resolved. */
+  childLock?: ChildLockPolicy;
+  childLockSource?: ChildLockSource;
+  /** The room entry's own policy; left out when the entry has none. */
+  childLockSetting?: ChildLockPolicy;
 }>;
 
 /**
@@ -234,6 +241,8 @@ export type ValveView = Readonly<{
   target?: number;
   sync?: SyncState;
   battery?: number;
+  /** The lock the valve shows. */
+  childLock?: LockState;
 }>;
 
 /**
@@ -321,6 +330,8 @@ export type StateView = Readonly<{
    * unreadable. Not `house`, which is the membership's kind.
    */
   houseMode?: HouseView;
+  /** The house's child-lock policy; left out while the config is unreadable. */
+  childLock?: ChildLockPolicy;
 }>;
 
 /** How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. */

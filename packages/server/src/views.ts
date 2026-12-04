@@ -135,6 +135,9 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     seasonOffSettings: room.seasonOff,
     house: status?.house,
     houseModeChange: room.houseModeChange,
+    childLock: status?.childLock,
+    childLockSource: status?.childLockSource,
+    childLockSetting: room.childLockSetting,
   });
 }
 
@@ -232,6 +235,7 @@ export function stateView(snapshot: Snapshot): StateView {
       target: status?.target,
       sync: status?.sync,
       battery: status?.battery,
+      childLock: status?.childLock,
     });
   });
 
@@ -277,6 +281,7 @@ export function stateView(snapshot: Snapshot): StateView {
     schedules: snapshot.schedules,
     season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
     houseMode: snapshot.houseMode === undefined ? undefined : houseView(snapshot.houseMode),
+    childLock: snapshot.childLock,
   });
 }
 

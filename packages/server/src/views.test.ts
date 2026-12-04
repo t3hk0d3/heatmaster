@@ -95,6 +95,7 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     window: undefined,
     seasonOff: undefined,
     houseModeChange: undefined,
+    childLockSetting: undefined,
     status: undefined,
     ...over,
   };
@@ -129,6 +130,7 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     schedules: [],
     season: undefined,
     houseMode: undefined,
+    childLock: undefined,
     ...over,
   };
 }
@@ -193,6 +195,52 @@ function viewOf(over: Partial<Snapshot>) {
 }
 
 describe("views", () => {
+  describe("roomView", () => {
+    describe("With a room on when_away from schedule, without its own value", () => {
+      const [view] = viewOf({
+        rooms: [
+          room("living", {
+            status: status("living", [], { childLock: "when_away", childLockSource: "schedule" }),
+          }),
+        ],
+      }).rooms;
+      it("childLock when_away", () => {
+        expect(view?.childLock).toBe("when_away");
+      });
+      it("childLockSource schedule", () => {
+        expect(view?.childLockSource).toBe("schedule");
+      });
+      it("childLockSetting left out", () => {
+        expect(view).toBeDefined();
+        expect(Object.hasOwn(view ?? {}, "childLockSetting")).toBe(false);
+      });
+    });
+
+    describe("With a room whose entry says off", () => {
+      it("childLockSetting off", () => {
+        const [view] = viewOf({ rooms: [room("living", { childLockSetting: "off" })] }).rooms;
+        expect(view?.childLockSetting).toBe("off");
+      });
+    });
+  });
+
+  describe("valveView", () => {
+    describe("With a valve showing locked", () => {
+      it("childLock locked", () => {
+        const [view] = viewOf({
+          rooms: [
+            room("living", {
+              valveIds: [A],
+              status: status("living", [valveStatus(A, { childLock: "locked" })]),
+            }),
+          ],
+          devices: [device(A, { membership: "managed" })],
+        }).valves;
+        expect(view?.childLock).toBe("locked");
+      });
+    });
+  });
+
   describe("stateView", () => {
     describe("With one room holding one managed valve", () => {
       it("the room has its id, name, the status fields and the valve's id in valveIds", () => {
@@ -216,6 +264,8 @@ describe("views", () => {
             maxTemp: 35,
             overrideEnd: "next_change",
             overrideDurationMs: 2 * 60 * 60 * 1000,
+            childLock: "off",
+            childLockSource: "house",
           },
         ]);
       });
@@ -503,6 +553,12 @@ describe("views", () => {
         }).valves;
         expect(valve).toMatchObject({ valveId: A, name: A, supported: false });
         expect(Object.hasOwn(valve ?? {}, "modelId")).toBe(false);
+      });
+    });
+
+    describe("With settings.childLock off", () => {
+      it("childLock off", () => {
+        expect(viewOf({ childLock: "off" }).childLock).toBe("off");
       });
     });
 

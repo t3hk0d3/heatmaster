@@ -65,6 +65,7 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     schedules: [],
     season: undefined,
     houseMode: undefined,
+    childLock: undefined,
     ...over,
   };
 }

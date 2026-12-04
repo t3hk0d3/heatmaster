@@ -1,6 +1,7 @@
 /** Home Assistant entities through MQTT discovery: room devices, a Heatmaster device, one button. */
 
 import {
+  CHILD_LOCK_POLICIES,
   END_RULES,
   HOUSE_MODES,
   MANUAL_CHANGES,
@@ -12,6 +13,7 @@ import {
   WINDOW_LIMIT_CHOICES_MS,
   houseHoldValue,
   seasonHoldValue,
+  type ChildLockPolicy,
   type EndRule,
   type HouseChoice,
   type HouseView,
@@ -48,6 +50,10 @@ export const HOUSE_TOPIC = "heatmaster/system/house";
 export const HOUSE_MODE_COMMAND_TOPIC = "heatmaster/system/set/house_mode";
 /** Where Home Assistant sends the Vacation text (H16). */
 export const VACATION_COMMAND_TOPIC = "heatmaster/system/set/vacation";
+/** The house's child-lock policy, a retained JSON state: there whenever the config is readable. */
+export const CHILD_LOCK_TOPIC = "heatmaster/system/child_lock";
+/** Where Home Assistant sends the house's Child lock select's option text. */
+export const CHILD_LOCK_COMMAND_TOPIC = "heatmaster/system/set/child_lock";
 export const PROBLEM_ATTRIBUTE_LIMIT = 50;
 export const SYNC_OPTIONS: readonly SyncState[] = [
   "in_sync",
@@ -65,6 +71,11 @@ const ATTRIBUTE_KEYS = ["rule", "ends_at", "origin", "next_change_at", "next_tar
 const SEASON_CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
 /** The House mode select's choices, in its options' order. */
 const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", ...HOUSE_MODES];
+/** The room's Child lock select's choices, in its options' order; the house's has no `default`. */
+const CHILD_LOCK_CHOICES: readonly (ChildLockPolicy | "default")[] = [
+  "default",
+  ...CHILD_LOCK_POLICIES,
+];
 /** The Vacation text: two local times with a hyphen, an en dash or an em dash between, or empty. */
 const VACATION_PATTERN =
   "^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} [-–—] \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2})?$";
@@ -119,6 +130,10 @@ export type EntityTexts = Readonly<{
   houseManualChange: string;
   /** The House mode select's options; the room's select reuses `windowManualChangeOptions`. */
   houseModeOptions: Readonly<Record<HouseChoice, string>>;
+  /** The name of the house's and the room's child-lock selects. */
+  childLock: string;
+  /** Their options; only the room's has `default`. */
+  childLockOptions: Readonly<Record<ChildLockPolicy | "default", string>>;
 }>;
 
 export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
@@ -169,6 +184,13 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     vacation: "Vacation",
     houseManualChange: "Change while away",
     houseModeOptions: { auto: "Auto", home: "Home", away: "Away", vacation: "Vacation" },
+    childLock: "Child lock",
+    childLockOptions: {
+      default: "Default",
+      off: "Off",
+      always: "Always",
+      when_away: "When away",
+    },
   },
   ru: {
     temperature: "Температура",
@@ -212,6 +234,13 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     vacation: "Отпуск",
     houseManualChange: "Ручное изменение в отсутствие",
     houseModeOptions: { auto: "Авто", home: "Дома", away: "Нет дома", vacation: "Отпуск" },
+    childLock: "Защита от детей",
+    childLockOptions: {
+      default: "По умолчанию",
+      off: "Выкл.",
+      always: "Всегда",
+      when_away: "Когда никого нет",
+    },
   },
 };
 
@@ -223,7 +252,7 @@ export function roomStateTopic(roomId: string): string {
 
 /**
  * Where Home Assistant sends a room's command: `what` is mode, temperature, preset, schedule,
- * override_end, or a `window_`, `season_` or `house_` field.
+ * override_end, child_lock, or a `window_`, `season_` or `house_` field.
  */
 export function roomCommandTopic(roomId: string, what: string): string {
   return `heatmaster/rooms/${roomId}/set/${what}`;
@@ -506,6 +535,13 @@ function roomConfig(
         texts.houseManualChange,
         MANUAL_CHANGES.map((change) => texts.windowManualChangeOptions[change]),
       ),
+      child_lock: roomSelect(
+        room,
+        id,
+        "child_lock",
+        texts.childLock,
+        CHILD_LOCK_CHOICES.map((choice) => texts.childLockOptions[choice]),
+      ),
     },
   });
 }
@@ -678,6 +714,16 @@ function systemConfig(texts: EntityTexts, options: DiscoveryOptions): string {
         value_template: template("vacation_text"),
         command_topic: VACATION_COMMAND_TOPIC,
       },
+      child_lock: {
+        platform: "select",
+        unique_id: "heatmaster_child_lock",
+        name: texts.childLock,
+        default_entity_id: entityId("select", undefined, "child_lock"),
+        options: CHILD_LOCK_POLICIES.map((policy) => texts.childLockOptions[policy]),
+        state_topic: CHILD_LOCK_TOPIC,
+        value_template: template("select"),
+        command_topic: CHILD_LOCK_COMMAND_TOPIC,
+      },
     },
   });
 }
@@ -819,6 +865,7 @@ function thermostatPayload(room: RoomView, state: StateView): Record<string, unk
       room.houseModeChange === undefined
         ? null
         : texts.windowManualChangeOptions[room.houseModeChange],
+    child_lock: texts.childLockOptions[room.childLockSetting ?? "default"],
   };
 }
 
@@ -911,8 +958,8 @@ function housePayload(
 }
 
 /**
- * Topic → JSON text: the managed rooms in order, then the system state, then the season state and
- * the house state (each left out while there is none), then the problems.
+ * Topic → JSON text: the managed rooms in order, then the system state, then the season state, the
+ * house state and the house's child lock (each left out while there is none), then the problems.
  */
 export function stateMessages(state: StateView): ReadonlyMap<string, string> {
   const messages = new Map<string, string>();
@@ -948,6 +995,10 @@ export function stateMessages(state: StateView): ReadonlyMap<string, string> {
       JSON.stringify(housePayload(state.houseMode, ENTITY_TEXTS[state.language], state.timeZone)),
     );
   }
+  if (state.childLock !== undefined) {
+    const { childLockOptions } = ENTITY_TEXTS[state.language];
+    messages.set(CHILD_LOCK_TOPIC, JSON.stringify({ select: childLockOptions[state.childLock] }));
+  }
   messages.set(
     PROBLEMS_TOPIC,
     JSON.stringify({
@@ -969,6 +1020,8 @@ export type DiscoveryDeps = Readonly<{
   seasonChoice(choice: SeasonChoice): Promise<unknown>;
   /** Called for the House mode select's option, from a message that is not retained. */
   houseChoice(choice: HouseChoice): Promise<unknown>;
+  /** Called for the house's Child lock select's option, from a message that is not retained. */
+  houseChildLock(policy: ChildLockPolicy): Promise<unknown>;
   /**
    * Called for the Vacation text, from a message that is not retained: a range, or undefined to
    * clear it.
@@ -1152,6 +1205,12 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         const action = SEASON_OFF_ACTIONS.find((candidate) => options[candidate] === text);
         return action === undefined ? undefined : { kind: "season_off_action", action };
       }
+      case "child_lock": {
+        const options = ENTITY_TEXTS[state.language].childLockOptions;
+        const choice = CHILD_LOCK_CHOICES.find((candidate) => options[candidate] === text);
+        if (choice === undefined) return undefined;
+        return { kind: "child_lock", policy: choice === "default" ? undefined : choice };
+      }
       default:
         return undefined;
     }
@@ -1161,6 +1220,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     return (
       command.kind === "schedule" ||
       command.kind === "override_end" ||
+      command.kind === "child_lock" ||
       command.kind.startsWith("window_") ||
       command.kind.startsWith("season_") ||
       command.kind.startsWith("house_")
@@ -1233,6 +1293,25 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     })();
   }
 
+  /** The house's Child lock select's command: its option text in the entity language. */
+  function onChildLockCommand(topic: string, payload: Buffer, retained: boolean): void {
+    const text = payload.toString("utf8");
+    const options =
+      latest === undefined ? undefined : ENTITY_TEXTS[latest.language].childLockOptions;
+    const policy = CHILD_LOCK_POLICIES.find((candidate) => options?.[candidate] === text);
+    if (retained || policy === undefined) {
+      warn("a child lock command was ignored", { topic, payload: text, retained });
+      return;
+    }
+    void (async () => {
+      try {
+        await deps.houseChildLock(policy);
+      } catch (error) {
+        warn("a child lock command was refused", { topic, payload: text, err: String(error) });
+      }
+    })();
+  }
+
   /** Sends the house state again, so the Vacation text shows the saved range after a refusal. */
   function republishHouse(): void {
     published.delete(HOUSE_TOPIC);
@@ -1283,6 +1362,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         mqtt.subscribe(SEASON_COMMAND_TOPIC, onSeasonCommand),
         mqtt.subscribe(HOUSE_MODE_COMMAND_TOPIC, onHouseModeCommand),
         mqtt.subscribe(VACATION_COMMAND_TOPIC, onVacationCommand),
+        mqtt.subscribe(CHILD_LOCK_COMMAND_TOPIC, onChildLockCommand),
         mqtt.subscribe(
           `${options.prefix}/device/${DISCOVERY_NODE}/+/config`,
           (topic, payload, retained) => {

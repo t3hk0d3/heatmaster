@@ -1,5 +1,6 @@
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "@heatmaster/core";
 import type {
+  ChildLockPolicy,
   HouseChoice,
   HouseView,
   PlannedVacation,
@@ -16,6 +17,8 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startFakeZ2m, type FakeZ2m } from "../test/fake-z2m.ts";
 import {
+  CHILD_LOCK_COMMAND_TOPIC,
+  CHILD_LOCK_TOPIC,
   ENTITY_TEXTS,
   HOUSE_MODE_COMMAND_TOPIC,
   HOUSE_TOPIC,
@@ -155,7 +158,7 @@ describe("discovery", () => {
       it("availability_topic is heatmaster/status", () => {
         expect(config.availability_topic).toBe("heatmaster/status");
       });
-      it("components holds exactly the seven plain ones, the seven window ones, the two season ones and the house one", () => {
+      it("components holds exactly the seven plain ones, the seven window ones, the two season ones, the house one and the child lock", () => {
         expect(Object.keys(config.components)).toEqual([
           "temperature",
           "target",
@@ -174,6 +177,7 @@ describe("discovery", () => {
           "season_off_action",
           "season_manual_change",
           "house_manual_change",
+          "child_lock",
         ]);
       });
       it("every sensor's and select's state_topic is the room's state topic", () => {
@@ -260,6 +264,7 @@ describe("discovery", () => {
             season_off_action: texts.seasonOffAction,
             season_manual_change: texts.seasonManualChange,
             house_manual_change: texts.houseManualChange,
+            child_lock: texts.childLock,
           });
         });
         it("every system component is named from the language's texts", () => {
@@ -286,6 +291,7 @@ describe("discovery", () => {
             house_mode_state: texts.houseModeState,
             occupied: texts.occupied,
             vacation: texts.vacation,
+            child_lock: texts.childLock,
           });
         });
         it(`the device model is "${ENTITY_TEXTS[language].roomModel}"`, () => {
@@ -396,6 +402,7 @@ describe("discovery", () => {
           season_off_action: "select.heatmaster_a_season_off_action",
           season_manual_change: "select.heatmaster_a_season_manual_change",
           house_manual_change: "select.heatmaster_a_house_manual_change",
+          child_lock: "select.heatmaster_a_child_lock",
         });
       });
       it("a hyphen in the room id becomes an underscore", () => {
@@ -432,6 +439,7 @@ describe("discovery", () => {
           house_mode_state: "sensor.heatmaster_house_mode",
           occupied: "binary_sensor.heatmaster_occupied",
           vacation: "text.heatmaster_vacation",
+          child_lock: "select.heatmaster_child_lock",
         });
       });
       it("the unique ids are unchanged", () => {
@@ -448,7 +456,7 @@ describe("discovery", () => {
       it('identifiers is ["heatmaster"]', () => {
         expect(config.device.identifiers).toEqual(["heatmaster"]);
       });
-      it("components holds exactly problem, problem_count, held, stop_writing, the four season ones and the four house ones", () => {
+      it("components holds exactly problem, problem_count, held, stop_writing, the four season ones, the four house ones and the child lock", () => {
         expect(Object.keys(config.components)).toEqual([
           "problem",
           "problem_count",
@@ -462,6 +470,7 @@ describe("discovery", () => {
           "house_mode_state",
           "occupied",
           "vacation",
+          "child_lock",
         ]);
       });
       it("problem_count is a measurement and a diagnostic", () => {
@@ -1296,6 +1305,107 @@ describe("discovery", () => {
     });
   });
 
+  describe("config payloads", () => {
+    const roomSelect = (language: "en" | "ru" = "en"): Config =>
+      parse(
+        configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
+          roomConfigTopic("homeassistant", "a"),
+        ),
+      ).components.child_lock;
+    const houseSelect = (language: "en" | "ru" = "en"): Config =>
+      parse(configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")))
+        .components.child_lock;
+    describe("With a room", () => {
+      it("publishes select.heatmaster_<room>_child_lock with options Default, Off, Always, When away", () => {
+        expect(roomSelect()).toEqual({
+          platform: "select",
+          unique_id: "heatmaster_room_a_child_lock",
+          name: "Child lock",
+          default_entity_id: "select.heatmaster_a_child_lock",
+          options: ["Default", "Off", "Always", "When away"],
+          state_topic: "heatmaster/rooms/a/state",
+          value_template: "{{ value_json.child_lock }}",
+          command_topic: "heatmaster/rooms/a/set/child_lock",
+        });
+      });
+    });
+    describe("For the house", () => {
+      it("publishes select.heatmaster_child_lock with options Off, Always, When away", () => {
+        expect(houseSelect()).toMatchObject({
+          platform: "select",
+          unique_id: "heatmaster_child_lock",
+          name: "Child lock",
+          default_entity_id: "select.heatmaster_child_lock",
+          options: ["Off", "Always", "When away"],
+        });
+      });
+      it("gives it the state topic heatmaster/system/child_lock", () => {
+        expect(CHILD_LOCK_TOPIC).toBe("heatmaster/system/child_lock");
+        expect(houseSelect()).toMatchObject({
+          state_topic: "heatmaster/system/child_lock",
+          value_template: "{{ value_json.select }}",
+        });
+      });
+      it("gives it the command topic heatmaster/system/set/child_lock", () => {
+        expect(CHILD_LOCK_COMMAND_TOPIC).toBe("heatmaster/system/set/child_lock");
+        expect(houseSelect()).toMatchObject({
+          command_topic: "heatmaster/system/set/child_lock",
+        });
+      });
+    });
+    describe("With language ru", () => {
+      it("uses the options По умолчанию, Выкл., Всегда, Когда никого нет", () => {
+        const policies = ["Выкл.", "Всегда", "Когда никого нет"];
+        expect(roomSelect("ru")).toMatchObject({ options: ["По умолчанию", ...policies] });
+        expect(houseSelect("ru")).toMatchObject({ options: policies });
+      });
+      it("uses the name Защита от детей", () => {
+        expect(roomSelect("ru")).toMatchObject({ name: "Защита от детей" });
+        expect(houseSelect("ru")).toMatchObject({ name: "Защита от детей" });
+      });
+    });
+  });
+
+  describe("room state", () => {
+    const payload = (extra: Partial<RoomView>): Config =>
+      parse(stateMessages(view({ rooms: [room("a", extra)] })).get(roomStateTopic("a")));
+    describe("With a room whose childLockSetting is always", () => {
+      it("child_lock is Always", () => {
+        expect(payload({ childLockSetting: "always" }).child_lock).toBe("Always");
+      });
+    });
+    describe("With no childLockSetting", () => {
+      it("child_lock is Default", () => {
+        const inherited = { childLock: "when_away", childLockSource: "house" } as const;
+        expect(payload(inherited).child_lock).toBe("Default");
+      });
+    });
+  });
+
+  describe("house child lock state", () => {
+    const published = (state: StateView): string | undefined =>
+      stateMessages(state).get("heatmaster/system/child_lock");
+    describe("With settings.childLock when_away", () => {
+      it("publishes select When away on heatmaster/system/child_lock", () => {
+        expect(parse(published(view({ childLock: "when_away" })))).toEqual({
+          select: "When away",
+        });
+      });
+    });
+    describe("With a readable config and no house state", () => {
+      it("still publishes the child lock state", () => {
+        const state = view({ childLock: "off" });
+        expect(stateMessages(state).has(HOUSE_TOPIC)).toBe(false);
+        expect(parse(published(state))).toEqual({ select: "Off" });
+      });
+    });
+    describe("With an unreadable config", () => {
+      it("publishes no child lock state", () => {
+        expect(published(view({ configState: "unreadable", rooms: [] }))).toBeUndefined();
+      });
+    });
+  });
+
   describe("parseVacationText", () => {
     describe("With a date that does not exist", () => {
       it('returns "invalid"', () => {
@@ -1350,6 +1460,7 @@ describe("discovery", () => {
           season_manual_change: null,
           house_mode: null,
           house_manual_change: null,
+          child_lock: "Default",
         });
       });
     });
@@ -1607,7 +1718,13 @@ function make(
   extra: Partial<
     Pick<
       DiscoveryDeps,
-      "roomCommand" | "roomChoice" | "seasonChoice" | "houseChoice" | "vacation" | "log"
+      | "roomCommand"
+      | "roomChoice"
+      | "seasonChoice"
+      | "houseChoice"
+      | "houseChildLock"
+      | "vacation"
+      | "log"
     >
   > = {},
 ) {
@@ -1618,6 +1735,7 @@ function make(
     roomChoice: () => Promise.resolve(),
     seasonChoice: () => Promise.resolve(),
     houseChoice: () => Promise.resolve(),
+    houseChildLock: () => Promise.resolve(),
     vacation: () => Promise.resolve(),
     options: OPTIONS,
     log: undefined,
@@ -1633,7 +1751,7 @@ const ROOM_B = roomConfigTopic("homeassistant", "b");
 describe("discovery (createDiscovery)", () => {
   describe("start", () => {
     describe("Always", () => {
-      it("subscribes to homeassistant/status, to the press topic, to the room commands, to the season, house mode and vacation commands and to <prefix>/device/heatmaster/+/config", async () => {
+      it("subscribes to homeassistant/status, to the press topic, to the room commands, to the season, house mode, vacation and child lock commands and to <prefix>/device/heatmaster/+/config", async () => {
         const { discovery, stub: s } = make();
         await discovery.start();
         expect(s.subscribed()).toEqual([
@@ -1643,6 +1761,7 @@ describe("discovery (createDiscovery)", () => {
           SEASON_COMMAND_TOPIC,
           HOUSE_MODE_COMMAND_TOPIC,
           VACATION_COMMAND_TOPIC,
+          CHILD_LOCK_COMMAND_TOPIC,
           "homeassistant/device/heatmaster/+/config",
         ]);
       });
@@ -1707,13 +1826,19 @@ describe("discovery (createDiscovery)", () => {
     });
 
     describe("With the language changed from en to ru", () => {
-      it("publishes the system config and every room config, and no state message", async () => {
+      it("publishes the system config, every room config and every room state, which holds option texts", async () => {
         const { discovery, stub: s } = make();
         await discovery.start();
         await discovery.sync(view());
         s.clear();
         await discovery.sync(view({ language: "ru" }));
-        expect(s.topics()).toEqual([SYSTEM_CONFIG, ROOM_A, ROOM_B]);
+        expect(s.topics()).toEqual([
+          SYSTEM_CONFIG,
+          ROOM_A,
+          ROOM_B,
+          roomStateTopic("a"),
+          roomStateTopic("b"),
+        ]);
       });
     });
 
@@ -1841,6 +1966,7 @@ describe("discovery (createDiscovery)", () => {
           roomCommand: () => Promise.resolve(),
           roomChoice: () => Promise.resolve(),
           houseChoice: () => Promise.resolve(),
+          houseChildLock: () => Promise.resolve(),
           vacation: () => Promise.resolve(),
           seasonChoice: () => Promise.resolve(),
           options: OPTIONS,
@@ -2176,6 +2302,55 @@ describe("discovery (createDiscovery)", () => {
         });
       });
     });
+    describe('With child_lock "Default"', () => {
+      it("calls roomChoice with policy undefined", async () => {
+        const { roomChoice, send } = await ready();
+        send("child_lock", "Default");
+        expect(roomChoice).toHaveBeenCalledExactlyOnceWith("mancave", {
+          kind: "child_lock",
+          policy: undefined,
+        });
+      });
+    });
+    describe('With child_lock "Always"', () => {
+      it("calls roomChoice with policy always", async () => {
+        const { roomChoice, send } = await ready();
+        send("child_lock", "Always");
+        expect(roomChoice).toHaveBeenCalledExactlyOnceWith("mancave", {
+          kind: "child_lock",
+          policy: "always",
+        });
+      });
+    });
+    describe("With child_lock and an unknown option", () => {
+      it("calls nothing", async () => {
+        const { roomChoice, roomCommand, send } = await ready();
+        send("child_lock", "Sometimes");
+        expect(roomChoice).not.toHaveBeenCalled();
+        expect(roomCommand).not.toHaveBeenCalled();
+      });
+      it('warns "a room command was not understood"', async () => {
+        const { warn, send } = await ready();
+        send("child_lock", "Sometimes");
+        expect(warn).toHaveBeenCalledExactlyOnceWith("a room command was not understood", {
+          topic: "heatmaster/rooms/mancave/set/child_lock",
+          payload: "Sometimes",
+        });
+      });
+    });
+    describe("With a retained child_lock command", () => {
+      it("calls nothing", async () => {
+        const { roomChoice, roomCommand, send } = await ready();
+        send("child_lock", "Always", true);
+        expect(roomChoice).not.toHaveBeenCalled();
+        expect(roomCommand).not.toHaveBeenCalled();
+      });
+      it("logs no warning", async () => {
+        const { warn, send } = await ready();
+        send("child_lock", "Always", true);
+        expect(warn).not.toHaveBeenCalled();
+      });
+    });
     describe("With an unknown window option", () => {
       it("calls nothing and logs a warning", async () => {
         const { roomChoice, roomCommand, warn, send } = await ready();
@@ -2371,6 +2546,78 @@ describe("discovery (createDiscovery)", () => {
     });
   });
 
+  describe("house child lock command", () => {
+    async function ready() {
+      const houseChildLock = vi.fn<(policy: ChildLockPolicy) => Promise<unknown>>(() =>
+        Promise.resolve(),
+      );
+      const warn = vi.fn();
+      const log = { error: vi.fn(), warn };
+      const { discovery, stub: s } = make(stub(), undefined, { houseChildLock, log });
+      await discovery.start();
+      await discovery.sync(view());
+      const send = (text: string, retained = false): void => {
+        s.deliver(CHILD_LOCK_COMMAND_TOPIC, text, retained);
+      };
+      return { houseChildLock, warn, send };
+    }
+
+    describe('With "When away"', () => {
+      it("calls houseChildLock with when_away", async () => {
+        const { houseChildLock, send } = await ready();
+        send("When away");
+        expect(houseChildLock).toHaveBeenCalledExactlyOnceWith("when_away");
+      });
+    });
+    describe("With an unknown option", () => {
+      // "Default" is an option of the room select only.
+      it("calls nothing", async () => {
+        const { houseChildLock, send } = await ready();
+        send("Default");
+        expect(houseChildLock).not.toHaveBeenCalled();
+      });
+      it('warns "a child lock command was ignored"', async () => {
+        const { warn, send } = await ready();
+        send("Default");
+        expect(warn).toHaveBeenCalledExactlyOnceWith("a child lock command was ignored", {
+          topic: CHILD_LOCK_COMMAND_TOPIC,
+          payload: "Default",
+          retained: false,
+        });
+      });
+    });
+    describe("With a retained command", () => {
+      it("calls nothing", async () => {
+        const { houseChildLock, send } = await ready();
+        send("Always", true);
+        expect(houseChildLock).not.toHaveBeenCalled();
+      });
+      it('warns "a child lock command was ignored" with retained true', async () => {
+        const { warn, send } = await ready();
+        send("Always", true);
+        expect(warn).toHaveBeenCalledExactlyOnceWith("a child lock command was ignored", {
+          topic: CHILD_LOCK_COMMAND_TOPIC,
+          payload: "Always",
+          retained: true,
+        });
+      });
+    });
+    describe("With houseChildLock refusing", () => {
+      it('warns "a child lock command was refused"', async () => {
+        const { houseChildLock, warn, send } = await ready();
+        houseChildLock.mockRejectedValueOnce(new Error("no"));
+        send("Always");
+        await vi.waitFor(() => {
+          expect(warn).toHaveBeenCalledExactlyOnceWith("a child lock command was refused", {
+            topic: CHILD_LOCK_COMMAND_TOPIC,
+            payload: "Always",
+            err: "Error: no",
+          });
+        }, WAIT);
+      });
+    });
+  });
+
   describe("vacation command", () => {
     const HOUSE: HouseView = {
       mode: "home",
@@ -2497,6 +2744,7 @@ describe("discovery on the test broker (the real MQTT client)", () => {
       roomChoice: () => Promise.resolve(),
       seasonChoice: () => Promise.resolve(),
       houseChoice: () => Promise.resolve(),
+      houseChildLock: () => Promise.resolve(),
       vacation: () => Promise.resolve(),
       options: OPTIONS,
       log: undefined,

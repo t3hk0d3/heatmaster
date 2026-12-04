@@ -122,6 +122,7 @@ export async function start(
     roomChoice: (roomId, choice) => runtime.roomChoice(roomId, choice),
     seasonChoice: (choice) => runtime.seasonCommand(choice),
     houseChoice: (choice) => runtime.houseModeCommand(choice),
+    houseChildLock: (policy) => runtime.houseChildLock(policy),
     vacation: (range) => runtime.vacationCommand(range),
     options: { prefix: options.discoveryPrefix, version: pkg.version },
     log,

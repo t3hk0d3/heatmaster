@@ -55,6 +55,7 @@ import {
   validateConfig,
   withHaEdit,
   withHold,
+  withHouseChildLock,
   withRoomChoice,
   withoutUpgradeReport,
 } from "@heatmaster/core";
@@ -64,6 +65,7 @@ import type {
   BucketStart,
   ChangeOptions,
   ChangePlan,
+  ChildLockPolicy,
   Config,
   ConfigState,
   ContactReading,
@@ -188,6 +190,8 @@ export type RoomSnapshot = Readonly<{
   seasonOff: SeasonOffSettings | undefined;
   /** The room's merged change-while-away setting; undefined while the room is not resolved. */
   houseModeChange: ManualChange | undefined;
+  /** The room entry's own child-lock policy; undefined when it has none or the config is unreadable. */
+  childLockSetting: ChildLockPolicy | undefined;
   status: RoomStatus | undefined;
 }>;
 
@@ -267,6 +271,8 @@ export type Snapshot = Readonly<{
    * the config or the state file is unreadable. Not `house`, which is the membership's kind.
    */
   houseMode: HouseStatus | undefined;
+  /** The house's child-lock policy; undefined while the config is unreadable. */
+  childLock: ChildLockPolicy | undefined;
 }>;
 
 export type HeatmasterRuntime = Readonly<{
@@ -311,6 +317,8 @@ export type HeatmasterRuntime = Readonly<{
   vacationCommand(range: PlannedVacation | undefined): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
+  /** Saves the house's child-lock policy (`withHouseChildLock`); then a tick. */
+  houseChildLock(policy: ChildLockPolicy): Promise<void>;
   /**
    * "Start over" (R10): sets an unreadable `state.json` aside and saves an empty state, so every
    * room follows its schedule and every valve is taken over; then a tick. Refuses with
@@ -1936,6 +1944,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           window: room?.window,
           seasonOff: room?.seasonOff,
           houseModeChange: room?.houseModeChange,
+          childLockSetting: config.rooms.get(areaId)?.childLock,
           status: lastTick?.rooms.get(areaId),
         };
       },
@@ -2043,6 +2052,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       schedules: config.schedules.map(({ id, name }) => ({ id, name })),
       season: lastTick?.season,
       houseMode: lastTick?.house,
+      childLock: readable?.config.settings.childLock,
     };
   }
 
@@ -2154,6 +2164,23 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     // One plain JSON value: no undefined, no Map, nothing shared with the runtime's state.
     const plain = JSON.parse(JSON.stringify(result)) as unknown;
     return redactRefs(plain, refs) as Readonly<Record<string, unknown>>;
+  }
+
+  /** Saves the config a Home Assistant select's choice makes, if it changes anything; then a tick. */
+  function configChoice(choose: (current: StoredConfig) => StoredConfig): Promise<void> {
+    if (!started || stopping) return Promise.reject(notStarted());
+    return withLock(async () => {
+      requireStarted();
+      const current = readableStored();
+      if (current === undefined) throw new ChangeRefused("config_unreadable");
+      const next = choose(current);
+      if (next === current) return;
+      const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
+      refollow();
+      await runTick();
+      if (outcome.stores.config === true) mirrorApplied();
+      raise(outcome);
+    });
   }
 
   // ---- the public value -----------------------------------------------------------------------
@@ -2443,19 +2470,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     },
 
     roomChoice(roomId, choice) {
-      if (!started || stopping) return Promise.reject(notStarted());
-      return withLock(async () => {
-        requireStarted();
-        const current = readableStored();
-        if (current === undefined) throw new ChangeRefused("config_unreadable");
-        const next = withRoomChoice(current, roomId, choice, clock.nowMs());
-        if (next === current) return;
-        const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
-        refollow();
-        await runTick();
-        if (outcome.stores.config === true) mirrorApplied();
-        raise(outcome);
-      });
+      return configChoice((current) => withRoomChoice(current, roomId, choice, clock.nowMs()));
+    },
+
+    houseChildLock(policy) {
+      return configChoice((current) => withHouseChildLock(current, policy, clock.nowMs()));
     },
 
     resetThermostats() {
