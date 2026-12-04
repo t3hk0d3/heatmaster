@@ -1614,15 +1614,15 @@ function lockOf(state: DeviceState | undefined): LockState | undefined {
 
 /**
  * A managed valve's child lock under its room's policy (`childLockStep`). A valve that is not
- * observed shows nothing.
+ * listed or not observed shows nothing.
  */
 function childLockFor(
   room: Room,
   houseMode: HouseMode | undefined,
-  view: DeviceView,
+  view: DeviceView | undefined,
   record: ValveRecord | undefined,
 ): ChildLockStep {
-  const shown = isObservable(view) ? lockOf(view.state) : undefined;
+  const shown = view !== undefined && isObservable(view) ? lockOf(view.state) : undefined;
   const original = record?.originals.child_lock;
   return childLockStep(
     room.childLock,
@@ -2219,6 +2219,10 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   const expectations = new Map<string, ValveExpectation>();
   const originals = new Map<string, Toggle>();
   const lockEdits = new Map<string, OriginalsPatch>();
+  const noteLockEdit = (valveId: string, edit: LockEdit): void => {
+    if (edit.kind === "keep") return;
+    lockEdits.set(valveId, { child_lock: edit.kind === "capture" ? edit.value : undefined });
+  };
 
   const valves = new Map<string, ValveMemory>();
   const statuses = new Map<string, ValveStatus>();
@@ -2268,6 +2272,11 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     const plan = kind === "managed" ? plans.get(roomOf.get(valveId) ?? "") : undefined;
     if (view === undefined || spec === undefined || (kind === "managed" && plan === undefined)) {
       if (old !== undefined) valves.set(valveId, old);
+      // `off` drops the original of a valve it cannot see too (C4).
+      if (plan !== undefined) {
+        const record = world.ledger?.records.get(valveId);
+        noteLockEdit(valveId, childLockFor(plan.room, ctx.houseMode, undefined, record).edit);
+      }
       const unsupported = view === undefined || spec === undefined;
       if (
         kind === "managed" &&
@@ -2291,10 +2300,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     valves.set(valveId, run.vm);
     if (run.expectation !== undefined) expectations.set(valveId, run.expectation);
     if (run.openWindowOriginal !== undefined) originals.set(valveId, run.openWindowOriginal);
-    if (run.lockEdit.kind !== "keep") {
-      const value = run.lockEdit.kind === "capture" ? run.lockEdit.value : undefined;
-      lockEdits.set(valveId, { child_lock: value });
-    }
+    noteLockEdit(valveId, run.lockEdit);
     if (run.push !== undefined) valveEffects.push(run.push);
     if (run.action !== undefined) valveEffects.push(run.action);
     if (run.finished) finished.push(valveId);

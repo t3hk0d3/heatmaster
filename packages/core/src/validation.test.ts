@@ -1287,14 +1287,14 @@ describe("validation", () => {
       });
     });
     describe("With a schedule always and a room off", () => {
-      const withSchedule = validateConfig({
-        ...patched([...ROOM, "child_lock"], "off"),
-        schedules: [
-          { ...validRaw().schedules?.[0], child_lock: "always" },
-          validRaw().schedules?.[1],
-        ],
-      });
       it("writes both, and they read back equal", () => {
+        const withSchedule = validateConfig({
+          ...patched([...ROOM, "child_lock"], "off"),
+          schedules: [
+            { ...validRaw().schedules?.[0], child_lock: "always" },
+            validRaw().schedules?.[1],
+          ],
+        });
         const raw = configToRaw(withSchedule);
         expect(raw.schedules?.[0]?.child_lock).toBe("always");
         expect(raw.rooms?.living_room?.child_lock).toBe("off");

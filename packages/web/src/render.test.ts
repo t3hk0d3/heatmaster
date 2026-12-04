@@ -1798,6 +1798,13 @@ describe("render", () => {
         ).toBe("Child lock: when away (from schedule Kids)");
       });
     });
+    describe("With when_away from a schedule without a name", () => {
+      it("shows the schedule's id", () => {
+        expect(
+          lineOf({ childLock: "when_away", childLockSource: "schedule", scheduleId: "kids" }),
+        ).toBe("Child lock: when away (from schedule kids)");
+      });
+    });
     describe("With always from house", () => {
       it('shows "Child lock: always (house default)"', () => {
         expect(lineOf({ childLock: "always", childLockSource: "house" })).toBe(
@@ -1826,11 +1833,19 @@ describe("render", () => {
           "Защита от детей: всегда (по умолчанию для дома)",
         );
       });
+      it("shows the schedule's line in Russian", () => {
+        expect(
+          lineOf(
+            { childLock: "when_away", childLockSource: "schedule", scheduleName: "Дети" },
+            "ru",
+          ),
+        ).toBe("Защита от детей: когда никого нет (из расписания Дети)");
+      });
     });
   });
 
   describe("renderRooms valve lock", () => {
-    const rowOf = (valve: Partial<ValveView>): string | undefined =>
+    const lockOf = (valve: Partial<ValveView>): string | undefined =>
       renderRooms(
         stateView({
           rooms: [roomView({ valveIds: [ID] })],
@@ -1838,16 +1853,20 @@ describe("render", () => {
         }),
         "en",
         t,
-      ).querySelector(".valve")?.textContent;
+      ).querySelector(".valve .valve-lock")?.textContent;
     describe("With a valve showing locked", () => {
       it('its row shows "locked"', () => {
-        expect(rowOf({ childLock: "locked" })).toContain("locked");
-        expect(rowOf({ childLock: "locked" })).not.toContain("unlocked");
+        expect(lockOf({ childLock: "locked" })).toBe("locked");
+      });
+    });
+    describe("With a valve showing unlocked", () => {
+      it('its row shows "unlocked"', () => {
+        expect(lockOf({ childLock: "unlocked" })).toBe("unlocked");
       });
     });
     describe("With a valve whose lock is unknown", () => {
       it("its row shows no lock", () => {
-        expect(rowOf({})).not.toContain("locked");
+        expect(lockOf({})).toBeUndefined();
       });
     });
   });

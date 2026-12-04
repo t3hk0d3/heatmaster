@@ -7572,13 +7572,16 @@ describe("control", () => {
       const stale = hear(nextSaved(world, first, SECOND_MS), { child_lock: "unlocked" });
       const between = tick(stale);
       const followed = withValues(next(stale, between, 2), { child_lock: "locked" });
-      const [, effects] = drive(followed, 10, MINUTE_MS);
+      // Ten ticks over 18 minutes: long enough for the three writes of a lock that does not hold.
+      const [driven, driveEffects] = drive(followed, 9, 2 * MINUTE_MS);
+      const last = tick(driven);
+      const effects = [...driveEffects, ...last.effects];
       it("publishes child_lock once", () => {
         const all = [...first.effects, ...between.effects, ...effects];
         expect(lockWrites(all)).toEqual(["locked"]);
       });
       it("raises no setting_not_holding", () => {
-        expect(problemsOf(between, "setting_not_holding")).toEqual([]);
+        expect(problemsOf(last, "setting_not_holding")).toEqual([]);
       });
       it("keeps originals.child_lock unlocked", () => {
         expect(stale.ledger?.records.get(V)?.originals.child_lock).toBe("unlocked");
@@ -7670,6 +7673,15 @@ describe("control", () => {
       it("saves the ledger without child_lock", () => {
         const result = tick(unobserved(lockWorld("off", "locked", "unlocked")));
         expect(savedWithoutLock(result)).toBe(true);
+      });
+    });
+
+    describe("With a room on off, an original in the ledger, and the valve not yet listed by the transport", () => {
+      it("saves the ledger without child_lock", () => {
+        const world = lockWorld("off", "locked", "unlocked");
+        const devices = new Map(world.devices);
+        devices.delete(V);
+        expect(savedWithoutLock(tick({ ...world, devices }))).toBe(true);
       });
     });
 

@@ -543,30 +543,12 @@ function canonicalTimezone(zone: string): string | undefined {
 
 /** An end rule, or undefined when the key is missing (or reported). */
 function parseEndRule(report: Report, path: string, value: unknown): EndRule | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") {
-    typeInvalid(report, path, "a text");
-    return undefined;
-  }
-  const rule = END_RULES.find((candidate) => candidate === value);
-  if (rule === undefined) {
-    report(path, "override_end_unsupported", 'the end rule is "next_change", "timer" or "manual"');
-  }
-  return rule;
+  return optionalChoice(report, path, value, END_RULES, "override_end_unsupported");
 }
 
 /** A child-lock policy, or undefined when the key is missing (or reported). */
 function parseChildLock(report: Report, path: string, value: unknown): ChildLockPolicy | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== "string") {
-    typeInvalid(report, path, "a text");
-    return undefined;
-  }
-  const policy = CHILD_LOCK_POLICIES.find((candidate) => candidate === value);
-  if (policy === undefined) {
-    report(path, "child_lock_unsupported", 'the child lock is "off", "always" or "when_away"');
-  }
-  return policy;
+  return optionalChoice(report, path, value, CHILD_LOCK_POLICIES, "child_lock_unsupported");
 }
 
 /** Whole minutes of an override duration, or undefined when the key is missing. */
@@ -595,12 +577,16 @@ function optionalBoolean(report: Report, path: string, value: unknown): boolean 
   return undefined;
 }
 
-/** One of `choices`, or undefined when the key is missing (or reported). */
+/**
+ * One of `choices`, or undefined when the key is missing (or reported; a text that is none of them
+ * as `code`).
+ */
 function optionalChoice<T extends string>(
   report: Report,
   path: string,
   value: unknown,
   choices: readonly T[],
+  code = "window_value_unsupported",
 ): T | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string") {
@@ -609,7 +595,7 @@ function optionalChoice<T extends string>(
   }
   const found = choices.find((choice) => choice === value);
   if (found === undefined) {
-    report(path, "window_value_unsupported", `expected one of ${choices.join(", ")}`);
+    report(path, code, `expected one of ${choices.join(", ")}`);
   }
   return found;
 }

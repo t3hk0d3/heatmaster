@@ -1151,7 +1151,12 @@ function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
 
 /** The lock properties: they check the lock alone, over plans of their own (`lock` subset). */
 type LockId =
-  "lock.always" | "lock.whenAway" | "lock.off.writes" | "lock.off.shows" | "lock.noPolicy";
+  | "lock.always"
+  | "lock.whenAway"
+  | "lock.off.writes"
+  | "lock.off.shows"
+  | "lock.released"
+  | "lock.noPolicy";
 
 /** A valve shows the lock its room wants this soon after the house's mode changed. */
 const LOCK_FOLLOWS_MS = 2 * MINUTE_MS;
@@ -1186,6 +1191,32 @@ function convergeLocks(sim: SimDriver, found: (id: LockId, text: string) => void
       if (lock !== (mode === "home" ? "UNLOCK" : "LOCK")) {
         found("lock.whenAway", `${valveId} shows ${lock} while the house is ${String(mode)}`);
       }
+    }
+  }
+}
+
+/**
+ * Takes every room out of management: each managed valve whose record holds a lock original is
+ * released and ends with it.
+ */
+function releaseLocks(rig: Rig, found: (id: LockId, text: string) => void): void {
+  const { sim } = rig;
+  const world = sim.world();
+  if (writableConfig(world) === undefined) return;
+  const kinds = kindsOf(world);
+  const originals = VALVE_IDS.flatMap((valveId) => {
+    const original = world.ledger?.records.get(valveId)?.originals.child_lock;
+    if (kinds.get(valveId) !== "managed" || original === undefined) return [];
+    return [{ valveId, lock: original === "locked" ? "LOCK" : "UNLOCK" }];
+  });
+  sim.setMembership({ rooms: new Map(), ignored: ROOM_NAMES });
+  rig.advance(3 * HOUR_MS, MINUTE_MS);
+  for (const { valveId, lock } of originals) {
+    const shown = sim.valve(valveId).truth().childLock;
+    if (sim.ledger()?.records.has(valveId) !== false) {
+      found("lock.released", `${valveId} is not released`);
+    } else if (shown !== lock) {
+      found("lock.released", `${valveId} shows ${shown}, its original is ${lock}`);
     }
   }
 }
@@ -1237,7 +1268,7 @@ function watchOffRoom(rig: Rig, found: (id: LockId, text: string) => void): void
   });
 }
 
-/** Runs a plan over `modelConfig` with the `childLocks` policies, then quiesces. */
+/** Runs a plan over `modelConfig` with the `childLocks` policies, quiesces, then releases. */
 function runLocks(plan: FaultPlan): ReadonlyMap<LockId, readonly string[]> {
   const { found, add } = findings<LockId>();
   const rig = createRig(plan.initial, { childLocks: "always" });
@@ -1254,6 +1285,7 @@ function runLocks(plan: FaultPlan): ReadonlyMap<LockId, readonly string[]> {
   // A mode that changed right at the end has had no tick to be followed in yet.
   while (rig.sim.now() - modeSince < LOCK_FOLLOWS_MS) rig.step(STEP_MS);
   convergeLocks(rig.sim, add);
+  releaseLocks(rig, add);
   return found;
 }
 
@@ -1374,9 +1406,10 @@ function holds<K extends string>(
 
 /**
  * Per-test timeouts. The first property over each kind of plan runs the plans; the others read the
- * memo. Measured under `FC_PROFILE=ci` (50 runs, plan 3d): those first properties take up to 89 s,
- * the fixed plans below up to 4 s. The dev profile's 100 capped runs take about twice as long and
- * may exceed the budget on a slow machine.
+ * memo. Measured under `FC_PROFILE=ci` (50 runs): those first properties take up to 89 s (plan 3d),
+ * the child lock's 64 s with its policies and 71 s with none (plan 3e), the fixed plans below up to
+ * 4 s. The dev profile's 100 capped runs take about twice as long and may exceed the budget on a
+ * slow machine.
  */
 const SLOW_MS = 240 * 1000;
 const PLAN_MS = 20 * 1000;
@@ -1599,6 +1632,13 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         lockPropertyTest(
           "every valve of a room on when_away shows LOCK while the house is away or vacation, else UNLOCK",
           "lock.whenAway",
+          lockReportOf,
+        );
+      });
+      describe("With every area ignored after that", () => {
+        lockPropertyTest(
+          "every released valve ends with its lock original",
+          "lock.released",
           lockReportOf,
         );
       });

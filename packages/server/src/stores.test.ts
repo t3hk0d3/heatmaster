@@ -268,6 +268,30 @@ describe("ConfigStore", () => {
       });
     });
 
+    describe("With a version 3 file without any child_lock key (saved by 0.6.0)", () => {
+      it("the house's child lock is off, and the schedules' and rooms' are undefined", async () => {
+        const w = world();
+        const file: unknown = JSON.parse(
+          fixtureText("house-config.v3.json"),
+          (key, value: unknown) => (key === "child_lock" ? undefined : value),
+        );
+        expect(JSON.stringify(file)).not.toContain("child_lock");
+        put(w.file("config.json"), file);
+        const { state, stored } = await w.config.load();
+        expect(state).toBe("ok");
+        if (stored === undefined) throw new Error("the file loads");
+        const { settings, schedules, rooms } = stored.config;
+        expect(settings.childLock).toBe("off");
+        expect(schedules.length).toBeGreaterThan(0);
+        expect(new Set(schedules.map((schedule) => schedule.childLock))).toEqual(
+          new Set([undefined]),
+        );
+        expect(new Set([...rooms.values()].map((entry) => entry.childLock))).toEqual(
+          new Set([undefined]),
+        );
+      });
+    });
+
     describe("With a version 2 file whose data cannot be converted", () => {
       it("returns state unreadable and the file is unchanged", async () => {
         const w = world();

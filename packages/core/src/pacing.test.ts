@@ -7,6 +7,7 @@ import {
   SPACING_MS,
   charge,
   chargeAsk,
+  dropDesired,
   REFILL_MS,
   exportBucket,
   importBucket,
@@ -278,6 +279,25 @@ describe("pacing", () => {
       it("writes is unchanged", () => {
         const vm = noteDesired(old, "sensor_source", "internal");
         expect(vm.groups.sensor_source?.writes).toEqual(old.groups.sensor_source?.writes);
+      });
+    });
+  });
+
+  describe("dropDesired", () => {
+    describe("With a marked group that has a desired key and writes", () => {
+      const noted = noteDesired(newValveMemory(TRV_ZBT, T0), "child_lock", "locked");
+      const before = charge(noted, "child_lock", T0, false);
+      const gm = dropDesired(before, "child_lock").groups.child_lock;
+      it("forgets the desired key", () => {
+        expect(before.groups.child_lock?.desiredKey).toBe("locked");
+        expect(gm?.desiredKey).toBeUndefined();
+      });
+      it("empties the writes", () => {
+        expect(before.groups.child_lock?.writes).toHaveLength(1);
+        expect(gm?.writes).toEqual([]);
+      });
+      it("keeps the mark", () => {
+        expect(gm?.mark).toEqual({ at: T0, askedAt: undefined, writtenAt: undefined });
       });
     });
   });

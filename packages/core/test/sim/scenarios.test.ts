@@ -1561,6 +1561,30 @@ describe("scenarios", () => {
         });
       });
 
+      describe("With a valve that starts on LOCK placed in the off room, then an unlock fault", () => {
+        const valveId = VALVE_IDS[0];
+        let rig: Rig;
+        beforeAll(() => {
+          const initial: Initial = { ...start, childLocks: ["LOCK", "UNLOCK"] };
+          rig = createRig(initial, { childLocks: "always" });
+          // Before the first document, so the valve joins in the off room.
+          rig.apply({ k: "place", valve: 0, room: "c" });
+          rig.run({ initial, steps: [{ k: "wait", seconds: (8 * HOUR_MS) / 1000 }] });
+          expect(locksOf(rig)[0]).toBe("LOCK");
+          rig.apply({ k: "unlock", valve: 0 });
+          rig.advance(3 * HOUR_MS);
+        });
+        it("the valve stays UNLOCK", () => {
+          expect(rig.sim.ledger()?.records.has(valveId)).toBe(true);
+          expect(locksOf(rig)[0]).toBe("UNLOCK");
+        });
+        it("the valve gets no child_lock publish", () => {
+          expect(published(rig.sim, valveId).flatMap(({ keys }) => keys)).not.toContain(
+            "child_lock",
+          );
+        });
+      });
+
       describe("room on when_away that follows Away", () => {
         const WHEN_AWAY: ModelOptions = { childLocks: "when_away" };
 

@@ -358,6 +358,21 @@ describe("house", () => {
       });
     });
 
+    describe("With a room on its own schedule, which says when_away, and a default schedule on always", () => {
+      it("gives the room when_away from schedule", () => {
+        const base = configWith({ office: OFFICE_ENTRY });
+        const config: Config = {
+          ...base,
+          schedules: base.schedules.map((schedule) => ({
+            ...schedule,
+            childLock: schedule.id === OFFICE_ENTRY.scheduleId ? "when_away" : "always",
+          })),
+        };
+        const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
+        expect([room?.childLock, room?.childLockSource]).toEqual(["when_away", "schedule"]);
+      });
+    });
+
     describe("With a room whose entry says when_away", () => {
       it("gives the room when_away from room", () => {
         const config = configWith({ office: { ...OFFICE_ENTRY, childLock: "when_away" } });

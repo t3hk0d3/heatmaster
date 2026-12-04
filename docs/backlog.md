@@ -139,15 +139,8 @@ Known follow-ups left after 0.7.0.
 - **Per-valve schedules and overrides are dropped from the roadmap** (user decision). A valve that needs
   its own week or its own child-lock policy goes into a room of its own. The main design's §5.3 and §5.3a no longer
   list them.
-- **Parked minors.**
-  - `parseChildLock` is a third copy of the enum parser; give `optionalChoice` a code parameter.
-  - The off drop is skipped while a managed valve has no device view or spec (`control.ts`); emit it in the early
-    `continue` branch.
-  - No test for a room on its own schedule with a policy (`house.test.ts`) or for a stored v3 file without
-    `child_lock` (`stores.test.ts`); `validation.test.ts` runs `validateConfig` in a describe body.
-  - `control.test.ts` "raises no setting_not_holding" cannot fail; `dropDesired` has no unit test.
-  - The simulator does not exercise an unlock in an off room; the `SLOW_MS` comment lacks the new run timings.
-  - Web tests: the unlocked display, the schedule-name fallback and the Russian schedule line.
+- **A ledger save that keeps failing** while a lock edit is pending drops that tick's later effects (same as a
+  pending join).
 - **A person unlocking counts toward "does not keep its child lock".** Three re-locks in 24 hours raise the
   problem, as for `open_window`; Heatmaster cannot tell a person from a fault.
 
