@@ -8437,10 +8437,7 @@ describe("control", () => {
         ...(networks.length === 0 ? {} : { houseNetwork: id }),
         season: "winter",
         networkMemory: {
-          [id]: {
-            holdSince: NOW_MS - 16 * MINUTE_MS,
-            ...(wantSince === undefined ? {} : { wantSince }),
-          },
+          [id]: { holdSince: NOW_MS - 16 * MINUTE_MS, wantSince },
         },
       });
     }
