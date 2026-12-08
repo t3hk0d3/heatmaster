@@ -2,13 +2,22 @@ import fc from "fast-check";
 import { configToRaw, findProfile, reconcile } from "../../src/index.ts";
 import { Z2M_DAY_PAYLOAD, Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
 import { makeConfig, membershipOf, weekOf } from "../builders.ts";
-import { HOUR_MS, MINUTE_MS, STEP_MS, createSimDriver, simRoom, valveIdOf } from "./driver.ts";
+import {
+  HOUR_MS,
+  MINUTE_MS,
+  STEP_MS,
+  createSimDriver,
+  simHeatEntity,
+  simRoom,
+  valveIdOf,
+} from "./driver.ts";
 import { reported } from "./valve.ts";
-import type { SimDriver, SimSetup, LoggedEffect } from "./driver.ts";
+import type { HeatNet, OutputFault, SimDriver, SimSetup, LoggedEffect } from "./driver.ts";
 import type {
   AreaMembership,
   ChildLockPolicy,
   Config,
+  HeatNetwork,
   HouseChoice,
   Ledger,
   PresetName,
@@ -95,15 +104,16 @@ export const SIM_SEASON_STARTS: readonly SeasonStart[] = [
 
 /**
  * A schedule of the variant `v`: Autumn/Spring runs its default week, `VARIANTS[v]`; Winter its own
- * week, the next variant; Summer its own week, the one after. So the three seasons differ on every
- * day, and a forced season changes every slot that holds another season's day. In the house modes
- * `default` follows both; `alt` ignores Away and sets its own Vacation target,
- * `ALT_VACATION_CELSIUS`.
+ * week, the next variant; Summer its own week, the one after, or `off` with `summerOff` (the
+ * season hold). So the three seasons differ on every day, and a forced season changes every slot
+ * that holds another season's day. In the house modes `default` follows both; `alt` ignores Away
+ * and sets its own Vacation target, `ALT_VACATION_CELSIUS`.
  */
 function scheduleOf(
   id: ScheduleName,
   variant: Variant,
   childLock: ChildLockPolicy | undefined,
+  summerOff = false,
 ): Schedule {
   const week = (shift: number) => weekOf(VARIANTS[(variant + shift) % VARIANTS.length] ?? []);
   return {
@@ -113,7 +123,7 @@ function scheduleOf(
     seasons: {
       autumn_spring: { kind: "default" },
       winter: { kind: "week", week: week(1) },
-      summer: { kind: "week", week: week(2) },
+      summer: summerOff ? { kind: "off" } : { kind: "week", week: week(2) },
     },
     houseModes:
       id === "alt"
@@ -181,7 +191,22 @@ export type Fault =
   | Readonly<{ k: "sensor"; room: "a" | "b"; delta: number }>
   | Readonly<{ k: "presence"; tracker: Tracker; state: "home" | "not_home" | "unavailable" }>
   | Readonly<{ k: "house"; choice: HouseChoice }>
-  | Readonly<{ k: "vacation"; fromMin: number; lengthMin: number }>;
+  | Readonly<{ k: "vacation"; fromMin: number; lengthMin: number }>
+  /** A network's output entity gets a fault (`OutputFault`), or loses it (`ok`). */
+  | Readonly<{ k: "output"; net: HeatNet; how: OutputFault }>
+  /** A person switches a network's output entity in Home Assistant. */
+  | Readonly<{ k: "outputHand"; net: HeatNet; on: boolean }>
+  /** A network armed or disarmed through the arm route (`withHeatNetworkArmed`). */
+  | Readonly<{ k: "arm"; net: HeatNet; armed: boolean }>
+  /**
+   * A config apply that puts a valve in a network by its own entry, or removes the entry (`null`:
+   * the house default, `a`).
+   */
+  | Readonly<{ k: "member"; valve: Slot; net: HeatNet | null }>
+  /** A config apply that deletes network `b`, refused while `b` is armed (D32). */
+  | Readonly<{ k: "dropNetwork"; net: "b" }>
+  /** A room's sensor and the valves placed in it read `celsius`. */
+  | Readonly<{ k: "cold"; room: "a" | "b"; celsius: number }>;
 
 /** What the two valves hold when Heatmaster first meets them. */
 export type Initial = Readonly<{
@@ -194,6 +219,8 @@ export type Initial = Readonly<{
   offsets: readonly [number, number];
   /** Each valve's child lock (TRVZB, TRV-ZBT); both `UNLOCK` by default. */
   childLocks?: readonly [ValveTruth["childLock"], ValveTruth["childLock"]];
+  /** The heat networks the plan runs with (`ModelOptions.heatNetworks`); none by default. */
+  heat?: HeatNetworksOption;
 }>;
 
 /** A knob turned after quiesce, for P-one. */
@@ -209,18 +236,34 @@ export type FaultPlan = Readonly<{ initial: Initial; steps: readonly Fault[]; tu
  * `house`, every fault but a request's fate and a competing writer, and as often a tracker's change
  * followed by a wait of 10 or 40 min, so that Away starts and ends (house.writes); `lock`, every
  * fault and an unlock in Zigbee2MQTT, with more of what moves a lock, and valves that start locked
- * or not (the child lock). Only `lock` draws unlocks and locked valves, so that the other plans
- * keep every knob turn.
+ * or not (the child lock); `heat`, every fault but a competing writer, and the heat faults
+ * (`HEAT_FAULTS`), over the heat networks of `Initial.heat` (plan 4a). Only `lock` draws unlocks
+ * and locked valves, so that the other plans keep every knob turn; only `heat` draws heat faults.
  */
-export type Subset = "all" | "own" | "keep" | "house" | "lock";
+export type Subset = "all" | "own" | "keep" | "house" | "lock" | "heat";
 
 /** Faults the `house` subset leaves out: a request's fate and a competing writer. */
 const NOT_HOUSE: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
 
 /** Faults that a person makes at a valve. */
 export const BY_HAND: ReadonlySet<Fault["k"]> = new Set(["knob", "button", "person"]);
+/** Faults on the heat networks and their outputs, and a cold room: only the `heat` plans draw them. */
+export const HEAT_FAULTS: ReadonlySet<Fault["k"]> = new Set([
+  "output",
+  "outputHand",
+  "arm",
+  "member",
+  "dropNetwork",
+  "cold",
+]);
 /** Kinds of fault P-own leaves out. */
-export const NOT_OWN: ReadonlySet<Fault["k"]> = new Set([...BY_HAND, "compete", "swap", "unlock"]);
+export const NOT_OWN: ReadonlySet<Fault["k"]> = new Set([
+  ...BY_HAND,
+  "compete",
+  "swap",
+  "unlock",
+  ...HEAT_FAULTS,
+]);
 
 /**
  * A fault P-own covers. That includes a lost, late or queued day write to the TRV-ZBT: its days
@@ -295,6 +338,7 @@ export const NOT_KEPT: ReadonlySet<Fault["k"]> = new Set([
 ]);
 
 const slot: fc.Arbitrary<Slot> = fc.constantFrom<Slot>(0, 1);
+const net: fc.Arbitrary<HeatNet> = fc.constantFrom<HeatNet>("a", "b");
 const room: fc.Arbitrary<RoomName | null> = fc.constantFrom<RoomName | null>("a", "b", "c", null);
 
 const initial: fc.Arbitrary<Initial> = fc.record({
@@ -360,6 +404,54 @@ const lockFault: fc.Arbitrary<Fault> = fc.oneof(
     .map((choice): Fault => ({ k: "house", choice })),
 );
 
+/** Mostly armed: a network that is not armed sends no command. */
+const mostlyArmed: fc.Arbitrary<boolean> = fc.oneof(
+  { weight: 3, arbitrary: fc.constant(true) },
+  { weight: 1, arbitrary: fc.constant(false) },
+);
+
+/** The start of a `heat` plan: both networks, each armed or not, `b`'s output inverted or not. */
+const heatInitial: fc.Arbitrary<Initial> = fc
+  .tuple(initial, mostlyArmed, mostlyArmed, fc.boolean())
+  .map(([start, a, b, invertB]) => ({ ...start, heat: { armed: { a, b }, invertB } }));
+
+/** A room's temperature for `cold`: as often below the frost floor or near it as above. */
+const coldCelsius: fc.Arbitrary<number> = fc.oneof(
+  fc.integer({ min: 3, max: 6 }),
+  fc.integer({ min: 7, max: 22 }),
+);
+
+/** The heat faults (`HEAT_FAULTS`), with their weights among `faultArbitrary`'s. */
+const heatFaults: readonly fc.WeightedArbitrary<Fault>[] = [
+  {
+    weight: 3,
+    arbitrary: fc
+      .record({ net, how: fc.constantFrom<OutputFault>("ok", "ok", "ignore", "unavailable") })
+      .map((r): Fault => ({ k: "output", ...r })),
+  },
+  {
+    weight: 3,
+    arbitrary: fc.record({ net, on: fc.boolean() }).map((r): Fault => ({ k: "outputHand", ...r })),
+  },
+  {
+    weight: 3,
+    arbitrary: fc.record({ net, armed: fc.boolean() }).map((r): Fault => ({ k: "arm", ...r })),
+  },
+  {
+    weight: 3,
+    arbitrary: fc
+      .record({ valve: slot, net: fc.constantFrom<HeatNet | null>("a", "b", null) })
+      .map((r): Fault => ({ k: "member", ...r })),
+  },
+  { weight: 1, arbitrary: fc.constant<Fault>({ k: "dropNetwork", net: "b" }) },
+  {
+    weight: 6,
+    arbitrary: fc
+      .record({ room: fc.constantFrom<"a" | "b">("a", "b"), celsius: coldCelsius })
+      .map((r): Fault => ({ k: "cold", ...r })),
+  },
+];
+
 /** A tracker coming home, leaving, or no longer reporting. */
 const presenceFault: fc.Arbitrary<Fault> = fc
   .record({
@@ -379,9 +471,10 @@ const presenceSettled: fc.Arbitrary<Fault[]> = fc
   .tuple(presenceFault, fc.constantFrom(600, 2400))
   .map(([fault, s]): Fault[] => [fault, { k: "wait", seconds: s }]);
 
-function faultArbitrary(crashy: boolean): fc.Arbitrary<Fault> {
+/** The faults of the plans; the heat faults (`heatFaults`) too when `heat` is set. */
+function faultArbitrary(crashy: boolean, heat = false): fc.Arbitrary<Fault> {
   const weight = (normal: number, heavy: number): number => (crashy ? heavy : normal);
-  return fc.oneof(
+  const faults: fc.WeightedArbitrary<Fault>[] = [
     {
       weight: 3,
       arbitrary: fc.record({ valve: slot, clicks }).map((r): Fault => ({ k: "knob", ...r })),
@@ -488,7 +581,8 @@ function faultArbitrary(crashy: boolean): fc.Arbitrary<Fault> {
         })
         .map((r): Fault => ({ k: "vacation", ...r })),
     },
-  );
+  ];
+  return fc.oneof(...faults, ...(heat ? heatFaults : []));
 }
 
 /**
@@ -501,8 +595,8 @@ export function faultPlan(
 ): fc.Arbitrary<FaultPlan> {
   const crashy = options.crashy === true;
   const turn = fc.record({ valve: slot, clicks });
-  const steps = (covered: (fault: Fault) => boolean, min: number, max: number) =>
-    fc.array(faultArbitrary(crashy).filter(covered), {
+  const steps = (covered: (fault: Fault) => boolean, min: number, max: number, heat = false) =>
+    fc.array(faultArbitrary(crashy, heat).filter(covered), {
       minLength: min,
       maxLength: max,
       size: "large",
@@ -535,6 +629,11 @@ export function faultPlan(
         .map((groups) => groups.flat());
       return fc.record({ initial: lockInitial, steps: lockSteps });
     }
+    case "heat":
+      return fc.record({
+        initial: heatInitial,
+        steps: steps((fault) => fault.k !== "compete", 4, 40, true),
+      });
     case "keep":
       return fc
         .record({
@@ -613,12 +712,17 @@ export type TurnMade = Readonly<{ at: number; valve: Slot; truth: ValveTruth }>;
 /** A fault of the plan, and when the rig applied it. */
 export type AppliedFault = Readonly<{ at: number; fault: Fault }>;
 
+/** A config change Heatmaster refused, and when. */
+export type Refusal = Readonly<{ at: number; code: string }>;
+
 export type Rig = Readonly<{
   sim: SimDriver;
   /** Every knob turn and button press the plan made, oldest first. */
   turns: readonly TurnMade[];
   /** Every fault the rig applied, oldest first (a wait when it began). */
   applied: readonly AppliedFault[];
+  /** Every config change Heatmaster refused, oldest first. */
+  refusals: readonly Refusal[];
   /** What the user last asked for: the config the rig submits. */
   model: () => Config;
   joins: readonly Join[];
@@ -671,15 +775,94 @@ function modelRooms(placement: Placement): readonly Room[] {
   ).map((r) => ({ ...r, scheduleId: r.id === "b" ? "alt" : "default" }));
 }
 
-/** `childLocks`: the rooms have child-lock policies, room `a` this one (`modelConfig`). */
-export type ModelOptions = Readonly<{ childLocks?: Exclude<ChildLockPolicy, "off"> }>;
+/**
+ * The heat networks of `modelConfig`. `armed` is how each is stored at the start; an apply ignores
+ * the document's arming (D24), so after that only the `arm` fault changes it. `invertB` inverts
+ * `b`'s output. `members` and `withoutB` are what the `member` and `dropNetwork` faults ask for:
+ * each valve's own entry (slot 1 in `b`, slot 0 none, by default), and `b` deleted.
+ */
+export type HeatNetworksOption = Readonly<{
+  armed: Readonly<{ a: boolean; b: boolean }>;
+  invertB?: boolean;
+  members?: readonly [HeatNet | null, HeatNet | null];
+  withoutB?: boolean;
+}>;
+
+/**
+ * `childLocks`: the rooms have child-lock policies, room `a` this one; `heatNetworks`: the house
+ * has heat networks `a` and `b` (`modelConfig`).
+ */
+export type ModelOptions = Readonly<{
+  childLocks?: Exclude<ChildLockPolicy, "off">;
+  heatNetworks?: HeatNetworksOption;
+}>;
+
+/** Each valve's own network entry at the start: slot 1 in `b`. */
+const START_MEMBERS: readonly [HeatNet | null, HeatNet | null] = [null, "b"];
+
+/**
+ * `b`'s own timings, short so that the plans reach its maximum on-time, and with no minimum off
+ * time, so that its `max_on` pulse is the shortest one (`HEAT_OUTPUT_MIN_PULSE_MS`, D9); `a` takes
+ * the house defaults.
+ */
+export const SIM_B_TIMING: HeatNetwork["timing"] = {
+  minRooms: undefined,
+  onDelayMs: 0,
+  minOnMs: 2 * MINUTE_MS,
+  minOffMs: 0,
+  maxOnMs: 30 * MINUTE_MS,
+};
+
+/** Network `id`, with one output, `ha:input_boolean.sim_heat_<id>`. */
+function simNetwork(
+  id: HeatNet,
+  armed: boolean,
+  invert: boolean,
+  timing: HeatNetwork["timing"],
+): HeatNetwork {
+  return {
+    id,
+    name: id,
+    outputs: [{ entity: `ha:${simHeatEntity(id)}`, invert }],
+    armed,
+    timing,
+  };
+}
+
+/** The config with networks `a` (the house default) and `b`, and each valve's own entry. */
+function withHeatNetworks(config: Config, heat: HeatNetworksOption): Config {
+  const a = simNetwork("a", heat.armed.a, false, {
+    minRooms: undefined,
+    onDelayMs: undefined,
+    minOnMs: undefined,
+    minOffMs: undefined,
+    maxOnMs: undefined,
+  });
+  const b = simNetwork("b", heat.armed.b, heat.invertB === true, SIM_B_TIMING);
+  const members = heat.members ?? START_MEMBERS;
+  const valves = new Map(
+    SLOTS.flatMap((s) => {
+      const member = members[s];
+      return member === null ? [] : [[VALVE_IDS[s], { heatNetwork: member }] as const];
+    }),
+  );
+  return {
+    ...config,
+    heatNetworks: heat.withoutB === true ? [a] : [a, b],
+    valves,
+    settings: { ...config.settings, heatNetwork: "a" },
+  };
+}
 
 /**
  * The document the user asks for: an entry for each of `a`, `b` and `c`, `b` on `alt`, each
  * schedule with its season weeks and house modes (`scheduleOf`), the plans' season starts, and the
  * two trackers (`TRACKER_REFS`) with the default house-mode settings. No level sets a child-lock
  * policy, unless `childLocks` is set: then room `a` is on it and schedule `alt` (room `b`'s) on
- * `when_away`, and room `c` stays on `off`.
+ * `when_away`, and room `c` stays on `off`. No heat network is configured, unless `heatNetworks` is
+ * set (`withHeatNetworks`): then `a` is the house default with `input_boolean.sim_heat_a`, and `b`
+ * holds valve slot 1 by its valve entry, with `input_boolean.sim_heat_b`; and both schedules are
+ * `off` in Summer, so that a forced Summer holds the valves (the season hold).
  */
 export function modelConfig(
   schedules: Readonly<Record<ScheduleName, Variant>>,
@@ -688,14 +871,15 @@ export function modelConfig(
   options: ModelOptions = {},
 ): Config {
   const locks = options.childLocks;
+  const heated = options.heatNetworks !== undefined;
   const made = makeConfig({
     rooms: modelRooms([null, null]).map((r): Room =>
       locks !== undefined && r.id === "a" ? { ...r, childLock: locks, childLockSource: "room" } : r,
     ),
     holdWrites: hold,
     schedules: [
-      scheduleOf("default", schedules.default, undefined),
-      scheduleOf("alt", schedules.alt, locks === undefined ? undefined : "when_away"),
+      scheduleOf("default", schedules.default, undefined, heated),
+      scheduleOf("alt", schedules.alt, locks === undefined ? undefined : "when_away", heated),
     ],
   });
   const seasons = { ...made.settings.seasons, starts: SIM_SEASON_STARTS };
@@ -703,7 +887,11 @@ export function modelConfig(
     ...made.settings.houseModes,
     presence: { ...made.settings.houseModes.presence, trackers: TRACKER_REFS },
   };
-  const config = { ...made, settings: { ...made.settings, seasons, houseModes } };
+  const seasoned = { ...made, settings: { ...made.settings, seasons, houseModes } };
+  const config =
+    options.heatNetworks === undefined
+      ? seasoned
+      : withHeatNetworks(seasoned, options.heatNetworks);
   return intervalMs === undefined
     ? config
     : { ...config, settings: { ...config.settings, externalWriteIntervalMs: intervalMs } };
@@ -745,6 +933,10 @@ export function createRig(start: Initial, options: ModelOptions = {}): Rig {
   let placement: [RoomName | null, RoomName | null] = ["a", "b"];
   let schedules: Record<ScheduleName, Variant> = { default: 0, alt: 1 };
   let hold = false;
+  /** The heat networks asked for (`ModelOptions.heatNetworks`): the faults change them. */
+  let heat = options.heatNetworks;
+  const asked = (): ModelOptions =>
+    heat === undefined ? options : { ...options, heatNetworks: heat };
   const levels: Record<string, number> = { a: 20, b: 20 };
   const intervalMs = start.intervalMin * MINUTE_MS;
   const config = modelConfig(schedules, hold, intervalMs, options);
@@ -777,6 +969,7 @@ export function createRig(start: Initial, options: ModelOptions = {}): Rig {
   const joins: Join[] = [];
   const turns: TurnMade[] = [];
   const applied: AppliedFault[] = [];
+  const refusals: Refusal[] = [];
   let cut = false;
   const observers: ((info: StepInfo) => void)[] = [];
 
@@ -831,9 +1024,12 @@ export function createRig(start: Initial, options: ModelOptions = {}): Rig {
    */
   const submit = (): boolean => {
     sim.deliver();
-    const asked = modelConfig(schedules, hold, intervalMs, options);
-    const result = sim.planChange(configToRaw(asked));
-    if (!result.ok) return false;
+    const document = modelConfig(schedules, hold, intervalMs, asked());
+    const result = sim.planChange(configToRaw(document));
+    if (!result.ok) {
+      refusals.push({ at: sim.now(), code: result.refused.code });
+      return false;
+    }
     // A crash that cut the change leaves the saved revision behind the planned one.
     cut = sim.config().stored?.revision !== result.plan.stored.revision;
     return true;
@@ -1098,6 +1294,59 @@ export function createRig(start: Initial, options: ModelOptions = {}): Rig {
         sim.vacation({ from, until: from + fault.lengthMin * MINUTE_MS });
         return;
       }
+      case "output":
+        sim.setOutputFault(fault.net, fault.how);
+        return;
+      case "outputHand":
+        sim.switchOutput(fault.net, fault.on);
+        return;
+      case "arm":
+        // Arming is state in the stored config, not the document (D24): a refusal leaves nothing
+        // to undo.
+        sim.armNetwork(fault.net, fault.armed);
+        return;
+      case "member": {
+        const old = heat;
+        // A network that was deleted cannot be named: the user cannot ask for it.
+        if (old === undefined || (fault.net === "b" && old.withoutB === true)) return;
+        const members = [...(old.members ?? START_MEMBERS)] as [HeatNet | null, HeatNet | null];
+        members[fault.valve] = fault.net;
+        change(
+          () => {
+            heat = { ...old, members };
+          },
+          () => {
+            heat = old;
+          },
+        );
+        return;
+      }
+      case "dropNetwork": {
+        const old = heat;
+        if (old === undefined || old.withoutB === true) return;
+        // The entries that name `b` go with it.
+        const members = (old.members ?? START_MEMBERS).map((member) =>
+          member === "b" ? null : member,
+        ) as [HeatNet | null, HeatNet | null];
+        change(
+          () => {
+            heat = { ...old, members, withoutB: true };
+          },
+          () => {
+            heat = old;
+          },
+        );
+        return;
+      }
+      case "cold": {
+        levels[fault.room] = fault.celsius;
+        sim.setSensor(sensorOf(fault.room), { value: fault.celsius });
+        for (const s of SLOTS) {
+          if (placement[s] !== fault.room) continue;
+          sim.valve(VALVE_IDS[s]).setLocalTemperature(fault.celsius, sim.now());
+        }
+        return;
+      }
     }
   };
 
@@ -1117,7 +1366,8 @@ export function createRig(start: Initial, options: ModelOptions = {}): Rig {
     sim,
     turns,
     applied,
-    model: () => modelConfig(schedules, hold, intervalMs, options),
+    refusals,
+    model: () => modelConfig(schedules, hold, intervalMs, asked()),
     joins,
     onStep: (fn) => {
       observers.push(fn);

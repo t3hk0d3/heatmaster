@@ -10,6 +10,7 @@ import {
   WEEKDAYS,
   applyEvent,
   encodeDay,
+  entityIdOf,
   findProfile,
   fitted,
   forgetValve,
@@ -27,6 +28,7 @@ import {
   trackerHome,
   vacationCommand,
   validateConfig,
+  withHeatNetworkArmed,
   withRecord,
   withRoomChoice,
 } from "../../src/index.ts";
@@ -47,6 +49,7 @@ import type {
   Event,
   ForcedSeason,
   HouseChoice,
+  HeatOutputReading,
   HouseState,
   Inbox,
   Ledger,
@@ -119,6 +122,24 @@ export type LedgerFile =
   | Readonly<{ state: "corrupt" }>;
 
 export type LoggedEffect = Readonly<{ at: number; effect: Effect }>;
+
+/** The simulated heat networks' names: each has one output entity in Home Assistant. */
+export type HeatNet = "a" | "b";
+export const HEAT_NETS: readonly HeatNet[] = ["a", "b"];
+
+/** The output entity of a simulated network, without `ha:`. */
+export function simHeatEntity(net: HeatNet): string {
+  return `input_boolean.sim_heat_${net}`;
+}
+
+/**
+ * An output entity's fault: `ignore`, it stays as it is whatever it is sent; `unavailable`, Home
+ * Assistant shows it unavailable and it takes no command.
+ */
+export type OutputFault = "ok" | "ignore" | "unavailable";
+
+/** An output entity as Home Assistant holds it, and its fault. */
+export type SimHeatOutput = Readonly<{ state: "on" | "off" | "unavailable"; fault: OutputFault }>;
 
 export type ChangeResult =
   Readonly<{ ok: true; plan: ChangePlan }> | Readonly<{ ok: false; refused: ChangeRefused }>;
@@ -233,6 +254,22 @@ export type SimDriver = Readonly<{
   setTracker: (ref: string, state: string) => void;
   restoreValve: (valveId: string) => void;
   forgetValve: (valveId: string) => void;
+  /**
+   * A network's output entity in Home Assistant, off and without a fault at the start. The world
+   * reads it only while the stored config names it as an output and the `ha` link is up (D26). A
+   * `setHeatOutput` sets it unless its fault or the `ha` link being down stops it. Every step
+   * ticks, so the tick a change asks for is the next step's.
+   */
+  heatOutput: (net: HeatNet) => SimHeatOutput;
+  setOutputFault: (net: HeatNet, fault: OutputFault) => void;
+  /** A person switches the entity in Home Assistant; an unavailable one does not change. */
+  switchOutput: (net: HeatNet, on: boolean) => void;
+  /**
+   * Arms or disarms a network through the arm route (`withHeatNetworkArmed`): saved, as the runtime
+   * saves it; false when it is refused (the config unreadable, the network unknown or without
+   * outputs).
+   */
+  armNetwork: (networkId: string, armed: boolean) => boolean;
   /** The effects of one valve, optionally of one kind, with the time since the start. */
   effectsOf: (
     valveId: string,
@@ -304,6 +341,10 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   let faults: (() => void)[] = [];
   let restartingBridge = false;
   let crashAfter: number | undefined;
+  const outputs: Record<HeatNet, { on: boolean; fault: OutputFault }> = {
+    a: { on: false, fault: "ok" },
+    b: { on: false, fault: "ok" },
+  };
   let last: TickResult | undefined;
   let lastWorld: World | undefined;
   const log: LoggedEffect[] = [];
@@ -361,6 +402,30 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     return readings;
   };
 
+  /** What Home Assistant shows of a network's output entity. */
+  const shownOutput = (net: HeatNet): SimHeatOutput["state"] => {
+    const output = outputs[net];
+    if (output.fault === "unavailable") return "unavailable";
+    return output.on ? "on" : "off";
+  };
+
+  /** What the `ha` link reads of the output entities the stored config names (D26). */
+  const heatOutputReadings = (haUp: boolean): ReadonlyMap<string, HeatOutputReading> => {
+    const readings = new Map<string, HeatOutputReading>();
+    if (!haUp || configState !== "ok" || stored === undefined) return readings;
+    const named = new Set(
+      stored.config.heatNetworks.flatMap((network) =>
+        network.outputs.map((output) => entityIdOf(output.entity)),
+      ),
+    );
+    for (const net of HEAT_NETS) {
+      const entityId = simHeatEntity(net);
+      if (!named.has(entityId)) continue;
+      readings.set(entityId, { entityId, state: shownOutput(net) });
+    }
+    return readings;
+  };
+
   const buildWorld = (linkOverride?: Record<string, boolean>): World => {
     const devices = new Map<string, DeviceView>();
     for (const id of valves.keys()) {
@@ -399,7 +464,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       thermostats,
       outdoor: undefined,
       presence,
-      heatOutputs: new Map(),
+      heatOutputs: heatOutputReadings(haUp),
     };
   };
 
@@ -501,6 +566,12 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       case "dismissAway":
         // Home Assistant notices: the simulator has no Home Assistant; the log keeps them.
         return;
+      case "setHeatOutput": {
+        const net = HEAT_NETS.find((candidate) => simHeatEntity(candidate) === effect.entity);
+        if (net === undefined) throw new Error(`no simulated output ${effect.entity}`);
+        if (links.ha !== false && outputs[net].fault === "ok") outputs[net].on = effect.on;
+        return;
+      }
     }
   };
 
@@ -745,6 +816,24 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     },
     forgetValve(valveId) {
       executeAll(forgetValve(buildWorld(), valveId));
+    },
+    heatOutput: (net) => ({ state: shownOutput(net), fault: outputs[net].fault }),
+    setOutputFault(net, fault) {
+      outputs[net].fault = fault;
+    },
+    switchOutput(net, on) {
+      if (outputs[net].fault !== "unavailable") outputs[net].on = on;
+    },
+    armNetwork(networkId, armed) {
+      if (configState !== "ok" || stored === undefined) return false;
+      try {
+        const next = withHeatNetworkArmed(stored, networkId, armed);
+        if (next !== stored) executeAll([{ kind: "saveConfig", stored: next }]);
+        return true;
+      } catch (error) {
+        if (!(error instanceof ChangeRefused)) throw error;
+        return false;
+      }
     },
     effectsOf(valveId, kind) {
       return log

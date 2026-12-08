@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   BUCKET,
+  DEFAULT_HEAT_OUTPUT,
+  HEAT_OUTPUT_REPEAT_MS,
   REFILL_MS,
   SCHEDULE,
   START_TOKENS,
@@ -24,10 +26,12 @@ import {
   inSyncValve,
   recordedLedger,
   resolvedRooms,
+  simHeatEntity,
   simRoom,
   valveIdOf,
 } from "./driver.ts";
 import {
+  SIM_B_TIMING,
   SLOTS,
   TRACKER_REFS,
   VALVE_IDS,
@@ -43,17 +47,19 @@ import {
   factoryWeek,
   reported,
 } from "./valve.ts";
-import type { LoggedEffect, SimDriver } from "./driver.ts";
-import type { Initial, ModelOptions, Rig } from "./faults.ts";
+import type { HeatNet, LoggedEffect, SimDriver, SimHeatOutput } from "./driver.ts";
+import type { Fault, Initial, ModelOptions, Rig } from "./faults.ts";
 import type {
   Config,
   Effect,
+  HeatNetworkStatus,
   ProblemKind,
   Room,
   Schedule,
   SetPoint,
   SettingKey,
   Thermostat,
+  TickResult,
 } from "../../src/index.ts";
 import type { DayTexts, SimValve, ValveModel, ValveTruth, ValveWrite } from "./valve.ts";
 
@@ -2133,6 +2139,163 @@ describe("scenarios", () => {
       });
     });
 
+    describe("heat networks", () => {
+      const heat = { armed: { a: true, b: false } };
+      /** The plans' config with both networks, and no valve. */
+      const networked = (): SimDriver =>
+        createSimDriver({
+          config: modelConfig({ default: 0, alt: 1 }, false, undefined, { heatNetworks: heat }),
+          ledger: undefined,
+          valves: [],
+          sensors: [],
+        });
+
+      describe("reported", () => {
+        const base = createSimValve({
+          model: "trvzb",
+          nowMs: SIM_START_MS,
+          onSpeak: () => undefined,
+        }).truth();
+        /** A valve at setpoint 20 in `mode` whose own temperature is `localTemperature`. */
+        const truth = (mode: ValveTruth["mode"], localTemperature: number): ValveTruth => ({
+          ...base,
+          mode,
+          setpoint: 20,
+          localTemperature,
+        });
+        it("gives running_state heat while the valve is not off and below its setpoint", () => {
+          expect(reported("trvzb", truth("auto", 19.5)).running_state).toBe("heat");
+          expect(reported("trv_zbt", truth("heat", 19.5)).running_state).toBe("heat");
+        });
+        it("gives idle at its setpoint or above", () => {
+          expect(reported("trvzb", truth("auto", 20)).running_state).toBe("idle");
+        });
+        it("gives idle while off", () => {
+          expect(reported("trvzb", truth("off", 5)).running_state).toBe("idle");
+        });
+      });
+
+      describe("setLocalTemperature", () => {
+        it("sets the valve's temperature, and the valve speaks", () => {
+          const spoken: number[] = [];
+          const valve = createSimValve({
+            model: "trvzb",
+            nowMs: SIM_START_MS,
+            onSpeak: (_, nowMs) => spoken.push(nowMs),
+          });
+          valve.setLocalTemperature(4, SIM_START_MS + 1000);
+          expect(valve.truth().localTemperature).toBe(4);
+          expect(spoken).toEqual([SIM_START_MS + 1000]);
+        });
+      });
+
+      describe("heatOutput", () => {
+        it("is read only while the stored config names it and the ha link is up", () => {
+          const sim = networked();
+          expect([...sim.world().heatOutputs.values()]).toEqual([
+            { entityId: simHeatEntity("a"), state: "off" },
+            { entityId: simHeatEntity("b"), state: "off" },
+          ]);
+          sim.linkDown("ha");
+          expect(sim.world().heatOutputs.size).toBe(0);
+          const plain = createSimDriver({
+            config: modelConfig({ default: 0, alt: 1 }, false),
+            ledger: undefined,
+            valves: [],
+            sensors: [],
+          });
+          expect(plain.world().heatOutputs.size).toBe(0);
+        });
+        it("shows unavailable under that fault, and a person's switch moves it otherwise", () => {
+          const sim = networked();
+          sim.switchOutput("a", true);
+          expect(sim.heatOutput("a")).toEqual({ state: "on", fault: "ok" });
+          sim.setOutputFault("a", "unavailable");
+          sim.switchOutput("a", false);
+          expect(sim.heatOutput("a")).toEqual({ state: "unavailable", fault: "unavailable" });
+          sim.setOutputFault("a", "ok");
+          expect(sim.heatOutput("a").state).toBe("on");
+        });
+      });
+
+      describe("armNetwork", () => {
+        it("arms a network with outputs and saves it; refuses one the config does not hold", () => {
+          const sim = networked();
+          expect(sim.armNetwork("b", true)).toBe(true);
+          expect(sim.config().stored?.config.heatNetworks.map((n) => n.armed)).toEqual([
+            true,
+            true,
+          ]);
+          expect(sim.armNetwork("c", true)).toBe(false);
+        });
+      });
+
+      describe("modelConfig with heatNetworks", () => {
+        it("has a as the house default and valve slot 1 in b by its entry", () => {
+          const config = modelConfig({ default: 0, alt: 1 }, false, undefined, {
+            heatNetworks: { ...heat, invertB: true },
+          });
+          expect(config.settings.heatNetwork).toBe("a");
+          expect(
+            config.heatNetworks.map((n) => [
+              n.id,
+              n.armed,
+              n.outputs.map((o) => [o.entity, o.invert]),
+            ]),
+          ).toEqual([
+            ["a", true, [["ha:input_boolean.sim_heat_a", false]]],
+            ["b", false, [["ha:input_boolean.sim_heat_b", true]]],
+          ]);
+          expect([...config.valves]).toEqual([[VALVE_IDS[1], { heatNetwork: "b" }]]);
+        });
+      });
+
+      describe("the heat faults", () => {
+        /** The rig with both networks after its prelude. */
+        const preluded = (armed: Readonly<{ a: boolean; b: boolean }>): Rig => {
+          const initial: Initial = {
+            trvzbSelect: "local_temperature",
+            zbtSelect: "local_temperature",
+            zbtGroup: 1,
+            intervalMin: 5,
+            offsets: [0, 0],
+          };
+          const rig = createRig(initial, { heatNetworks: { armed } });
+          rig.run({ initial, steps: [] });
+          return rig;
+        };
+        it("member puts a valve in a network by its own entry, through an apply", () => {
+          const rig = preluded(heat.armed);
+          rig.apply({ k: "member", valve: 0, net: "b" });
+          expect([...(rig.sim.config().stored?.config.valves ?? [])]).toEqual([
+            [VALVE_IDS[0], { heatNetwork: "b" }],
+            [VALVE_IDS[1], { heatNetwork: "b" }],
+          ]);
+        });
+        it("dropNetwork is refused while b is armed", () => {
+          const rig = preluded({ a: false, b: true });
+          rig.apply({ k: "dropNetwork", net: "b" });
+          expect(rig.refusals.map((r) => r.code)).toEqual(["heat_network_armed"]);
+          expect(rig.model().heatNetworks.map((n) => n.id)).toEqual(["a", "b"]);
+        });
+        it("dropNetwork deletes b and the entries that name it while b is not armed", () => {
+          const rig = preluded(heat.armed);
+          rig.apply({ k: "dropNetwork", net: "b" });
+          const config = rig.sim.config().stored?.config;
+          expect(config?.heatNetworks.map((n) => n.id)).toEqual(["a"]);
+          expect(config?.valves.size).toBe(0);
+        });
+        it("cold sets the room's sensor and the valves placed in it", () => {
+          const rig = preluded(heat.armed);
+          rig.apply({ k: "cold", room: "a", celsius: 4 });
+          rig.step(STEP_MS);
+          expect(rig.sim.world().sensors.get("ha:sensor.a")?.value).toBe(4);
+          expect(rig.sim.valve(VALVE_IDS[0]).truth().localTemperature).toBe(4);
+          expect(rig.sim.valve(VALVE_IDS[1]).truth().localTemperature).toBe(19.5);
+        });
+      });
+    });
+
     describe("force", () => {
       /** The plans' config, with no valve: Winter starts on Tuesday 17 November. */
       const forcing = (): SimDriver =>
@@ -2424,6 +2587,382 @@ describe("scenarios", () => {
         sim.runTo(MINUTE_MS);
         expect(sim.memory().valves.size).toBe(1);
         expect(sim.inbox().states.size).toBe(1);
+      });
+    });
+  });
+});
+
+// Heat networks (plan 4a) ------------------------------------------------------------------------
+
+describe("simulator", () => {
+  describe("fixed plans", () => {
+    /**
+     * At noon, when a plan starts, room `a`'s valve runs (19.5 °C against 20), so `a` wants heat
+     * from the prelude on; room `b` is above its target and its valve does not run. A room made
+     * warmer (`cold` to 22 °C) stops wanting heat; one made colder by 0.4 °C or more opens a window
+     * for 30 min (the temperature drop) before it calls.
+     */
+    const start: Initial = {
+      trvzbSelect: "local_temperature",
+      zbtSelect: "local_temperature",
+      zbtGroup: 1,
+      intervalMin: 5,
+      offsets: [0, 0],
+    };
+    /** Network `a`'s timings: the house defaults. */
+    const NET_A = DEFAULT_HEAT_OUTPUT;
+    const ENTITY_A = simHeatEntity("a");
+
+    /** One step of a heat plan: both output entities and the tick's result, after the step. */
+    type Seen = Readonly<{
+      at: number;
+      a: SimHeatOutput["state"];
+      b: SimHeatOutput["state"];
+      result: TickResult;
+    }>;
+    type HeatRun = Readonly<{ rig: Rig; seen: Seen[] }>;
+
+    /**
+     * A rig with heat networks `a` and `b`, armed as `armed`, that keeps every step; the faults
+     * `first` are applied before the plan (and its prelude) runs.
+     */
+    function heatRig(
+      armed: Readonly<{ a: boolean; b: boolean }>,
+      first: readonly Fault[] = [],
+    ): HeatRun {
+      const rig = createRig(start, { heatNetworks: { armed } });
+      const seen: Seen[] = [];
+      rig.onStep(({ result }) => {
+        const { sim } = rig;
+        seen.push({
+          at: sim.now(),
+          a: sim.heatOutput("a").state,
+          b: sim.heatOutput("b").state,
+          result,
+        });
+      });
+      for (const fault of first) rig.apply(fault);
+      return { rig, seen };
+    }
+
+    function runSteps(rig: Rig, steps: readonly Fault[]): void {
+      rig.run({ initial: start, steps });
+    }
+
+    /** Steps until `net`'s entity shows `state`, at most `limitMs`; when it does, or undefined. */
+    function until(
+      rig: Rig,
+      net: HeatNet,
+      state: SimHeatOutput["state"],
+      limitMs: number,
+    ): number | undefined {
+      const end = rig.sim.now() + limitMs;
+      while (rig.sim.now() < end) {
+        rig.step(STEP_MS);
+        if (rig.sim.heatOutput(net).state === state) return rig.sim.now();
+      }
+      return undefined;
+    }
+
+    /** Each change of `net`'s entity over the steps kept, from `from` on. */
+    function flips(
+      seen: readonly Seen[],
+      net: HeatNet,
+      from = 0,
+    ): readonly Readonly<{ at: number; state: string }>[] {
+      const out: { at: number; state: string }[] = [];
+      let last: string | undefined;
+      for (const s of seen) {
+        if (s.at < from) continue;
+        if (last !== undefined && s[net] !== last) out.push({ at: s.at, state: s[net] });
+        last = s[net];
+      }
+      return out;
+    }
+
+    /** The setHeatOutput commands for `entity` in the log, from `from` on. */
+    function commands(rig: Rig, entity: string, from = 0): readonly LoggedEffect[] {
+      return rig.sim
+        .log()
+        .filter(
+          ({ at, effect }) =>
+            at >= from && effect.kind === "setHeatOutput" && effect.entity === entity,
+        );
+    }
+
+    function raises(s: Seen, kind: ProblemKind, id: string): boolean {
+      return s.result.problems.some((p) => p.kind === kind && p.subject.id === id);
+    }
+
+    function statusOf(s: Seen, networkId: string): HeatNetworkStatus | undefined {
+      return s.result.heat?.find((n) => n.networkId === networkId);
+    }
+
+    /** Steps until both entities show on, at most `limitMs`; whether they do. */
+    function untilBoth(rig: Rig, limitMs: number): boolean {
+      const end = rig.sim.now() + limitMs;
+      const both = () =>
+        rig.sim.heatOutput("a").state === "on" && rig.sim.heatOutput("b").state === "on";
+      while (rig.sim.now() < end && !both()) rig.step(STEP_MS);
+      return both();
+    }
+
+    /** `once(build)` builds the plan the first time a test asks for it. */
+    function once<T>(build: () => T): () => T {
+      let built: T | undefined;
+      return () => (built ??= build());
+    }
+
+    describe("With a armed and room a cold to 4 °C in Summer", () => {
+      it("a's entity turns on within on_delay plus min_off plus one step", () => {
+        const { rig } = heatRig({ a: true, b: false });
+        runSteps(rig, [
+          { k: "force", season: "summer" },
+          { k: "wait", seconds: 1800 },
+        ]);
+        // The season hold holds room a's valves: `a` no longer wants heat.
+        expect(rig.sim.lastResult()?.rooms.get("a")?.heatRequest?.heldOff).toBe("season");
+        expect(rig.sim.heatOutput("a").state).toBe("off");
+        const coldAt = rig.sim.now();
+        rig.apply({ k: "cold", room: "a", celsius: 4 });
+        const onAt = until(rig, "a", "on", HOUR_MS);
+        expect(onAt).toBeDefined();
+        expect((onAt ?? Infinity) - coldAt).toBeLessThanOrEqual(
+          NET_A.onDelayMs + NET_A.minOffMs + STEP_MS,
+        );
+      });
+    });
+
+    describe("With a armed and demand for 6 h 10 min", () => {
+      const plan = once((): HeatRun => {
+        const run = heatRig({ a: true, b: false });
+        runSteps(run.rig, [{ k: "wait", seconds: (6 * HOUR_MS + 10 * MINUTE_MS) / 1000 }]);
+        return run;
+      });
+      /** The first on, the off after it and the on after that. */
+      const pulse = () => {
+        const changes = flips(plan().seen, "a");
+        const on = changes.find((c) => c.state === "on");
+        const off = changes.find((c) => c.state === "off" && c.at > (on?.at ?? Infinity));
+        const again = changes.find((c) => c.state === "on" && c.at > (off?.at ?? Infinity));
+        if (on === undefined || off === undefined || again === undefined) {
+          throw new Error(`no pulse in ${JSON.stringify(changes)}`);
+        }
+        return { on: on.at, off: off.at, again: again.at };
+      };
+
+      it("a's entity turns off at 6 h and on again after min_off", () => {
+        const { on, off, again } = pulse();
+        expect(off - on).toBeGreaterThanOrEqual(NET_A.maxOnMs);
+        expect(off - on).toBeLessThanOrEqual(NET_A.maxOnMs + STEP_MS);
+        expect(again - off).toBeGreaterThanOrEqual(NET_A.minOffMs);
+        expect(again - off).toBeLessThanOrEqual(NET_A.minOffMs + STEP_MS);
+      });
+
+      it("heat_output_max_on is raised during the pulse", () => {
+        const { off, again } = pulse();
+        const during = plan().seen.filter((s) => s.at >= off && s.at < again);
+        expect(during.length).toBeGreaterThan(0);
+        expect(during.filter((s) => !raises(s, "heat_output_max_on", "a"))).toEqual([]);
+      });
+    });
+
+    describe("With a armed, on, then a restart with sensors live and every valve asleep", () => {
+      const plan = once(() => {
+        const run = heatRig({ a: true, b: false });
+        const { rig } = run;
+        runSteps(rig, [{ k: "wait", seconds: 1200 }]);
+        expect(rig.sim.heatOutput("a").state).toBe("on");
+        // Room a no longer wants heat: only the hold keeps the output on.
+        rig.apply({ k: "cold", room: "a", celsius: 22 });
+        for (const valve of SLOTS) rig.apply({ k: "sleep", valve });
+        const restartAt = rig.sim.now();
+        rig.apply({ k: "restart" });
+        rig.advance(NET_A.staleAfterMs + 10 * MINUTE_MS);
+        return { ...run, restartAt };
+      });
+
+      it("a's entity stays on with reason start_hold", () => {
+        const { seen, restartAt } = plan();
+        const held = seen.filter((s) => s.at > restartAt && s.at < restartAt + NET_A.staleAfterMs);
+        expect(held.length).toBeGreaterThan(0);
+        expect(
+          held.filter((s) => s.a !== "on" || statusOf(s, "a")?.reason !== "start_hold"),
+        ).toEqual([]);
+      });
+
+      it("no setHeatOutput off goes out before every valve is heard or stale_after passes", () => {
+        const { rig, restartAt } = plan();
+        const offs = commands(rig, ENTITY_A, restartAt).filter(
+          ({ effect }) => effect.kind === "setHeatOutput" && !effect.on,
+        );
+        // The valves sleep on: once stale_after has passed, the warm room turns the output off.
+        expect(offs.length).toBeGreaterThan(0);
+        expect(offs[0]?.at ?? 0).toBeGreaterThanOrEqual(restartAt + NET_A.staleAfterMs);
+      });
+    });
+
+    describe("With a armed, on, sensors live, and the z2m link down and up again", () => {
+      it("a's entity stays on while the valves are unknown", () => {
+        const { rig, seen } = heatRig({ a: true, b: false });
+        runSteps(rig, [{ k: "wait", seconds: 1200 }]);
+        expect(rig.sim.heatOutput("a").state).toBe("on");
+        const downAt = rig.sim.now();
+        rig.apply({ k: "link", name: "z2m", up: false });
+        // Room a no longer wants heat: only the hold keeps the output on.
+        rig.apply({ k: "cold", room: "a", celsius: 22 });
+        rig.advance(5 * MINUTE_MS);
+        rig.apply({ k: "link", name: "z2m", up: true });
+        rig.advance(30 * MINUTE_MS);
+        const unknown = seen.filter(
+          (s) =>
+            s.at > downAt &&
+            s.result.rooms.get("a")?.valves.find((v) => v.valveId === VALVE_IDS[0])?.liveness ===
+              "unknown",
+        );
+        expect(unknown.length).toBeGreaterThan(0);
+        expect(unknown.filter((s) => s.a !== "on").map((s) => s.at - downAt)).toEqual([]);
+        // Once the valves are heard again, the warm room lets the output go off.
+        expect(seen.some((s) => s.at > downAt && s.a === "off")).toBe(true);
+      });
+    });
+
+    describe("With a armed and the output fault ignore", () => {
+      const plan = once((): HeatRun => {
+        const run = heatRig({ a: true, b: false }, [{ k: "output", net: "a", how: "ignore" }]);
+        runSteps(run.rig, [{ k: "wait", seconds: 900 }]);
+        return run;
+      });
+
+      it("heat_output_not_following is raised after the third command", () => {
+        const { rig, seen } = plan();
+        const sent = commands(rig, ENTITY_A).map(({ at }) => at);
+        const third = sent[2];
+        expect(third).toBeDefined();
+        const raised = seen.filter((s) => raises(s, "heat_output_not_following", ENTITY_A));
+        expect(raised.length).toBeGreaterThan(0);
+        expect(raised[0]?.at ?? 0).toBeGreaterThanOrEqual(
+          (third ?? Infinity) + HEAT_OUTPUT_REPEAT_MS,
+        );
+      });
+
+      it("commands are at least 60 s apart", () => {
+        const sent = commands(plan().rig, ENTITY_A).map(({ at }) => at);
+        expect(sent.length).toBeGreaterThan(3);
+        const gaps = sent.slice(1).map((at, i) => at - (sent[i] ?? 0));
+        expect(gaps.filter((gap) => gap < HEAT_OUTPUT_REPEAT_MS)).toEqual([]);
+      });
+    });
+
+    describe("With a armed and the output fault unavailable", () => {
+      const plan = once((): HeatRun => {
+        const run = heatRig({ a: true, b: false }, [{ k: "output", net: "a", how: "unavailable" }]);
+        runSteps(run.rig, [{ k: "wait", seconds: 900 }]);
+        return run;
+      });
+
+      it("heat_output_missing is raised", () => {
+        const last = plan().seen.at(-1);
+        expect(last !== undefined && raises(last, "heat_output_missing", ENTITY_A)).toBe(true);
+        expect(last === undefined ? undefined : statusOf(last, "a")?.on).toBe(true);
+      });
+
+      it("no setHeatOutput goes out", () => {
+        const sent = plan()
+          .rig.sim.log()
+          .filter(({ effect }) => effect.kind === "setHeatOutput");
+        expect(sent).toEqual([]);
+      });
+    });
+
+    describe("With a armed and a person switching a's entity off while a is on", () => {
+      it("a's entity is on again within one step plus 60 s", () => {
+        const { rig } = heatRig({ a: true, b: false });
+        runSteps(rig, [{ k: "wait", seconds: 1200 }]);
+        expect(rig.sim.heatOutput("a").state).toBe("on");
+        const switchedAt = rig.sim.now();
+        rig.apply({ k: "outputHand", net: "a", on: false });
+        expect(rig.sim.heatOutput("a").state).toBe("off");
+        const onAt = until(rig, "a", "on", 10 * MINUTE_MS);
+        expect((onAt ?? Infinity) - switchedAt).toBeLessThanOrEqual(
+          STEP_MS + HEAT_OUTPUT_REPEAT_MS,
+        );
+      });
+    });
+
+    describe("With both armed and a room split across a and b, below target", () => {
+      it("both entities turn on", () => {
+        // Both rooms warm, then the TRV-ZBT (in b by its entry) moves to room a.
+        const { rig } = heatRig({ a: true, b: true }, [
+          { k: "cold", room: "a", celsius: 22 },
+          { k: "cold", room: "b", celsius: 22 },
+        ]);
+        runSteps(rig, [
+          { k: "place", valve: 1, room: "a" },
+          { k: "wait", seconds: 3600 },
+        ]);
+        const room = rig.sim.lastResult()?.rooms.get("a");
+        expect(room?.valves.map((v) => [v.valveId, v.membership, v.heatNetwork])).toEqual([
+          [VALVE_IDS[0], "managed", "a"],
+          [VALVE_IDS[1], "managed", "b"],
+        ]);
+        expect([rig.sim.heatOutput("a").state, rig.sim.heatOutput("b").state]).toEqual([
+          "off",
+          "off",
+        ]);
+        rig.apply({ k: "cold", room: "a", celsius: 15 });
+        expect(untilBoth(rig, 2 * HOUR_MS)).toBe(true);
+        const request = rig.sim.lastResult()?.rooms.get("a")?.heatRequest;
+        expect([...(request?.networks ?? [])]).toEqual([
+          ["a", "below_target"],
+          ["b", "below_target"],
+        ]);
+      });
+    });
+
+    describe("With both armed and valve slot 1 moved from b to a while b is on", () => {
+      it("b's entity turns off no sooner than min_on after it turned on", () => {
+        const { rig, seen } = heatRig({ a: true, b: true });
+        runSteps(rig, [{ k: "wait", seconds: 600 }]);
+        expect(rig.sim.heatOutput("b").state).toBe("off");
+        rig.apply({ k: "cold", room: "b", celsius: 15 });
+        const onAt = until(rig, "b", "on", 2 * HOUR_MS);
+        expect(onAt).toBeDefined();
+        rig.apply({ k: "member", valve: 1, net: "a" });
+        expect(rig.refusals).toEqual([]);
+        rig.advance(20 * MINUTE_MS);
+        const off = flips(seen, "b", onAt).find((c) => c.state === "off");
+        expect(off).toBeDefined();
+        expect((off?.at ?? 0) - (onAt ?? 0)).toBeGreaterThanOrEqual(SIM_B_TIMING.minOnMs ?? 0);
+      });
+    });
+
+    describe("With b armed, on, and an apply deleting network b", () => {
+      const plan = once(() => {
+        const run = heatRig({ a: false, b: true });
+        const { rig } = run;
+        runSteps(rig, [{ k: "cold", room: "b", celsius: 15 }]);
+        expect(until(rig, "b", "on", 2 * HOUR_MS)).toBeDefined();
+        const refusedBefore = rig.refusals.length;
+        const droppedAt = rig.sim.now();
+        rig.apply({ k: "dropNetwork", net: "b" });
+        // b's room turns warm, then cold again (a window first, then a call).
+        rig.apply({ k: "cold", room: "b", celsius: 22 });
+        rig.advance(10 * MINUTE_MS);
+        rig.apply({ k: "cold", room: "b", celsius: 15 });
+        until(rig, "b", "on", 2 * HOUR_MS);
+        return { ...run, refused: rig.refusals.slice(refusedBefore), droppedAt };
+      });
+
+      it("the apply is refused with heat_network_armed", () => {
+        const { rig, refused } = plan();
+        expect(refused.map((r) => r.code)).toEqual(["heat_network_armed"]);
+        expect(rig.sim.config().stored?.config.heatNetworks.map((n) => n.id)).toEqual(["a", "b"]);
+      });
+
+      it("b keeps switching its entity", () => {
+        const { seen, droppedAt } = plan();
+        expect(flips(seen, "b", droppedAt).map((c) => c.state)).toEqual(["off", "on"]);
       });
     });
   });

@@ -136,6 +136,8 @@ export type SimValve = Readonly<{
   button: (nowMs: number) => void;
   /** Resets what a new battery resets, drops the queue, and reports. */
   batterySwap: (nowMs: number) => void;
+  /** The valve's own temperature changes (a cold or warm room); an awake valve reports. */
+  setLocalTemperature: (celsius: number, nowMs: number) => void;
   setSelfReports: (on: boolean, intervalMs?: number) => void;
   /** Decides the fate of each request handed to the valve; `undefined` means "land". */
   setPolicy: (
@@ -193,8 +195,12 @@ export function dayPayload(texts: DayTexts): Record<string, unknown> {
   return out;
 }
 
-/** The keys a valve reports by itself, in the form Zigbee2MQTT publishes them. */
+/**
+ * The keys a valve reports by itself, in the form Zigbee2MQTT publishes them. `running_state` is
+ * `heat` while the valve is not off and its own temperature is below its setpoint.
+ */
 export function reported(model: ValveModel, truth: ValveTruth): Record<string, unknown> {
+  const heating = truth.mode !== "off" && truth.localTemperature < truth.setpoint;
   const out: Record<string, unknown> = {
     [Z2M_KEYS.mode]: truth.mode,
     [Z2M_KEYS.setpoint]: truth.setpoint,
@@ -203,7 +209,7 @@ export function reported(model: ValveModel, truth: ValveTruth): Record<string, u
     [Z2M_KEYS.childLock]: truth.childLock,
     [Z2M_KEYS.select]: truth.select,
     local_temperature: truth.localTemperature,
-    running_state: "idle",
+    running_state: heating ? "heat" : "idle",
     battery: truth.battery,
   };
   if (model === "trv_zbt") out[Z2M_KEYS.activeGroup] = String(truth.activeGroup);
@@ -615,6 +621,10 @@ export function createSimValve(options: SimValveOptions): SimValve {
       phases = [];
       awake = true;
       speak({ cause: "rejoin", keys: undefined, wroteDays: false }, nowMs);
+    },
+    setLocalTemperature(celsius, nowMs) {
+      state.localTemperature = celsius;
+      if (awake) speak({ cause: "self", keys: undefined, wroteDays: false }, nowMs);
     },
     setSelfReports(on, intervalMs) {
       selfReports = on;
