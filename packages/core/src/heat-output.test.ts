@@ -209,19 +209,34 @@ describe("heat-output", () => {
       });
     });
     describe("With a fully decided, fresh tick between two link-ups", () => {
-      const first = heatHold(
-        network({ holdSince: NOW - 20 * MINUTE_MS }),
-        false,
-        false,
-        STALE_AFTER_MS,
-        NOW,
-      );
-      it("clears holdSince", () => {
-        expect(first.memory.holdSince).toBeUndefined();
-      });
-      it("so the next link-up holds again", () => {
+      it("clears holdSince, so the next link-up holds again", () => {
+        const memory = network({ holdSince: NOW - 20 * MINUTE_MS });
+        const first = heatHold(memory, false, false, STALE_AFTER_MS, NOW);
         const next = heatHold(first.memory, false, true, STALE_AFTER_MS, NOW + MINUTE_MS);
-        expect([next.holding, next.memory.holdSince]).toEqual([true, NOW + MINUTE_MS]);
+        expect([first.memory.holdSince, next.holding, next.memory.holdSince]).toEqual([
+          undefined,
+          true,
+          NOW + MINUTE_MS,
+        ]);
+      });
+    });
+    describe("With a fresh decided tick before, then inputs stale", () => {
+      it("does not hold (fail-safe applies)", () => {
+        const fresh = heatHold(network(), false, false, STALE_AFTER_MS, NOW);
+        const stale = heatHold(fresh.memory, true, false, STALE_AFTER_MS, NOW + 16 * MINUTE_MS);
+        const input = house({ stale: true, holding: stale.holding, failSafeOn: true });
+        const step = heatOutputStep(
+          output(true, 10 * MINUTE_MS),
+          stale.memory,
+          input,
+          TIMING,
+          NOW + 16 * MINUTE_MS,
+        );
+        expect([stale.holding, stale.memory.holdSince, step.reason]).toEqual([
+          false,
+          undefined,
+          "fail_safe",
+        ]);
       });
     });
   });
@@ -455,15 +470,30 @@ describe("heat-output", () => {
         expect(result.memory.unfollowed).toBe(1);
       });
     });
+    describe("With the third command sent", () => {
+      it("raises nothing yet", () => {
+        const result = command({ memory: remembered(true, 60_000, 2) });
+        expect([result.memory.unfollowed, result.problems]).toEqual([3, []]);
+      });
+    });
     describe("With unfollowed reaching 3", () => {
       it("raises heat_output_not_following with subject entity and data network", () => {
-        const result = command({ memory: remembered(true, 60_000, 2) });
+        const result = command({ memory: remembered(true, 60_000, 3) });
         expect([result.memory.unfollowed, result.problems]).toEqual([
-          3,
+          4,
           [problemHeatOutputNotFollowing(ENTITY, "a")],
         ]);
         expect(result.problems[0]?.subject).toEqual({ kind: "entity", id: ENTITY });
         expect(result.problems[0]?.data).toEqual({ network: "a" });
+      });
+    });
+    describe("With heat_output_not_following raised and the next repeat waiting", () => {
+      it("keeps raising it", () => {
+        const result = command({ memory: remembered(true, 30_000, 4) });
+        expect([result.command, result.problems]).toEqual([
+          undefined,
+          [problemHeatOutputNotFollowing(ENTITY, "a")],
+        ]);
       });
     });
     describe("With the entity matching after 3 unfollowed", () => {
@@ -485,6 +515,15 @@ describe("heat-output", () => {
       });
       it("resets unfollowed", () => {
         expect(result.memory.unfollowed).toBe(0);
+      });
+    });
+    describe("With the entity missing while writes are held", () => {
+      it("raises heat_output_missing", () => {
+        const result = command({
+          gates: { held: true, linkUp: true },
+          reading: reading("missing"),
+        });
+        expect(result.problems).toEqual([problemHeatOutputMissing(ENTITY, "a", "missing")]);
       });
     });
     describe("With the link down", () => {

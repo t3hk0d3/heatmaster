@@ -1737,6 +1737,26 @@ describe("thermostat", () => {
         }
       });
     });
+    describe("With a heat output since -1", () => {
+      it("thermostatStateToRaw throws a RangeError naming the network", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          heatOutputs: new Map([["a", { on: true, since: -1, pulse: false }]]),
+        };
+        expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
+        expect(() => thermostatStateToRaw(state)).toThrow("network a");
+      });
+    });
+    describe("With a network id __proto__", () => {
+      it("reads its entry back equal", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          heatOutputs: new Map([["__proto__", { on: true, since: 1000, pulse: false }]]),
+        };
+        const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
+        expect(thermostatStateFromRaw(raw)).toEqual(state);
+      });
+    });
     describe("With EMPTY_THERMOSTAT_STATE", () => {
       it("writes heat_outputs {}", () => {
         expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).heat_outputs).toEqual({});

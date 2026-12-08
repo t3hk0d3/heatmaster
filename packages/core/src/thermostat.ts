@@ -822,11 +822,13 @@ export function thermostatStateToRaw(state: ThermostatState): Record<string, unk
   for (const [roomId, hold] of state.houseHolds) {
     houseHolds[roomId] = instantsRaw(holdToRaw(hold), `the house hold of room ${roomId}`);
   }
-  const heatOutputs: Record<string, unknown> = {};
-  for (const [networkId, output] of state.heatOutputs) {
-    const raw = { on: output.on, since: output.since, pulse: output.pulse };
-    heatOutputs[networkId] = instantsRaw(raw, `the heat output of network ${networkId}`, ["since"]);
-  }
+  // Built from entries, so an id such as `__proto__` is an own key and not the prototype.
+  const heatOutputs = Object.fromEntries(
+    [...state.heatOutputs].map(([networkId, output]) => {
+      const raw = { on: output.on, since: output.since, pulse: output.pulse };
+      return [networkId, instantsRaw(raw, `the heat output of network ${networkId}`, ["since"])];
+    }),
+  );
   return {
     rooms,
     valves,

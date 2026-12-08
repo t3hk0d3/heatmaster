@@ -88,9 +88,11 @@ export function inputsStale(
 }
 
 /**
- * A network's start hold (D8). It runs while the inputs are stale or a valve is undecided, at most
- * `staleAfterMs` from `holdSince`, and ends (clearing `holdSince`) on a fresh, fully decided tick.
- * A missing memory is a start, with `holdSince` now.
+ * A network's start hold (D8). It begins only at a start (a missing memory, with `holdSince` now)
+ * or when a valve of the network is undecided (a start, a valve-transport `link_up`, a newly
+ * followed valve); stale inputs alone never begin one, so the fail-safe applies at once, but they
+ * continue one already running. It lasts at most `staleAfterMs` from `holdSince` and ends
+ * (clearing `holdSince`) on a fresh, fully decided tick.
  */
 export function heatHold(
   memory: HeatNetworkMemory | undefined,
@@ -104,9 +106,10 @@ export function heatHold(
     const cleared = known.holdSince === undefined ? known : { ...known, holdSince: undefined };
     return { holding: false, memory: cleared };
   }
-  const holdSince = known.holdSince ?? nowMs;
+  const holdSince = undecided ? (known.holdSince ?? nowMs) : known.holdSince;
   const held = holdSince === known.holdSince ? known : { ...known, holdSince };
-  return { holding: since(holdSince, nowMs) < staleAfterMs, memory: held };
+  const holding = holdSince !== undefined && since(holdSince, nowMs) < staleAfterMs;
+  return { holding, memory: held };
 }
 
 /**
@@ -198,10 +201,11 @@ function entityIdOf(ref: string): string {
  * output's `invert`, when the entity shows otherwise, the network is `armed`, writes are not held
  * and the link is up. A new value goes at once; the same value repeats at most every
  * `HEAT_OUTPUT_REPEAT_MS`. `unfollowed` counts the commands sent while the entity differs, and
- * resets on a match or when no command is allowed; at `HEAT_OUTPUT_NOT_FOLLOWING_AFTER`
- * `heat_output_not_following` is raised. An entity reading `missing` or `unavailable` raises
- * `heat_output_missing`, armed or not. With the link down, no reading, or a reading of another
- * entity, nothing is commanded or raised.
+ * resets on a match or when no command is allowed. Once `HEAT_OUTPUT_NOT_FOLLOWING_AFTER` of them
+ * have provably gone unfollowed (a repeat fell due after them), `heat_output_not_following` is
+ * raised, and it stays raised while the next repeat waits. An entity reading `missing` or
+ * `unavailable` raises `heat_output_missing`, armed or not. With the link down, no reading, or a
+ * reading of another entity, nothing is commanded or raised.
  */
 export function heatOutputCommand(
   networkId: string,
@@ -224,8 +228,9 @@ export function heatOutputCommand(
     memory: known.unfollowed === 0 ? known : { ...known, unfollowed: 0 },
     problems,
   });
+  // The latest command counted in `kept` has not yet had its repeat interval to be followed.
   const notFollowing = (kept: OutputMemory): readonly Problem[] =>
-    kept.unfollowed >= HEAT_OUTPUT_NOT_FOLLOWING_AFTER
+    kept.unfollowed - 1 >= HEAT_OUTPUT_NOT_FOLLOWING_AFTER
       ? [problemHeatOutputNotFollowing(entity, networkId)]
       : [];
   if (!gates.linkUp || reading?.entityId !== entity) return idle();
