@@ -12,12 +12,17 @@ import type {
   HouseStatus,
   PlannedWrite,
   Problem,
-  RoomStatus,
   SeasonStatus,
   ValveStatus,
 } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
-import type { DeviceSnapshot, RoomSnapshot, SensorSnapshot, Snapshot } from "./runtime.ts";
+import type {
+  DeviceSnapshot,
+  RoomSnapshot,
+  RoomStatusSnapshot,
+  SensorSnapshot,
+  Snapshot,
+} from "./runtime.ts";
 import { planView, stateView } from "./views.ts";
 
 const A = "z2m:0xa1";
@@ -60,7 +65,11 @@ function valveStatus(id: string, over: Partial<ValveStatus> = {}): ValveStatus {
   };
 }
 
-function status(roomId: string, valves: readonly ValveStatus[], over: Partial<RoomStatus> = {}) {
+function status(
+  roomId: string,
+  valves: readonly ValveStatus[],
+  over: Partial<RoomStatusSnapshot> = {},
+) {
   return {
     roomId,
     currentTemperature: 19.5,
@@ -83,7 +92,7 @@ function status(roomId: string, valves: readonly ValveStatus[], over: Partial<Ro
     valves,
     heatRequest: undefined,
     ...over,
-  } satisfies RoomStatus;
+  } satisfies RoomStatusSnapshot;
 }
 
 function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
@@ -134,6 +143,7 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     season: undefined,
     houseMode: undefined,
     childLock: undefined,
+    heat: undefined,
     ...over,
   };
 }

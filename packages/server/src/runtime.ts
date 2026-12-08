@@ -20,6 +20,7 @@ import {
   clampThermostatState,
   configToRaw,
   describeValue,
+  entityIdOf,
   exportBucket,
   findProfile,
   forgetValve as coreForgetValve,
@@ -54,6 +55,7 @@ import {
   vacationCommand as coreVacationCommand,
   validateConfig,
   withHaEdit,
+  withHeatNetworkArmed,
   withHold,
   withHouseChildLock,
   withRoomChoice,
@@ -77,6 +79,9 @@ import type {
   Group,
   HaChange,
   HaEdit,
+  HeatNetworkStatus,
+  HeatRequest,
+  HeatRequestReason,
   HouseChoice,
   HouseInput,
   HouseStatus,
@@ -172,6 +177,16 @@ export type ApplyOptions = Readonly<{
   overwriteUnreadable: boolean;
 }>;
 
+/** A room's heat request as the snapshot holds it, JSON like the rest: `networks` is a record. */
+export type HeatRequestSnapshot = Readonly<
+  Omit<HeatRequest, "networks"> & { networks: Readonly<Record<string, HeatRequestReason>> }
+>;
+
+/** A room status as the snapshot holds it: its heat request in its JSON form. */
+export type RoomStatusSnapshot = Readonly<
+  Omit<RoomStatus, "heatRequest"> & { heatRequest: HeatRequestSnapshot | undefined }
+>;
+
 /**
  * One room of the membership: the accepted one while the house is live, the saved one while it is
  * frozen or unlinked. `managed` is false while unlinked and when the config has no schedule.
@@ -194,7 +209,7 @@ export type RoomSnapshot = Readonly<{
    * The room entry's own child-lock policy; undefined when it has none or the config is unreadable.
    */
   childLockSetting: ChildLockPolicy | undefined;
-  status: RoomStatus | undefined;
+  status: RoomStatusSnapshot | undefined;
 }>;
 
 export type DeviceSnapshot = Readonly<{
@@ -275,6 +290,12 @@ export type Snapshot = Readonly<{
   houseMode: HouseStatus | undefined;
   /** The house's child-lock policy; undefined while the config is unreadable. */
   childLock: ChildLockPolicy | undefined;
+  /**
+   * The heat networks as the last tick found them (`TickResult.heat`); undefined before it and
+   * while the config or the state file is unreadable. A tick whose state save failed keeps the
+   * previous tick's (R20).
+   */
+  heat: readonly HeatNetworkStatus[] | undefined;
 }>;
 
 export type HeatmasterRuntime = Readonly<{
@@ -295,6 +316,13 @@ export type HeatmasterRuntime = Readonly<{
   /** Saves the stored config without its upgrade report; the revision is unchanged. */
   dismissUpgrade(): Promise<void>;
   setHold(on: boolean): Promise<void>;
+  /**
+   * Arms or disarms a heat network (`withHeatNetworkArmed`) and saves it; then a tick. Refuses
+   * with `config_unreadable` or `config_missing`; `ChangeRefused` propagates
+   * (`heat_network_unknown`, `heat_network_no_outputs`). A disarm whose save fails rejects, and the
+   * world reads the network disarmed until a later save holds it disarmed (D25).
+   */
+  setHeatNetworkArmed(networkId: string, armed: boolean): Promise<void>;
   /**
    * Changes a room's thermostat (`thermostatCommand`) and saves it; then a tick. `ChangeRefused`
    * propagates; a failed save rejects and leaves the room as it was (R20).
@@ -355,6 +383,11 @@ export type EffectContext = Readonly<{
   notifyAway: () => Promise<void>;
   /** Dismisses it; never rejects. */
   dismissAway: () => Promise<void>;
+  /**
+   * Switches a heat output (an entity id without `ha:`). Never rejects: the command is logged at
+   * debug and a failure at warn by the callee (D18).
+   */
+  switchHeatOutput: (entity: string, on: boolean) => Promise<void>;
 }>;
 
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
@@ -508,9 +541,12 @@ export async function executeEffects(
           );
           break;
         }
-        case "setHeatOutput":
-          // Plan 4a, Task 7 switches the output; until then nothing is commanded.
+        case "setHeatOutput": {
+          // As the notices (D12): never behind a failed save, and never awaited.
+          if (dropped) continue;
+          void context.switchHeatOutput(effect.entity, effect.on).catch(() => undefined);
           break;
+        }
         case "saveThermostats": {
           if (dropped) continue;
           try {
@@ -554,12 +590,18 @@ export async function executeEffects(
   return { error, unsent, unpushed, held, stores };
 }
 
-/**
- * A room status as the snapshot holds it, JSON like the rest: without its heat request, whose
- * `networks` is a map, until plan 4a's Task 8 gives the snapshot a JSON form of it.
- */
-function snapshotStatus(status: RoomStatus | undefined): RoomStatus | undefined {
-  return status === undefined ? undefined : { ...status, heatRequest: undefined };
+/** A room status as the snapshot holds it, JSON like the rest: see `RoomStatusSnapshot`. */
+function snapshotStatus(status: RoomStatus | undefined): RoomStatusSnapshot | undefined {
+  if (status === undefined) return undefined;
+  const request = status.heatRequest;
+  return {
+    ...status,
+    heatRequest:
+      request === undefined
+        ? undefined
+        : // Own data properties only, whatever the id: no key reaches the prototype.
+          { ...request, networks: Object.fromEntries(request.networks) },
+  };
 }
 
 // ---- the runtime ---------------------------------------------------------------------------------
@@ -570,6 +612,7 @@ type TickRecord = Readonly<{
   rooms: ReadonlyMap<string, RoomStatus>;
   season: SeasonStatus | undefined;
   house: HouseStatus | undefined;
+  heat: readonly HeatNetworkStatus[] | undefined;
   problems: readonly Problem[];
   pending: readonly Pending[];
   timeZone: string;
@@ -749,6 +792,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   let ledger: Ledger | undefined;
   let copyRecords = 0;
   let forcedHold = false;
+  /**
+   * The networks whose disarm could not be saved (D25): the world reads them disarmed until a
+   * saved config holds them disarmed, or `setHeatNetworkArmed` arms one again.
+   */
+  const forcedDisarm = new Set<string>();
   let inbox: Inbox = { states: new Map(), memory: EMPTY_MEMORY };
   const lastPayloads = new Map<string, Readonly<Record<string, unknown>>>();
   let followed = new Map<string, ReadonlySet<string>>();
@@ -904,11 +952,29 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     return forcedHold || readableStored()?.config.settings.holdWrites === true;
   }
 
-  /** The stored config as the world sees it: hold forced on after a failed `setHold(true)`. */
+  /**
+   * The stored config as the world sees it: hold forced on after a failed `setHold(true)`, and
+   * each network of `forcedDisarm` disarmed.
+   */
   function worldStored(): StoredConfig | undefined {
-    if (stored === undefined || !forcedHold) return stored;
-    const settings = { ...stored.config.settings, holdWrites: true };
-    return { ...stored, config: { ...stored.config, settings } };
+    if (stored === undefined) return stored;
+    let config = stored.config;
+    if (forcedHold) config = { ...config, settings: { ...config.settings, holdWrites: true } };
+    if (config.heatNetworks.some((network) => network.armed && forcedDisarm.has(network.id))) {
+      const heatNetworks = config.heatNetworks.map((network) =>
+        network.armed && forcedDisarm.has(network.id) ? { ...network, armed: false } : network,
+      );
+      config = { ...config, heatNetworks };
+    }
+    return config === stored.config ? stored : { ...stored, config };
+  }
+
+  /** Drops the forced disarm of every network that the saved config holds disarmed or not at all. */
+  function settleForcedDisarm(saved: StoredConfig): void {
+    for (const networkId of forcedDisarm) {
+      const network = saved.config.heatNetworks.find((candidate) => candidate.id === networkId);
+      if (network?.armed !== true) forcedDisarm.delete(networkId);
+    }
   }
 
   function linkStates(): Record<string, boolean> {
@@ -1302,8 +1368,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
-      // Plan 4a, Task 7 reads the output entities.
-      heatOutputs: new Map(),
+      heatOutputs: ha?.heatOutputs() ?? new Map(),
     };
   }
 
@@ -1376,6 +1441,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ha.watchOutdoor(source === undefined ? undefined : entityOf(source), windowMs);
       const { trackers, keepHome, homeZones } = houseModes.presence;
       ha.watchPresence(entitiesOf(trackers), entitiesOf(keepHome), entitiesOf(homeZones));
+      const outputs = new Set<string>();
+      for (const network of config?.heatNetworks ?? []) {
+        for (const output of network.outputs) outputs.add(entityIdOf(output.entity));
+      }
+      ha.watchHeatOutputs(outputs);
     }
     placeAgainIfChanged();
   }
@@ -1507,6 +1577,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       onConfigSaved: (saved) => {
         stored = saved;
         configState = "ok";
+        settleForcedDisarm(saved);
       },
       onThermostatsSaved: (saved) => {
         thermostats = saved;
@@ -1518,7 +1589,22 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       dismiss: dismissWindowOpen,
       notifyAway,
       dismissAway,
+      switchHeatOutput,
     };
+  }
+
+  /** Switches a heat output (D12, D18); a failure is logged and not retried here. */
+  async function switchHeatOutput(entity: string, on: boolean): Promise<void> {
+    if (ha === undefined) {
+      log.warn("a heat output was not switched: there is no Home Assistant link", { entity, on });
+      return;
+    }
+    log.debug("switching a heat output", { entity, on });
+    try {
+      await ha.switchHeatOutput(entity, on);
+    } catch (error) {
+      log.warn("switching a heat output failed", { entity, on, error: errorText(error) });
+    }
   }
 
   /** The window-limit notice of a room (W7); a failure is logged and not retried. */
@@ -1727,11 +1813,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   }
 
   /**
-   * A save of the config made by `tick` holds the real config, not the one with the hold forced
-   * on after a failed `setHold(true)`: the forced hold is not the user's choice.
+   * A save of the config made by `tick` holds the real config, not the world's with the hold forced
+   * on after a failed `setHold(true)` or a network forced disarmed (D25): what is forced is the
+   * world's, and is saved only by its own change.
    */
-  function withoutForcedHold(result: TickResult, worldConfig: Config | undefined): TickResult {
-    if (!forcedHold || stored === undefined) return result;
+  function withoutForced(result: TickResult, worldConfig: Config | undefined): TickResult {
+    if (stored === undefined || worldConfig === stored.config) return result;
     const effects = result.effects.map((effect) =>
       effect.kind === "saveConfig" && effect.stored.config === worldConfig
         ? { ...effect, stored: { ...effect.stored, config: stored?.config ?? worldConfig } }
@@ -1760,7 +1847,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     checkJump(nowMs);
     const world = buildWorld(nowMs);
     const given = tick(world);
-    const result = withoutForcedHold(given, world.stored?.config);
+    const result = withoutForced(given, world.stored?.config);
     keepClamped(nowMs);
     inbox = { ...inbox, memory: result.memory };
     const previous = lastTick;
@@ -1777,6 +1864,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       rooms: uncommitted ? (previous?.rooms ?? new Map()) : result.rooms,
       season: uncommitted ? previous?.season : result.season,
       house: uncommitted ? previous?.house : result.house,
+      heat: uncommitted ? previous?.heat : result.heat,
       problems: result.problems,
       pending: result.pending,
       timeZone: world.now.timeZoneId,
@@ -2085,6 +2173,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       season: lastTick?.season,
       houseMode: lastTick?.house,
       childLock: readable?.config.settings.childLock,
+      heat: lastTick?.heat,
     };
   }
 
@@ -2445,6 +2534,27 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
         if (outcome.error === undefined) forcedHold = false;
         else if (on) forcedHold = true;
+        await runTick();
+        raise(outcome);
+      });
+    },
+
+    setHeatNetworkArmed(networkId, armed) {
+      if (!started || stopping) return Promise.reject(notStarted());
+      return withLock(async () => {
+        requireStarted();
+        if (configState === "unreadable" || (configState === "ok" && stored === undefined)) {
+          throw new HeatmasterError("config_unreadable");
+        }
+        if (stored === undefined) throw new HeatmasterError("config_missing");
+        const next = withHeatNetworkArmed(stored, networkId, armed);
+        if (next === stored) {
+          // Arming a network the file holds armed ends its forced disarm: the user chose it.
+          if (armed && forcedDisarm.delete(networkId)) await runTick();
+          return;
+        }
+        const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
+        if (outcome.error !== undefined && !armed) forcedDisarm.add(networkId);
         await runTick();
         raise(outcome);
       });

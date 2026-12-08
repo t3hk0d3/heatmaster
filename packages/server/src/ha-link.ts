@@ -2,10 +2,12 @@
  * The optional Home Assistant link: the house's settings, the registries, the states of the room
  * sensors, the window contacts, the outdoor source and the presence entities (trackers, keep-home
  * entities, home zones), and the recorder history (`history/history_during_period`) of the outdoor
- * source and of the trackers, over Home Assistant's websocket and, for liveness, its REST API.
- * Its only writes are the five label commands of `writeLabels` (`LABEL_COMMANDS`) and the service
- * calls `persistent_notification.create` and `persistent_notification.dismiss` (`notify`,
- * `dismiss`). It is never used for valves.
+ * source and of the trackers, the states of the heat outputs, over Home Assistant's websocket and,
+ * for liveness, its REST API. Its only writes are the five label commands of `writeLabels`
+ * (`LABEL_COMMANDS`) and the service calls `persistent_notification.create` and
+ * `persistent_notification.dismiss` (`notify`, `dismiss`), and `switch.turn_on`/`turn_off` and
+ * `input_boolean.turn_on`/`turn_off` on a heat output (`switchHeatOutput`). It is never used for
+ * valves.
  */
 
 import type {
@@ -14,6 +16,7 @@ import type {
   HaArea,
   HaEntity,
   HaSnapshot,
+  HeatOutputReading,
   LabelOp,
   OutdoorReading,
   OutdoorSample,
@@ -30,6 +33,7 @@ import {
   type Connection,
 } from "home-assistant-js-websocket";
 import type { Clock } from "./clock.ts";
+import { HeatmasterError } from "./errors.ts";
 
 /** `url` is Home Assistant's base address; the library adds `/api/websocket`, REST is `<url>/api`. */
 export type HaOptions = Readonly<{ url: string; token: string }> | undefined;
@@ -97,7 +101,10 @@ export type HaLink = Readonly<{
    * its instant, kept through `unavailable` and `unknown`. Undefined while there is no state.
    */
   contact(entityId: string): ContactReading | undefined;
-  /** `persistent_notification.create`; rejects when the link is down or Home Assistant errs. */
+  /**
+   * `persistent_notification.create`; rejects with a `HeatmasterError` whose code is `link_down`,
+   * `timeout` or Home Assistant's own.
+   */
   notify(id: string, title: string, message: string): Promise<void>;
   /** `persistent_notification.dismiss`; rejects as `notify` does. */
   dismiss(id: string): Promise<void>;
@@ -135,6 +142,23 @@ export type HaLink = Readonly<{
    * `lostAt` has been read (H15); `lostAt` is the loss's instant while `up` is false after one.
    */
   presence(): PresenceInput | undefined;
+  /**
+   * Sets the heat output entities (entity ids without `ha:`). The link watches them beside the
+   * entities given to `watch`, which leaves them watched.
+   */
+  watchHeatOutputs(entityIds: ReadonlySet<string>): void;
+  /**
+   * The watched heat outputs as Home Assistant shows them, by entity id: `on` or `off`; `missing`
+   * with neither a state nor a registry entry; `unavailable` for a registry entry without a state
+   * and for any other state (`unavailable`, `unknown`, …). Empty before the first load and while
+   * the link is not up (D26).
+   */
+  heatOutputs(): ReadonlyMap<string, HeatOutputReading>;
+  /**
+   * `<switch|input_boolean>.turn_on` or `turn_off` with `target: { entity_id }`. Rejects with
+   * `entity_invalid` for another domain, sending nothing; otherwise rejects as `notify` does.
+   */
+  switchHeatOutput(entityId: string, on: boolean): Promise<void>;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
   snapshot(): HaSnapshot | undefined;
   /**
@@ -203,6 +227,10 @@ const LABEL_COMMANDS: Readonly<Record<LabelOp["kind"], string>> = {
 const BATCH_REGISTRIES: readonly RegistryKind[] = ["labels", "areas", "entities"];
 /** The registries a label batch reloads before its first op, for the labels R17 merges with. */
 const PRE_BATCH_REGISTRIES: readonly RegistryKind[] = ["areas", "entities"];
+
+/** The domains a heat output may have, the only ones `switchHeatOutput` calls services of. */
+const HEAT_OUTPUT_DOMAINS: readonly string[] = ["switch", "input_boolean"];
+const NO_HEAT_OUTPUTS: ReadonlyMap<string, HeatOutputReading> = new Map();
 
 const LINK_DOWN = "link_down";
 const TIMEOUT = "timeout";
@@ -599,6 +627,9 @@ export function createHaLink(
   let presenceLostAt: number | undefined;
   // A load after a loss waits for that history; meanwhile the kept values do not move.
   let presenceBackfilling = false;
+  // The heat outputs (entity ids without `ha:`), kept apart from `watched`, and their readings.
+  let heatOutputIds: ReadonlySet<string> = new Set();
+  let heatOutputView: ReadonlyMap<string, HeatOutputReading> = new Map();
 
   let connection: Connection | undefined;
   let loadId = 0;
@@ -762,7 +793,34 @@ export function createHaLink(
     return differs;
   }
 
-  /** Recomputes every watched sensor, contact and presence entity; true when any of them differs. */
+  /** One heat output as Home Assistant shows it now. */
+  function heatOutputReading(entityId: string): HeatOutputReading {
+    const record = states.get(entityId);
+    if (record === undefined) {
+      return { entityId, state: entities.has(entityId) ? "unavailable" : "missing" };
+    }
+    const state = record.state === "on" || record.state === "off" ? record.state : "unavailable";
+    return { entityId, state };
+  }
+
+  /** Recomputes the heat output readings; true when any of them differs. */
+  function refreshHeatOutputs(): boolean {
+    const next = new Map<string, HeatOutputReading>();
+    let differs = false;
+    for (const id of heatOutputIds) {
+      const reading = heatOutputReading(id);
+      if (heatOutputView.get(id)?.state !== reading.state) differs = true;
+      next.set(id, reading);
+    }
+    if (next.size !== heatOutputView.size) differs = true;
+    heatOutputView = next;
+    return differs;
+  }
+
+  /**
+   * Recomputes every watched sensor, contact, presence entity and heat output; true when any of
+   * them differs.
+   */
   function refresh(): boolean {
     const next = new Map<string, HaSensor>();
     const nextContacts = new Map<string, ContactReading>();
@@ -781,7 +839,9 @@ export function createHaLink(
     for (const id of contactView.keys()) if (!nextContacts.has(id)) differs = true;
     view = next;
     contactView = nextContacts;
-    return refreshPresence() || differs;
+    const presenceDiffers = refreshPresence();
+    const outputsDiffer = refreshHeatOutputs();
+    return presenceDiffers || outputsDiffer || differs;
   }
 
   // ---- the outdoor source --------------------------------------------------------------------
@@ -1354,24 +1414,26 @@ export function createHaLink(
     }
   }
 
-  /** A `persistent_notification` service call; rejects with `link_down`, `timeout` or HA's code. */
+  /**
+   * A service call: `fields` (`service_data`, `target`) are sent beside the domain and service.
+   * Rejects with a `HeatmasterError` whose code is `link_down`, `timeout` or Home Assistant's own.
+   */
   async function callService(
-    service: "create" | "dismiss",
-    data: Readonly<Record<string, unknown>>,
+    domain: string,
+    service: string,
+    fields: Readonly<{
+      service_data?: Readonly<Record<string, unknown>>;
+      target?: Readonly<Record<string, unknown>>;
+    }>,
   ): Promise<void> {
     const conn = connection;
-    if (conn === undefined || stopped || state !== "up") throw new Error(LINK_DOWN);
+    if (conn === undefined || stopped || state !== "up") throw new HeatmasterError(LINK_DOWN);
     try {
       await timed(
-        conn.sendMessagePromise<unknown>({
-          type: "call_service",
-          domain: "persistent_notification",
-          service,
-          service_data: data,
-        }),
+        conn.sendMessagePromise<unknown>({ type: "call_service", domain, service, ...fields }),
       );
     } catch (error) {
-      throw new Error(errorCode(error));
+      throw new HeatmasterError(errorCode(error));
     }
   }
 
@@ -1610,10 +1672,28 @@ export function createHaLink(
     },
     contact: (entityId) => contactView.get(entityId),
     async notify(id, title, message) {
-      await callService("create", { notification_id: id, title, message });
+      await callService("persistent_notification", "create", {
+        service_data: { notification_id: id, title, message },
+      });
     },
     async dismiss(id) {
-      await callService("dismiss", { notification_id: id });
+      await callService("persistent_notification", "dismiss", {
+        service_data: { notification_id: id },
+      });
+    },
+    watchHeatOutputs(entityIds) {
+      heatOutputIds = new Set(entityIds);
+      refreshHeatOutputs();
+    },
+    heatOutputs: () => (state === "up" ? heatOutputView : NO_HEAT_OUTPUTS),
+    async switchHeatOutput(entityId, on) {
+      const dot = entityId.indexOf(".");
+      if (dot <= 0 || !HEAT_OUTPUT_DOMAINS.includes(entityId.slice(0, dot))) {
+        throw new HeatmasterError("entity_invalid", { entityId });
+      }
+      await callService(entityId.slice(0, dot), on ? "turn_on" : "turn_off", {
+        target: { entity_id: entityId },
+      });
     },
     entityName(entityId) {
       return (

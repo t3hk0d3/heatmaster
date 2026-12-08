@@ -3,12 +3,14 @@ import type {
   ContactInfo,
   ContactReading,
   HaSnapshot,
+  HeatOutputReading,
   LabelOp,
   OutdoorReading,
   PresenceInput,
   SensorInfo,
 } from "@heatmaster/core";
 import type { Clock } from "../src/clock.ts";
+import { HeatmasterError } from "../src/errors.ts";
 import {
   HA_LABEL_TIMEOUT_MS,
   type HaEvent,
@@ -86,6 +88,16 @@ export type StubHaLink = HaLink &
     setPresence(input: PresenceInput | undefined): void;
     /** Every `watchPresence` call, oldest first. */
     presenceWatches(): readonly PresenceWatch[];
+    /** The state Home Assistant shows for an output entity; undefined: none set. */
+    setHeatOutput(entityId: string, state: HeatOutputReading["state"] | undefined): void;
+    /** Every set given to `watchHeatOutputs`, oldest first. */
+    heatOutputWatches(): readonly ReadonlySet<string>[];
+    /** Every `switchHeatOutput` call, oldest first. */
+    switches(): readonly Readonly<{ entityId: string; on: boolean }>[];
+    /** From now on `switchHeatOutput` rejects with this code; undefined: it succeeds. */
+    failSwitches(code: string | undefined): void;
+    /** Runs at every `switchHeatOutput` call, before it answers. */
+    onSwitch(run: ((entityId: string, on: boolean) => void) | undefined): void;
   }>;
 
 export type PresenceWatch = Readonly<{
@@ -139,6 +151,10 @@ function reliesOn(op: LabelOp): readonly string[] {
  * default `missing`, no sample, watched at 0), with its state `unknown` while the stub is not up.
  *
  * `presence()` answers what `setPresence` gave (undefined at first), whatever was watched.
+ *
+ * `heatOutputs()` answers the states `setHeatOutput` gave for the entities last given to
+ * `watchHeatOutputs`, and nothing while the stub is not up. A `switchHeatOutput` that succeeds
+ * turns an entity shown `on` or `off` to the state it asked for, as Home Assistant would.
  */
 export function createStubHaLink(): StubHaLink {
   let state: HaLinkState = "up";
@@ -176,6 +192,11 @@ export function createStubHaLink(): StubHaLink {
   const outdoorWatches: Readonly<{ entityId: string | undefined; windowMs: number }>[] = [];
   let presence: PresenceInput | undefined;
   const presenceWatches: PresenceWatch[] = [];
+  const heatOutputs = new Map<string, HeatOutputReading["state"]>();
+  const heatOutputWatches: ReadonlySet<string>[] = [];
+  const switches: Readonly<{ entityId: string; on: boolean }>[] = [];
+  let switchFailure: string | undefined;
+  let onSwitch: ((entityId: string, on: boolean) => void) | undefined;
 
   /** Carries the ops out on the snapshot; true when something changed. */
   function carryOut(
@@ -256,6 +277,28 @@ export function createStubHaLink(): StubHaLink {
       presenceWatches.push({ trackers: [...trackers], keepHome: [...keepHome], zones: [...zones] });
     },
     presence: () => presence,
+    watchHeatOutputs(entityIds) {
+      heatOutputWatches.push(new Set(entityIds));
+    },
+    heatOutputs() {
+      const readings = new Map<string, HeatOutputReading>();
+      if (state !== "up") return readings;
+      for (const entityId of heatOutputWatches.at(-1) ?? []) {
+        const found = heatOutputs.get(entityId);
+        if (found !== undefined) readings.set(entityId, { entityId, state: found });
+      }
+      return readings;
+    },
+    switchHeatOutput(entityId, on) {
+      switches.push({ entityId, on });
+      onSwitch?.(entityId, on);
+      if (switchFailure !== undefined) {
+        return Promise.reject(new HeatmasterError(switchFailure, { entityId }));
+      }
+      const shown = heatOutputs.get(entityId);
+      if (shown === "on" || shown === "off") heatOutputs.set(entityId, on ? "on" : "off");
+      return Promise.resolve();
+    },
     outdoor() {
       if (outdoorWatches.at(-1)?.entityId === undefined) return undefined;
       return state === "up" ? outdoor : { ...outdoor, state: "unknown" };
@@ -344,6 +387,18 @@ export function createStubHaLink(): StubHaLink {
       presence = next;
     },
     presenceWatches: () => [...presenceWatches],
+    setHeatOutput(entityId, next) {
+      if (next === undefined) heatOutputs.delete(entityId);
+      else heatOutputs.set(entityId, next);
+    },
+    heatOutputWatches: () => [...heatOutputWatches],
+    switches: () => [...switches],
+    failSwitches(code) {
+      switchFailure = code;
+    },
+    onSwitch(run) {
+      onSwitch = run;
+    },
     setState(next) {
       state = next;
     },

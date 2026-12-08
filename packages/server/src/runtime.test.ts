@@ -30,7 +30,6 @@ import type {
   Origin,
   PresenceInput,
   RawConfig,
-  RoomStatus,
   StoredConfig,
   ThermostatCommand,
   ThermostatState,
@@ -56,6 +55,7 @@ import {
   type ApplyOptions,
   type EffectContext,
   type HeatmasterRuntime,
+  type RoomStatusSnapshot,
   type RuntimeLog,
   type Snapshot,
 } from "./runtime.ts";
@@ -834,6 +834,10 @@ function execRig(
       order.push("dismissAway");
       return Promise.resolve();
     },
+    switchHeatOutput: (entity, on) => {
+      order.push(`switchHeatOutput ${entity} ${on ? "on" : "off"}`);
+      return Promise.resolve();
+    },
   };
   return { context, order, publishes, reads, overwrite };
 }
@@ -916,7 +920,7 @@ function savedValves(rig: Rig): Record<string, unknown> {
   return readJson(path.join(rig.dataDir, "state.json")).valves as Record<string, unknown>;
 }
 
-function roomStatus(rig: Rig, roomId: string): RoomStatus | undefined {
+function roomStatus(rig: Rig, roomId: string): RoomStatusSnapshot | undefined {
   return rig.rt.snapshot().rooms.find((room) => room.roomId === roomId)?.status;
 }
 
@@ -936,6 +940,69 @@ function outdoorSeed(source = OUTDOOR_SOURCE): Seed {
   } as RawConfig;
   housesOf.set(document, housesOf.get(config) ?? DEFAULT_HOUSE);
   return { config: document, ledger: [record(A)] };
+}
+
+// ---- heat networks -------------------------------------------------------------------------------
+
+/** Fake output entities only: tests never name a real one. */
+const HEAT_OUTPUT = "input_boolean.test_heat";
+const HEAT_OUTPUT_B = "switch.test_heat_b";
+const LIVING_SENSOR = "sensor.living";
+
+/**
+ * Valve A managed in the living room, read by its room sensor. Network `a` is the house default,
+ * with the output HEAT_OUTPUT and no on-delay, armed unless `armed` is false; network `n` has no
+ * output; with `b`, network `b` has the output HEAT_OUTPUT_B.
+ */
+function heatSeed(options: Readonly<{ armed?: boolean; b?: boolean }> = {}): Seed {
+  const config = raw({ rooms: [{ valves: [A], sensors: [ROOM_SENSOR] }] });
+  const document = {
+    ...config,
+    settings: { ...config.settings, heat_network: "a" },
+    heat_networks: [
+      {
+        id: "a",
+        name: "A",
+        outputs: [{ entity: `ha:${HEAT_OUTPUT}` }],
+        armed: options.armed ?? true,
+        on_delay_s: 0,
+      },
+      { id: "n", name: "N" },
+      ...(options.b === true
+        ? [{ id: "b", name: "B", outputs: [{ entity: `ha:${HEAT_OUTPUT_B}` }] }]
+        : []),
+    ],
+  } as RawConfig;
+  housesOf.set(document, housesOf.get(config) ?? DEFAULT_HOUSE);
+  return { config: document, ledger: [record(A)] };
+}
+
+/**
+ * Booted on `heatSeed`, the living room at `celsius` (21 °C unless given: no demand) and the output
+ * showing off. Network `a` holds from the start until valve A is heard; unless `heard` is false,
+ * valve A is in sync, so the hold is over.
+ */
+async function heatRig(
+  options: Readonly<{ armed?: boolean; celsius?: number; heard?: boolean }> = {},
+): Promise<Rig & { stub: StubHaLink }> {
+  const stub = createStubHaLink();
+  stub.setHeatOutput(HEAT_OUTPUT, "off");
+  haSensor(stub, LIVING_SENSOR, options.celsius ?? 21, T);
+  const rig = await boot({ seed: heatSeed(options), ha: stub });
+  if (options.heard !== false) await inSync(rig, [A]);
+  return Object.assign(rig, { stub });
+}
+
+/**
+ * The living room at 15 °C, below its target 20 °C, from the start: once valve A is heard (and the
+ * start hold ends), network a's demand turns on.
+ */
+function coldLiving(): Promise<Rig & { stub: StubHaLink }> {
+  return heatRig({ celsius: 15, heard: false });
+}
+
+function networkOf(snapshot: Snapshot, networkId: string): unknown {
+  return snapshot.heat?.find((network) => network.networkId === networkId);
 }
 
 // ---- house modes ---------------------------------------------------------------------------------
@@ -1068,6 +1135,38 @@ describe("runtime", () => {
           context,
         );
         expect(rig.publishes).toEqual([{ deviceId: A, payload: TRVZB_BINDING.encodeSetpoint(7) }]);
+      });
+    });
+
+    describe("With a setHeatOutput that never answers, before a thermostat publish", () => {
+      it("the publish goes out and the run finishes", async () => {
+        const rig = execRig();
+        const context: EffectContext = {
+          ...rig.context,
+          switchHeatOutput: () => new Promise(() => undefined),
+        };
+        await executeEffects(
+          [
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true },
+            { kind: "publishSetpoint", valveId: A, celsius: 7 },
+          ],
+          context,
+        );
+        expect(rig.publishes).toEqual([{ deviceId: A, payload: TRVZB_BINDING.encodeSetpoint(7) }]);
+      });
+    });
+
+    describe("With a failed save before setHeatOutput", () => {
+      it("the output is not switched", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        await executeEffects(
+          [
+            { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true },
+          ],
+          rig.context,
+        );
+        expect(rig.order.some((line) => line.startsWith("switchHeatOutput"))).toBe(false);
       });
     });
 
@@ -3498,6 +3597,16 @@ describe("runtime", () => {
         });
       });
     });
+
+    describe("With a config naming two networks' outputs", () => {
+      it("watches every output entity", async () => {
+        const ha = createStubHaLink();
+        haSensor(ha, LIVING_SENSOR, 21, T);
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        await rig.rt.apply(heatSeed({ armed: false, b: true }).config, APPLY);
+        expect(ha.heatOutputWatches().at(-1)).toEqual(new Set([HEAT_OUTPUT, HEAT_OUTPUT_B]));
+      });
+    });
   });
 
   describe("preview", () => {
@@ -4417,6 +4526,19 @@ describe("runtime", () => {
         const snapshot = rig.rt.snapshot();
         expect(snapshot.rooms[0]?.status).toBeDefined();
         expect(JSON.parse(JSON.stringify(snapshot))).toEqual(snapshot);
+      });
+    });
+
+    describe("With a room calling for heat", () => {
+      it("gives its status the heat request with networks as a plain record", async () => {
+        const rig = await heatRig({ celsius: 15 });
+        const request = roomStatus(rig, "living")?.heatRequest;
+        expect(request).toMatchObject({
+          calling: true,
+          reason: "below_target",
+          networks: { a: "below_target" },
+        });
+        expect(JSON.parse(JSON.stringify(request)) as unknown).toEqual(request);
       });
     });
   });
@@ -6423,6 +6545,202 @@ describe("runtime", () => {
         ha.setPresence(presenceOf(away, T - HOUR, { up: false, lostAt: rig.clock.nowMs() }));
         await rig.advance(11 * MINUTE);
         expect(savedHouse(rig)).toMatchObject({ mode: "home", reason: "keep_home" });
+      });
+    });
+
+    describe("With network a armed and demand turning on", () => {
+      it("saves state.json before calling switchHeatOutput", async () => {
+        const rig = await coldLiving();
+        const seen: unknown[] = [];
+        rig.stub.onSwitch(() => {
+          seen.push(readJson(path.join(rig.dataDir, "state.json")).heat_outputs);
+        });
+        await inSync(rig, [A]);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).toMatchObject({ a: { on: true } });
+      });
+
+      it("calls switchHeatOutput with a's entity and on", async () => {
+        const rig = await coldLiving();
+        await inSync(rig, [A]);
+        expect(rig.stub.switches()).toEqual([{ entityId: HEAT_OUTPUT, on: true }]);
+      });
+
+      it("gives the snapshot a on with reason demand", async () => {
+        const rig = await coldLiving();
+        await inSync(rig, [A]);
+        expect(networkOf(rig.rt.snapshot(), "a")).toMatchObject({ on: true, reason: "demand" });
+      });
+    });
+
+    describe("With the state save failing", () => {
+      /** Network a off in its start hold; then the state file fails and valve A is heard. */
+      async function unsaved(): Promise<Rig & { stub: StubHaLink; before: Snapshot["heat"] }> {
+        const rig = await coldLiving();
+        const before = rig.rt.snapshot().heat;
+        expect(networkOf(rig.rt.snapshot(), "a")).toMatchObject({ on: false });
+        rig.stores.fail.state = 99;
+        await inSync(rig, [A]);
+        expect(rig.stores.stateCalls).toContain("state.fail");
+        return Object.assign(rig, { before });
+      }
+
+      it("does not call switchHeatOutput", async () => {
+        const rig = await unsaved();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.stub.switches()).toEqual([]);
+      });
+
+      it("keeps the previous heat in the snapshot", async () => {
+        const rig = await unsaved();
+        expect(rig.rt.snapshot().heat).toEqual(rig.before);
+      });
+    });
+
+    describe("With switchHeatOutput failing", () => {
+      async function failing(): Promise<Rig & { stub: StubHaLink }> {
+        const rig = await coldLiving();
+        rig.stub.failSwitches("timeout");
+        await inSync(rig, [A]);
+        expect(rig.stub.switches()).toHaveLength(1);
+        return rig;
+      }
+
+      it("logs a warning with the entity", async () => {
+        const rig = await failing();
+        await vi.waitFor(() => {
+          expect(rig.logged).toContainEqual(
+            expect.objectContaining({
+              level: "warn",
+              data: expect.objectContaining({ entity: HEAT_OUTPUT }) as unknown,
+            }),
+          );
+        });
+      });
+
+      it("ticks on", async () => {
+        const rig = await failing();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.rt.snapshot().tickedAt).toBe(rig.clock.nowMs());
+        expect(problemKinds(rig.rt.snapshot())).not.toContain("tick_failed");
+      });
+    });
+  });
+
+  describe("setHeatNetworkArmed", () => {
+    describe("With a readable config and network a", () => {
+      it("saves a new revision with a armed", async () => {
+        const rig = await heatRig({ armed: false });
+        const before = rig.rt.exportConfig();
+        await rig.rt.setHeatNetworkArmed("a", true);
+        const after = rig.rt.exportConfig();
+        expect(after.revision).toBe(before.revision + 1);
+        expect(after.config.heat_networks).toMatchObject([{ id: "a", armed: true }, { id: "n" }]);
+        expect(readJson(path.join(rig.dataDir, "config.json"))).toMatchObject({
+          data: {
+            revision: before.revision + 1,
+            config: { heat_networks: [{ id: "a", armed: true }, { id: "n" }] },
+          },
+        });
+      });
+
+      it("ticks", async () => {
+        const rig = await heatRig({ armed: false });
+        const ticks = tickWorlds.length;
+        await rig.rt.setHeatNetworkArmed("a", true);
+        expect(tickWorlds.length).toBe(ticks + 1);
+        expect(tickWorlds.at(-1)?.stored?.config.heatNetworks[0]?.armed).toBe(true);
+      });
+    });
+
+    describe("With the same value", () => {
+      it("saves nothing", async () => {
+        const rig = await heatRig({ armed: true });
+        const revision = rig.rt.snapshot().revision;
+        rig.stores.calls.length = 0;
+        await rig.rt.setHeatNetworkArmed("a", true);
+        expect(rig.stores.calls).toEqual([]);
+        expect(rig.rt.snapshot().revision).toBe(revision);
+      });
+    });
+
+    describe("With network c, which does not exist", () => {
+      it("refuses with heat_network_unknown", async () => {
+        const rig = await heatRig();
+        const error = await rejectionOf(rig.rt.setHeatNetworkArmed("c", true));
+        expect(codeOf(error)).toBe("heat_network_unknown");
+      });
+    });
+
+    describe("With arming a network without outputs", () => {
+      it("refuses with heat_network_no_outputs", async () => {
+        const rig = await heatRig();
+        const error = await rejectionOf(rig.rt.setHeatNetworkArmed("n", true));
+        expect(codeOf(error)).toBe("heat_network_no_outputs");
+      });
+    });
+
+    describe("With an unreadable config", () => {
+      it("refuses with config_unreadable", async () => {
+        const rig = await boot({ seed: { config: "unreadable" } });
+        const error = await rejectionOf(rig.rt.setHeatNetworkArmed("a", false));
+        expect(codeOf(error)).toBe("config_unreadable");
+      });
+    });
+
+    describe("With no config file", () => {
+      it("refuses with config_missing", async () => {
+        // A ledger record: not a fresh install, so no config is saved at the start.
+        const rig = await boot({ seed: { ledger: [record(A)] } });
+        const error = await rejectionOf(rig.rt.setHeatNetworkArmed("a", true));
+        expect(codeOf(error)).toBe("config_missing");
+      });
+    });
+
+    /**
+     * Network a armed and off, its output switched on by hand; the disarm's save fails. Without
+     * the forced disarm the armed network would switch the output off at once.
+     */
+    async function failedDisarm(): Promise<Rig & { stub: StubHaLink; error: unknown }> {
+      const rig = await heatRig({ armed: true });
+      rig.stub.setHeatOutput(HEAT_OUTPUT, "on");
+      rig.stores.fail.config = 1;
+      const error = await rejectionOf(rig.rt.setHeatNetworkArmed("a", false));
+      return Object.assign(rig, { error });
+    }
+
+    describe("With a disarm and the save failing", () => {
+      it("rejects", async () => {
+        const rig = await failedDisarm();
+        expect(codeOf(rig.error)).toBe("io_failed");
+      });
+
+      it("emits no setHeatOutput for a at the next tick", async () => {
+        const rig = await failedDisarm();
+        await rig.advance(2 * MINUTE);
+        expect(rig.stub.switches()).toEqual([]);
+        expect(readJson(path.join(rig.dataDir, "config.json"))).toMatchObject({
+          data: { config: { heat_networks: [{ id: "a", armed: true }, { id: "n" }] } },
+        });
+      });
+    });
+
+    describe("With the forced disarm set and a later save succeeding", () => {
+      it("clears the forced disarm", async () => {
+        const rig = await failedDisarm();
+        await rig.rt.setHeatNetworkArmed("a", false);
+        await rig.rt.setHeatNetworkArmed("a", true);
+        expect(rig.stub.switches()).toEqual([{ entityId: HEAT_OUTPUT, on: false }]);
+      });
+    });
+
+    describe("With the forced disarm set and arming the network the file holds armed", () => {
+      it("saves nothing and switches as armed again", async () => {
+        const rig = await failedDisarm();
+        rig.stores.calls.length = 0;
+        await rig.rt.setHeatNetworkArmed("a", true);
+        expect(rig.stores.calls).toEqual([]);
+        expect(rig.stub.switches()).toEqual([{ entityId: HEAT_OUTPUT, on: false }]);
       });
     });
   });

@@ -63,13 +63,13 @@ export type FakeHa = Readonly<{
   /** The path of every websocket upgrade request. */
   upgrades(): readonly string[];
   /**
-   * The next command of that type gets an error result. "close" closes the socket instead of the
-   * next answer (the library's own handshake commands excepted); "close:<type>" does so for the next
-   * command of that type and also refuses new connections until `refuseConnections(false)`; "rest"
-   * fails the next REST request; "stall:<type>" receives the next command of that type and never
-   * answers it.
+   * The next command of that type gets an error result with `code` (by default `unknown_error`).
+   * "close" closes the socket instead of the next answer (the library's own handshake commands
+   * excepted); "close:<type>" does so for the next command of that type and also refuses new
+   * connections until `refuseConnections(false)`; "rest" fails the next REST request;
+   * "stall:<type>" receives the next command of that type and never answers it.
    */
-  failNext(type: string): void;
+  failNext(type: string, code?: string): void;
   /**
    * The next command of that type is answered with what Home Assistant held when it arrived, and
    * `run`'s changes follow it in the same websocket frame (their events after the result), as Home
@@ -170,6 +170,8 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   const tokens: string[] = [];
   const upgraded: string[] = [];
   const failures = new Set<string>();
+  // The error code of each scripted failure that has one.
+  const failureCodes = new Map<string, string>();
   const held: (() => void)[] = [];
   let holding = false;
   const sockets = new Set<WebSocket>();
@@ -509,11 +511,13 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
         return;
       }
       if (failures.delete(type)) {
+        const code = failureCodes.get(type) ?? "unknown_error";
+        failureCodes.delete(type);
         send(socket, {
           id: message.id,
           type: "result",
           success: false,
-          error: { code: "unknown_error", message: "scripted failure" },
+          error: { code, message: "scripted failure" },
         });
         return;
       }
@@ -586,8 +590,10 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     requests: () => requested,
     tokens: () => tokens,
     upgrades: () => upgraded,
-    failNext(type) {
+    failNext(type, code) {
       failures.add(type);
+      if (code === undefined) failureCodes.delete(type);
+      else failureCodes.set(type, code);
     },
     coalesceNext(type, run) {
       coalesced.set(type, run);

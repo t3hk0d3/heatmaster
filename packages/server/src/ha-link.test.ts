@@ -5,6 +5,7 @@ import { WebSocket as WsWebSocket } from "ws";
 import type { LabelOp } from "@heatmaster/core";
 import { LABEL_WRITES, startFakeHa, type FakeHa } from "../test/fake-ha.ts";
 import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
+import { rejectionOf } from "../test/rejection.ts";
 import {
   HA_LABEL_TIMEOUT_MS,
   HA_POLL_MS,
@@ -1202,6 +1203,25 @@ describe("ha-link", () => {
         await expect(w.link.notify("a", "b", "c")).rejects.toThrow();
       });
     });
+
+    describe("After the change to callService", () => {
+      it("sends persistent_notification.create as before", async () => {
+        const w = await world();
+        await w.link.notify("heatmaster_away", "Away", "Nobody home");
+        expect(w.ha.services()).toEqual([
+          {
+            type: "call_service",
+            domain: "persistent_notification",
+            service: "create",
+            service_data: {
+              notification_id: "heatmaster_away",
+              title: "Away",
+              message: "Nobody home",
+            },
+          },
+        ]);
+      });
+    });
   });
 
   describe("dismiss", () => {
@@ -1224,6 +1244,222 @@ describe("ha-link", () => {
       it("rejects", async () => {
         const w = await world({ start: false });
         await expect(w.link.dismiss("a")).rejects.toThrow();
+      });
+    });
+  });
+
+  describe("heatOutputs", () => {
+    const HEAT = "input_boolean.test_heat";
+    const OTHER = "switch.test_heat";
+
+    /** The link watching the outputs (input_boolean.test_heat unless given) from its start, up. */
+    async function outputs(
+      seedOutputs: (ha: FakeHa) => void,
+      watched: readonly string[] = [HEAT],
+    ): Promise<World> {
+      const w = await world({
+        start: false,
+        probe: true,
+        seed: (ha) => {
+          seed(ha);
+          seedOutputs(ha);
+        },
+      });
+      w.link.watchHeatOutputs(new Set(watched));
+      startOn(w);
+      await until(() => {
+        expect(w.link.state()).toBe("up");
+      });
+      return w;
+    }
+
+    describe("With nothing watched", () => {
+      it("returns an empty map", async () => {
+        const w = await world({
+          seed: (ha) => {
+            seed(ha);
+            ha.setState(HEAT, "on", {}, T);
+          },
+        });
+        expect(w.link.heatOutputs().size).toBe(0);
+      });
+    });
+
+    describe("With input_boolean.test_heat on after the first load", () => {
+      it("gives entityId input_boolean.test_heat, state on", async () => {
+        const w = await outputs((ha) => {
+          ha.setState(HEAT, "on", {}, T);
+        });
+        expect([...w.link.heatOutputs()]).toEqual([[HEAT, { entityId: HEAT, state: "on" }]]);
+      });
+    });
+
+    describe("With the entity absent after a load", () => {
+      it("gives state missing", async () => {
+        const w = await outputs(() => undefined);
+        expect(w.link.heatOutputs().get(HEAT)).toEqual({ entityId: HEAT, state: "missing" });
+      });
+    });
+
+    describe("With a registry entry and no state", () => {
+      it("gives state unavailable", async () => {
+        const w = await outputs((ha) => {
+          ha.setEntity({ entity_id: HEAT });
+        });
+        expect(w.link.heatOutputs().get(HEAT)).toEqual({ entityId: HEAT, state: "unavailable" });
+      });
+    });
+
+    describe('With the entity unknown, or "foo"', () => {
+      it("gives state unavailable", async () => {
+        const w = await outputs(
+          (ha) => {
+            ha.setState(HEAT, "unknown", {}, T);
+            ha.setState(OTHER, "foo", {}, T);
+          },
+          [HEAT, OTHER],
+        );
+        expect(w.link.heatOutputs().get(HEAT)?.state).toBe("unavailable");
+        expect(w.link.heatOutputs().get(OTHER)?.state).toBe("unavailable");
+      });
+    });
+
+    describe("With the link down after a load", () => {
+      it("returns an empty map", async () => {
+        const w = await outputs((ha) => {
+          ha.setState(HEAT, "on", {}, T);
+        });
+        w.ha.refuseConnections(true);
+        w.ha.dropConnections();
+        await until(() => {
+          expect(w.link.state()).toBe("down");
+        });
+        expect(w.link.heatOutputs().size).toBe(0);
+      });
+    });
+
+    describe("With a state_changed of a watched output", () => {
+      it("updates its reading", async () => {
+        const w = await outputs((ha) => {
+          ha.setState(HEAT, "off", {}, T);
+        });
+        w.ha.setState(HEAT, "on", {}, T + MINUTE_MS);
+        await until(() => {
+          expect(w.link.heatOutputs().get(HEAT)).toEqual({ entityId: HEAT, state: "on" });
+        });
+      });
+
+      it("reports changed", async () => {
+        const w = await outputs((ha) => {
+          ha.setState(HEAT, "off", {}, T);
+        });
+        const before = w.changedCount();
+        w.ha.setState(HEAT, "on", {}, T + MINUTE_MS);
+        await w.sync();
+        expect(w.changedCount()).toBe(before + 1);
+      });
+    });
+
+    describe("With watch called later with the sensors only", () => {
+      it("keeps the outputs watched", async () => {
+        const w = await outputs((ha) => {
+          ha.setState(HEAT, "off", {}, T);
+        });
+        w.link.watch(new Set([TEMP]));
+        w.ha.setState(HEAT, "on", {}, T + MINUTE_MS);
+        await until(() => {
+          expect(w.link.heatOutputs().get(HEAT)?.state).toBe("on");
+        });
+      });
+    });
+
+    describe("With watchHeatOutputs of an empty set", () => {
+      it("returns an empty map", async () => {
+        const w = await outputs((ha) => {
+          ha.setState(HEAT, "on", {}, T);
+        });
+        w.link.watchHeatOutputs(new Set());
+        expect(w.link.heatOutputs().size).toBe(0);
+      });
+    });
+  });
+
+  describe("switchHeatOutput", () => {
+    const HEAT = "input_boolean.test_heat";
+    const codeOf = async (pending: Promise<unknown>): Promise<unknown> =>
+      ((await rejectionOf(pending)) as { code?: unknown } | undefined)?.code;
+
+    describe("With input_boolean.test_heat and on", () => {
+      it("sends call_service input_boolean.turn_on with target entity_id input_boolean.test_heat", async () => {
+        const w = await world();
+        await w.link.switchHeatOutput(HEAT, true);
+        expect(w.ha.services()).toEqual([
+          {
+            type: "call_service",
+            domain: "input_boolean",
+            service: "turn_on",
+            target: { entity_id: HEAT },
+          },
+        ]);
+      });
+    });
+
+    describe("With switch.test_heat and off", () => {
+      it("sends call_service switch.turn_off", async () => {
+        const w = await world();
+        await w.link.switchHeatOutput("switch.test_heat", false);
+        expect(w.ha.services()).toEqual([
+          {
+            type: "call_service",
+            domain: "switch",
+            service: "turn_off",
+            target: { entity_id: "switch.test_heat" },
+          },
+        ]);
+      });
+    });
+
+    describe("With light.test_heat", () => {
+      it("rejects with entity_invalid", async () => {
+        const w = await world();
+        expect(await codeOf(w.link.switchHeatOutput("light.test_heat", true))).toBe(
+          "entity_invalid",
+        );
+      });
+
+      it("sends nothing", async () => {
+        const w = await world();
+        await rejectionOf(w.link.switchHeatOutput("light.test_heat", true));
+        await w.link.notify("probe", "Probe", "Probe");
+        expect(w.ha.services().map((call) => call.domain)).toEqual(["persistent_notification"]);
+      });
+    });
+
+    describe("With the link down", () => {
+      it("rejects with link_down", async () => {
+        const w = await world({ start: false });
+        expect(await codeOf(w.link.switchHeatOutput(HEAT, true))).toBe("link_down");
+      });
+    });
+
+    describe("With no answer in time", () => {
+      it("rejects with timeout", async () => {
+        const w = await world();
+        w.ha.failNext("stall:call_service");
+        const pending = rejectionOf(w.link.switchHeatOutput(HEAT, true));
+        await until(() => {
+          expect(w.ha.services()).toHaveLength(1);
+        });
+        w.clock.advance(HA_LABEL_TIMEOUT_MS);
+        expect(((await pending) as { code?: unknown } | undefined)?.code).toBe("timeout");
+      });
+    });
+
+    describe("With Home Assistant answering not_found", () => {
+      it("rejects with not_found", async () => {
+        const w = await world();
+        w.ha.failNext("call_service", "not_found");
+        expect(await codeOf(w.link.switchHeatOutput(HEAT, true))).toBe("not_found");
       });
     });
   });
