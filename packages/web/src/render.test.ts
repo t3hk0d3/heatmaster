@@ -2050,6 +2050,19 @@ describe("render", () => {
         expect(button(block, "disarm")).toBeNull();
       });
     });
+    describe("With Wing A stale", () => {
+      const block = render({ ...wingA, on: false, reason: "idle", stale: true });
+      it("shows heat.stale", () => {
+        const line = block.querySelector(".heat-stale");
+        expect(line).not.toBeNull();
+        expect(line?.textContent).toBe(en["heat.stale"]);
+      });
+    });
+    describe("With Wing A not stale", () => {
+      it("shows no stale line", () => {
+        expect(render(wingA).querySelector(".heat-stale")).toBeNull();
+      });
+    });
     describe("With networks a and b", () => {
       it("shows one block each, in order", () => {
         const blocks = [

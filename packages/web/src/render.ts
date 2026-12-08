@@ -664,6 +664,7 @@ function renderHeatNetwork(
     demand.push(t("heat.since", { time: formatSince(network.since, nowMs, language) }));
   }
   block.append(textElement("p", demand.join(". "), { class: "heat-demand" }));
+  if (network.stale) block.append(textElement("p", t("heat.stale"), { class: "heat-stale" }));
   if (network.rooms.length > 0) {
     block.append(textElement("h4", t("heat.rooms")));
     const list = el("ul", { class: "heat-rooms" });

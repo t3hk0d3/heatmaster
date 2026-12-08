@@ -105,6 +105,7 @@ export const ru: Dictionary = {
   "heat.off": "Тепло не нужно",
   "heat.since": "с {time}",
   "heat.rooms": "Комнаты, которым нужно тепло",
+  "heat.stale": "Нет свежих данных из комнат",
   "heat.reason.demand": "Комнатам нужно тепло",
   "heat.reason.frost_floor": "Комната ниже порога заморозков",
   "heat.reason.fail_safe": "Аварийный режим: нет свежих данных, тепло оставлено включённым",

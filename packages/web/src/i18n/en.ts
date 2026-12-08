@@ -210,6 +210,7 @@ export const en = {
   "heat.off": "No heat wanted",
   "heat.since": "since {time}",
   "heat.rooms": "Calling rooms",
+  "heat.stale": "No fresh readings from its rooms",
   "heat.reason.demand": "Rooms are calling for heat",
   "heat.reason.frost_floor": "A room is below the frost floor",
   "heat.reason.fail_safe": "Fail-safe: no recent data, heat kept on",
