@@ -23,11 +23,15 @@ import type { Group, LockState, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
 import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
 
-/** `area` is a Home Assistant area by its id; `label` is a Home Assistant label by its id. */
-export type SubjectKind = "system" | "room" | "valve" | "sensor" | "area" | "label";
+/**
+ * `area` is a Home Assistant area by its id; `label` is a Home Assistant label by its id;
+ * `heat_network` is a heat network by its id; `entity` is a Home Assistant entity by its id
+ * (without `ha:`).
+ */
+export type SubjectKind =
+  "system" | "room" | "valve" | "sensor" | "area" | "label" | "heat_network" | "entity";
 export type Subject = Readonly<{ kind: SubjectKind; id: string }>;
 
-/** `critical` is reserved for a later plan; no plan-1 problem uses it. */
 export type Severity = "warning" | "error" | "critical";
 
 export type ProblemKind =
@@ -67,7 +71,14 @@ export type ProblemKind =
   | "outdoor_unavailable"
   | "outdoor_source_missing"
   | "tracker_missing"
-  | "zone_missing";
+  | "zone_missing"
+  | "frost_floor"
+  | "heat_fail_safe"
+  | "heat_output_max_on"
+  | "heat_output_not_armed"
+  | "heat_output_missing"
+  | "heat_output_not_following"
+  | "valve_no_heat_network";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -529,4 +540,46 @@ export function problemTrackerMissing(ref: string): Problem {
 /** A home zone does not exist in Home Assistant; `ref` is its ref. */
 export function problemZoneMissing(ref: string): Problem {
   return problem("zone_missing", "sensor", ref, "warning");
+}
+
+/** A room calls for heat because it, or one of its valves, is below the frost floor. */
+export function problemFrostFloor(roomId: string): Problem {
+  return problem("frost_floor", "room", roomId, "critical");
+}
+
+/**
+ * A network's inputs are stale, so its demand is the fail-safe's: critical for a network with
+ * outputs, a warning for one without (nothing is switched).
+ */
+export function problemHeatFailSafe(networkId: string, hasOutputs: boolean): Problem {
+  return problem("heat_fail_safe", "heat_network", networkId, hasOutputs ? "critical" : "warning");
+}
+
+/** A network's outputs are off for a pulse after the maximum on-time. */
+export function problemHeatOutputMaxOn(networkId: string): Problem {
+  return problem("heat_output_max_on", "heat_network", networkId, "error");
+}
+
+/** A network has outputs but is not armed, so they are never switched. */
+export function problemHeatOutputNotArmed(networkId: string): Problem {
+  return problem("heat_output_not_armed", "heat_network", networkId, "warning");
+}
+
+/** A network's output entity (its id, without `ha:`) is absent or unavailable, as `state` says. */
+export function problemHeatOutputMissing(
+  entity: string,
+  networkId: string,
+  state: "missing" | "unavailable",
+): Problem {
+  return problem("heat_output_missing", "entity", entity, "error", { network: networkId, state });
+}
+
+/** A network's output entity (its id, without `ha:`) did not follow its commands. */
+export function problemHeatOutputNotFollowing(entity: string, networkId: string): Problem {
+  return problem("heat_output_not_following", "entity", entity, "error", { network: networkId });
+}
+
+/** Heat networks are configured, but the valve belongs to none of them. */
+export function problemValveNoHeatNetwork(valveId: string): Problem {
+  return problem("valve_no_heat_network", "valve", valveId, "warning");
 }

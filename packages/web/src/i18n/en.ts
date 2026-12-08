@@ -495,6 +495,19 @@ export const en = {
     "The presence entity {name} does not exist in Home Assistant, so it does not count",
   "problem.zone_missing":
     "The home zone {name} does not exist in Home Assistant, so it does not count",
+  "problem.frost_floor": "{name} is below the frost floor, so it calls for heat",
+  "problem.heat_fail_safe":
+    "The inputs of heat network {name} are stale, so its demand follows the fail-safe",
+  "problem.heat_output_max_on":
+    "The outputs of heat network {name} were on for the maximum on-time and are off for a pause",
+  "problem.heat_output_not_armed":
+    "Heat network {name} has outputs but is not armed, so Heatmaster does not switch them",
+  "problem.heat_output_missing":
+    "The output {name} of heat network {network} does not exist in Home Assistant or is unavailable",
+  "problem.heat_output_not_following":
+    "The output {name} of heat network {network} does not follow Heatmaster's commands",
+  "problem.valve_no_heat_network":
+    "Valve {name} belongs to no heat network, so its room's calls for heat reach no heat source",
 
   "error.config_unreadable":
     "The configuration cannot be read, so it cannot be changed. See the notice at the top of the page.",

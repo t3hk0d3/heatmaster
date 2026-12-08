@@ -11,6 +11,7 @@ import {
   endsAt,
   sameThermostat,
 } from "./thermostat-rules.ts";
+import type { HeatOutputState } from "./heat-output.ts";
 import type { HouseState } from "./house-mode.ts";
 import type {
   RoomLimits,
@@ -397,9 +398,9 @@ export function personThermostat(
 /**
  * The state with every sent write's `at`, every thermostat's `since`, every opening's instant, the
  * force's `at`, the gate's `since`, every hold's and house hold's instant, and the house's
- * instants, its presence memo's included (`clampHouse`), later than `nowMs` (the clock went back)
- * set to `nowMs`; `state` itself when there is none. A force's `until` is a date's start ahead by
- * design and is kept.
+ * instants, its presence memo's included (`clampHouse`), and every heat output's `since`, later
+ * than `nowMs` (the clock went back) set to `nowMs`; `state` itself when there is none. A force's
+ * `until` is a date's start ahead by design and is kept.
  */
 export function clampThermostatState(state: ThermostatState, nowMs: number): ThermostatState {
   let changed = false;
@@ -428,10 +429,32 @@ export function clampThermostatState(state: ThermostatState, nowMs: number): The
   const holds = clampHolds(state.holds, nowMs);
   const houseHolds = clampHolds(state.houseHolds, nowMs);
   const house = clampHouse(state.house, nowMs);
-  if (holds !== state.holds || houseHolds !== state.houseHolds || house !== state.house) {
+  const heatOutputs = clampHeatOutputs(state.heatOutputs, nowMs);
+  if (
+    holds !== state.holds ||
+    houseHolds !== state.houseHolds ||
+    house !== state.house ||
+    heatOutputs !== state.heatOutputs
+  ) {
     changed = true;
   }
-  return changed ? { ...state, rooms, valves, windows, season, holds, house, houseHolds } : state;
+  return changed
+    ? { ...state, rooms, valves, windows, season, holds, house, houseHolds, heatOutputs }
+    : state;
+}
+
+/** The heat outputs with each `since` after `nowMs` set to `nowMs`; `outputs` itself if none is. */
+function clampHeatOutputs(
+  outputs: ReadonlyMap<string, HeatOutputState>,
+  nowMs: number,
+): ReadonlyMap<string, HeatOutputState> {
+  let clamped: Map<string, HeatOutputState> | undefined;
+  for (const [networkId, output] of outputs) {
+    if (output.since <= nowMs) continue;
+    clamped ??= new Map(outputs);
+    clamped.set(networkId, { ...output, since: nowMs });
+  }
+  return clamped ?? outputs;
 }
 
 /** The holds with every instant later than `nowMs` set to `nowMs`; `holds` itself when none is. */

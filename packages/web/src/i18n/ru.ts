@@ -395,6 +395,20 @@ export const ru: Dictionary = {
   "problem.tracker_missing":
     "Объекта присутствия {name} нет в Home Assistant, поэтому он не учитывается",
   "problem.zone_missing": "Зоны дома {name} нет в Home Assistant, поэтому она не учитывается",
+  "problem.frost_floor":
+    "В комнате {name} температура ниже порога защиты от замерзания, поэтому комната запрашивает тепло",
+  "problem.heat_fail_safe":
+    "Данные сети отопления {name} устарели, поэтому её запрос тепла задаёт аварийный режим",
+  "problem.heat_output_max_on":
+    "Выходы сети отопления {name} были включены максимально допустимое время и выключены на паузу",
+  "problem.heat_output_not_armed":
+    "У сети отопления {name} есть выходы, но она не активирована, поэтому Heatmaster их не переключает",
+  "problem.heat_output_missing":
+    "Выхода {name} сети отопления {network} нет в Home Assistant, или он недоступен",
+  "problem.heat_output_not_following":
+    "Выход {name} сети отопления {network} не выполняет команды Heatmaster",
+  "problem.valve_no_heat_network":
+    "Клапан {name} не входит ни в одну сеть отопления, поэтому запросы тепла его комнаты не доходят до источника тепла",
   "problem.sensor_unlabellable":
     "Датчик {name} есть в конфигурации, но в реестре Home Assistant его нет, поэтому Heatmaster не может его пометить",
 

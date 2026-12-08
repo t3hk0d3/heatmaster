@@ -49,7 +49,7 @@ import { consoleErrorLog, HeatmasterError, type ErrorLog } from "./errors.ts";
 export const CONFIG_FILE_VERSION = 3;
 export const LEDGER_FILE_VERSION = 1;
 export const PACING_FILE_VERSION = 1;
-export const STATE_FILE_VERSION = 4;
+export const STATE_FILE_VERSION = 5;
 export const COPY_FILE_VERSION = 1;
 /** The readable copy and the four before it. */
 export const COPY_GENERATIONS = 5;
@@ -187,6 +187,10 @@ export function migrateStateFile(file: File): File {
       house: { mode: "home", since: 0, reason: "untracked" },
       house_holds: {},
     };
+  }
+  if (migrated.version === 4) {
+    // Version 5 adds each heat network's output state (D14); every network starts off.
+    migrated = { ...migrated, version: 5, heat_outputs: {} };
   }
   return migrated;
 }

@@ -87,6 +87,7 @@ const RAW_EMPTY = {
   holds: {},
   house: RAW_HOUSE,
   house_holds: {},
+  heat_outputs: {},
 };
 
 /** `raw` without `key`. */
@@ -1347,6 +1348,7 @@ describe("thermostat", () => {
           holds: new Map(),
           house: INITIAL_HOUSE_STATE,
           houseHolds: new Map(),
+          heatOutputs: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_ROOM);
@@ -1370,6 +1372,7 @@ describe("thermostat", () => {
           holds: new Map(),
           house: INITIAL_HOUSE_STATE,
           houseHolds: new Map(),
+          heatOutputs: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_VALVE);
@@ -1419,6 +1422,7 @@ describe("thermostat", () => {
           holds: new Map(),
           house: INITIAL_HOUSE_STATE,
           houseHolds: new Map(),
+          heatOutputs: new Map(),
         };
         const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
         expect(thermostatStateFromRaw(raw)).toEqual(state);
@@ -1470,6 +1474,7 @@ describe("thermostat", () => {
           holds: {},
           house: RAW_HOUSE,
           house_holds: {},
+          heat_outputs: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -1490,6 +1495,7 @@ describe("thermostat", () => {
           holds: {},
           house: RAW_HOUSE,
           house_holds: {},
+          heat_outputs: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -1499,7 +1505,7 @@ describe("thermostat", () => {
         expect(thermostatStateFromRaw({ ...RAW_EMPTY, extra: true })).toBeUndefined();
       });
     });
-    describe("With only empty windows, season, holds and house_holds objects and the initial house", () => {
+    describe("With only empty windows, season, holds, house_holds and heat_outputs objects and the initial house", () => {
       it("EMPTY_THERMOSTAT_STATE", () => {
         expect(
           thermostatStateFromRaw({
@@ -1508,6 +1514,7 @@ describe("thermostat", () => {
             holds: {},
             house: RAW_HOUSE,
             house_holds: {},
+            heat_outputs: {},
           }),
         ).toEqual(EMPTY_THERMOSTAT_STATE);
       });
@@ -1686,6 +1693,53 @@ describe("thermostat", () => {
             undefined,
           );
         }
+      });
+    });
+  });
+
+  describe("thermostatStateFromRaw / thermostatStateToRaw", () => {
+    describe("With heat_outputs a on since 1000 with pulse, and b off", () => {
+      it("reads them back equal", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          heatOutputs: new Map([
+            ["a", { on: true, since: 1000, pulse: true }],
+            ["b", { on: false, since: 0, pulse: false }],
+          ]),
+        };
+        const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
+        expect(thermostatStateFromRaw(raw)).toEqual(state);
+      });
+    });
+    describe("With no heat_outputs key", () => {
+      it("returns undefined", () => {
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "heat_outputs"))).toBeUndefined();
+      });
+    });
+    describe("With heat_outputs {}", () => {
+      it("reads no entry", () => {
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, heat_outputs: {} })?.heatOutputs).toEqual(
+          new Map(),
+        );
+      });
+    });
+    describe('With an entry since -1, missing pulse, on "yes", or an unknown key', () => {
+      it("returns undefined", () => {
+        const entries = [
+          { on: true, since: -1, pulse: false },
+          { on: true, since: 1000 },
+          { on: "yes", since: 1000, pulse: false },
+          { on: true, since: 1000, pulse: false, extra: 1 },
+        ];
+        for (const entry of entries) {
+          const raw = { ...RAW_EMPTY, heat_outputs: { a: entry } };
+          expect(thermostatStateFromRaw(raw), JSON.stringify(entry)).toBeUndefined();
+        }
+      });
+    });
+    describe("With EMPTY_THERMOSTAT_STATE", () => {
+      it("writes heat_outputs {}", () => {
+        expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).heat_outputs).toEqual({});
       });
     });
   });

@@ -199,6 +199,7 @@ export function overrideState(): ThermostatState {
     holds: new Map(),
     house: INITIAL_HOUSE_STATE,
     houseHolds: new Map(),
+    heatOutputs: new Map(),
   };
 }
 
@@ -225,7 +226,8 @@ export const SAMPLE_FORCED: ForcedSeason = {
  * Every field the state file holds: an override with a preset from a valve, a room turned off
  * until cancelled, a confirmed valve with a sent write, a saved, a written and a previous week, a
  * taken-over valve, an opening with every instant, a forced season, a closed gate, two season
- * holds (one with a dropped change), a house away by presence with every field, and a house hold.
+ * holds (one with a dropped change), a house away by presence with every field, a house hold, and
+ * two heat outputs (one on, one off in a pulse).
  */
 export function sampleThermostats(): ThermostatState {
   return {
@@ -296,5 +298,9 @@ export function sampleThermostats(): ThermostatState {
       notifiedAt: 1_700_000_500_000,
     },
     houseHolds: new Map([["living_room", { since: 1_700_000_500_000, droppedAt: undefined }]]),
+    heatOutputs: new Map([
+      ["east", { on: true, since: 1_700_000_700_000, pulse: false }],
+      ["west", { on: false, since: 1_700_000_800_000, pulse: true }],
+    ]),
   };
 }

@@ -8,6 +8,12 @@ import {
   problemContactLabelUnused,
   problemContactUnavailable,
   problemFeedLost,
+  problemFrostFloor,
+  problemHeatFailSafe,
+  problemHeatOutputMaxOn,
+  problemHeatOutputMissing,
+  problemHeatOutputNotArmed,
+  problemHeatOutputNotFollowing,
   problemHaLabelFailed,
   problemHaLinkRequired,
   problemId,
@@ -35,6 +41,7 @@ import {
   problemValveOrphan,
   problemValvePending,
   problemValveSilent,
+  problemValveNoHeatNetwork,
   problemValveUnsupported,
   problemOutdoorSourceMissing,
   problemTrackerMissing,
@@ -479,14 +486,70 @@ describe("status", () => {
           ],
           [problemTrackerMissing("ha:person.igor"), "tracker_missing", "sensor", "warning", []],
           [problemZoneMissing("ha:zone.near_home"), "zone_missing", "sensor", "warning", []],
+          [problemFrostFloor("living"), "frost_floor", "room", "critical", []],
+          [problemHeatFailSafe("a", true), "heat_fail_safe", "heat_network", "critical", []],
+          [problemHeatOutputMaxOn("a"), "heat_output_max_on", "heat_network", "error", []],
+          [problemHeatOutputNotArmed("a"), "heat_output_not_armed", "heat_network", "warning", []],
+          [
+            problemHeatOutputMissing("switch.boiler", "a", "missing"),
+            "heat_output_missing",
+            "entity",
+            "error",
+            ["network", "state"],
+          ],
+          [
+            problemHeatOutputNotFollowing("switch.boiler", "a"),
+            "heat_output_not_following",
+            "entity",
+            "error",
+            ["network"],
+          ],
+          [problemValveNoHeatNetwork(V1), "valve_no_heat_network", "valve", "warning", []],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(36);
+        expect(new Set(table.map((row) => row[1])).size).toBe(43);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);
           expect(problem.severity).toBe(severity);
           expect(Object.keys(problem.data).sort()).toEqual(dataKeys);
         }
+      });
+    });
+    describe("For each of the seven", () => {
+      it("gives its kind, severity, subject and data", () => {
+        const of = (
+          kind: ProblemKind,
+          subject: Problem["subject"],
+          severity: Severity,
+          data: Problem["data"] = {},
+        ): Problem => ({ kind, subject, severity, data });
+        expect([
+          problemFrostFloor("living"),
+          problemHeatFailSafe("a", true),
+          problemHeatOutputMaxOn("a"),
+          problemHeatOutputNotArmed("a"),
+          problemHeatOutputMissing("switch.boiler", "a", "unavailable"),
+          problemHeatOutputNotFollowing("switch.boiler", "a"),
+          problemValveNoHeatNetwork(V1),
+        ]).toEqual([
+          of("frost_floor", { kind: "room", id: "living" }, "critical"),
+          of("heat_fail_safe", { kind: "heat_network", id: "a" }, "critical"),
+          of("heat_output_max_on", { kind: "heat_network", id: "a" }, "error"),
+          of("heat_output_not_armed", { kind: "heat_network", id: "a" }, "warning"),
+          of("heat_output_missing", { kind: "entity", id: "switch.boiler" }, "error", {
+            network: "a",
+            state: "unavailable",
+          }),
+          of("heat_output_not_following", { kind: "entity", id: "switch.boiler" }, "error", {
+            network: "a",
+          }),
+          of("valve_no_heat_network", { kind: "valve", id: V1 }, "warning"),
+        ]);
+      });
+    });
+    describe("For heat_fail_safe of a network without outputs", () => {
+      it("gives severity warning", () => {
+        expect(problemHeatFailSafe("house", false).severity).toBe("warning");
       });
     });
     describe('With problemLinkDown("ha")', () => {

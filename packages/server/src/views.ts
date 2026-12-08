@@ -160,6 +160,9 @@ function problemName(
       );
     case "label":
     case "system":
+    // The heat network's name and Home Assistant's entity name are not in the snapshot yet.
+    case "heat_network":
+    case "entity":
       return id;
   }
 }

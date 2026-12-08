@@ -126,6 +126,13 @@ describe("i18n", () => {
             "outdoor_source_missing",
             "tracker_missing",
             "zone_missing",
+            "frost_floor",
+            "heat_fail_safe",
+            "heat_output_max_on",
+            "heat_output_not_armed",
+            "heat_output_missing",
+            "heat_output_not_following",
+            "valve_no_heat_network",
           ].map((kind) => `problem.${kind}`),
           ...[
             "no_area",

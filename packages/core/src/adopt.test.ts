@@ -1577,10 +1577,28 @@ describe("adopt", () => {
         });
       });
     });
+    describe("With an entry since after now", () => {
+      it("clamps it to now", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          heatOutputs: new Map([
+            ["a", { on: true, since: nowMs + DAY_MS, pulse: false }],
+            ["b", { on: false, since: nowMs - MINUTE_MS, pulse: true }],
+          ]),
+        };
+        expect(clampThermostatState(state, nowMs).heatOutputs).toEqual(
+          new Map([
+            ["a", { on: true, since: nowMs, pulse: false }],
+            ["b", { on: false, since: nowMs - MINUTE_MS, pulse: true }],
+          ]),
+        );
+      });
+    });
     describe("With nothing later than now", () => {
       it("returns the same state", () => {
         const state: ThermostatState = {
           ...EMPTY_THERMOSTAT_STATE,
+          heatOutputs: new Map([["a", { on: true, since: nowMs - MINUTE_MS, pulse: false }]]),
           rooms: new Map([[BUILDER_ROOM, apiOverride(22)]]),
           valves: new Map([
             [V, makeExpectation({ sent: [sent(heat(22), nowMs - MINUTE_MS, seen("auto", 19))] })],

@@ -1304,7 +1304,8 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
 
 /**
  * Any state `state.json` can hold: room thermostats, valve expectations, openings, the season's
- * force and gate, the rooms' season holds, the house's mode and the rooms' house holds.
+ * force and gate, the rooms' season holds, the house's mode, the rooms' house holds and the
+ * networks' heat outputs.
  */
 export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   rooms: mapOf(roomId, arbHeld),
@@ -1314,6 +1315,10 @@ export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   holds: mapOf(roomId, arbHold),
   house: arbHouseState,
   houseHolds: mapOf(roomId, arbHold),
+  heatOutputs: mapOf(
+    fc.stringMatching(/^[a-z0-9_]{1,32}$/),
+    fc.record({ on: fc.boolean(), since: instant, pulse: fc.boolean() }),
+  ),
 });
 
 /** An opening that started ten minutes before `BUILDER_NOW` and is held by nothing else yet. */

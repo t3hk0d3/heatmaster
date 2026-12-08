@@ -1,0 +1,19 @@
+{
+  "version": 4,
+  "rooms": {
+    "living_room": {
+      "kind": "override",
+      "target": 22,
+      "rule": "timer",
+      "ends_at": 1700007200000,
+      "origin": { "source": "api" },
+      "since": 1700000000000
+    }
+  },
+  "valves": {},
+  "windows": {},
+  "season": {},
+  "holds": {},
+  "house": { "mode": "home", "since": 0, "reason": "untracked" },
+  "house_holds": {}
+}
