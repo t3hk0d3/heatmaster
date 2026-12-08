@@ -122,6 +122,8 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     houseModeChange: "resume_heating",
     childLock: "off",
     childLockSource: "house",
+    heatNetwork: undefined,
+    heatRequest: "count",
     ...fields,
   };
 }
@@ -233,6 +235,8 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
           childLock: undefined,
+          heatNetwork: undefined,
+          heatRequest: undefined,
           ...entry,
         },
       ],
@@ -1016,6 +1020,8 @@ describe("thermostat", () => {
             seasonOff: NO_SEASON_OFF_PATCH,
             houseModeChange: undefined,
             childLock: undefined,
+            heatNetwork: undefined,
+            heatRequest: undefined,
           });
         });
       });

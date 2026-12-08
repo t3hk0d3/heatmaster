@@ -64,6 +64,8 @@ function roomsWith(valveIds: readonly string[]): readonly Room[] {
       houseModeChange: "resume_heating",
       childLock: "off",
       childLockSource: "house",
+      heatNetwork: undefined,
+      heatRequest: "count",
     },
   ];
 }

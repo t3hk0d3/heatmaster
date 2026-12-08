@@ -2581,6 +2581,8 @@ describe("control", () => {
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
           childLock: undefined,
+          heatNetwork: undefined,
+          heatRequest: undefined,
         });
         const config = {
           ...stored.config,
@@ -5387,6 +5389,8 @@ describe("control", () => {
     houseModeChange: "resume_heating",
     childLock: "off",
     childLockSource: "house",
+    heatNetwork: undefined,
+    heatRequest: "count",
   };
 
   /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
@@ -5533,6 +5537,8 @@ describe("control", () => {
           houseModeChange: "resume_heating",
           childLock: "off",
           childLockSource: "house",
+          heatNetwork: undefined,
+          heatRequest: "count",
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
         const week = roomWeek(config, room, undefined, undefined, wall("2026-11-30T12:00"));

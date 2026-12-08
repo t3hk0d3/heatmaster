@@ -78,6 +78,8 @@ const ROOM: Room = {
   houseModeChange: "resume_heating",
   childLock: "off",
   childLockSource: "house",
+  heatNetwork: undefined,
+  heatRequest: "count",
 };
 
 const DAY = points("00:00/18 06:30/21 22:00/18");

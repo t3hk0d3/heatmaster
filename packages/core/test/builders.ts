@@ -43,6 +43,8 @@ import type {
   ForcedUntil,
   HouseModeSetting,
   HouseState,
+  HeatNetwork,
+  HeatOutputDefaults,
   HouseModeSettings,
   QuietHours,
   AreaMembership,
@@ -64,6 +66,7 @@ import type {
   ResolvedDay,
   Room,
   RoomEntry,
+  ValveEntry,
   SavedWeek,
   Schedule,
   Season,
@@ -386,6 +389,52 @@ const roomPresets = fc.record({
   boost: fc.option(halfDegree, { nil: undefined }),
 });
 
+/** Heat-output defaults with `max_on` at least `min_on`, so a network's own values stay valid. */
+const arbHeatOutputDefaults: fc.Arbitrary<HeatOutputDefaults> = fc.record({
+  minRooms: fc.integer({ min: 1, max: 20 }),
+  onDelayMs: fc.integer({ min: 0, max: 600 }).map((n) => n * 1000),
+  minOnMs: minutes(0, 30),
+  minOffMs: minutes(0, 60),
+  maxOnMs: minutes(30, 1440),
+  staleAfterMs: minutes(15, 60),
+});
+
+const NETWORK_IDS = ["a", "b", "boiler_a", "wing2"] as const;
+const VALVE_IDS = ["z2m:0x1", "z2m:0x2", "z2m:0x3"] as const;
+
+/** Networks with distinct ids and outputs, in the entities `ha:switch.out_<network>_<n>`. */
+const arbHeatNetworks: fc.Arbitrary<readonly HeatNetwork[]> = fc
+  .uniqueArray(fc.constantFrom(...NETWORK_IDS), { maxLength: 3 })
+  .chain((ids) =>
+    fc.tuple(
+      ...ids.map((id) =>
+        fc
+          .record({
+            name,
+            outputs: fc.array(fc.boolean(), { maxLength: 3 }),
+            armed: fc.boolean(),
+            timing: fc.record({
+              minRooms: maybe(fc.integer({ min: 1, max: 20 })),
+              onDelayMs: maybe(fc.integer({ min: 0, max: 600 }).map((n) => n * 1000)),
+              minOnMs: maybe(minutes(0, 30)),
+              minOffMs: maybe(minutes(0, 60)),
+              maxOnMs: maybe(minutes(30, 1440)),
+            }),
+          })
+          .map((network): HeatNetwork => ({
+            id,
+            name: network.name,
+            outputs: network.outputs.map((invert, n) => ({
+              entity: `ha:switch.out_${id}_${String(n)}`,
+              invert,
+            })),
+            armed: network.armed,
+            timing: network.timing,
+          })),
+      ),
+    ),
+  );
+
 /**
  * Any valid Config: unique schedule ids and names (ignoring case), a default schedule exactly when
  * there is a schedule, and entries keyed by area id that name existing schedules.
@@ -394,9 +443,16 @@ export const arbConfig: fc.Arbitrary<Config> = fc
   .tuple(
     fc.uniqueArray(slug, { minLength: 0, maxLength: 3 }),
     fc.uniqueArray(areaKey, { minLength: 0, maxLength: 4 }),
+    arbHeatNetworks,
   )
-  .chain(([scheduleIds, areaIds]) =>
-    fc.record({
+  .chain(([scheduleIds, areaIds, heatNetworks]) => {
+    const networkRef: fc.Arbitrary<string | undefined> =
+      heatNetworks.length === 0
+        ? fc.constant(undefined)
+        : fc.option(fc.constantFrom(...heatNetworks.map((network) => network.id)), {
+            nil: undefined,
+          });
+    return fc.record({
       settings: fc.record({
         externalWriteIntervalMs: fc.integer({ min: 1, max: 60 }).map((n) => n * 60_000),
         sensorStaleAfterMs: fc.integer({ min: 10, max: 1440 }).map((n) => n * 60_000),
@@ -413,6 +469,13 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         houseModes: arbHouseModeSettings,
         houseModeChange: manualChange,
         childLock: childLockPolicy,
+        heatDemand: fc.record({
+          thresholdC: fc.integer({ min: 1, max: 20 }).map((n) => n / 10),
+          runningDebounceMs: minutes(0, 15),
+        }),
+        frostFloorC: fc.integer({ min: 30, max: 100 }).map((n) => n / 10),
+        heatNetwork: networkRef,
+        heatOutput: arbHeatOutputDefaults,
       }),
       presets: fc.record({
         comfort: halfDegree,
@@ -475,6 +538,8 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               seasonOff: arbSeasonOffPatch,
               houseModeChange: maybe(manualChange),
               childLock: maybe(childLockPolicy),
+              heatNetwork: networkRef,
+              heatRequest: maybe(fc.constantFrom<"count" | "ignore">("count", "ignore")),
             }),
           ),
         )
@@ -482,8 +547,20 @@ export const arbConfig: fc.Arbitrary<Config> = fc
           (entries) =>
             new Map(entries.map((entry, i): [string, RoomEntry] => [areaIds[i] ?? "x", entry])),
         ),
-    }),
-  );
+      heatNetworks: fc.constant(heatNetworks),
+      valves: fc
+        .uniqueArray(fc.tuple(fc.constantFrom(...VALVE_IDS), networkRef), {
+          maxLength: 3,
+          selector: ([id]) => id,
+        })
+        .map(
+          (entries) =>
+            new Map(
+              entries.map(([id, heatNetwork]): [string, ValveEntry] => [id, { heatNetwork }]),
+            ),
+        ),
+    });
+  });
 
 /** Reads `"00:00/16 07:00/19"` as a resolved day. */
 export function points(text: string): ResolvedDay {
@@ -688,6 +765,8 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         seasonOff: room.seasonOff,
         houseModeChange: room.houseModeChange,
         childLock: room.childLockSource === "room" ? room.childLock : undefined,
+        heatNetwork: room.heatNetwork,
+        heatRequest: room.heatRequest === "count" ? undefined : room.heatRequest,
       },
     ]),
   );
@@ -893,6 +972,8 @@ export function makeManaged(
     houseModeChange: DEFAULT_SETTINGS.houseModeChange,
     childLock: DEFAULT_SETTINGS.childLock,
     childLockSource: "house",
+    heatNetwork: undefined,
+    heatRequest: "count",
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

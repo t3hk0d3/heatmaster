@@ -52,6 +52,8 @@ function room(id: string, valveIds: readonly string[]): Room {
     houseModeChange: "resume_heating",
     childLock: "off",
     childLockSource: "house",
+    heatNetwork: undefined,
+    heatRequest: "count",
   };
 }
 

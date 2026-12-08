@@ -13,6 +13,8 @@ import {
   validateConfig,
 } from "./index.ts";
 import {
+  DEFAULT_HEAT_DEMAND,
+  DEFAULT_HEAT_OUTPUT,
   DEFAULT_HOUSE_MODES,
   DEFAULT_SEASON_OFF,
   DEFAULT_SEASON_SETTINGS,
@@ -188,6 +190,10 @@ describe("validation", () => {
           houseModes: DEFAULT_HOUSE_MODES,
           houseModeChange: "resume_heating",
           childLock: "off",
+          heatDemand: DEFAULT_HEAT_DEMAND,
+          frostFloorC: 5,
+          heatNetwork: undefined,
+          heatOutput: DEFAULT_HEAT_OUTPUT,
         });
         expect(config.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
         expect(config.rooms.get("a")?.sensors[0]?.weight).toBe(1);
@@ -1519,6 +1525,8 @@ describe("validation", () => {
       houseModeChange: "resume_heating",
       childLock: "off",
       childLockSource: "house",
+      heatNetwork: undefined,
+      heatRequest: "count",
     };
 
     describe("With a room that sets comfort only", () => {
@@ -1583,6 +1591,431 @@ describe("validation", () => {
       it("returns its ref", () => {
         const sensor: SensorRef = { ref: "ha:sensor.x", weight: 1 };
         expect(sensorId(sensor)).toBe("ha:sensor.x");
+      });
+    });
+  });
+
+  describe("validateConfig (heat networks)", () => {
+    const NET_A = {
+      id: "a",
+      name: "Boiler A",
+      outputs: [{ entity: "ha:input_boolean.boiler_a" }],
+      armed: true,
+      min_on_min: 10,
+    };
+    const NET_B = {
+      id: "b",
+      name: "Boiler B",
+      outputs: [{ entity: "ha:switch.boiler_b", invert: true }, { entity: "ha:switch.pump_b" }],
+    };
+    const withNetworks = (networks: unknown): Record<string, unknown> =>
+      patched(["heat_networks"], networks);
+    /** The document with `value` at `keys` below `settings`. */
+    const withSetting = (keys: readonly string[], value: unknown): Record<string, unknown> => {
+      const [first = "", ...rest] = keys;
+      const nested = rest.reduceRight<unknown>((acc, key) => ({ [key]: acc }), value);
+      return patched(["settings", first], nested);
+    };
+    /** The document with `value` at `key` of a single network. */
+    const withNetworkKey = (key: string, value: unknown): Record<string, unknown> =>
+      withNetworks([{ id: "a", name: "A", [key]: value }]);
+    type Case = readonly [string, Record<string, unknown>, string];
+    /** The same bad value in settings and, where a network may hold the key, in a network. */
+    const ranged = (keys: readonly string[], value: unknown): readonly Case[] => {
+      const where: readonly Case[] = [
+        [`settings ${keys.join(".")}`, withSetting(keys, value), `settings.${keys.join(".")}`],
+      ];
+      const [section, key = ""] = keys;
+      if (section !== "heat_output" || key === "stale_after_min") return where;
+      return [
+        ...where,
+        [`a network ${key}`, withNetworkKey(key, value), `heat_networks[0].${key}`],
+      ];
+    };
+    const config = (): Config => validateConfig(validRaw());
+
+    describe("With no heat keys anywhere", () => {
+      it("gives settings.heatDemand threshold 0.3 and debounce 2 min", () => {
+        expect(config().settings.heatDemand).toEqual({
+          thresholdC: 0.3,
+          runningDebounceMs: 2 * 60 * 1000,
+        });
+      });
+      it("gives settings.frostFloorC 5", () => {
+        expect(config().settings.frostFloorC).toBe(5);
+      });
+      it("gives settings.heatOutput min_rooms 1, on_delay 30 s, min_on 5 min, min_off 5 min, max_on 6 h, stale_after 15 min", () => {
+        expect(config().settings.heatOutput).toEqual({
+          minRooms: 1,
+          onDelayMs: 30 * 1000,
+          minOnMs: 5 * 60 * 1000,
+          minOffMs: 5 * 60 * 1000,
+          maxOnMs: 6 * 60 * 60 * 1000,
+          staleAfterMs: 15 * 60 * 1000,
+        });
+      });
+      it("gives no heat networks, no valve entries and no default network", () => {
+        expect(config().heatNetworks).toEqual([]);
+        expect(config().valves.size).toBe(0);
+        expect(config().settings.heatNetwork).toBeUndefined();
+      });
+      it("gives every room entry heatNetwork and heatRequest undefined", () => {
+        const entries = [...config().rooms.values()];
+        expect(entries.length).toBeGreaterThan(0);
+        expect(entries.map((entry) => [entry.heatNetwork, entry.heatRequest])).toEqual(
+          entries.map(() => [undefined, undefined]),
+        );
+      });
+    });
+
+    describe("With networks a (outputs ha:input_boolean.boiler_a, armed, min_on_min 10) and b (outputs ha:switch.boiler_b invert, ha:switch.pump_b)", () => {
+      it("gives both networks with their outputs, armed flags and timing patches", () => {
+        const none = {
+          minRooms: undefined,
+          onDelayMs: undefined,
+          minOnMs: undefined,
+          minOffMs: undefined,
+          maxOnMs: undefined,
+        };
+        expect(validateConfig(withNetworks([NET_A, NET_B])).heatNetworks).toEqual([
+          {
+            id: "a",
+            name: "Boiler A",
+            outputs: [{ entity: "ha:input_boolean.boiler_a", invert: false }],
+            armed: true,
+            timing: { ...none, minOnMs: 10 * 60 * 1000 },
+          },
+          {
+            id: "b",
+            name: "Boiler B",
+            outputs: [
+              { entity: "ha:switch.boiler_b", invert: true },
+              { entity: "ha:switch.pump_b", invert: false },
+            ],
+            armed: false,
+            timing: none,
+          },
+        ]);
+      });
+    });
+
+    describe("With settings.heat_network a, a room heat_network b and a valve entry heat_network a", () => {
+      it("sets the default, the room entry and the valve entry", () => {
+        const raw = {
+          ...withSetting(["heat_network"], "a"),
+          heat_networks: [NET_A, NET_B],
+          rooms: { office: { heat_network: "b" } },
+          valves: { "z2m:0x1": { heat_network: "a" } },
+        };
+        const result = validateConfig(raw);
+        expect(result.settings.heatNetwork).toBe("a");
+        expect(result.rooms.get("office")?.heatNetwork).toBe("b");
+        expect(result.valves.get("z2m:0x1")).toEqual({ heatNetwork: "a" });
+      });
+    });
+
+    describe("With a reference to network c, which does not exist (default, room or valve)", () => {
+      it.each([
+        ["default", { settings: { heat_network: "c" } }, "settings.heat_network"],
+        ["room", { rooms: { office: { heat_network: "c" } } }, "rooms.office.heat_network"],
+        ["valve", { valves: { "z2m:0x1": { heat_network: "c" } } }, "valves.z2m:0x1.heat_network"],
+      ])("throws ConfigError with heat_network_unknown at that key (%s)", (_label, edit, path) => {
+        expectIssue(
+          { ...validRaw(), heat_networks: [NET_A], ...edit },
+          "heat_network_unknown",
+          path,
+        );
+      });
+    });
+
+    describe("With two networks with id a", () => {
+      it("throws ConfigError with heat_network_id_duplicate", () => {
+        expectIssue(
+          withNetworks([NET_A, { ...NET_B, id: "a" }]),
+          "heat_network_id_duplicate",
+          "heat_networks[1].id",
+        );
+      });
+    });
+
+    describe('With a network id "house"', () => {
+      it("throws ConfigError with heat_network_id_reserved", () => {
+        expectIssue(
+          withNetworks([{ ...NET_A, id: "house" }]),
+          "heat_network_id_reserved",
+          "heat_networks[0].id",
+        );
+      });
+    });
+
+    describe('With a network id "Boiler A", "wing-a" or 33 characters', () => {
+      it.each(["Boiler A", "wing-a", "a".repeat(33)])(
+        "throws ConfigError with heat_network_id_invalid (%s)",
+        (id) => {
+          expectIssue(withNetworks([{ ...NET_A, id }]), "heat_network_id_invalid");
+        },
+      );
+    });
+
+    describe('With a network name "" or of 65 characters', () => {
+      it.each(["", "n".repeat(65)])(
+        "throws ConfigError with heat_network_name_invalid (%#)",
+        (name) => {
+          expectIssue(
+            withNetworks([{ ...NET_A, name }]),
+            "heat_network_name_invalid",
+            "heat_networks[0].name",
+          );
+        },
+      );
+    });
+
+    describe('With two networks named "Wing"', () => {
+      it("accepts them", () => {
+        const networks = [
+          { ...NET_A, name: "Wing" },
+          { ...NET_B, name: "Wing" },
+        ];
+        expect(validateConfig(withNetworks(networks)).heatNetworks.map((n) => n.name)).toEqual([
+          "Wing",
+          "Wing",
+        ]);
+      });
+    });
+
+    describe("With ha:switch.boiler in network a and in network b (or twice in a)", () => {
+      const boiler = { entity: "ha:switch.boiler" };
+      it("throws ConfigError with heat_output_entity_duplicate (two networks)", () => {
+        expectIssue(
+          withNetworks([
+            { id: "a", name: "A", outputs: [boiler] },
+            { id: "b", name: "B", outputs: [boiler] },
+          ]),
+          "heat_output_entity_duplicate",
+          "heat_networks[1].outputs[0].entity",
+        );
+      });
+      it("throws ConfigError with heat_output_entity_duplicate (twice in a)", () => {
+        expectIssue(
+          withNetworks([{ id: "a", name: "A", outputs: [boiler, boiler] }]),
+          "heat_output_entity_duplicate",
+          "heat_networks[0].outputs[1].entity",
+        );
+      });
+    });
+
+    describe('With an output entity "ha:light.boiler", "input_boolean.boiler", "ha:switch.Boiler" or "ha:switch.heatmaster_kab_window_enabled"', () => {
+      it.each([
+        "ha:light.boiler",
+        "input_boolean.boiler",
+        "ha:switch.Boiler",
+        "ha:switch.heatmaster_kab_window_enabled",
+      ])("throws ConfigError with heat_output_entity_invalid at that key (%s)", (entity) => {
+        expectIssue(
+          withNetworks([{ id: "a", name: "A", outputs: [{ entity }] }]),
+          "heat_output_entity_invalid",
+          "heat_networks[0].outputs[0].entity",
+        );
+      });
+    });
+
+    describe("With 9 networks, 5 outputs in one network, or 257 valve entries", () => {
+      it("throws ConfigError with too_many (9 networks)", () => {
+        const networks = Array.from({ length: 9 }, (_, i) => ({ id: `n${String(i)}`, name: "N" }));
+        expectIssue(withNetworks(networks), "too_many", "heat_networks");
+      });
+      it("throws ConfigError with too_many (5 outputs)", () => {
+        const outputs = Array.from({ length: 5 }, (_, i) => ({
+          entity: `ha:switch.o${String(i)}`,
+        }));
+        expectIssue(
+          withNetworks([{ id: "a", name: "A", outputs }]),
+          "too_many",
+          "heat_networks[0].outputs",
+        );
+      });
+      it("throws ConfigError with too_many (257 valve entries)", () => {
+        const valves = Object.fromEntries(
+          Array.from({ length: 257 }, (_, i) => [`z2m:0x${String(i)}`, {}]),
+        );
+        expectIssue({ ...validRaw(), valves }, "too_many", "valves");
+      });
+    });
+
+    describe('With a valves key "not a valve", or one of 129 characters', () => {
+      it.each(["not a valve", `z2m:${"0".repeat(125)}`])(
+        "throws ConfigError with valve_id_invalid (%#)",
+        (key) => {
+          expectIssue(
+            { ...validRaw(), valves: { [key]: {} } },
+            "valve_id_invalid",
+            `valves.${key}`,
+          );
+        },
+      );
+    });
+
+    describe("With each range's upper edge + 1 (on_delay_s 601, min_on_min 61, min_off_min 61, max_on_min 1441, stale_after_min 61, min_rooms 21, running_debounce_min 16, threshold_c 2.1, frost_floor_c 10.1), in settings or a network", () => {
+      it.each([
+        ...ranged(["heat_output", "on_delay_s"], 601),
+        ...ranged(["heat_output", "min_on_min"], 61),
+        ...ranged(["heat_output", "min_off_min"], 61),
+        ...ranged(["heat_output", "max_on_min"], 1441),
+        ...ranged(["heat_output", "stale_after_min"], 61),
+        ...ranged(["heat_output", "min_rooms"], 21),
+        ...ranged(["heat_demand", "running_debounce_min"], 16),
+        ...ranged(["heat_demand", "threshold_c"], 2.1),
+        ...ranged(["frost_floor_c"], 10.1),
+      ])("throws ConfigError with setting_out_of_range at that key (%s)", (_label, raw, path) => {
+        expectIssue(raw, "setting_out_of_range", path);
+      });
+    });
+
+    describe("With each range's lower edge - 1 (min_rooms 0, max_on_min 29, stale_after_min 14, frost_floor_c 2.9, threshold_c 0.0, on_delay_s -1)", () => {
+      it.each([
+        ...ranged(["heat_output", "min_rooms"], 0),
+        ...ranged(["heat_output", "max_on_min"], 29),
+        ...ranged(["heat_output", "stale_after_min"], 14),
+        ...ranged(["frost_floor_c"], 2.9),
+        ...ranged(["heat_demand", "threshold_c"], 0),
+        ...ranged(["heat_output", "on_delay_s"], -1),
+      ])("throws ConfigError with setting_out_of_range at that key (%s)", (_label, raw, path) => {
+        expectIssue(raw, "setting_out_of_range", path);
+      });
+    });
+
+    describe("With min_on_min 2.5 or threshold_c 0.25", () => {
+      it.each([
+        ...ranged(["heat_output", "min_on_min"], 2.5),
+        ...ranged(["heat_demand", "threshold_c"], 0.25),
+      ])("throws ConfigError with setting_out_of_range at that key (%s)", (_label, raw, path) => {
+        expectIssue(raw, "setting_out_of_range", path);
+      });
+    });
+
+    describe("With settings max_on_min 30 and min_on_min 45", () => {
+      it("throws ConfigError with heat_output_times_invalid at settings max_on_min", () => {
+        expectIssue(
+          withSetting(["heat_output"], { max_on_min: 30, min_on_min: 45 }),
+          "heat_output_times_invalid",
+          "settings.heat_output.max_on_min",
+        );
+      });
+    });
+
+    describe("With settings min_on_min 45 and a network max_on_min 40", () => {
+      it("throws ConfigError with heat_output_times_invalid at that network's max_on_min", () => {
+        const raw = {
+          ...withSetting(["heat_output"], { min_on_min: 45 }),
+          heat_networks: [{ id: "a", name: "A", max_on_min: 40 }],
+        };
+        expectIssue(raw, "heat_output_times_invalid", "heat_networks[0].max_on_min");
+      });
+    });
+
+    describe("With max_on_min 30 and min_on_min 30", () => {
+      it("accepts it", () => {
+        const result = validateConfig(
+          withSetting(["heat_output"], { max_on_min: 30, min_on_min: 30 }),
+        );
+        expect([result.settings.heatOutput.minOnMs, result.settings.heatOutput.maxOnMs]).toEqual([
+          30 * 60 * 1000,
+          30 * 60 * 1000,
+        ]);
+      });
+    });
+
+    describe('With frost_floor_c "5" or a network armed "yes"', () => {
+      it("throws ConfigError with type_invalid at that key (frost_floor_c)", () => {
+        expectIssue(withSetting(["frost_floor_c"], "5"), "type_invalid", "settings.frost_floor_c");
+      });
+      it("throws ConfigError with type_invalid at that key (armed)", () => {
+        expectIssue(withNetworkKey("armed", "yes"), "type_invalid", "heat_networks[0].armed");
+      });
+    });
+
+    describe("With an unknown key under heat_output or in a network", () => {
+      it("throws ConfigError at that key (heat_output)", () => {
+        expectIssue(
+          withSetting(["heat_output", "bogus"], 1),
+          "key_unknown",
+          "settings.heat_output.bogus",
+        );
+      });
+      it("throws ConfigError at that key (a network)", () => {
+        expectIssue(withNetworkKey("bogus", 1), "key_unknown", "heat_networks[0].bogus");
+      });
+    });
+
+    describe('With a room\'s heat_request "ignore"', () => {
+      it("sets that entry's heatRequest ignore", () => {
+        const result = validateConfig(withRooms({ office: { heat_request: "ignore" } }));
+        expect(result.rooms.get("office")?.heatRequest).toBe("ignore");
+      });
+    });
+
+    describe('With a room\'s heat_request "skip"', () => {
+      it("throws ConfigError with heat_request_unsupported at that key", () => {
+        expectIssue(
+          withRooms({ office: { heat_request: "skip" } }),
+          "heat_request_unsupported",
+          "rooms.office.heat_request",
+        );
+      });
+    });
+  });
+
+  describe("configToRaw (heat networks)", () => {
+    describe("With the defaults", () => {
+      const raw = (): RawConfig => configToRaw(validateConfig(validRaw()));
+      it("writes heat_demand, frost_floor_c and settings.heat_output", () => {
+        expect(raw().settings?.heat_demand).toEqual({ threshold_c: 0.3, running_debounce_min: 2 });
+        expect(raw().settings?.frost_floor_c).toBe(5);
+        expect(raw().settings?.heat_output).toEqual({
+          min_rooms: 1,
+          on_delay_s: 30,
+          min_on_min: 5,
+          min_off_min: 5,
+          max_on_min: 360,
+          stale_after_min: 15,
+        });
+      });
+      it("writes no heat_networks, no valves, no heat_network and no heat_request", () => {
+        expect(raw()).not.toHaveProperty("heat_networks");
+        expect(raw()).not.toHaveProperty("valves");
+        expect(raw().settings).not.toHaveProperty("heat_network");
+        for (const entry of Object.values(raw().rooms ?? {})) {
+          expect(entry).not.toHaveProperty("heat_network");
+          expect(entry).not.toHaveProperty("heat_request");
+        }
+      });
+    });
+
+    describe("With two networks, timings set in one, a default, a valve entry and an ignored room", () => {
+      it("reads back equal", () => {
+        const doc = {
+          ...validRaw(),
+          settings: { ...validRaw().settings, heat_network: "a" },
+          heat_networks: [
+            {
+              id: "a",
+              name: "Boiler A",
+              outputs: [{ entity: "ha:input_boolean.boiler_a" }],
+              armed: true,
+              min_rooms: 2,
+              on_delay_s: 0,
+              min_on_min: 10,
+              min_off_min: 0,
+              max_on_min: 60,
+            },
+            { id: "b", name: "B", outputs: [{ entity: "ha:switch.b", invert: true }] },
+          ],
+          valves: { "z2m:0x1": { heat_network: "b" }, "z2m:0x2": {} },
+          rooms: { office: { heat_request: "ignore", heat_network: "b" } },
+        };
+        const config = validateConfig(doc);
+        expect(config.heatNetworks).toHaveLength(2);
+        expect(validateConfig(configToRaw(config))).toEqual(config);
       });
     });
   });

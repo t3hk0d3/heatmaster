@@ -789,6 +789,8 @@ export function simRoom(
     houseModeChange: "resume_heating",
     childLock: "off",
     childLockSource: "house",
+    heatNetwork: undefined,
+    heatRequest: "count",
   };
 }
 

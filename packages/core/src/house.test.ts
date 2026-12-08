@@ -54,6 +54,8 @@ const OFFICE_ENTRY: RoomEntry = {
   seasonOff: NO_SEASON_OFF_PATCH,
   houseModeChange: undefined,
   childLock: undefined,
+  heatNetwork: undefined,
+  heatRequest: undefined,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -85,6 +87,8 @@ describe("house", () => {
       houseModeChange: "resume_heating",
       childLock: "off",
       childLockSource: "house",
+      heatNetwork: undefined,
+      heatRequest: "count",
     });
 
     describe("With rooms that each list their own valves", () => {
@@ -340,6 +344,23 @@ describe("house", () => {
   });
 
   describe("resolveRooms", () => {
+    describe("With an entry heat_request ignore and heat_network b", () => {
+      it("gives the room heatRequest ignore and heatNetwork b", () => {
+        const config = configWith({
+          office: { ...OFFICE_ENTRY, heatRequest: "ignore", heatNetwork: "b" },
+        });
+        const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
+        expect([room?.heatRequest, room?.heatNetwork]).toEqual(["ignore", "b"]);
+      });
+    });
+
+    describe("With no entry for the area", () => {
+      it("gives the room heatRequest count and heatNetwork undefined", () => {
+        const room = resolveRooms(configWith({}), makeMembership({ hall: [A] })).rooms[0];
+        expect([room?.heatRequest, room?.heatNetwork]).toEqual(["count", undefined]);
+      });
+    });
+
     describe("With a room on the default schedule, which says always", () => {
       const room = (): Room | undefined => {
         const base = makeConfig();
@@ -450,6 +471,8 @@ describe("house", () => {
             houseModeChange: "resume_heating",
             childLock: "off",
             childLockSource: "house",
+            heatNetwork: undefined,
+            heatRequest: "count",
           },
         ]);
       });
@@ -502,6 +525,8 @@ describe("house", () => {
             houseModeChange: "resume_heating",
             childLock: "off",
             childLockSource: "house",
+            heatNetwork: undefined,
+            heatRequest: "count",
           },
         ]);
       });
@@ -646,6 +671,8 @@ describe("house", () => {
             houseModeChange: "resume_heating",
             childLock: "off",
             childLockSource: "house",
+            heatNetwork: undefined,
+            heatRequest: "count",
           },
         ]);
       });

@@ -74,6 +74,8 @@ const ROOM: Room = {
   houseModeChange: "resume_heating",
   childLock: "off",
   childLockSource: "house",
+  heatNetwork: undefined,
+  heatRequest: "count",
 };
 
 // States ------------------------------------------------------------------------------------------

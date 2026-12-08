@@ -73,6 +73,8 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     seasonOff: NO_SEASON_OFF_PATCH,
     houseModeChange: undefined,
     childLock: undefined,
+    heatNetwork: undefined,
+    heatRequest: undefined,
   };
 }
 

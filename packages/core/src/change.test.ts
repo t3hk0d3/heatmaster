@@ -127,6 +127,8 @@ function room(id: string, valveIds: readonly string[], sensors: readonly SensorR
     houseModeChange: "resume_heating",
     childLock: "off",
     childLockSource: "house",
+    heatNetwork: undefined,
+    heatRequest: "count",
   };
 }
 

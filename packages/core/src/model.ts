@@ -260,6 +260,54 @@ export type HouseModeSettings = Readonly<{
   forcedUntil: ForcedUntil;
 }>;
 
+/** Whether a room's call for heat counts toward its networks, or is only shown. */
+export type HeatRequestMode = "count" | "ignore";
+
+export const HEAT_REQUEST_MODES: readonly HeatRequestMode[] = ["count", "ignore"];
+
+/** When a room calls for heat: how far below target it is, and how long a valve must run. */
+export type HeatDemandSettings = Readonly<{
+  /** Degrees below the target at which a room calls for heat. */
+  thresholdC: number;
+  /** Milliseconds a valve must keep showing "heating" before it counts as running. */
+  runningDebounceMs: number;
+}>;
+
+/** What a heat network waits for before it switches its outputs; durations are milliseconds. */
+export type HeatTiming = Readonly<{
+  minRooms: number;
+  onDelayMs: number;
+  minOnMs: number;
+  minOffMs: number;
+  maxOnMs: number;
+}>;
+
+/** A network's sparse overrides of the house heat-output timing. */
+export type HeatTimingPatch = Readonly<{
+  [K in keyof HeatTiming]: HeatTiming[K] | undefined;
+}>;
+
+/** The house heat-output defaults: the timing every network starts from, and when inputs go stale. */
+export type HeatOutputDefaults = HeatTiming & Readonly<{ staleAfterMs: number }>;
+
+/** `entity` is `ha:<switch or input_boolean entity id>`; `invert` flips the wanted state. */
+export type HeatOutputRef = Readonly<{ entity: string; invert: boolean }>;
+
+/** A set of rooms and valves that share one heat demand and the outputs that carry it. */
+export type HeatNetwork = Readonly<{
+  id: string;
+  name: string;
+  outputs: readonly HeatOutputRef[];
+  armed: boolean;
+  timing: HeatTimingPatch;
+}>;
+
+/** A config entry for one valve (`Config.valves` is keyed by valve id); kept while the valve is away. */
+export type ValveEntry = Readonly<{
+  /** Undefined: the room's entry, else the house default. */
+  heatNetwork: string | undefined;
+}>;
+
 /**
  * A config entry for one Home Assistant area (`Config.rooms` is keyed by area id). `scheduleId`
  * undefined: the room follows the default schedule.
@@ -279,6 +327,10 @@ export type RoomEntry = Readonly<{
   houseModeChange: ManualChange | undefined;
   /** Undefined: the schedule's, else the house's. */
   childLock: ChildLockPolicy | undefined;
+  /** A configured network id; undefined: the house default. */
+  heatNetwork: string | undefined;
+  /** Undefined: `count`. */
+  heatRequest: HeatRequestMode | undefined;
 }>;
 
 /**
@@ -307,6 +359,10 @@ export type Room = Readonly<{
   childLock: ChildLockPolicy;
   /** The level `childLock` comes from. */
   childLockSource: ChildLockSource;
+  /** The entry's network id; undefined when the entry names none. */
+  heatNetwork: string | undefined;
+  /** The entry's mode, else `count`. */
+  heatRequest: HeatRequestMode;
 }>;
 
 export type Settings = Readonly<{
@@ -336,6 +392,14 @@ export type Settings = Readonly<{
   houseModeChange: ManualChange;
   /** The house's child-lock policy; a schedule or a room entry may override it. */
   childLock: ChildLockPolicy;
+  /** When a room calls for heat. */
+  heatDemand: HeatDemandSettings;
+  /** The temperature below which a planned room calls for heat whatever its target. */
+  frostFloorC: number;
+  /** The network a valve with no entry of its own belongs to; undefined: none. */
+  heatNetwork: string | undefined;
+  /** The timing every heat network starts from, and when its inputs go stale. */
+  heatOutput: HeatOutputDefaults;
 }>;
 
 /** `rooms` holds the entries, keyed by area id; entries for areas that are no room are kept. */
@@ -345,6 +409,10 @@ export type Config = Readonly<{
   schedules: readonly Schedule[];
   defaultScheduleId: string | undefined;
   rooms: ReadonlyMap<string, RoomEntry>;
+  /** The configured networks, in order; none means the implicit `house` network. */
+  heatNetworks: readonly HeatNetwork[];
+  /** `valves` holds the entries, keyed by valve id; entries for absent valves are kept. */
+  valves: ReadonlyMap<string, ValveEntry>;
 }>;
 
 export type ConfigIssue = Readonly<{ path: string; code: string; message: string }>;
@@ -420,6 +488,30 @@ export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
   forcedUntil: "change",
 };
 
+export const DEFAULT_HEAT_DEMAND: HeatDemandSettings = {
+  thresholdC: 0.3,
+  runningDebounceMs: 2 * 60 * 1000,
+};
+
+export const DEFAULT_FROST_FLOOR_C = 5;
+
+export const DEFAULT_HEAT_OUTPUT: HeatOutputDefaults = {
+  minRooms: 1,
+  onDelayMs: 30 * 1000,
+  minOnMs: 5 * 60 * 1000,
+  minOffMs: 5 * 60 * 1000,
+  maxOnMs: 6 * 60 * 60 * 1000,
+  staleAfterMs: 15 * 60 * 1000,
+};
+
+/** The id of the implicit network that shows demand while no network is configured. */
+export const IMPLICIT_HEAT_NETWORK = "house";
+
+/** How many networks, outputs per network and valve entries a config may hold. */
+export const MAX_HEAT_NETWORKS = 8;
+export const MAX_HEAT_OUTPUTS = 4;
+export const MAX_VALVE_ENTRIES = 256;
+
 export const DEFAULT_SETTINGS: Settings = {
   externalWriteIntervalMs: 5 * 60 * 1000,
   sensorStaleAfterMs: 120 * 60 * 1000,
@@ -434,6 +526,10 @@ export const DEFAULT_SETTINGS: Settings = {
   houseModes: DEFAULT_HOUSE_MODES,
   houseModeChange: "resume_heating",
   childLock: "off",
+  heatDemand: DEFAULT_HEAT_DEMAND,
+  frostFloorC: DEFAULT_FROST_FLOOR_C,
+  heatNetwork: undefined,
+  heatOutput: DEFAULT_HEAT_OUTPUT,
 };
 
 /** Defaults (writes held), no schedule, no default schedule, no entry. */
@@ -443,6 +539,8 @@ export const EMPTY_CONFIG: Config = {
   schedules: [],
   defaultScheduleId: undefined,
   rooms: new Map(),
+  heatNetworks: [],
+  valves: new Map(),
 };
 
 /** The id that identifies a sensor everywhere: its ref. */

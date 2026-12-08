@@ -1168,6 +1168,17 @@ const HOUSE_MODES: Shape = {
   },
 };
 const SCHEDULE_HOUSE_MODES: Shape = { fields: { away: "leaf", vacation: "leaf" } };
+const HEAT_TIMING_FIELDS_NETWORK: Readonly<Record<string, Shape>> = {
+  min_rooms: "leaf",
+  on_delay_s: "leaf",
+  min_on_min: "leaf",
+  min_off_min: "leaf",
+  max_on_min: "leaf",
+};
+const HEAT_TIMING_FIELDS: Readonly<Record<string, Shape>> = {
+  ...HEAT_TIMING_FIELDS_NETWORK,
+  stale_after_min: "leaf",
+};
 const CONFIG_DOCUMENT: Shape = {
   fields: {
     version: "leaf",
@@ -1187,6 +1198,10 @@ const CONFIG_DOCUMENT: Shape = {
         house_modes: HOUSE_MODES,
         house_mode_change: "leaf",
         child_lock: "leaf",
+        heat_demand: { fields: { threshold_c: "leaf", running_debounce_min: "leaf" } },
+        frost_floor_c: "leaf",
+        heat_network: "leaf",
+        heat_output: { fields: HEAT_TIMING_FIELDS },
       },
     },
     presets: PRESETS,
@@ -1215,9 +1230,26 @@ const CONFIG_DOCUMENT: Shape = {
           season_off: SEASON_OFF,
           house_mode_change: "leaf",
           child_lock: "leaf",
+          heat_network: "leaf",
+          heat_request: "leaf",
         },
       },
       keys: (key) => AREA_ID.test(key),
+    },
+    heat_networks: {
+      listOf: {
+        fields: {
+          id: "leaf",
+          name: "leaf",
+          outputs: { listOf: { fields: { entity: "leaf", invert: "leaf" } } },
+          armed: "leaf",
+          ...HEAT_TIMING_FIELDS_NETWORK,
+        },
+      },
+    },
+    valves: {
+      mapOf: { fields: { heat_network: "leaf" } },
+      keys: (key) => VALVE_ID.test(key),
     },
   },
 };

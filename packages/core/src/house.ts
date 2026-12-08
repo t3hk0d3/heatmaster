@@ -299,6 +299,8 @@ export function resolveRooms(
       houseModeChange: entry?.houseModeChange ?? config.settings.houseModeChange,
       childLock: childLock.policy,
       childLockSource: childLock.source,
+      heatNetwork: entry?.heatNetwork,
+      heatRequest: entry?.heatRequest ?? "count",
     });
   }
   return { rooms, unused };

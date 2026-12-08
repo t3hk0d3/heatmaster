@@ -64,7 +64,17 @@
           "forced_until": "change"
         },
         "house_mode_change": "resume_heating",
-        "child_lock": "off"
+        "child_lock": "off",
+        "heat_demand": { "threshold_c": 0.3, "running_debounce_min": 2 },
+        "frost_floor_c": 5,
+        "heat_output": {
+          "min_rooms": 1,
+          "on_delay_s": 30,
+          "min_on_min": 5,
+          "min_off_min": 5,
+          "max_on_min": 360,
+          "stale_after_min": 15
+        }
       },
       "presets": {
         "comfort": 21,
