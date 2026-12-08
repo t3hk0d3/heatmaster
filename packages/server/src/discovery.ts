@@ -15,6 +15,7 @@ import {
   seasonHoldValue,
   type ChildLockPolicy,
   type EndRule,
+  type HeatNetworkView,
   type HouseChoice,
   type HouseView,
   type ManualChange,
@@ -66,6 +67,7 @@ export const SYNC_OPTIONS: readonly SyncState[] = [
 
 const SUPPORT_URL = "https://github.com/t3hk0d3/heatmaster";
 const ROOM_PREFIX = "room_";
+const NETWORK_PREFIX = "network_";
 const ATTRIBUTE_KEYS = ["rule", "ends_at", "origin", "next_change_at", "next_target"] as const;
 /** The Season select's choices, in its options' order. */
 const SEASON_CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
@@ -130,6 +132,9 @@ export type EntityTexts = Readonly<{
   houseManualChange: string;
   /** The House mode select's options; the room's select reuses `windowManualChangeOptions`. */
   houseModeOptions: Readonly<Record<HouseChoice, string>>;
+  /** The heat networks' sensor and the room's. */
+  heatDemand: string;
+  heatRequest: string;
   /** The name of the house's and the room's child-lock selects. */
   childLock: string;
   /** Their options; only the room's has `default`. */
@@ -184,6 +189,8 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     vacation: "Vacation",
     houseManualChange: "Change while away",
     houseModeOptions: { auto: "Auto", home: "Home", away: "Away", vacation: "Vacation" },
+    heatDemand: "Heat demand",
+    heatRequest: "Heat request",
     childLock: "Child lock",
     childLockOptions: {
       default: "Default",
@@ -234,6 +241,8 @@ export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
     vacation: "Отпуск",
     houseManualChange: "Ручное изменение в отсутствие",
     houseModeOptions: { auto: "Авто", home: "Дома", away: "Нет дома", vacation: "Отпуск" },
+    heatDemand: "Потребность в тепле",
+    heatRequest: "Запрос тепла",
     childLock: "Защита от детей",
     childLockOptions: {
       default: "По умолчанию",
@@ -262,6 +271,15 @@ export const ROOM_COMMANDS_FILTER = "heatmaster/rooms/+/set/+";
 
 export function roomConfigTopic(prefix: string, roomId: string): string {
   return `${prefix}/device/${DISCOVERY_NODE}/${ROOM_PREFIX}${roomId}/config`;
+}
+
+/** A heat network's device config; `networkId` is the id the config holds, or `house`. */
+export function networkConfigTopic(prefix: string, networkId: string): string {
+  return `${prefix}/device/${DISCOVERY_NODE}/${NETWORK_PREFIX}${networkId}/config`;
+}
+
+export function networkStateTopic(networkId: string): string {
+  return `heatmaster/networks/${networkId}/state`;
 }
 
 export function systemConfigTopic(prefix: string): string {
@@ -542,6 +560,23 @@ function roomConfig(
         texts.childLock,
         CHILD_LOCK_CHOICES.map((choice) => texts.childLockOptions[choice]),
       ),
+      heat_request: {
+        platform: "binary_sensor",
+        unique_id: `${id}_heat_request`,
+        name: texts.heatRequest,
+        default_entity_id: entityId("binary_sensor", room.roomId, "heat_request"),
+        state_topic: stateTopic,
+        device_class: "heat",
+        value_template: template("heat_request"),
+        payload_on: "ON",
+        payload_off: "OFF",
+        json_attributes_topic: stateTopic,
+        json_attributes_template: attributesTemplate({
+          reason: "heat_request_reason",
+          counted: "heat_request_counted",
+          networks: "heat_request_networks",
+        }),
+      },
     },
   });
 }
@@ -728,6 +763,53 @@ function systemConfig(texts: EntityTexts, options: DiscoveryOptions): string {
   });
 }
 
+/** A heat network's device: one binary sensor (the implicit network's ids carry no network id). */
+function networkConfig(
+  network: HeatNetworkView,
+  texts: EntityTexts,
+  options: DiscoveryOptions,
+): string {
+  const id = `heatmaster_network_${network.id}`;
+  const stateTopic = networkStateTopic(network.id);
+  return JSON.stringify({
+    device: {
+      identifiers: [id],
+      name: network.name,
+      manufacturer: "Heatmaster",
+      model: texts.heatDemand,
+      via_device: DISCOVERY_NODE,
+    },
+    origin: origin(options),
+    availability_topic: STATUS_TOPIC,
+    payload_available: STATUS_ONLINE,
+    payload_not_available: STATUS_OFFLINE,
+    components: {
+      heat_demand: {
+        platform: "binary_sensor",
+        unique_id: network.implicit ? "heatmaster_heat_demand" : `${id}_heat_demand`,
+        name: texts.heatDemand,
+        default_entity_id: entityId(
+          "binary_sensor",
+          network.implicit ? undefined : network.id,
+          "heat_demand",
+        ),
+        state_topic: stateTopic,
+        device_class: "heat",
+        value_template: template("state"),
+        payload_on: "ON",
+        payload_off: "OFF",
+        json_attributes_topic: stateTopic,
+        json_attributes_template: attributesTemplate({
+          reason: "reason",
+          since: "since",
+          armed: "armed",
+          rooms: "rooms",
+        }),
+      },
+    },
+  });
+}
+
 /** The rooms Heatmaster manages: only they have a device. */
 function managedRooms(state: StateView): readonly RoomView[] {
   return state.rooms.filter((room) => room.managed);
@@ -750,6 +832,12 @@ export function configMessages(
     messages.set(
       roomConfigTopic(options.prefix, room.roomId),
       roomConfig(room, state.schedules, texts, options),
+    );
+  }
+  for (const network of state.heatNetworks ?? []) {
+    messages.set(
+      networkConfigTopic(options.prefix, network.id),
+      networkConfig(network, texts, options),
     );
   }
   return messages;
@@ -971,7 +1059,23 @@ export function stateMessages(state: StateView): ReadonlyMap<string, string> {
         target: room.thermostat?.kind === "off" ? null : (room.target ?? null),
         problem: onOff(room.degraded || room.hasProblem),
         sync: room.sync,
+        heat_request: onOff(room.heatRequest?.calling === true),
+        heat_request_reason: room.heatRequest?.reason ?? null,
+        heat_request_counted: room.heatRequest?.counted ?? false,
+        heat_request_networks: Object.keys(room.heatRequest?.networks ?? {}),
         ...thermostatPayload(room, state),
+      }),
+    );
+  }
+  for (const network of state.heatNetworks ?? []) {
+    messages.set(
+      networkStateTopic(network.id),
+      JSON.stringify({
+        state: onOff(network.on),
+        reason: network.reason,
+        since: isoOrNull(network.since === 0 ? undefined : network.since),
+        armed: network.armed,
+        rooms: network.rooms.map((room) => room.roomId),
       }),
     );
   }
@@ -1050,6 +1154,8 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
   const published = new Map<string, string>();
   /** Room config topics this process published to, or that the broker holds from earlier runs. */
   const knownRooms = new Set<string>();
+  /** The same for heat network config topics. */
+  const knownNetworks = new Set<string>();
   const warn = (message: string, data: Readonly<Record<string, unknown>>): void => {
     log.warn(message, data);
   };
@@ -1069,6 +1175,13 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     return id === "" || id.includes("/") ? undefined : id;
   }
 
+  function networkIdOf(topic: string): string | undefined {
+    const head = `${options.prefix}/device/${DISCOVERY_NODE}/${NETWORK_PREFIX}`;
+    if (!topic.startsWith(head) || !topic.endsWith("/config")) return undefined;
+    const id = topic.slice(head.length, -"/config".length);
+    return id === "" || id.includes("/") ? undefined : id;
+  }
+
   async function publish(topic: string, text: string): Promise<void> {
     if (flags.stopped) return;
     if (published.get(topic) === text) return;
@@ -1081,18 +1194,42 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
     }
   }
 
+  /** A network gone from a readable config loses its device; with no networks view, none does. */
+  async function removeGoneNetworks(state: StateView): Promise<void> {
+    if (state.heatNetworks === undefined) return;
+    const present = new Set(state.heatNetworks.map((network) => network.id));
+    for (const topic of [...knownNetworks]) {
+      const id = networkIdOf(topic);
+      if (id === undefined || present.has(id)) continue;
+      const stateTopic = networkStateTopic(id);
+      published.delete(topic);
+      published.delete(stateTopic);
+      await publish(topic, "");
+      await publish(stateTopic, "");
+      if (published.get(topic) === "") {
+        knownNetworks.delete(topic);
+        published.delete(topic);
+        published.delete(stateTopic);
+      }
+    }
+  }
+
   async function pass(state: StateView): Promise<void> {
     if (mqtt.state() !== "connected") return;
     const ok = state.configState === "ok";
     for (const [topic, text] of configMessages(state, options)) {
       await publish(topic, text);
       if (roomIdOf(topic) !== undefined && published.get(topic) === text) knownRooms.add(topic);
+      if (networkIdOf(topic) !== undefined && published.get(topic) === text) {
+        knownNetworks.add(topic);
+      }
     }
     for (const [topic, text] of stateMessages(state)) {
       if (!ok && topic.startsWith("heatmaster/rooms/")) continue;
       await publish(topic, text);
     }
     if (!ok) return;
+    await removeGoneNetworks(state);
     const present = new Set(managedRooms(state).map((room) => room.roomId));
     for (const topic of [...knownRooms]) {
       const id = roomIdOf(topic);
@@ -1362,9 +1499,15 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         mqtt.subscribe(
           `${options.prefix}/device/${DISCOVERY_NODE}/+/config`,
           (topic, payload, retained) => {
-            if (roomIdOf(topic) === undefined) return;
-            if (payload.length === 0) knownRooms.delete(topic);
-            else if (retained) knownRooms.add(topic);
+            const known =
+              roomIdOf(topic) !== undefined
+                ? knownRooms
+                : networkIdOf(topic) !== undefined
+                  ? knownNetworks
+                  : undefined;
+            if (known === undefined) return;
+            if (payload.length === 0) known.delete(topic);
+            else if (retained) known.add(topic);
           },
         ),
         mqtt.onEvent((event) => {

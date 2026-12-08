@@ -1,11 +1,14 @@
 /** Formatting only: a Snapshot or a ChangePlan becomes the JSON shapes of `wire.ts`. */
 
-import { describeValue, findProfile, groupOf } from "@heatmaster/core";
+import { IMPLICIT_HEAT_NETWORK, describeValue, findProfile, groupOf } from "@heatmaster/core";
 import type {
   ChangePlan,
   Evidence,
   HaChange,
   HaChangeView,
+  HeatNetworkStatus,
+  HeatNetworkView,
+  HeatRequestView,
   HouseStatus,
   HouseView,
   JoiningView,
@@ -30,7 +33,7 @@ import type {
   WindowSettingsView,
   WriteView,
 } from "@heatmaster/core";
-import type { DeviceSnapshot, RoomSnapshot, Snapshot } from "./runtime.ts";
+import type { DeviceSnapshot, HeatRequestSnapshot, RoomSnapshot, Snapshot } from "./runtime.ts";
 
 /** An object without the keys whose value is undefined: in the wire shapes a left-out key is unknown. */
 function present<T extends object>(fields: { [K in keyof T]: T[K] | undefined }): T {
@@ -99,6 +102,51 @@ function houseView(status: HouseStatus): HouseView {
   });
 }
 
+/** The name of the implicit network in each language; a configured network keeps its own name. */
+const HOUSE_NETWORK_NAMES = { en: "House", ru: "Дом" } as const;
+
+function heatNetworkName(
+  network: Readonly<{ networkId: string; name: string }>,
+  language: Snapshot["language"],
+): string {
+  return network.networkId === IMPLICIT_HEAT_NETWORK ? HOUSE_NETWORK_NAMES[language] : network.name;
+}
+
+function heatRequestView(request: HeatRequestSnapshot): HeatRequestView {
+  return present<HeatRequestView>({
+    calling: request.calling,
+    reason: request.reason,
+    counted: request.counted,
+    heldOff: request.heldOff,
+    undecided: request.undecided,
+    networks: request.networks,
+  });
+}
+
+function heatNetworkView(
+  network: HeatNetworkStatus,
+  language: Snapshot["language"],
+): HeatNetworkView {
+  return {
+    id: network.networkId,
+    name: heatNetworkName(network, language),
+    implicit: network.implicit,
+    armed: network.armed,
+    on: network.on,
+    reason: network.reason,
+    since: network.since,
+    stale: network.stale,
+    rooms: network.rooms.map(({ roomId, reason }) => ({ roomId, reason })),
+    outputs: network.outputs.map((output) =>
+      present<HeatNetworkView["outputs"][number]>({
+        entity: output.entity,
+        invert: output.invert,
+        entityState: output.entityState,
+      }),
+    ),
+  };
+}
+
 function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
   const status = room.status;
   const concerns = (problem: Snapshot["problems"][number]): boolean => {
@@ -138,6 +186,8 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     childLock: status?.childLock,
     childLockSource: status?.childLockSource,
     childLockSetting: room.childLockSetting,
+    heatRequest:
+      status?.heatRequest === undefined ? undefined : heatRequestView(status.heatRequest),
   });
 }
 
@@ -158,10 +208,13 @@ function problemName(
       return (
         snapshot.rooms.find((room) => room.roomId === id)?.name ?? snapshot.areaNames[id] ?? id
       );
+    case "heat_network": {
+      const network = snapshot.heat?.find((candidate) => candidate.networkId === id);
+      return network === undefined ? id : heatNetworkName(network, snapshot.language);
+    }
+    // The snapshot holds no Home Assistant entity names: an entity is named by its id.
     case "label":
     case "system":
-    // The heat network's name and Home Assistant's entity name are not in the snapshot yet.
-    case "heat_network":
     case "entity":
       return id;
   }
@@ -239,6 +292,8 @@ export function stateView(snapshot: Snapshot): StateView {
       sync: status?.sync,
       battery: status?.battery,
       childLock: status?.childLock,
+      heatNetwork: status?.heatNetwork,
+      heatNetworkSource: status?.heatNetworkSource,
     });
   });
 
@@ -285,6 +340,7 @@ export function stateView(snapshot: Snapshot): StateView {
     season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
     houseMode: snapshot.houseMode === undefined ? undefined : houseView(snapshot.houseMode),
     childLock: snapshot.childLock,
+    heatNetworks: snapshot.heat?.map((network) => heatNetworkView(network, snapshot.language)),
   });
 }
 

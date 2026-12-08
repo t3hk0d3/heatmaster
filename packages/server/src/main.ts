@@ -60,6 +60,7 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
     acceptOriginals: (valveId) => current().acceptOriginals(valveId),
     dismissUpgrade: () => current().dismissUpgrade(),
     setHold: (on) => current().setHold(on),
+    setHeatNetworkArmed: (networkId, armed) => current().setHeatNetworkArmed(networkId, armed),
     diagnostics: () => current().diagnostics(),
     roomCommand: (roomId, command, origin) => current().roomCommand(roomId, command, origin),
     resetThermostats: () => current().resetThermostats(),

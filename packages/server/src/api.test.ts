@@ -103,6 +103,7 @@ type Stub = Readonly<{
   forgetValve: ReturnType<typeof vi.fn<ApiRuntime["forgetValve"]>>;
   importOriginals: ReturnType<typeof vi.fn<ApiRuntime["importOriginals"]>>;
   setHold: ReturnType<typeof vi.fn<ApiRuntime["setHold"]>>;
+  setHeatNetworkArmed: ReturnType<typeof vi.fn<ApiRuntime["setHeatNetworkArmed"]>>;
   acceptOriginals: ReturnType<typeof vi.fn<ApiRuntime["acceptOriginals"]>>;
   dismissUpgrade: ReturnType<typeof vi.fn<ApiRuntime["dismissUpgrade"]>>;
   diagnostics: ReturnType<typeof vi.fn<ApiRuntime["diagnostics"]>>;
@@ -133,6 +134,7 @@ function stub(): Stub {
   const forgetValve = vi.fn<ApiRuntime["forgetValve"]>(() => Promise.resolve());
   const importOriginals = vi.fn<ApiRuntime["importOriginals"]>(() => Promise.resolve());
   const setHold = vi.fn<ApiRuntime["setHold"]>(() => Promise.resolve());
+  const setHeatNetworkArmed = vi.fn<ApiRuntime["setHeatNetworkArmed"]>(() => Promise.resolve());
   const acceptOriginals = vi.fn<ApiRuntime["acceptOriginals"]>(() => Promise.resolve());
   const dismissUpgrade = vi.fn<ApiRuntime["dismissUpgrade"]>(() => Promise.resolve());
   const diagnostics = vi.fn<ApiRuntime["diagnostics"]>(() => ({ devices: { a: 1 } }));
@@ -153,6 +155,7 @@ function stub(): Stub {
     forgetValve,
     importOriginals,
     setHold,
+    setHeatNetworkArmed,
     acceptOriginals,
     dismissUpgrade,
     diagnostics,
@@ -901,6 +904,74 @@ describe("api", () => {
         runtime.apply.mockRejectedValue(new ConfigError(issues));
         const response = await post(app, "/api/config", { config: DOCUMENT });
         expect(errorOf(response).data.issues).toEqual(issues);
+      });
+    });
+  });
+
+  describe("POST /api/heat-networks/:id/armed", () => {
+    describe("With a and { armed: true }", () => {
+      it("calls setHeatNetworkArmed(a, true)", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/heat-networks/a/armed", { armed: true });
+        expect(runtime.setHeatNetworkArmed.mock.calls).toEqual([["a", true]]);
+      });
+      it("answers 204", async () => {
+        const { app } = await rig();
+        const response = await post(app, "/api/heat-networks/a/armed", { armed: true });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+    describe("With a and { armed: false }", () => {
+      it("calls setHeatNetworkArmed(a, false)", async () => {
+        const { app, stub: runtime } = await rig();
+        await post(app, "/api/heat-networks/a/armed", { armed: false });
+        expect(runtime.setHeatNetworkArmed.mock.calls).toEqual([["a", false]]);
+      });
+    });
+    describe('With { armed: "yes" }', () => {
+      it("answers 400 and calls nothing", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const body of [{ armed: "yes" }, {}, { armed: true, extra: 1 }]) {
+          const response = await post(app, "/api/heat-networks/a/armed", body);
+          expect(response.statusCode).toBe(400);
+          expect(errorOf(response).code).toBe("body_invalid");
+        }
+        expect(runtime.setHeatNetworkArmed).not.toHaveBeenCalled();
+      });
+    });
+    describe.each([
+      ["With an unknown network", "heat_network_unknown"],
+      ["With a network without outputs and { armed: true }", "heat_network_no_outputs"],
+    ] as const)("%s", (_name, code) => {
+      it(`answers with code ${code}`, async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.setHeatNetworkArmed.mockRejectedValue(new ChangeRefused(code, { networkId: "a" }));
+        const response = await post(app, "/api/heat-networks/a/armed", { armed: true });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response)).toMatchObject({ code, data: { networkId: "a" } });
+      });
+    });
+    describe("With an apply changing an armed network's outputs", () => {
+      it("answers with code heat_network_armed", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.apply.mockRejectedValue(
+          new ChangeRefused("heat_network_armed", { networkId: "a" }),
+        );
+        const response = await post(app, "/api/config", { config: DOCUMENT });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response)).toMatchObject({
+          code: "heat_network_armed",
+          data: { networkId: "a" },
+        });
+      });
+    });
+    describe("With the config unreadable", () => {
+      it("answers with code config_unreadable", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.setHeatNetworkArmed.mockRejectedValue(new HeatmasterError("config_unreadable"));
+        const response = await post(app, "/api/heat-networks/a/armed", { armed: true });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("config_unreadable");
       });
     });
   });

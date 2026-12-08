@@ -600,6 +600,8 @@ export type {
   EventMessage,
   HaChangeItemView,
   HaChangeView,
+  HeatNetworkView,
+  HeatRequestView,
   HouseHoldView,
   HouseView,
   JoiningView,

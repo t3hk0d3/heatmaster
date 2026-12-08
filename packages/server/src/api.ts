@@ -56,6 +56,7 @@ export type ApiRuntime = Pick<
   | "acceptOriginals"
   | "dismissUpgrade"
   | "setHold"
+  | "setHeatNetworkArmed"
   | "diagnostics"
   | "roomCommand"
   | "resetThermostats"
@@ -180,6 +181,12 @@ const SCHEMAS = {
     required: ["on"],
     properties: { on: { type: "boolean" } },
   },
+  heatNetworkArmed: {
+    type: "object",
+    additionalProperties: false,
+    required: ["armed"],
+    properties: { armed: { type: "boolean" } },
+  },
   resync: {
     type: "object",
     additionalProperties: false,
@@ -228,6 +235,12 @@ const SCHEMAS = {
 } as const;
 
 const ROOM_PARAMS = {
+  type: "object",
+  required: ["id"],
+  properties: { id: { type: "string", minLength: 1 } },
+} as const;
+
+const NETWORK_PARAMS = {
   type: "object",
   required: ["id"],
   properties: { id: { type: "string", minLength: 1 } },
@@ -476,6 +489,15 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       { schema: { body: SCHEMAS.hold } },
       async (request, reply) => {
         await runtime.setHold(request.body.on);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string }; Body: { armed: boolean } }>(
+      "/api/heat-networks/:id/armed",
+      { schema: { params: NETWORK_PARAMS, body: SCHEMAS.heatNetworkArmed } },
+      async (request, reply) => {
+        await runtime.setHeatNetworkArmed(request.params.id, request.body.armed);
         return noContent(reply);
       },
     );

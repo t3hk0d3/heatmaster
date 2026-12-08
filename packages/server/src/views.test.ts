@@ -11,6 +11,7 @@ import type {
   DeviceState,
   HouseStatus,
   PlannedWrite,
+  HeatNetworkStatus,
   Problem,
   SeasonStatus,
   ValveStatus,
@@ -1288,6 +1289,181 @@ describe("views", () => {
       it("applied is true / false and revision is the plan's stored revision", () => {
         expect(planView(plan(), true, snap)).toMatchObject({ applied: true, revision: 4 });
         expect(planView(plan(), false, snap)).toMatchObject({ applied: false, revision: 4 });
+      });
+    });
+  });
+});
+
+function network(id: string, over: Partial<HeatNetworkStatus> = {}): HeatNetworkStatus {
+  return {
+    networkId: id,
+    name: `Wing ${id.toUpperCase()}`,
+    implicit: false,
+    on: true,
+    since: 5000,
+    reason: "demand",
+    want: true,
+    stale: false,
+    armed: true,
+    rooms: [{ roomId: "living", reason: "below_target" }],
+    outputs: [{ entity: `switch.boiler_${id}`, invert: false, entityState: "off" }],
+    ...over,
+  };
+}
+
+describe("views (heat)", () => {
+  describe("stateView", () => {
+    describe("With two networks, one output each, entityState off", () => {
+      const view = viewOf({ heat: [network("a"), network("b", { on: false, reason: "idle" })] });
+      it("heatNetworks carries id, name, implicit, armed, on, reason, since, stale, rooms and outputs", () => {
+        expect(view.heatNetworks).toEqual([
+          {
+            id: "a",
+            name: "Wing A",
+            implicit: false,
+            armed: true,
+            on: true,
+            reason: "demand",
+            since: 5000,
+            stale: false,
+            rooms: [{ roomId: "living", reason: "below_target" }],
+            outputs: [{ entity: "switch.boiler_a", invert: false, entityState: "off" }],
+          },
+          expect.objectContaining({ id: "b", on: false, reason: "idle" }),
+        ]);
+      });
+    });
+    describe("With an output whose state was not read", () => {
+      it("leaves entityState out", () => {
+        const [first] =
+          viewOf({
+            heat: [
+              network("a", {
+                outputs: [{ entity: "switch.x", invert: true, entityState: undefined }],
+              }),
+            ],
+          }).heatNetworks ?? [];
+        expect(first?.outputs).toEqual([{ entity: "switch.x", invert: true }]);
+      });
+    });
+    describe("With the implicit network", () => {
+      const implicit = network("house", {
+        name: "House",
+        implicit: true,
+        armed: false,
+        outputs: [],
+      });
+      it("names it Дом in language ru", () => {
+        expect(viewOf({ language: "ru", heat: [implicit] }).heatNetworks?.[0]?.name).toBe("Дом");
+      });
+      it("names it House in language en", () => {
+        expect(viewOf({ language: "en", heat: [implicit] }).heatNetworks?.[0]?.name).toBe("House");
+      });
+    });
+    describe("With heat undefined", () => {
+      it("leaves heatNetworks out", () => {
+        expect(Object.hasOwn(viewOf({ heat: undefined }), "heatNetworks")).toBe(false);
+      });
+    });
+    describe("With a room whose request calls a for frost_floor, held off by window", () => {
+      it("its heatRequest is calling, reason frost_floor, counted, heldOff window, undecided false, networks { a: frost_floor }", () => {
+        const heatRequest = {
+          calling: true,
+          reason: "frost_floor",
+          counted: true,
+          heldOff: "window",
+          undecided: false,
+          temperature: 4.5,
+          networks: { a: "frost_floor" },
+        } as const;
+        const [view] = viewOf({
+          rooms: [room("living", { status: status("living", [], { heatRequest }) })],
+        }).rooms;
+        expect(view?.heatRequest).toEqual({
+          calling: true,
+          reason: "frost_floor",
+          counted: true,
+          heldOff: "window",
+          undecided: false,
+          networks: { a: "frost_floor" },
+        });
+      });
+    });
+    describe("With a room whose request does not call", () => {
+      it("leaves reason and heldOff out", () => {
+        const heatRequest = {
+          calling: false,
+          reason: undefined,
+          counted: true,
+          heldOff: undefined,
+          undecided: false,
+          temperature: 20,
+          networks: {},
+        } as const;
+        const [view] = viewOf({
+          rooms: [room("living", { status: status("living", [], { heatRequest }) })],
+        }).rooms;
+        expect(view?.heatRequest).toEqual({
+          calling: false,
+          counted: true,
+          undecided: false,
+          networks: {},
+        });
+      });
+    });
+    describe("With a valve in b from its valve entry", () => {
+      it("its view gives heatNetwork b, heatNetworkSource valve", () => {
+        const withNetwork = snapshot({
+          rooms: [
+            room("living", {
+              valveIds: [A],
+              status: status("living", [
+                valveStatus(A, { heatNetwork: "b", heatNetworkSource: "valve" }),
+              ]),
+            }),
+          ],
+          memberships: { [A]: "managed" },
+          devices: [device(A, { membership: "managed" })],
+        });
+        const valve = stateView(withNetwork).valves.find((v) => v.valveId === A);
+        expect(valve).toMatchObject({ heatNetwork: "b", heatNetworkSource: "valve" });
+      });
+    });
+    describe("With a valve in no network", () => {
+      it("leaves heatNetwork and heatNetworkSource out", () => {
+        const valve = stateView(oneRoom()).valves.find((v) => v.valveId === A);
+        expect(Object.hasOwn(valve ?? {}, "heatNetwork")).toBe(false);
+        expect(Object.hasOwn(valve ?? {}, "heatNetworkSource")).toBe(false);
+      });
+    });
+    describe("With a heat_output_not_armed problem of network a, named Wing A", () => {
+      it("names it Wing A", () => {
+        const view = viewOf({
+          heat: [network("a")],
+          problems: [problem("heat_output_not_armed", { kind: "heat_network", id: "a" })],
+        });
+        expect(view.problems[0]?.name).toBe("Wing A");
+      });
+    });
+    describe("With a problem of the implicit network, in language ru", () => {
+      it("names it Дом", () => {
+        const view = viewOf({
+          language: "ru",
+          heat: [network("house", { name: "House", implicit: true, outputs: [] })],
+          problems: [problem("heat_fail_safe", { kind: "heat_network", id: "house" })],
+        });
+        expect(view.problems[0]?.name).toBe("Дом");
+      });
+    });
+    describe("With a problem of an unknown network or an entity", () => {
+      it("names it by its id", () => {
+        const view = viewOf({
+          problems: [
+            problem("heat_output_max_on", { kind: "heat_network", id: "gone" }),
+            problem("heat_output_missing", { kind: "entity", id: "switch.boiler" }),
+          ],
+        });
+        expect(view.problems.map((p) => p.name)).toEqual(["gone", "switch.boiler"]);
       });
     });
   });

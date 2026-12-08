@@ -1,6 +1,8 @@
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "@heatmaster/core";
 import type {
   ChildLockPolicy,
+  HeatNetworkView,
+  HeatRequestView,
   HouseChoice,
   HouseView,
   PlannedVacation,
@@ -31,6 +33,8 @@ import {
   VACATION_COMMAND_TOPIC,
   configMessages,
   createDiscovery,
+  networkConfigTopic,
+  networkStateTopic,
   parseVacationText,
   roomCommandTopic,
   roomConfigTopic,
@@ -178,6 +182,7 @@ describe("discovery", () => {
           "season_manual_change",
           "house_manual_change",
           "child_lock",
+          "heat_request",
         ]);
       });
       it("every sensor's and select's state_topic is the room's state topic", () => {
@@ -265,6 +270,7 @@ describe("discovery", () => {
             season_manual_change: texts.seasonManualChange,
             house_manual_change: texts.houseManualChange,
             child_lock: texts.childLock,
+            heat_request: texts.heatRequest,
           });
         });
         it("every system component is named from the language's texts", () => {
@@ -403,6 +409,7 @@ describe("discovery", () => {
           season_manual_change: "select.heatmaster_a_season_manual_change",
           house_manual_change: "select.heatmaster_a_house_manual_change",
           child_lock: "select.heatmaster_a_child_lock",
+          heat_request: "binary_sensor.heatmaster_a_heat_request",
         });
       });
       it("a hyphen in the room id becomes an underscore", () => {
@@ -1433,6 +1440,10 @@ describe("discovery", () => {
           target: 20,
           problem: "OFF",
           sync: "in_sync",
+          heat_request: "OFF",
+          heat_request_reason: null,
+          heat_request_counted: false,
+          heat_request_networks: [],
           mode: null,
           preset: "none",
           action: "idle",
@@ -2788,3 +2799,296 @@ describe("discovery on the test broker (the real MQTT client)", () => {
     });
   });
 });
+
+// ---- heat networks ------------------------------------------------------------------------------
+
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
+function network(id: string, extra: Partial<HeatNetworkView> = {}): HeatNetworkView {
+  return {
+    id,
+    name: `Wing ${id.toUpperCase()}`,
+    implicit: false,
+    armed: false,
+    on: false,
+    reason: "idle",
+    since: 0,
+    stale: false,
+    rooms: [],
+    outputs: [],
+    ...extra,
+  };
+}
+
+const HOUSE: HeatNetworkView = network("house", { name: "House", implicit: true });
+
+function networkConfig(state: StateView, id: string): Config {
+  return parse(configMessages(state, OPTIONS).get(networkConfigTopic("homeassistant", id)));
+}
+
+describe("discovery (heat networks)", () => {
+  describe("config payloads", () => {
+    describe("With no network configured", () => {
+      const state = view({ heatNetworks: [HOUSE] });
+      it("publishes binary_sensor.heatmaster_heat_demand, unique id heatmaster_heat_demand, device_class heat, on heatmaster/networks/house/state", () => {
+        expect(networkStateTopic("house")).toBe("heatmaster/networks/house/state");
+        expect(networkConfig(state, "house").components.heat_demand).toMatchObject({
+          platform: "binary_sensor",
+          unique_id: "heatmaster_heat_demand",
+          default_entity_id: "binary_sensor.heatmaster_heat_demand",
+          name: "Heat demand",
+          device_class: "heat",
+          state_topic: "heatmaster/networks/house/state",
+          value_template: "{{ value_json.state }}",
+          payload_on: "ON",
+          payload_off: "OFF",
+        });
+      });
+      it("reads reason, since, armed and rooms as attributes", () => {
+        const sensor = networkConfig(state, "house").components.heat_demand;
+        expect(sensor.json_attributes_topic).toBe("heatmaster/networks/house/state");
+        for (const key of ["reason", "since", "armed", "rooms"]) {
+          expect(sensor.json_attributes_template).toContain(`"${key}": value_json.${key}`);
+        }
+      });
+    });
+    describe("With networks a and b", () => {
+      const state = view({ heatNetworks: [network("a"), network("b")] });
+      it("publishes binary_sensor.heatmaster_a_heat_demand and binary_sensor.heatmaster_b_heat_demand, each on its own device and state topic", () => {
+        const a = networkConfig(state, "a");
+        const b = networkConfig(state, "b");
+        expect(a.components.heat_demand).toMatchObject({
+          unique_id: "heatmaster_network_a_heat_demand",
+          default_entity_id: "binary_sensor.heatmaster_a_heat_demand",
+          state_topic: "heatmaster/networks/a/state",
+        });
+        expect(b.components.heat_demand).toMatchObject({
+          unique_id: "heatmaster_network_b_heat_demand",
+          default_entity_id: "binary_sensor.heatmaster_b_heat_demand",
+          state_topic: "heatmaster/networks/b/state",
+        });
+        expect(a.device.identifiers).toEqual(["heatmaster_network_a"]);
+        expect(b.device.identifiers).toEqual(["heatmaster_network_b"]);
+        expect(a.device.name).toBe("Wing A");
+        expect(a.device.via_device).toBe("heatmaster");
+      });
+    });
+    describe("With a room", () => {
+      const state = view({ heatNetworks: [HOUSE], rooms: [room("kab")] });
+      const sensor = (): Config =>
+        parse(configMessages(state, OPTIONS).get(roomConfigTopic("homeassistant", "kab")))
+          .components.heat_request;
+      it("publishes binary_sensor.heatmaster_<room>_heat_request, device_class heat, on the room's state topic", () => {
+        expect(sensor()).toMatchObject({
+          platform: "binary_sensor",
+          unique_id: "heatmaster_room_kab_heat_request",
+          default_entity_id: "binary_sensor.heatmaster_kab_heat_request",
+          name: "Heat request",
+          device_class: "heat",
+          state_topic: "heatmaster/rooms/kab/state",
+          value_template: "{{ value_json.heat_request }}",
+        });
+      });
+      it("reads reason, counted and networks as attributes", () => {
+        expect(sensor().json_attributes_topic).toBe("heatmaster/rooms/kab/state");
+        const pairs = [
+          ["reason", "heat_request_reason"],
+          ["counted", "heat_request_counted"],
+          ["networks", "heat_request_networks"],
+        ] as const;
+        for (const [name, key] of pairs) {
+          expect(sensor().json_attributes_template).toContain(`"${name}": value_json.${key}`);
+        }
+      });
+    });
+    describe("With language ru", () => {
+      it("names them Потребность в тепле and Запрос тепла", () => {
+        const state = view({ language: "ru", heatNetworks: [HOUSE], rooms: [room("kab")] });
+        expect(networkConfig(state, "house").components.heat_demand.name).toBe(
+          "Потребность в тепле",
+        );
+        const roomConfig = parse(
+          configMessages(state, OPTIONS).get(roomConfigTopic("homeassistant", "kab")),
+        );
+        expect(roomConfig.components.heat_request.name).toBe("Запрос тепла");
+      });
+    });
+    describe("With heatNetworks left out", () => {
+      it("publishes no network device", () => {
+        const topics = [...configMessages(view(), OPTIONS).keys()];
+        expect(topics.filter((topic) => topic.includes("network_"))).toEqual([]);
+      });
+    });
+  });
+
+  describe("room state", () => {
+    const payload = (heatRequest: HeatRequestView | undefined): Config =>
+      parse(
+        stateMessages(
+          view({ rooms: [room("a", heatRequest === undefined ? {} : { heatRequest })] }),
+        ).get(roomStateTopic("a")),
+      );
+    describe("With a room calling a and b for below_target, counted", () => {
+      it("heat_request ON, heat_request_reason below_target, heat_request_counted true, heat_request_networks [a, b]", () => {
+        const message = payload({
+          calling: true,
+          reason: "below_target",
+          counted: true,
+          undecided: false,
+          networks: { a: "below_target", b: "below_target" },
+        });
+        expect(message).toMatchObject({
+          heat_request: "ON",
+          heat_request_reason: "below_target",
+          heat_request_counted: true,
+          heat_request_networks: ["a", "b"],
+        });
+      });
+    });
+    describe("With a room not calling", () => {
+      it("heat_request OFF, heat_request_reason null", () => {
+        const message = payload({ calling: false, counted: true, undecided: false, networks: {} });
+        expect(message).toMatchObject({ heat_request: "OFF", heat_request_reason: null });
+      });
+    });
+    describe("With no request judged", () => {
+      it("heat_request OFF, not counted, no networks", () => {
+        expect(payload(undefined)).toMatchObject({
+          heat_request: "OFF",
+          heat_request_reason: null,
+          heat_request_counted: false,
+          heat_request_networks: [],
+        });
+      });
+    });
+  });
+
+  describe("network state", () => {
+    const state = (heatNetworks: StateView["heatNetworks"]): ReadonlyMap<string, string> =>
+      stateMessages(view(heatNetworks === undefined ? {} : { heatNetworks }));
+    describe("With a on, reason demand, since 0, armed false, rooms [kab]", () => {
+      it("publishes state ON, since null, armed false, rooms [kab]", () => {
+        const network_ = network("a", {
+          on: true,
+          reason: "demand",
+          since: 0,
+          armed: false,
+          rooms: [{ roomId: "kab", reason: "below_target" }],
+        });
+        expect(parse(state([network_]).get(networkStateTopic("a")))).toEqual({
+          state: "ON",
+          reason: "demand",
+          since: null,
+          armed: false,
+          rooms: ["kab"],
+        });
+      });
+    });
+    describe("With a network on since an instant", () => {
+      it("publishes since as an ISO time", () => {
+        const at = Date.UTC(2026, 11, 1, 6, 30, 0);
+        const message = parse(
+          state([network("a", { on: true, since: at })]).get(networkStateTopic("a")),
+        );
+        expect(message.since).toBe("2026-12-01T06:30:00.000Z");
+      });
+    });
+    describe("With no heat", () => {
+      it("publishes no network state", () => {
+        const topics = [...state(undefined).keys()];
+        expect(topics.filter((topic) => topic.startsWith("heatmaster/networks/"))).toEqual([]);
+      });
+    });
+  });
+
+  describe("network removal", () => {
+    const A_CONFIG = networkConfigTopic("homeassistant", "a");
+    const B_CONFIG = networkConfigTopic("homeassistant", "b");
+    const HOUSE_CONFIG = networkConfigTopic("homeassistant", "house");
+    const emptied = (s: ReturnType<typeof stub>): string[] =>
+      s.published.filter((message) => message.payload === "").map((message) => message.topic);
+    describe("With network b gone from a readable config", () => {
+      it("sends an empty message on b's config and state topics", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [network("a"), network("b")] }));
+        s.clear();
+        await discovery.sync(view({ heatNetworks: [network("a")] }));
+        expect(emptied(s)).toEqual([B_CONFIG, networkStateTopic("b")]);
+      });
+      it("keeps a's device", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [network("a"), network("b")] }));
+        s.clear();
+        await discovery.sync(view({ heatNetworks: [network("a")] }));
+        expect(emptied(s)).not.toContain(A_CONFIG);
+        expect(emptied(s)).not.toContain(networkStateTopic("a"));
+      });
+    });
+    describe("With the config unreadable", () => {
+      it("removes no network device", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [network("a"), network("b")] }));
+        s.clear();
+        await discovery.sync(view({ configState: "unreadable", rooms: [] }));
+        expect(emptied(s)).toEqual([]);
+      });
+    });
+    describe("With heatNetworks left out while the config is readable", () => {
+      it("removes no network device", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [network("a")] }));
+        s.clear();
+        await discovery.sync(view());
+        expect(emptied(s)).toEqual([]);
+      });
+    });
+    describe("From the implicit network to configured networks a and b", () => {
+      it("removes the house device", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [HOUSE] }));
+        s.clear();
+        await discovery.sync(view({ heatNetworks: [network("a"), network("b")] }));
+        expect(emptied(s)).toEqual([HOUSE_CONFIG, networkStateTopic("house")]);
+      });
+    });
+    describe("From networks a and b to none", () => {
+      it("removes a's and b's devices", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [network("a"), network("b")] }));
+        s.clear();
+        await discovery.sync(view({ heatNetworks: [HOUSE] }));
+        expect(emptied(s)).toEqual([
+          A_CONFIG,
+          networkStateTopic("a"),
+          B_CONFIG,
+          networkStateTopic("b"),
+        ]);
+      });
+      it("publishes the house device", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        await discovery.sync(view({ heatNetworks: [network("a"), network("b")] }));
+        s.clear();
+        await discovery.sync(view({ heatNetworks: [HOUSE] }));
+        expect(s.topics()).toContain(HOUSE_CONFIG);
+        expect(s.topics()).toContain(networkStateTopic("house"));
+      });
+    });
+    describe("With a retained network config from an earlier run that no network has now", () => {
+      it("removes it", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        const old = networkConfigTopic("homeassistant", "old");
+        s.deliver(old, "{}", true);
+        await discovery.sync(view({ heatNetworks: [HOUSE] }));
+        expect(emptied(s)).toContain(old);
+      });
+    });
+  });
+});
+/* eslint-enable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */

@@ -3,6 +3,9 @@
  * imports them. A key that is left out means "unknown" or "none"; `null` appears only where stated.
  */
 
+import type { HeatHeldOff, HeatRequestReason } from "./heat-demand.ts";
+import type { HeatNetworkSource } from "./heat-network.ts";
+import type { HeatOutputReading, HeatOutputReason } from "./heat-output.ts";
 import type { UnplacedReason } from "./house.ts";
 import type { HouseReason } from "./house-mode.ts";
 import type { PendingReason } from "./join.ts";
@@ -175,6 +178,43 @@ export type SeasonView = Readonly<{
 }>;
 
 /**
+ * A room's call for heat. `calling` and `reason` are the call; `counted` says whether it counts
+ * toward its networks; `heldOff` why a room that would call does not; `undecided` that no valve is
+ * live yet and one is not decided; `networks` maps each network it calls to the reason.
+ */
+export type HeatRequestView = Readonly<{
+  calling: boolean;
+  reason?: HeatRequestReason;
+  counted: boolean;
+  heldOff?: HeatHeldOff;
+  undecided: boolean;
+  networks: Readonly<Record<string, HeatRequestReason>>;
+}>;
+
+/**
+ * A heat network. `name` is shown in the configured language for the implicit one. `on`, `since`
+ * (epoch milliseconds; 0: never) and `reason` are its decided state before any output's `invert`
+ * (D16); each output's own state is `entityState` (left out: not read). `rooms` are the rooms it
+ * counts.
+ */
+export type HeatNetworkView = Readonly<{
+  id: string;
+  name: string;
+  implicit: boolean;
+  armed: boolean;
+  on: boolean;
+  reason: HeatOutputReason;
+  since: number;
+  stale: boolean;
+  rooms: readonly Readonly<{ roomId: string; reason: HeatRequestReason }>[];
+  outputs: readonly Readonly<{
+    entity: string;
+    invert: boolean;
+    entityState?: HeatOutputReading["state"];
+  }>[];
+}>;
+
+/**
  * A room of the membership the page shows: the live one, or the saved one while rooms are frozen or
  * there is no Home Assistant link. `managed` says whether Heatmaster acts on it; `scheduleId` and
  * `scheduleName` are its schedule, left out when the config has none.
@@ -221,6 +261,8 @@ export type RoomView = Readonly<{
   childLockSource?: ChildLockSource;
   /** The room entry's own policy; left out when the entry has none. */
   childLockSetting?: ChildLockPolicy;
+  /** Left out while no call was judged. */
+  heatRequest?: HeatRequestView;
 }>;
 
 /**
@@ -243,6 +285,9 @@ export type ValveView = Readonly<{
   battery?: number;
   /** The lock the valve shows. */
   childLock?: LockState;
+  /** The valve's heat network and where its membership comes from; left out when it has none. */
+  heatNetwork?: string;
+  heatNetworkSource?: HeatNetworkSource;
 }>;
 
 /**
@@ -332,6 +377,8 @@ export type StateView = Readonly<{
   houseMode?: HouseView;
   /** The house's child-lock policy; left out while the config is unreadable. */
   childLock?: ChildLockPolicy;
+  /** Left out before the first tick and while the config or the state is unreadable. */
+  heatNetworks?: readonly HeatNetworkView[];
 }>;
 
 /** How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. */
