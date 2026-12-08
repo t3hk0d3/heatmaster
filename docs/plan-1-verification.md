@@ -202,3 +202,50 @@ and its `/set` topic logged every message.
   stay configured (the user's choice).
 - Seen: the TRVZB moves to a point written ahead without reporting it; only the next report or a
   `get` shows it. Heatmaster judges the valve from its days and mode, so this needs nothing.
+
+## Plan 3e (0.7.0): child lock, room Кабинет (2026-12-08, UTC)
+
+Кабинет holds one valve, `heating/mancave` (TRVZB). The TRV-ZBT `heating/living-room/window` has no
+area, so it was only watched. Every message on both valves' topics, and on `heatmaster/+/child_lock`,
+was recorded with its `child_lock` and `last_seen`.
+
+- Release: tag `v0.7.0` built and published the image; `main` fast-forwarded to it. App backup
+  `f8da0dd6` (0.6.0) taken first.
+- Install (01:30:20): the app updated from 0.6.0. `select.heatmaster_child_lock` ("Off") and
+  `select.heatmaster_mancave_child_lock` ("Default") appeared; the room showed `off` from `house`.
+  The ledger had no `child_lock` original. No problems. No lock write in the first 10 min.
+- Found at install: the first refresh (01:30:21) asked six keys, `child_lock` last. Nine answers
+  carried Zigbee2MQTT's cached `LOCK`, then the valve's own answer said `UNLOCK` (01:30:38); a `get`
+  at 01:31:07 said `UNLOCK` again. The valve had lost its lock at some time after 12-03 22:56 without
+  reporting it; Zigbee2MQTT and Home Assistant showed `LOCK` from their cache. Heatmaster wrote no
+  lock (none was wanted under `off`). A one-day and a seven-day schedule write of unchanged values
+  each left a fresh `LOCK` in place, so the schedule write is not the cause. Locked again by hand
+  (01:32:17).
+- `always` (01:40): `originals.child_lock: locked` saved, no write; the room showed `always` from
+  `room`, the valve `locked`, `in_sync`.
+- Unlock in Zigbee2MQTT (01:41:33): Heatmaster wrote `LOCK` at 01:41:35.3, 1.4 s after the valve
+  confirmed the unlock. The original stayed `locked`.
+- `when_away`, house Home (01:42): `UNLOCK` written at 01:43:27.
+  - Forced Away (01:44:51): eco written at once. `LOCK` waited for the lock budget (2.44 tokens, 3
+    needed) and went out at 02:00:20.3, as computed.
+  - "Auto" (02:00:3x): `system_mode: auto` at 02:00:42, then `UNLOCK` at 02:00:44.9.
+  - A second Away/Auto at once: eco at 02:01:00, no lock write (1.01 lock tokens). The return to
+    auto waited for a heating token (the startup refresh and week, eco, auto and eco had used them)
+    and went out at 02:30:20. The lock budget took none of those tokens.
+- "Default" (`off`, 02:02): `originals.child_lock` dropped, no write; the valve stayed `UNLOCK`.
+- Release:
+  - "Always" (02:03) with the valve `UNLOCK`: `originals.child_lock: unlocked` saved. `LOCK` written
+    at 03:00:20.3 when the lock budget allowed; the valve confirmed it after 14 s (slower than M28's
+    0.3–2.5 s).
+  - The device's area cleared (03:00:45). Heatmaster wrote `{heat, 22}` (03:00:50.7) and `UNLOCK`
+    (03:00:53.2); the valve showed both. The release finished after its 15 min hold (03:16:20): the
+    record moved to `released` with `child_lock: unlocked`.
+  - Back in Кабинет (03:18): with the room's `always` still in the config (the room and its select
+    are gone while it has no valve), the valve rejoined: a `get`, `auto`, the week, then `LOCK` at
+    03:18:29.8. The new record took `open_window: off` as an original too.
+  - "Default" (03:19): the lock original dropped, the valve kept `LOCK`.
+- End (03:21): house "Off", Кабинет "Default" (`off` from `house`), house mode "Auto" (Home by
+  presence), not held. Mancave `managed`, `in_sync`, `auto`, no problems. A `get` of `child_lock`
+  answered `LOCK` on both valves.
+- Seen: Zigbee2MQTT's cache can show a lock the valve no longer holds; only a `get` shows it, which
+  is why `child_lock` is in the refresh.
