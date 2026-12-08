@@ -542,8 +542,10 @@ export async function executeEffects(
           break;
         }
         case "setHeatOutput": {
-          // As the notices (D12): never behind a failed save, and never awaited.
-          if (dropped) continue;
+          // As the notices (D12): never awaited, and an "on" never goes out behind a failed save.
+          // An "off" always goes out: it is the safe direction, and a `max_on` pause must get out
+          // while saves fail. Sent but not saved, the next tick decides it again.
+          if (dropped && effect.on) continue;
           void context.switchHeatOutput(effect.entity, effect.on).catch(() => undefined);
           break;
         }

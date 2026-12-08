@@ -1156,7 +1156,7 @@ describe("runtime", () => {
       });
     });
 
-    describe("With a failed save before setHeatOutput", () => {
+    describe("With a failed save before setHeatOutput on", () => {
       it("the output is not switched", async () => {
         const rig = execRig({ fail: { saveThermostats: "state_failed" } });
         await executeEffects(
@@ -1167,6 +1167,54 @@ describe("runtime", () => {
           rig.context,
         );
         expect(rig.order.some((line) => line.startsWith("switchHeatOutput"))).toBe(false);
+      });
+    });
+
+    describe("With a failed save before setHeatOutput off", () => {
+      it("the off command still goes out", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        await executeEffects(
+          [
+            { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false },
+          ],
+          rig.context,
+        );
+        expect(rig.order).toContain(`switchHeatOutput ${HEAT_OUTPUT} off`);
+      });
+    });
+
+    describe("With a failed save before setHeatOutput off for one output and on for another", () => {
+      it("only the off command goes out", async () => {
+        const rig = execRig({ fail: { saveConfig: "config_failed" } });
+        await executeEffects(
+          [
+            { kind: "saveConfig", stored: STORED },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false },
+            { kind: "setHeatOutput", networkId: "b", entity: "switch.pump_b", on: true },
+          ],
+          rig.context,
+        );
+        expect(rig.order.filter((line) => line.startsWith("switchHeatOutput"))).toEqual([
+          `switchHeatOutput ${HEAT_OUTPUT} off`,
+        ]);
+      });
+    });
+
+    describe("With a publish failing with mqtt_not_connected before setHeatOutput off and on", () => {
+      it("only the off command goes out", async () => {
+        const rig = execRig({ fail: { [`publish ${A}`]: "mqtt_not_connected" } });
+        await executeEffects(
+          [
+            { kind: "publishSetpoint", valveId: A, celsius: 7 },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false },
+            { kind: "setHeatOutput", networkId: "b", entity: "switch.pump_b", on: true },
+          ],
+          rig.context,
+        );
+        expect(rig.order.filter((line) => line.startsWith("switchHeatOutput"))).toEqual([
+          `switchHeatOutput ${HEAT_OUTPUT} off`,
+        ]);
       });
     });
 
