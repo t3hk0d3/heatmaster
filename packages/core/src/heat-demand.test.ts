@@ -86,6 +86,19 @@ function calls(entries: readonly [string, HeatRequestReason][]): Map<string, Hea
 
 const UNKNOWN = [valve({ liveness: "unknown" })];
 const SPLIT = [valve({ valveId: V1, network: "a" }), valve({ valveId: V2, network: "b" })];
+const SPLIT_UNKNOWN = SPLIT.map((each) => ({ ...each, liveness: "unknown" as const }));
+const LAST_SPLIT: HeatRequest = {
+  calling: true,
+  reason: "below_target",
+  counted: true,
+  heldOff: undefined,
+  undecided: false,
+  temperature: 19.0,
+  networks: calls([
+    ["a", "below_target"],
+    ["b", "valve_heating"],
+  ]),
+};
 
 describe("heat-demand", () => {
   describe("roomHeatRequest", () => {
@@ -217,6 +230,44 @@ describe("heat-demand", () => {
 
       it("keeps below latched", () => {
         expect(result.memory.below).toBe(true);
+      });
+    });
+
+    describe("With every valve unknown, holding, last calling below_target and valve_heating, and an opening now holding the valves", () => {
+      it("does not replay below_target or valve_heating", () => {
+        const { request } = step(
+          room({
+            temperature: 20.5,
+            target: 20,
+            heldOff: "window",
+            holding: true,
+            valves: SPLIT_UNKNOWN,
+          }),
+          remembered({ below: true, last: LAST_SPLIT }),
+        );
+        expect(request.calling).toBe(false);
+        expect(request.networks.size).toBe(0);
+      });
+    });
+
+    describe("With every valve unknown, holding, last calling below_target, an opening now holding the valves and the room at 4.9", () => {
+      it("calls for frost_floor", () => {
+        const { request } = step(
+          room({
+            temperature: 4.9,
+            target: 20,
+            heldOff: "window",
+            holding: true,
+            valves: SPLIT_UNKNOWN,
+          }),
+          remembered({ below: true, last: LAST_SPLIT }),
+        );
+        expect(request.networks).toEqual(
+          calls([
+            ["a", "frost_floor"],
+            ["b", "frost_floor"],
+          ]),
+        );
       });
     });
 

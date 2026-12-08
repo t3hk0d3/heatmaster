@@ -83,7 +83,8 @@ const JUDGED_STEP_C = 0.1;
 /**
  * A room's heat request and its next memory (spec "Room heat request", D3, D5, D8, D30). Frost is
  * judged per network from the judged temperature and each live valve's own reading; an undecided
- * room replays its last request while a network of its valves holds.
+ * room replays its last request while a network of its valves holds, except while held off, when
+ * only frost calls.
  */
 export function roomHeatRequest(
   input: RoomHeatInput,
@@ -110,7 +111,8 @@ export function roomHeatRequest(
   for (const network of frost) calls.set(network, "frost_floor");
 
   if (undecided && input.holding) {
-    for (const [network, reason] of memory.last?.networks ?? []) {
+    const replayed = heldOff === undefined ? (memory.last?.networks ?? []) : [];
+    for (const [network, reason] of replayed) {
       if (reason !== "frost_floor" && !calls.has(network)) calls.set(network, reason);
     }
     const request = requestOf(calls, input.mode, heldOff, true, temperature);
