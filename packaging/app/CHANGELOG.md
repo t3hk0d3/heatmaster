@@ -29,8 +29,8 @@
   is on the page and in the API only (`POST /api/heat-networks/<id>/armed`), never by a config apply or
   import, and never from Home Assistant. An armed network's outputs cannot change (disarm first). Disarming
   leaves each output as it is: switch it off in Home Assistant before removing it. A disarm that cannot be
-  saved holds the network disarmed only until a restart; retry it. A switch-off goes out even behind a
-  failed save; a switch-on does not.
+  saved holds the network disarmed only until a restart; retry it. A command that turns heating off goes out
+  even behind a failed save (with `invert` too); one that turns heating on does not.
 - **Wiring: an output drives the boiler's demand input, never its mains power.**
 - Problems: `frost_floor`, `heat_fail_safe`, `heat_output_max_on`, `heat_output_not_armed`,
   `heat_output_missing`, `heat_output_not_following` (after three commands that the entity did not

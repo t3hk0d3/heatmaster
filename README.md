@@ -1137,10 +1137,10 @@ readable, and the Home Assistant link is up.
 - `heat_output_not_armed` (warning) is raised for a network that has outputs and is not armed, as
   a reminder that it is only being shown.
 - Commands are logged at `debug`, failures at `warn`.
-- **A failed save** (a full or read-only disk) earlier in the same tick drops a command that
-  switches an output on. A command that switches it off goes out all the same, so the end of the
-  demand and the `max_on_min` pulse still reach the heat source. If that off is not saved, the next
-  tick decides off again.
+- **A failed save** (a full or read-only disk) earlier in the same tick drops a command that turns
+  heating on. A command that turns heating off goes out all the same, whatever the entity's value
+  after `invert`, so the end of the demand and the `max_on_min` pulse still reach the heat source.
+  If that state is not saved, the next tick decides off again.
 
 ### Arming
 
