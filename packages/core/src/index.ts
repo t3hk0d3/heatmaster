@@ -603,3 +603,5 @@ export type {
   WindowView,
   WriteView,
 } from "./wire.ts";
+export { heatNetworksOf, networkTiming, valveHeatNetwork } from "./heat-network.ts";
+export type { HeatNetworkSource } from "./heat-network.ts";
