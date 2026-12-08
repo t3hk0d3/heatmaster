@@ -159,13 +159,45 @@ Known follow-ups left after 0.8.0.
   would not; a network whose inputs flap stale and fresh mid-run gets no hold, only the fail-safe.
 - **Output problems are not raised while `state.json` cannot be read**, and nothing is switched then.
 - **Page:** heat network problems show the raw entity id; an unjudged room publishes OFF as its request;
-  `network.stale` is not shown; the composed strings have fixed punctuation.
+  the composed strings have fixed punctuation.
 - **A moved valve's room** re-latches its frost floor as soon as it is below the floor; only the 0.5 C
   band is lost.
 - **A valve's network in a split room:** another network's valve keeps a network fresh, since the room's
   temperature is shared.
 - **Simulator:** `max_on` is not checked on a span still open at the end of a run, and the unreadable
   `state.json` is covered by core tests only.
+- **Page texts:** "Heat is wanted"/"No heat wanted" show the decided state, not the want (so "Heat is
+  wanted. Kept on for the minimum on time"), and "No room is calling" shows when rooms call but fewer than
+  `min_rooms`; say "Heat source on/off" and "Not enough rooms are calling".
+- **Page:** the heat sources go blank while `state.json` cannot be read, and a room never shows why it does
+  not call (`heatRequest.heldOff`: window, season, off, no live valve).
+- **A forced disarm does not survive a restart** (in memory only): write it to a sidecar, or refuse to drive
+  a network whose last disarm failed.
+- **A dropped "on" command still counts as sent** (`lastCommand`, `unfollowed`), so
+  `heat_output_not_following` can be raised on top of a store problem while saves fail.
+- **A downgrade leaves the network devices** (`<prefix>/device/heatmaster/network_*/config`) retained in the
+  broker; say in "Upgrading to 0.8.0" how to clear them.
+- **Network ids `__proto__` and `constructor`** pass validation; every consumer is safe today, refusing them
+  is defence in depth (the rooms/valves writer in `thermostat.ts` still uses plain objects).
+- **An output entity is not checked against other roles** (e.g. a presence `keep_home` entity), which could
+  feed back into the house mode.
+- **Validation:** a non-list `heat_networks` gives extra `heat_network_unknown` errors; the `max_on`/`min_on`
+  check is duplicated in `parseHeatOutputDefaults` and `checkNetworkTimes`.
+- **README:** `heat_output_max_on` is raised only for a network with outputs; the README does not say so.
+- **README/CHANGELOG:** ragged wrap in the heat demand intro and the wiring note; the CHANGELOG omits the
+  undecided-room point (a room whose valves are all unheard keeps its request during the hold).
+- **A held-off undecided room keeps its `below` latch** through a hold (only the 0.3 C band after it).
+- **`heat_output_not_following` on waiting ticks** shows only from the fourth send (by design of the count).
+- **Code:** `index.ts` export placement; the implicit network object is shared by reference; `stepHeat` has
+  nine positional parameters; the `ha:` prefix is still stripped privately in `presence.ts`, `labels.ts` and
+  `change.ts`; `heat-demand.ts` (the `counted` comment) should read "counts toward `min_rooms`, calling or
+  not".
+- **Tests:** a hand-built `roomOf` helper; no test that a decided room is not replayed, or that the heat
+  memories are kept while the config or state is unreadable; the frost oracle reuses the tick's own
+  temperature; the not-following plan has no upper bound; the stub HA link leaves an unset output out
+  instead of `missing`; D18's "never at `info`" and the ha-absent branch of `switchHeatOutput` are not
+  asserted; the failed-disarm and `heat_network_armed` page paths are untested; a shadowed test variable,
+  import order, and a broad `eslint-disable` in the discovery tests; `Date.now()` as a render default.
 
 ## Docs
 

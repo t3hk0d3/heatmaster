@@ -19,14 +19,18 @@
   `min_on_min` (5), `min_off_min` (5) and `max_on_min` (360: then it pulses off for `min_off_min`). Each
   key may be set per network; unset ones take `settings.heat_output`.
 - Fail-safe: when no room of a network has been heard for `stale_after_min` (15 to 60, default 15), the
-  output is on if heating is allowed and a valve is not `off`, else off, and `heat_fail_safe` is raised.
+  output is on if heating is allowed and a valve is not `off`, else off. `heat_fail_safe` is raised for as
+  long as the inputs are stale outside the start hold, whatever reason the network shows, and the page and
+  the API show `stale`.
   After a start or a Zigbee2MQTT reconnect a network keeps its saved state until its valves have reported,
   at most `stale_after_min`.
 - Commands only go out for an **armed** network with outputs, while writes are not held and the link is
   up; a command is repeated at most once a minute, and an output switched by hand is switched back. Arming
   is on the page and in the API only (`POST /api/heat-networks/<id>/armed`), never by a config apply or
   import, and never from Home Assistant. An armed network's outputs cannot change (disarm first). Disarming
-  leaves each output as it is: switch it off in Home Assistant before removing it.
+  leaves each output as it is: switch it off in Home Assistant before removing it. A disarm that cannot be
+  saved holds the network disarmed only until a restart; retry it. A switch-off goes out even behind a
+  failed save; a switch-on does not.
 - **Wiring: an output drives the boiler's demand input, never its mains power.**
 - Problems: `frost_floor`, `heat_fail_safe`, `heat_output_max_on`, `heat_output_not_armed`,
   `heat_output_missing`, `heat_output_not_following` (after three commands that the entity did not

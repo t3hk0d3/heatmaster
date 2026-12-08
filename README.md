@@ -1071,9 +1071,10 @@ timings.
 ### When a network calls for heat
 
 A network **wants heat** when at least `min_rooms` rooms call for it, or any room calls for the
-frost floor. The frost floor ignores `min_rooms`. A room counts toward `min_rooms` when its mode
-is `count` or when it calls for the frost floor, calling or not; the entity's `rooms` attribute
-lists the rooms that call.
+frost floor. The frost floor ignores `min_rooms`. Only a room that calls counts toward `min_rooms`: one whose mode is
+`count`, or one that calls for the frost floor (an `ignore` room too). The entity's `rooms`
+attribute lists the rooms the network counts. A room's own `counted` flag says whether its calls
+would count, calling or not.
 
 **`min_rooms` above the number of rooms** in a network means the network never turns on from
 demand; only the frost floor can turn it on. Heatmaster does not warn about this.
@@ -1103,8 +1104,10 @@ with a valve in it, outside a season hold, has had a fresh sensor reading or val
 `settings.heat_output.stale_after_min` (15 to 60, default 15; valves report up to 11 minutes
 apart). While stale, the want is replaced: **on** if heating is allowed (see [Seasons](#seasons))
 and at least one valve of the network is known not to be `off`, otherwise off. The minimum times
-still apply. The problem `heat_fail_safe` is critical, or a warning when the network has no
-outputs.
+still apply. The problem `heat_fail_safe` is raised for as long as the inputs are stale outside
+the start hold, whatever reason the network shows: the fail-safe may hold it off, or a timing may
+hold it. It is critical, or a warning when the network has no outputs. The page says so on the
+network's block, and the API carries `stale`.
 
 #### The start hold
 
@@ -1154,8 +1157,10 @@ confirmation.
 - **Disarming leaves each output as it is.** The page shows each output's state and asks for a
   confirmation. **If you remove an output, switch it off in Home Assistant first**: Heatmaster
   will not touch it again.
-- If a disarm cannot be saved, the network is treated as disarmed until a save succeeds: the safe
-  side.
+- If a disarm cannot be saved, an error says so and the network is treated as disarmed until a
+  save succeeds: the safe side. Retry the disarm. This lasts only until Heatmaster restarts: the
+  forced disarm is kept in memory, so after a restart the network is armed again if the config
+  file still says armed.
 
 ### In Home Assistant and on the page
 
@@ -1168,10 +1173,12 @@ confirmation.
 - **The page** has a "Heat sources" section with one block per network (demand, reason, the calling
   rooms and why, each output's state, the arm toggle), and a request line on each room. Networks and
   membership are edited in the config editor.
-- **The API** carries `heatNetworks` in the state (`id`, `name`, `armed`, `on`, `reason`, `since`,
-  `rooms`, and each output's `entity`, `invert` and `entityState`), `heatRequest` on a room, and
-  `heatNetwork` with its source (`valve`, `room`, `house`) on a valve. `on` is the network's decided
-  state before any `invert`.
+- **The API** carries `heatNetworks` in the state (`id`, `name`, `implicit`, `armed`, `on`,
+  `reason`, `since`, `stale`, `rooms` with each room's `roomId` and `reason`, and `outputs` with
+  each output's `entity`, `invert` and `entityState`), `heatRequest` on a room (`calling`,
+  `reason`, `counted`, `heldOff`, `undecided` and `networks`), and two fields on a valve:
+  `heatNetwork` (the network's id) and `heatNetworkSource` (`valve`, `room` or `house`). `on` is
+  the network's decided state before any `invert`.
 
 ### Config and state
 
