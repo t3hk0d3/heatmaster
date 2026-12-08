@@ -2323,7 +2323,9 @@ function stepHeat(
       outputsChanged = true;
     }
     const hasOutputs = network.outputs.length > 0;
-    if (step.reason === "fail_safe") problems.push(problemHeatFailSafe(id, hasOutputs));
+    // Whenever the fail-safe decides (stale outside the hold), whatever the shown reason: the
+    // network may be held off, or waiting on a timer, while there is no fresh input.
+    if (isStale && !hold.holding) problems.push(problemHeatFailSafe(id, hasOutputs));
     if (step.reason === "max_on" && hasOutputs) problems.push(problemHeatOutputMaxOn(id));
     if (hasOutputs && !network.armed) problems.push(problemHeatOutputNotArmed(id));
     for (const output of network.outputs) {

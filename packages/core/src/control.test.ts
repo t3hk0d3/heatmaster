@@ -8414,6 +8414,71 @@ describe("control", () => {
       });
     });
 
+    /** As `failSafeWorld`, with each valve's mode and the network's memory given. */
+    function staleWorld(
+      networks: readonly HeatNetwork[],
+      modes: readonly [ValveMode, ValveMode],
+      wantSince: number | undefined,
+    ): World {
+      const id = networks[0]?.id ?? "house";
+      return heatWorld({
+        rooms: [
+          {
+            id: BUILDER_ROOM,
+            valves: [
+              { id: HV1, heardAgoMs: null, mode: modes[0] },
+              { id: HV2, heardAgoMs: null, mode: modes[1] },
+            ],
+            celsius: 21,
+            seenAgoMs: 20 * MINUTE_MS,
+          },
+        ],
+        networks,
+        ...(networks.length === 0 ? {} : { houseNetwork: id }),
+        season: "winter",
+        networkMemory: {
+          [id]: {
+            holdSince: NOW_MS - 16 * MINUTE_MS,
+            ...(wantSince === undefined ? {} : { wantSince }),
+          },
+        },
+      });
+    }
+
+    describe("With the inputs stale after the hold and every valve off (the fail-safe holds it off)", () => {
+      const result = tick(staleWorld([OUTPUT_A], ["off", "off"], undefined));
+      it("gives the network stale true, off, with reason idle", () => {
+        expect(networkOf(result, "a")).toMatchObject({ stale: true, on: false, reason: "idle" });
+      });
+      it("raises heat_fail_safe, critical, for a network with outputs", () => {
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("a", true)]);
+        expect(problemsOf(result, "heat_fail_safe")[0]?.severity).toBe("critical");
+      });
+    });
+
+    describe("With the same and no outputs", () => {
+      it("raises heat_fail_safe as a warning", () => {
+        const result = tick(staleWorld([], ["off", "off"], undefined));
+        expect(networkOf(result, "house")).toMatchObject({ stale: true, reason: "idle" });
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("house", false)]);
+        expect(problemsOf(result, "heat_fail_safe")[0]?.severity).toBe("warning");
+      });
+    });
+
+    describe("With the inputs stale after the hold, a valve in auto, and the fail-safe waiting in on_delay", () => {
+      const result = tick(staleWorld([OUTPUT_A], ["auto", "off"], undefined));
+      it("gives the network stale true, off, with reason on_delay", () => {
+        expect(networkOf(result, "a")).toMatchObject({
+          stale: true,
+          on: false,
+          reason: "on_delay",
+        });
+      });
+      it("raises heat_fail_safe", () => {
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("a", true)]);
+      });
+    });
+
     describe("With every sensor dead for 16 min and one valve heard 1 min ago", () => {
       it("gives the network stale false", () => {
         const world = heatWorld({
