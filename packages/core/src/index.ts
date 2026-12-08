@@ -605,3 +605,17 @@ export type {
 } from "./wire.ts";
 export { heatNetworksOf, networkTiming, valveHeatNetwork } from "./heat-network.ts";
 export type { HeatNetworkSource } from "./heat-network.ts";
+export {
+  EMPTY_ROOM_HEAT,
+  FROST_FLOOR_HYSTERESIS_C,
+  HEAT_REQUEST_REASONS,
+  roomHeatRequest,
+} from "./heat-demand.ts";
+export type {
+  HeatHeldOff,
+  HeatRequest,
+  HeatRequestReason,
+  HeatValveInput,
+  RoomHeatInput,
+  RoomHeatMemory,
+} from "./heat-demand.ts";
