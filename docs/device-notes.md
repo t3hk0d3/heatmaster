@@ -63,6 +63,7 @@ Short list; the sections below hold the measurements. Fixtures: `packages/core/t
     - A write of `child_lock` is confirmed in 0.3–2.5 s on both models and changes no other key.
     - The first message after a write often carries the **old** value with a fresh `last_seen`; the new value follows 1–2 ms later.
     - Every message carries `child_lock`, from Zigbee2MQTT's cache. A `get` is answered on both models.
+    - **A TRVZB can lose its lock without reporting it** (2026-12-08): `heating/mancave` answered a `get` with `UNLOCK` while Zigbee2MQTT and Home Assistant had shown `LOCK` since 12-05; it was last read `LOCK` on 12-03. Schedule writes were ruled out as the cause. Only a `get` shows the valve's own value. One confirmation took 14 s.
 
 ## Restore cards
 
