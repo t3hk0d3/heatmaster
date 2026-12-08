@@ -104,3 +104,10 @@ textarea {
 .mark {
   font-weight: bold;
 }
+
+.heat-network {
+  border: 1px solid currentcolor;
+  border-radius: 0.4rem;
+  padding: 0.5rem 0.8rem;
+  margin: 0.5rem 0;
+}

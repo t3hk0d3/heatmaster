@@ -1,6 +1,8 @@
 import type {
   ApiError,
   ConfigView,
+  HeatNetworkView,
+  HeatRequestView,
   HouseHoldView,
   HouseView,
   PlanView,
@@ -111,4 +113,24 @@ export function ok<T>(value: T): Result<T> {
 
 export function fail(code: string, data: Readonly<Record<string, unknown>> = {}): Result<never> {
   return { ok: false, status: 409, error: apiError(code, data) };
+}
+
+export function heatNetworkView(over: Partial<HeatNetworkView> = {}): HeatNetworkView {
+  return {
+    id: "a",
+    name: "Wing A",
+    implicit: false,
+    armed: false,
+    on: false,
+    reason: "idle",
+    since: 0,
+    stale: false,
+    rooms: [],
+    outputs: [],
+    ...over,
+  };
+}
+
+export function heatRequestView(over: Partial<HeatRequestView> = {}): HeatRequestView {
+  return { calling: false, counted: true, undecided: false, networks: {}, ...over };
 }

@@ -37,6 +37,8 @@ export type ApiClient = Readonly<{
   clearVacation(): Promise<Result<void>>;
   /** Drops the saved room states a failed read left unusable. */
   resetThermostats(): Promise<Result<void>>;
+  /** Arms or disarms a heat network; arming makes Heatmaster switch its outputs. */
+  heatNetworkArmed(networkId: string, armed: boolean): Promise<Result<void>>;
 }>;
 
 function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -114,5 +116,7 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     setVacation: (from, until) => call<undefined>("POST", "house/vacation", { from, until }),
     clearVacation: () => call<undefined>("DELETE", "house/vacation"),
     resetThermostats: () => call<undefined>("POST", "thermostats/reset"),
+    heatNetworkArmed: (networkId, armed) =>
+      call<undefined>("POST", `heat-networks/${encodeURIComponent(networkId)}/armed`, { armed }),
   };
 }

@@ -3,6 +3,8 @@ import type {
   DroppedRoomReason,
   Evidence,
   HaChangeKind,
+  HeatOutputReason,
+  HeatRequestReason,
   HouseMode,
   HouseReason,
   LabelOp,
@@ -38,6 +40,8 @@ type SensorUnusedReason =
   | "sensor_on_valve"
   | "sensor_limit";
 
+type HeatEntityState = "on" | "off" | "unavailable" | "missing";
+
 type FrozenReason = "not_loaded" | "link_down";
 
 /** The kinds of label write a `ha_label_failed` problem names. */
@@ -64,7 +68,10 @@ type CodedKey =
   | `room.window.note.${WindowNote}`
   | `season.${Season}`
   | `house.mode.${HouseMode}`
-  | `house.reason.${HouseReason}`;
+  | `house.reason.${HouseReason}`
+  | `heat.reason.${HeatOutputReason}`
+  | `heat.entity_state.${HeatEntityState}`
+  | `room.heat.${HeatRequestReason}`;
 
 type ErrorCode =
   | ChangeRefusedCode
@@ -197,6 +204,36 @@ export const en = {
   "house.reason.planned": "planned",
   "house.reason.after_away": "after a long absence",
   "house.vacation.title": "Vacation",
+  "heat.title": "Heat sources",
+  "heat.house": "House",
+  "heat.on": "Heat is wanted",
+  "heat.off": "No heat wanted",
+  "heat.since": "since {time}",
+  "heat.rooms": "Calling rooms",
+  "heat.reason.demand": "Rooms are calling for heat",
+  "heat.reason.frost_floor": "A room is below the frost floor",
+  "heat.reason.fail_safe": "Fail-safe: no recent data, heat kept on",
+  "heat.reason.on_delay": "Waiting before switching on",
+  "heat.reason.min_on": "Kept on for the minimum on time",
+  "heat.reason.min_off": "Kept off for the minimum off time",
+  "heat.reason.max_on": "On for too long, paused",
+  "heat.reason.idle": "No room is calling",
+  "heat.reason.start_hold": "Keeping the saved state after a start",
+  "heat.entity": "Output",
+  "heat.entity_state.on": "on",
+  "heat.entity_state.off": "off",
+  "heat.entity_state.unavailable": "unavailable",
+  "heat.entity_state.missing": "missing",
+  "heat.no_outputs": "No outputs: the demand is shown only",
+  "heat.armed": "Armed: Heatmaster switches the outputs",
+  "heat.not_armed": "Not armed: the outputs are not switched",
+  "heat.arm": "Arm",
+  "heat.disarm": "Disarm",
+  "heat.disarm_note": "Disarming leaves the outputs as they are",
+  "heat.arm_question":
+    "Arm {name}? Heatmaster will switch its outputs from now on, and its outputs cannot be changed until you disarm.",
+  "heat.disarm_question":
+    "Disarm {name}? Heatmaster stops switching its outputs and leaves them as they are now:\n{outputs}",
   "house.vacation.from": "From",
   "house.vacation.until": "Until",
   "house.vacation.set": "Set",
@@ -212,6 +249,11 @@ export const en = {
   "room.child_lock.when_away.room": "Child lock: when away",
   "room.child_lock.from.schedule": " (from schedule {name})",
   "room.child_lock.from.house": " (house default)",
+  "room.heat.frost_floor": "Calls for heat: below the frost floor",
+  "room.heat.below_target": "Calls for heat: below the target",
+  "room.heat.valve_heating": "Calls for heat: a valve is heating",
+  "room.heat.not_counted_suffix": " (not counted)",
+  "room.heat.not_counted": "Its heat requests are not counted",
   "room.season.waits": "{prefix}: heating off, the change waits until heating is back",
   "room.window.hours": "{n} h",
   "room.window.minutes": "{n} min",
@@ -253,6 +295,7 @@ export const en = {
   "valve.forget": "Forget",
   "valve.forget_question":
     "Forget valve {name}? Its saved original settings are deleted and cannot be brought back.",
+  "valve.heat_network": "Heat network: {name}",
   "valve.not_supported": "Not supported",
   "valve.stranded":
     "Neither Home Assistant nor Zigbee2MQTT has this valve any more. If it was removed, forget it.",

@@ -21,6 +21,7 @@ import {
   renderError,
   renderHaChanges,
   renderHeader,
+  renderHeatSources,
   renderHouse,
   renderOtherValves,
   renderPending,
@@ -34,6 +35,8 @@ import {
 import {
   apiError,
   configView,
+  heatNetworkView,
+  heatRequestView,
   houseHoldView,
   houseView,
   planView,
@@ -1976,6 +1979,156 @@ describe("render", () => {
     describe("With no hold", () => {
       it("shows no season line", () => {
         expect(lineOf(undefined)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("renderHeatSources", () => {
+    const wingA = heatNetworkView({
+      id: "a",
+      name: "Wing A",
+      on: true,
+      reason: "demand",
+      rooms: [{ roomId: "kab", reason: "below_target" }],
+      outputs: [{ entity: "input_boolean.x", invert: false, entityState: "off" }],
+    });
+    const render = (...networks: ReturnType<typeof heatNetworkView>[]): HTMLElement =>
+      renderHeatSources(
+        stateView({
+          rooms: [roomView({ roomId: "kab", name: "Кабинет" })],
+          heatNetworks: networks,
+        }),
+        t,
+      );
+    describe("With heatNetworks left out", () => {
+      it("shows nothing", () => {
+        expect(text(renderHeatSources(stateView(), t))).toBe("");
+      });
+    });
+    describe("With network Wing A on, reason demand, rooms Кабинет below_target, output input_boolean.x off, not armed", () => {
+      const block = render(wingA);
+      it("shows Wing A with the heat.on text and heat.reason.demand", () => {
+        expect(text(block)).toContain("Wing A");
+        expect(text(block)).toContain(en["heat.on"]);
+        expect(text(block)).toContain(en["heat.reason.demand"]);
+      });
+      it("lists Кабинет with room reason below_target", () => {
+        expect(text(block)).toContain("Кабинет");
+        expect(text(block)).toContain(en["room.heat.below_target"]);
+      });
+      it("shows the entity with heat.entity_state.off and heat.not_armed", () => {
+        expect(text(block)).toContain("input_boolean.x");
+        expect(text(block)).toContain(en["heat.entity_state.off"]);
+        expect(text(block)).toContain(en["heat.not_armed"]);
+      });
+      it("shows an Arm button for Wing A", () => {
+        const arm = button(block, "arm");
+        expect(arm?.dataset.networkId).toBe("a");
+        expect(arm?.textContent).toBe(en["heat.arm"]);
+        expect(button(block, "disarm")).toBeNull();
+      });
+    });
+    describe("With Wing A armed", () => {
+      const block = render({ ...wingA, armed: true });
+      it("shows a Disarm button", () => {
+        expect(button(block, "disarm")?.dataset.networkId).toBe("a");
+        expect(button(block, "arm")).toBeNull();
+      });
+      it("shows heat.disarm_note", () => {
+        expect(text(block)).toContain(en["heat.disarm_note"]);
+        expect(text(block)).toContain(en["heat.armed"]);
+      });
+    });
+    describe("With the implicit network", () => {
+      const block = render(heatNetworkView({ id: "house", name: "", implicit: true }));
+      it("shows heat.no_outputs", () => {
+        expect(text(block)).toContain(en["heat.no_outputs"]);
+        expect(text(block)).toContain(en["heat.house"]);
+      });
+      it("shows no arm button", () => {
+        expect(button(block, "arm")).toBeNull();
+        expect(button(block, "disarm")).toBeNull();
+      });
+    });
+    describe("With networks a and b", () => {
+      it("shows one block each, in order", () => {
+        const blocks = [
+          ...render(wingA, heatNetworkView({ id: "b", name: "Wing B" })).querySelectorAll(
+            ".heat-network",
+          ),
+        ];
+        expect(blocks.map((b) => b.querySelector("h3")?.textContent)).toEqual(["Wing A", "Wing B"]);
+      });
+    });
+  });
+
+  describe("renderRooms heat line", () => {
+    const lineOf = (request?: ReturnType<typeof heatRequestView>): string | undefined =>
+      renderRooms(
+        stateView({
+          rooms: [roomView(request === undefined ? {} : { heatRequest: request })],
+        }),
+        "en",
+        t,
+      ).querySelector(".room-heat")?.textContent;
+    describe("With a room calling for below_target, counted", () => {
+      it("shows room.heat.below_target", () => {
+        expect(lineOf(heatRequestView({ calling: true, reason: "below_target" }))).toBe(
+          en["room.heat.below_target"],
+        );
+      });
+    });
+    describe("With a room calling for below_target, not counted", () => {
+      it("shows room.heat.below_target with the not-counted suffix", () => {
+        expect(
+          lineOf(heatRequestView({ calling: true, reason: "below_target", counted: false })),
+        ).toBe(en["room.heat.below_target"] + en["room.heat.not_counted_suffix"]);
+      });
+    });
+    describe("With an ignored room not calling", () => {
+      it("shows room.heat.not_counted", () => {
+        expect(lineOf(heatRequestView({ counted: false }))).toBe(en["room.heat.not_counted"]);
+      });
+    });
+    describe("With a counted room not calling", () => {
+      it("shows no heat line", () => {
+        expect(lineOf(heatRequestView())).toBeUndefined();
+      });
+    });
+  });
+
+  describe("renderRooms valve rows", () => {
+    const rowsOf = (networks: readonly string[]): (string | undefined)[] => {
+      const valves = networks.map((network, i) =>
+        valveView({
+          valveId: `z2m:${String(i)}`,
+          heatNetwork: network,
+          heatNetworkSource: "valve",
+        }),
+      );
+      const state = stateView({
+        rooms: [roomView({ valveIds: valves.map((v) => v.valveId) })],
+        valves,
+        heatNetworks: [
+          heatNetworkView({ id: "a", name: "Wing A" }),
+          heatNetworkView({ id: "b", name: "Wing B" }),
+        ],
+      });
+      return [...renderRooms(state, "en", t).querySelectorAll(".valve")].map(
+        (row) => row.querySelector(".valve-network")?.textContent,
+      );
+    };
+    describe("With a room whose valves are in a and b", () => {
+      it("shows each valve's network name", () => {
+        expect(rowsOf(["a", "b"])).toEqual([
+          en["valve.heat_network"].replace("{name}", "Wing A"),
+          en["valve.heat_network"].replace("{name}", "Wing B"),
+        ]);
+      });
+    });
+    describe("With a room whose valves are all in a", () => {
+      it("shows no network on the valve rows", () => {
+        expect(rowsOf(["a", "a"])).toEqual([undefined, undefined]);
       });
     });
   });

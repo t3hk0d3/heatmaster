@@ -22,6 +22,7 @@ import {
   renderError,
   renderHaChanges,
   renderHeader,
+  renderHeatSources,
   renderHouse,
   renderOtherValves,
   renderPending,
@@ -30,6 +31,7 @@ import {
   renderRooms,
   renderUnused,
   renderUpgrade,
+  outputStateText,
 } from "./render.ts";
 import type { VacationDraft } from "./render.ts";
 
@@ -92,6 +94,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   const headerBox = element(document, "div", "header-box");
   const noticeBox = element(document, "div", "notice-box");
   const houseBox = element(document, "div", "house-box");
+  const heatBox = element(document, "div", "heat-box");
   const roomsBox = element(document, "div", "rooms-box");
   const pendingBox = element(document, "div", "pending-box");
   const unusedBox = element(document, "div", "unused-box");
@@ -112,6 +115,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   main.append(
     noticeBox,
     houseBox,
+    heatBox,
     upgradeBox,
     roomsBox,
     pendingBox,
@@ -134,6 +138,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     );
     if (state === undefined) {
       houseBox.replaceChildren();
+      heatBox.replaceChildren();
       roomsBox.replaceChildren();
       pendingBox.replaceChildren();
       unusedBox.replaceChildren();
@@ -143,6 +148,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
       problemsBox.replaceChildren();
     } else {
       houseBox.replaceChildren(renderConfigUnreadable(state, t), renderHouse(state, t));
+      heatBox.replaceChildren(renderHeatSources(state, t, language));
       upgradeBox.replaceChildren(renderUpgrade(state, t));
       roomsBox.replaceChildren(renderRooms(state, language, t));
       pendingBox.replaceChildren(renderPending(state, t));
@@ -283,6 +289,25 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     if (!halted()) render();
   }
 
+  /** Arming and disarming ask first; the disarm question lists each output with its state. */
+  async function heatNetworkArmed(networkId: string, armed: boolean): Promise<void> {
+    const t = translator(language);
+    const network = state?.heatNetworks?.find((entry) => entry.id === networkId);
+    const name =
+      network === undefined ? networkId : network.implicit ? t("heat.house") : network.name;
+    const question = armed
+      ? t("heat.arm_question", { name })
+      : t("heat.disarm_question", {
+          name,
+          outputs: (network?.outputs ?? [])
+            .map((output) => `${output.entity}: ${outputStateText(output.entityState, t)}`)
+            .join("\n"),
+        });
+    if (!deps.confirm(question)) return;
+    if (report(await run(() => client.heatNetworkArmed(networkId, armed)))) await afterHold();
+    else if (!halted()) render();
+  }
+
   async function resumeRoom(roomId: string): Promise<void> {
     report(await run(() => client.resume(roomId)));
     if (!halted()) render();
@@ -377,6 +402,10 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
         break;
       case "accept-originals":
         void acceptOriginals(valveId);
+        break;
+      case "arm":
+      case "disarm":
+        void heatNetworkArmed(control.dataset.networkId ?? "", action === "arm");
         break;
       case "resume":
         void resumeRoom(control.dataset.roomId ?? "");

@@ -1,5 +1,6 @@
 import type {
   ApiError,
+  HeatNetworkView,
   HouseView,
   PendingView,
   PlanView,
@@ -294,7 +295,8 @@ export function renderHeader(
   return header;
 }
 
-function renderValveRow(valve: ValveView, t: Translate): HTMLElement {
+/** `networkName` is given only while the room's valves are split across networks. */
+function renderValveRow(valve: ValveView, t: Translate, networkName?: string): HTMLElement {
   const row = el("li", { class: "valve" });
   row.append(textElement("strong", valve.name));
   row.append(textElement("code", valve.valveId, { class: "valve-id" }));
@@ -307,6 +309,13 @@ function renderValveRow(valve: ValveView, t: Translate): HTMLElement {
   row.append(facts);
   if (valve.battery !== undefined) {
     row.append(textElement("span", t("valve.battery", { percent: valve.battery })));
+  }
+  if (networkName !== undefined) {
+    row.append(
+      textElement("span", t("valve.heat_network", { name: networkName }), {
+        class: "valve-network",
+      }),
+    );
   }
   if (valve.childLock !== undefined) {
     row.append(
@@ -511,6 +520,22 @@ function renderRoomChildLock(room: RoomView, t: Translate): HTMLElement | undefi
   return textElement("p", line, { class: "room-child-lock" });
 }
 
+/** The room's call for heat; none for a counted room that does not call. */
+function renderRoomHeat(room: RoomView, t: Translate): HTMLElement | undefined {
+  const request = room.heatRequest;
+  if (request === undefined) return undefined;
+  let line: string;
+  if (request.calling && request.reason !== undefined) {
+    line =
+      t(`room.heat.${request.reason}`) + (request.counted ? "" : t("room.heat.not_counted_suffix"));
+  } else if (!request.counted) {
+    line = t("room.heat.not_counted");
+  } else {
+    return undefined;
+  }
+  return textElement("p", line, { class: "room-heat" });
+}
+
 function renderRoomState(
   room: RoomView,
   state: StateView,
@@ -582,6 +607,8 @@ function renderRoom(
   if (houseLine !== undefined) article.append(houseLine);
   const childLockLine = renderRoomChildLock(room, t);
   if (childLockLine !== undefined) article.append(childLockLine);
+  const heatLine = renderRoomHeat(room, t);
+  if (heatLine !== undefined) article.append(heatLine);
   if (room.thermostat !== undefined && room.thermostat.kind !== "schedule") {
     article.append(button(t("room.resume"), "resume", { "data-room-id": room.roomId }));
   }
@@ -600,13 +627,101 @@ function renderRoom(
     article.append(textElement("p", t("rooms.no_valves")));
   } else {
     const list = el("ul", { class: "valves" });
-    for (const valveId of room.valveIds) {
-      const valve = byId.get(valveId) ?? { valveId, name: valveId, supported: false };
-      list.append(renderValveRow(valve, t));
+    const valves = room.valveIds.map(
+      (valveId) => byId.get(valveId) ?? { valveId, name: valveId, supported: false },
+    );
+    const split = new Set(valves.map((valve) => valve.heatNetwork)).size > 1;
+    for (const valve of valves) {
+      const network = state.heatNetworks?.find((entry) => entry.id === valve.heatNetwork);
+      const name =
+        !split || valve.heatNetwork === undefined
+          ? undefined
+          : network === undefined
+            ? valve.heatNetwork
+            : heatNetworkName(network, t);
+      list.append(renderValveRow(valve, t, name));
     }
     article.append(list);
   }
   return article;
+}
+
+function heatNetworkName(network: HeatNetworkView, t: Translate): string {
+  return network.implicit ? t("heat.house") : network.name;
+}
+
+function renderHeatNetwork(
+  network: HeatNetworkView,
+  state: StateView,
+  language: Language,
+  t: Translate,
+  nowMs: number,
+): HTMLElement {
+  const block = el("article", { class: "heat-network" });
+  block.append(textElement("h3", heatNetworkName(network, t)));
+  const demand = [t(network.on ? "heat.on" : "heat.off"), t(`heat.reason.${network.reason}`)];
+  if (network.since > 0) {
+    demand.push(t("heat.since", { time: formatSince(network.since, nowMs, language) }));
+  }
+  block.append(textElement("p", demand.join(". "), { class: "heat-demand" }));
+  if (network.rooms.length > 0) {
+    block.append(textElement("h4", t("heat.rooms")));
+    const list = el("ul", { class: "heat-rooms" });
+    for (const entry of network.rooms) {
+      list.append(
+        textElement("li", `${roomName(state, entry.roomId)}: ${t(`room.heat.${entry.reason}`)}`),
+      );
+    }
+    block.append(list);
+  }
+  if (network.outputs.length === 0) {
+    block.append(textElement("p", t("heat.no_outputs"), { class: "heat-no-outputs" }));
+    return block;
+  }
+  const outputs = el("ul", { class: "heat-outputs" });
+  for (const output of network.outputs) {
+    outputs.append(
+      textElement(
+        "li",
+        `${t("heat.entity")} ${output.entity}: ${outputStateText(output.entityState, t)}`,
+      ),
+    );
+  }
+  block.append(outputs);
+  block.append(
+    textElement("p", t(network.armed ? "heat.armed" : "heat.not_armed"), { class: "heat-armed" }),
+  );
+  block.append(
+    button(t(network.armed ? "heat.disarm" : "heat.arm"), network.armed ? "disarm" : "arm", {
+      "data-network-id": network.id,
+    }),
+  );
+  if (network.armed) block.append(textElement("p", t("heat.disarm_note"), { class: "heat-note" }));
+  return block;
+}
+
+/** An output's state as text; an unread one shows as `unknown`. */
+export function outputStateText(
+  entityState: "on" | "off" | "unavailable" | "missing" | undefined,
+  t: Translate,
+): string {
+  return entityState === undefined ? t("unknown") : t(`heat.entity_state.${entityState}`);
+}
+
+/** The "Heat sources" section: one block per network; empty without `heatNetworks`. */
+export function renderHeatSources(
+  state: StateView,
+  t: Translate,
+  language: Language = "en",
+  nowMs: number = Date.now(),
+): HTMLElement {
+  const section = el("section", { class: "heat-sources" });
+  if (state.heatNetworks === undefined) return section;
+  section.append(textElement("h2", t("heat.title")));
+  for (const network of state.heatNetworks) {
+    section.append(renderHeatNetwork(network, state, language, t, nowMs));
+  }
+  return section;
 }
 
 export function renderRooms(state: StateView, language: Language, t: Translate): HTMLElement {

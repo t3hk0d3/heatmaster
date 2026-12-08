@@ -135,6 +135,31 @@ describe("api", () => {
       });
     });
 
+    describe("heatNetworkArmed", () => {
+      describe("With a and true", () => {
+        it("posts { armed: true } to heat-networks/a/armed", async () => {
+          const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+          await createClient("/api/", fetchFn).heatNetworkArmed("a", true);
+          expect([calls[0]?.url, calls[0]?.init?.method, calls[0]?.init?.body]).toEqual([
+            "/api/heat-networks/a/armed",
+            "POST",
+            '{"armed":true}',
+          ]);
+        });
+      });
+      describe("With a 409 answer", () => {
+        it("returns the ApiError", async () => {
+          const error = apiError("heat_network_no_outputs", { networkId: "a" });
+          const { fetchFn } = fakeFetch(() => json(error, 409));
+          expect(await createClient("/api/", fetchFn).heatNetworkArmed("a", true)).toEqual({
+            ok: false,
+            status: 409,
+            error,
+          });
+        });
+      });
+    });
+
     describe("hold(true)", () => {
       it('sends POST to <base>hold with {"on":true}', async () => {
         const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));

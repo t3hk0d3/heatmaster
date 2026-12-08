@@ -8,6 +8,7 @@ import { DICTIONARIES, LANGUAGE_KEY } from "./i18n.ts";
 import {
   configView,
   fail,
+  heatNetworkView,
   ok,
   planView,
   problemView,
@@ -53,6 +54,7 @@ function setup(
     setVacation: vi.fn<ApiClient["setVacation"]>(() => Promise.resolve(ok(undefined))),
     clearVacation: vi.fn<ApiClient["clearVacation"]>(() => Promise.resolve(ok(undefined))),
     resetThermostats: vi.fn<ApiClient["resetThermostats"]>(() => Promise.resolve(ok(undefined))),
+    heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(() => Promise.resolve(ok(undefined))),
     ...options.client,
   } satisfies ApiClient;
   const closed = vi.fn();
@@ -87,6 +89,13 @@ function setup(
     },
     status: (status: ConnectionStatus) => {
       handlers?.onStatus(status);
+    },
+    networkButton: (action: string, networkId: string): HTMLButtonElement => {
+      const found = root.querySelector<HTMLButtonElement>(
+        `button[data-action="${action}"][data-network-id="${networkId}"]`,
+      );
+      if (found === null) throw new Error(`no button ${action} of ${networkId}`);
+      return found;
     },
     button: (action: string, valveId?: string): HTMLButtonElement => {
       const selector =
@@ -921,6 +930,105 @@ describe("app", () => {
         const page = setup();
         page.app.stop();
         expect(page.closed).toHaveBeenCalledOnce();
+      });
+    });
+  });
+
+  describe("arm", () => {
+    const withNetwork = stateView({
+      heatNetworks: [
+        heatNetworkView({
+          id: "a",
+          name: "Wing A",
+          outputs: [{ entity: "input_boolean.x", invert: false }],
+        }),
+      ],
+    });
+    describe("With the user confirming on network a", () => {
+      it("calls heatNetworkArmed(a, true)", async () => {
+        const page = setup({ confirm: true });
+        await settle();
+        page.emit(withNetwork);
+        page.networkButton("arm", "a").click();
+        await settle();
+        expect(page.confirm).toHaveBeenCalledWith(
+          en["heat.arm_question"].replace("{name}", "Wing A"),
+        );
+        expect(page.client.heatNetworkArmed).toHaveBeenCalledWith("a", true);
+      });
+    });
+    describe("With the user declining", () => {
+      it("calls nothing", async () => {
+        const page = setup({ confirm: false });
+        await settle();
+        page.emit(withNetwork);
+        page.networkButton("arm", "a").click();
+        await settle();
+        expect(page.confirm).toHaveBeenCalledOnce();
+        expect(page.client.heatNetworkArmed).not.toHaveBeenCalled();
+      });
+    });
+    describe("With the call refused (heat_network_no_outputs)", () => {
+      it("shows the error", async () => {
+        const page = setup({
+          client: {
+            heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(() =>
+              Promise.resolve(fail("heat_network_no_outputs", { networkId: "a" })),
+            ),
+          },
+        });
+        await settle();
+        page.emit(withNetwork);
+        page.networkButton("arm", "a").click();
+        await settle();
+        expect(page.text()).toContain(
+          en["error.heat_network_no_outputs"].replace("{networkId}", "a"),
+        );
+      });
+    });
+  });
+
+  describe("disarm", () => {
+    const armed = stateView({
+      heatNetworks: [
+        heatNetworkView({
+          id: "b",
+          name: "Wing B",
+          armed: true,
+          outputs: [{ entity: "input_boolean.y", invert: false, entityState: "on" }],
+        }),
+      ],
+    });
+    describe("With network b whose output input_boolean.y is on", () => {
+      it("asks with heat.disarm_question naming input_boolean.y and its state on", async () => {
+        const page = setup({ confirm: true });
+        await settle();
+        page.emit(armed);
+        page.networkButton("disarm", "b").click();
+        await settle();
+        const asked = (page.confirm.mock.calls as unknown as string[][])[0]?.[0] ?? "";
+        expect(asked).toContain("Wing B");
+        expect(asked).toContain(`input_boolean.y: ${en["heat.entity_state.on"]}`);
+      });
+    });
+    describe("With the user confirming", () => {
+      it("calls heatNetworkArmed(b, false)", async () => {
+        const page = setup({ confirm: true });
+        await settle();
+        page.emit(armed);
+        page.networkButton("disarm", "b").click();
+        await settle();
+        expect(page.client.heatNetworkArmed).toHaveBeenCalledWith("b", false);
+      });
+    });
+    describe("With the user declining", () => {
+      it("calls nothing", async () => {
+        const page = setup({ confirm: false });
+        await settle();
+        page.emit(armed);
+        page.networkButton("disarm", "b").click();
+        await settle();
+        expect(page.client.heatNetworkArmed).not.toHaveBeenCalled();
       });
     });
   });
