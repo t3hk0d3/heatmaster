@@ -12,7 +12,9 @@ thermostat, and Heatmaster sets the valves' mode (see [The room thermostat](#the
 Since 0.4.0 a room drops to freeze protection while a window is open (see [Open windows](#open-windows)).
 Since 0.5.0 the heating follows the season: a schedule can run a week of its own in each season, Summer
 is off unless a schedule opts in, and a warm spell in Autumn/Spring turns heating off (see
-[Seasons](#seasons)). Since 0.7.0 it can hold each room's child lock (see [Child lock](#child-lock)).
+[Seasons](#seasons)). Since 0.7.0 it can hold each room's child lock (see [Child lock](#child-lock)). Since 0.8.0 it decides
+when the house needs heat and can switch one or more heat sources (see
+[Heat demand and heat networks](#heat-demand-and-heat-networks)).
 Every problem it detects is shown on its page and as Home Assistant entities. It runs as a Home
 Assistant app (add-on) or as a plain container.
 
@@ -989,6 +991,232 @@ The config stays at version 3; `child_lock` is an optional key in `settings`, in
 room's entry. The saved original is kept with the valve's other originals (`originals.child_lock` in the
 ledger, copied to `originals.json`), and `state.json` is unchanged.
 
+## Heat demand and heat networks
+
+Since 0.8.0 Heatmaster decides, room by room, when the house needs heat, and shows it. With a heat
+source configured and armed, it also switches that source. Out of the box it only computes and
+shows: nothing is switched until an output entity is configured **and** armed.
+
+**Wiring.** An output drives the boiler's room-thermostat (demand) input, a dry contact that says
+"heat wanted". **Never wire an output to the boiler's mains power.** Heatmaster switches an output
+often and relies on the boiler's own controls. An automation can read the demand entities instead
+(see "In Home Assistant and on the page" below) and do the
+switching itself.
+
+### What makes a room call for heat
+
+Each managed room is judged at every tick, and calls for heat with one reason, checked in this
+order:
+
+| Reason          | Starts when                                                                      | Ends when                                       |
+| --------------- | -------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `frost_floor`   | the room's temperature, or a live valve's own temperature, is below the floor    | all of them are at least 0.5 °C above the floor |
+| `below_target`  | the room's temperature is below the target by more than the threshold            | the room's temperature reaches the target       |
+| `valve_heating` | a live valve has reported `running_state: heat` without a break for the debounce | no valve of the room does                       |
+
+- **The threshold** is `settings.heat_demand.threshold_c` (0.1 to 2, default 0.3 °C). **The
+  debounce** is `settings.heat_demand.running_debounce_min` (0 to 15 minutes, default 2).
+- **The target** is the room's target in force, so Away and Vacation change it (the Away target while
+  Away holds the valves). A room whose thermostat is `off` has no target and does not call for
+  `below_target`.
+- **A room with no fresh sensor** is judged on the mean `local_temperature` of its live valves. The
+  temperature shown for the room does not change.
+- **Held-off rooms do not call.** A room is held off while a window is open, during a season hold,
+  with its thermostat `off` and with no live valve. The page and the API give the reason
+  (`window`, `season`, `off`, `no_live_valve`). The one exception is the frost floor.
+- **The frost floor** is `settings.frost_floor_c` (3 to 10, default 5 °C). It is not the Frost
+  preset (default 7 °C), which sets a room's target. It covers **planned rooms only**: a room Heatmaster
+  does not manage never calls. A room below the floor calls even when it is held off, and even
+  when it is set to `ignore`.
+- **A valve counts as live** under the usual rule (it reported recently). A valve that has not been
+  heard yet after a start or a Zigbee2MQTT reconnect is not counted as off (see
+  [The start hold](#the-start-hold)).
+- **`heat_request: ignore`** on a room's entry (`rooms.<area>.heat_request`, `count` by default)
+  lets the room be judged and shown, but it counts only for the frost floor. Use it for a room
+  that should not start the boiler by itself, such as a bathroom with a towel rail.
+- The request's latches (calling or not, and since when a valve has been running) are kept in
+  memory. After a restart they start again.
+
+The problem `frost_floor` (critical) is raised for a room while it calls for the frost floor.
+
+### Heat networks
+
+A house can have several heat sources, each heating part of it, for example one boiler per wing.
+Each is a **heat network**: an `id`, a `name`, a list of **outputs**, its own arming and its own
+timings.
+
+- **Outputs.** Each output is `{ entity, invert }`. `entity` is an `ha:switch.<id>` or
+  `ha:input_boolean.<id>` reference, and `invert: true` flips it (on means no heat). All outputs of
+  a network are driven together, for example a boiler's demand input and a circulation pump. An
+  entity may belong to one network only, and its id may not start with `heatmaster_`. A network
+  holds at most 4 outputs, a config at most 8 networks.
+- **The implicit network `house`.** With no `heat_networks` in the config, one network `house`
+  with no outputs holds every valve, so the demand is still computed and shown. The id `house` is
+  reserved: a configured network cannot use it.
+- **Membership is per valve.** A valve belongs to the network named in its own entry
+  (`valves.<valve id>.heat_network`), else in its room's entry (`rooms.<area>.heat_network`), else
+  to `settings.heat_network`. A valve id is `<transport>:<address>`, without spaces. The `valves`
+  entries are kept while the valve is away, like room entries. A name that is not a configured
+  network is a config error (`heat_network_unknown`).
+- **`valve_no_heat_network`.** Once networks are configured and there is no `settings.heat_network`,
+  a valve that matches none of the three belongs nowhere, and a warning names it. Set the house
+  default to silence it.
+- **Split rooms.** A room's valves may be in different networks. A call from the room's temperature
+  (`below_target`, and `frost_floor` from the room's own reading) goes to every network that holds
+  one of its live or not yet heard valves. A `valve_heating` call, and a `frost_floor` call from
+  one valve's own reading, go only to that valve's network. A room counts once per network.
+  `ignore` applies to all of the room's networks. The page shows each valve's network when a
+  room's valves are split.
+
+### When a network calls for heat
+
+A network **wants heat** when at least `min_rooms` rooms call for it, or any room calls for the
+frost floor. The frost floor ignores `min_rooms`. A room counts toward `min_rooms` when its mode
+is `count` or when it calls for the frost floor, calling or not; the entity's `rooms` attribute
+lists the rooms that call.
+
+**`min_rooms` above the number of rooms** in a network means the network never turns on from
+demand; only the frost floor can turn it on. Heatmaster does not warn about this.
+
+The output then follows the want with these timings, per network:
+
+| Key           | Meaning                                                | Range      | Default |
+| ------------- | ------------------------------------------------------ | ---------- | ------- |
+| `min_rooms`   | rooms that must call                                   | 1 to 20    | 1       |
+| `on_delay_s`  | how long want holds before the output turns on         | 0 to 600 s | 30      |
+| `min_on_min`  | the shortest time on before it turns off               | 0 to 60    | 5       |
+| `min_off_min` | the shortest time off before it turns on again         | 0 to 60    | 5       |
+| `max_on_min`  | the longest continuous time on; not below `min_on_min` | 30 to 1440 | 360     |
+
+- A network's own value wins; a key it leaves out takes the house default in
+  `settings.heat_output`. A `max_on_min` below `min_on_min` is refused (`heat_output_times_invalid`).
+- **The pulse.** After `max_on_min` of continuous on, the output turns off for `min_off_min` (at
+  least a minute), then follows the want again. The problem `heat_output_max_on` (error) is raised
+  while it lasts. It is saved, so a restart in the middle of a pulse keeps it.
+- **The demand reason** shown for the network is `demand`, `frost_floor`, `fail_safe`, `on_delay`,
+  `min_on`, `min_off`, `max_on`, `idle` or `start_hold`.
+
+#### The fail-safe
+
+Heatmaster needs fresh readings to judge. A network's inputs are **stale** when none of the rooms
+with a valve in it, outside a season hold, has had a fresh sensor reading or valve report for
+`settings.heat_output.stale_after_min` (15 to 60, default 15; valves report up to 11 minutes
+apart). While stale, the want is replaced: **on** if heating is allowed (see [Seasons](#seasons))
+and at least one valve of the network is known not to be `off`, otherwise off. The minimum times
+still apply. The problem `heat_fail_safe` is critical, or a warning when the network has no
+outputs.
+
+#### The start hold
+
+After a start of Heatmaster, a Zigbee2MQTT reconnect or a newly followed valve, valves have not
+reported yet. A valve not heard yet does not count as off. A network keeps its saved state
+(`start_hold`) until its inputs are fresh and every valve is decided, and at most `stale_after_min`
+from the start of the hold. A room whose valves are all unheard keeps its last request during the
+hold, and after it is judged on its temperature alone (`valve_heating` needs live valves).
+
+Stale readings alone, with no start, do not begin a hold: they go straight to the fail-safe.
+
+The saved state (on or off, since when, and a pulse) is in `state.json` per network. A network with
+no saved state is off.
+
+### Driving the outputs
+
+A command goes out only when all of these hold: the network has outputs and is **armed**, "Stop
+writing" is not holding writes (it holds the outputs too), the config and `state.json` are
+readable, and the Home Assistant link is up.
+
+- For each output the wanted state is the network's decided state, flipped by `invert`. If the
+  entity differs, Heatmaster calls `<domain>.turn_on` or `turn_off`, and repeats at most once a
+  minute while it still differs. A person switching an armed output by hand is switched back.
+- `heat_output_missing` (error) is raised for an output entity that is absent or unavailable,
+  armed or not, and `heat_output_not_following` (error) after three commands that the entity did
+  not follow.
+- `heat_output_not_armed` (warning) is raised for a network that has outputs and is not armed, as
+  a reminder that it is only being shown.
+- Commands are logged at `debug`, failures at `warn`.
+
+### Arming
+
+Arming is per network, **through the page or the API only** (`POST /api/heat-networks/<id>/armed`
+with `{"armed": true}`). It is admin-only, like the rest of the page, and has no Home Assistant
+entity or service. **A config apply or import never arms**: an existing network keeps its stored
+value, a new one starts disarmed, and the `armed` key in a document is ignored (the config
+Heatmaster saves does write it). A network with no outputs cannot be armed. The page asks for a
+confirmation.
+
+- **An armed network's outputs cannot change.** An apply that adds, removes, re-points or inverts
+  an output, deletes the network, or changes its id is refused (`heat_network_armed`); disarm
+  first. Changing only its display name is allowed. Reordering outputs is allowed.
+- **Disarming leaves each output as it is.** The page shows each output's state and asks for a
+  confirmation. **If you remove an output, switch it off in Home Assistant first**: Heatmaster
+  will not touch it again.
+- If a disarm cannot be saved, the network is treated as disarmed until a save succeeds: the safe
+  side.
+
+### In Home Assistant and on the page
+
+- **`binary_sensor.heatmaster_<network id>_heat_demand`** ("Heat demand") on a device per network;
+  the implicit network's is `binary_sensor.heatmaster_heat_demand`. It is the decided state, armed or
+  not. Attributes: `reason`, `since` (time, or none), `armed` and `rooms`.
+- **`binary_sensor.heatmaster_<room id>_heat_request`** ("Heat request") on each room's device. It is
+  on while the room calls. Attributes: `reason` (none when it does not call), `counted` (the room
+  counts toward `min_rooms`) and `networks`.
+- **The page** has a "Heat sources" section with one block per network (demand, reason, the calling
+  rooms and why, each output's state, the arm toggle), and a request line on each room. Networks and
+  membership are edited in the config editor.
+- **The API** carries `heatNetworks` in the state (`id`, `name`, `armed`, `on`, `reason`, `since`,
+  `rooms`, and each output's `entity`, `invert` and `entityState`), `heatRequest` on a room, and
+  `heatNetwork` with its source (`valve`, `room`, `house`) on a valve. `on` is the network's decided
+  state before any `invert`.
+
+### Config and state
+
+The config stays at version 3. The new keys are all optional: `settings.heat_demand`,
+`settings.frost_floor_c`, `settings.heat_network`, `settings.heat_output`, the top-level
+`heat_networks` and `valves`, and `heat_network` and `heat_request` in a room's entry.
+`state.json` moves to version 5 (a version 4 file is migrated, every network off).
+
+```yaml
+settings:
+  heat_network: a
+  frost_floor_c: 5
+  heat_demand:
+    threshold_c: 0.3
+    running_debounce_min: 2
+  heat_output:
+    stale_after_min: 15
+    min_rooms: 1
+    on_delay_s: 30
+    min_on_min: 5
+    min_off_min: 5
+    max_on_min: 360
+heat_networks:
+  - id: a
+    name: Main house
+    outputs:
+      - entity: ha:input_boolean.boiler_main
+  - id: b
+    name: Garage wing
+    min_rooms: 2
+    outputs:
+      - entity: ha:input_boolean.boiler_garage
+      - entity: ha:input_boolean.garage_pump
+        invert: true
+valves:
+  "z2m:0x00124b0012345678":
+    heat_network: b
+rooms:
+  garage:
+    heat_network: b
+  bathroom:
+    heat_request: ignore
+```
+
+Networks `a` and `b` are not armed, so Heatmaster only shows their demand. Everything not listed
+takes its default. Here the valve above goes to `b` although its room may be in `a`; the garage's
+other valves go to `b`; every other valve goes to `a`. Armed networks are not stored in an apply,
+so arm each one on the page.
+
 ## Example config
 
 ```yaml
@@ -1252,6 +1480,23 @@ leave` to keep it as it is.
   saves the config) and a saved `child_lock_setting` change, so restore the app's backup instead.
   Take a backup before upgrading.
 - New entities: the "Heatmaster" device gets "Child lock"; each room gets "Child lock".
+
+## Upgrading to 0.8.0
+
+- With no network configured nothing changes: the implicit network `house` shows the demand, no
+  output is configured, none is switched, and no output problem is raised.
+- The config stays at version 3 and the new keys are optional. `state.json` moves to **version 5**
+  (a version 4 file is migrated, with every network off).
+- **A downgrade to 0.7.x needs the app's backup restored.** 0.7.x cannot read `state.json` version
+  5, and it refuses the new config keys (`heat_networks`, `valves`, `settings.heat_demand`,
+  `settings.frost_floor_c`, `settings.heat_network`, `settings.heat_output`, a room's `heat_network`
+  and `heat_request`), which are written in full the first time 0.8.0 saves the config. Take a
+  backup before upgrading.
+- New entities: one "Heat demand" per heat network (`binary_sensor.heatmaster_heat_demand` for the
+  implicit one), and "Heat request" on each room. New problems: `frost_floor`, `heat_fail_safe`,
+  `heat_output_max_on`, `heat_output_not_armed`, `heat_output_missing`,
+  `heat_output_not_following` and `valve_no_heat_network`.
+- Nothing is switched until you configure an output **and** arm its network on the page.
 
 ## Pending valves
 

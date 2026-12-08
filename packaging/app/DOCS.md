@@ -19,6 +19,9 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
   the entities
 - [Child lock](https://github.com/t3hk0d3/heatmaster#child-lock): the three policies, room, schedule and house levels,
   the saved original lock, release, a lock undone by hand, the entities
+- [Heat demand and heat networks](https://github.com/t3hk0d3/heatmaster#heat-demand-and-heat-networks): why a
+  room calls for heat, the frost floor, heat networks with outputs and membership, the timings, the pulse,
+  the fail-safe and the start hold, arming on the page only, the entities, and the wiring note
 - [Install as an app](https://github.com/t3hk0d3/heatmaster#install-as-an-app)
 - [First run](https://github.com/t3hk0d3/heatmaster#first-run)
 - [Labels](https://github.com/t3hk0d3/heatmaster#labels)
@@ -28,6 +31,7 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Upgrading to 0.5.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-050)
 - [Upgrading to 0.6.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-060)
 - [Upgrading to 0.7.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-070)
+- [Upgrading to 0.8.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-080)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
@@ -68,6 +72,16 @@ first applies and put back when the valve leaves Heatmaster. A lock undone three
 by a person too, raises "does not keep its child lock". With many Away/Home changes in a short time a
 valve may stay unlocked while you are away, but it is unlocked promptly when you come home. With no policy
 set nothing changes. **A downgrade to 0.6.x needs every policy unset and the app's backup restored.**
+
+**Heat demand.** From 0.8.0 Heatmaster decides, room by room, whether the house needs heat (a room
+below its target, a valve heating, or a room below the frost floor), and shows it as "Heat demand" and
+"Heat request" entities. It can also switch heat sources: a **heat network** has outputs (`switch` or
+`input_boolean` entities) that follow the demand with an on-delay, minimum on and off times and a
+maximum on-time, and fall back to a fail-safe when the readings go stale. **An output drives the boiler's
+demand input, never its mains power.** Nothing is switched until you configure an output and **arm** its
+network on the page (never by a config apply or import). `state.json` moves to version 5 and the config
+gains new keys, so **a downgrade to 0.7.x needs the app's backup restored**. Take a backup before
+upgrading.
 
 **Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
 `panel_admin` to every other user.

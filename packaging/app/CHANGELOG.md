@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.8.0
+
+- Heat demand. Each managed room calls for heat with one reason: `frost_floor` (its temperature, or a
+  valve's own, is below `settings.frost_floor_c`, default 5 C; managed rooms only, and not the Frost preset),
+  `below_target` (below the target by more than `settings.heat_demand.threshold_c`, default 0.3) or
+  `valve_heating` (a valve has reported heating for `running_debounce_min`, default 2). Held-off rooms (an
+  open window, a season hold, the thermostat `off`, no live valve) call only for the frost floor. A room
+  with `heat_request: ignore` is shown but counts only for the frost floor.
+- Heat networks. `heat_networks` lists the heat sources: an `id`, a `name`, up to 4 outputs
+  (`ha:switch.*` or `ha:input_boolean.*`, each with an optional `invert`), `armed` and the timings. A valve
+  belongs to the network in its own entry (`valves.<valve id>.heat_network`), else its room's
+  (`rooms.<area>.heat_network`), else `settings.heat_network`. A valve in none raises
+  `valve_no_heat_network`. A split room calls each network that holds one of its valves. With no network
+  configured one implicit network, `house`, holds every valve and shows the demand; the id is reserved.
+- A network wants heat when `min_rooms` rooms call (a value above the room count means only the frost
+  floor can turn it on), or any room calls for the frost floor. The output follows with `on_delay_s` (30),
+  `min_on_min` (5), `min_off_min` (5) and `max_on_min` (360: then it pulses off for `min_off_min`). Each
+  key may be set per network; unset ones take `settings.heat_output`.
+- Fail-safe: when no room of a network has been heard for `stale_after_min` (15 to 60, default 15), the
+  output is on if heating is allowed and a valve is not `off`, else off, and `heat_fail_safe` is raised.
+  After a start or a Zigbee2MQTT reconnect a network keeps its saved state until its valves have reported,
+  at most `stale_after_min`.
+- Commands only go out for an **armed** network with outputs, while writes are not held and the link is
+  up; a command is repeated at most once a minute, and an output switched by hand is switched back. Arming
+  is on the page and in the API only (`POST /api/heat-networks/<id>/armed`), never by a config apply or
+  import, and never from Home Assistant. An armed network's outputs cannot change (disarm first). Disarming
+  leaves each output as it is: switch it off in Home Assistant before removing it.
+- **Wiring: an output drives the boiler's demand input, never its mains power.**
+- Problems: `frost_floor`, `heat_fail_safe`, `heat_output_max_on`, `heat_output_not_armed`,
+  `heat_output_missing`, `heat_output_not_following` (after three commands that the entity did not
+  follow) and `valve_no_heat_network`.
+- Home Assistant: "Heat demand" per network (`binary_sensor.heatmaster_<network id>_heat_demand`;
+  `binary_sensor.heatmaster_heat_demand` for the implicit one) and "Heat request" on each room. The page
+  has a "Heat sources" section and each room's request.
+- **Upgrade:** with no network configured nothing is switched. The config stays at version 3 and the new
+  keys are optional. `state.json` moves to version 5 (a version 4 file is migrated, every network off).
+  **A downgrade to 0.7.x needs the app's backup restored**: 0.7.x cannot read `state.json` version 5, and
+  it refuses the new config keys (written in full the first time 0.8.0 saves the config). Take a backup
+  before upgrading.
+
 ## 0.7.0
 
 - Child lock. Each room holds its valves' `child_lock` to a policy: `off` (the default; the lock is never

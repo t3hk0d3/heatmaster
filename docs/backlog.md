@@ -144,6 +144,29 @@ Known follow-ups left after 0.7.0.
 - **A person unlocking counts toward "does not keep its child lock".** Three re-locks in 24 hours raise the
   problem, as for `open_window`; Heatmaster cannot tell a person from a fault.
 
+## Heat demand (plan 4a)
+
+Known follow-ups left after 0.8.0.
+
+- **Plan 4b: the health checks.** The rest of the problem table, sync reasons, the valve clock check,
+  notifications, a Repairs mirror, and availability for retained topics (a stale retained demand message is
+  shown as it was, as `heatmaster/system/house` is).
+- **"Home Assistant restarted while the output was on".** Not detected; the saved state and the entity's
+  state are only compared at the next command.
+- **Modulating outputs.** Outputs are on/off entities only.
+- **`min_rooms` above the room count** only lets the frost floor turn a network on, with no warning.
+- **A network added at runtime with stale inputs** gets a start hold, which a network added at the start
+  would not; a network whose inputs flap stale and fresh mid-run gets no hold, only the fail-safe.
+- **Output problems are not raised while `state.json` cannot be read**, and nothing is switched then.
+- **Page:** heat network problems show the raw entity id; an unjudged room publishes OFF as its request;
+  `network.stale` is not shown; the composed strings have fixed punctuation.
+- **A moved valve's room** re-latches its frost floor as soon as it is below the floor; only the 0.5 C
+  band is lost.
+- **A valve's network in a split room:** another network's valve keeps a network fresh, since the room's
+  temperature is shared.
+- **Simulator:** `max_on` is not checked on a span still open at the end of a run, and the unreadable
+  `state.json` is covered by core tests only.
+
 ## Docs
 
 - `README.md`: the "While the config cannot be saved" paragraph swallowed the next one; several lines are not wrapped.
