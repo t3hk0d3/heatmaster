@@ -1,6 +1,7 @@
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "./model.ts";
 import { describe, expect, it } from "vitest";
 import { points } from "../test/builders.ts";
+import type { HeatRequest } from "./heat-demand.ts";
 import { activePoint, type ResolvedWeek } from "./schedule.ts";
 import {
   SYSTEM_ID,
@@ -113,12 +114,18 @@ function valve(over: Partial<ValveStatus> = {}): ValveStatus {
     sync: "in_sync",
     battery: undefined,
     childLock: undefined,
+    heatNetwork: undefined,
+    heatNetworkSource: undefined,
     ...over,
   };
 }
 
 /** The room's status while the state file is unreadable, so its mode is the valves'. */
-function status(valves: readonly ValveStatus[], fresh: Freshness = "fresh") {
+function status(
+  valves: readonly ValveStatus[],
+  fresh: Freshness = "fresh",
+  heatRequest?: HeatRequest,
+) {
   return roomStatus(
     ROOM,
     WEEK,
@@ -131,6 +138,7 @@ function status(valves: readonly ValveStatus[], fresh: Freshness = "fresh") {
     undefined,
     undefined,
     undefined,
+    heatRequest,
   );
 }
 
@@ -244,6 +252,7 @@ describe("status", () => {
         window,
         undefined,
         undefined,
+        undefined,
       );
       it("heating is false", () => {
         expect(held.heating).toBe(false);
@@ -271,6 +280,7 @@ describe("status", () => {
         undefined,
         undefined,
         season,
+        undefined,
         undefined,
       );
       it("heating is false", () => {
@@ -300,6 +310,7 @@ describe("status", () => {
         undefined,
         undefined,
         house,
+        undefined,
       );
       it("heating is true: the valves heat to the Away °C", () => {
         expect(held.heating).toBe(true);
@@ -353,6 +364,20 @@ describe("status", () => {
       it("valves holds the given statuses in the given order", () => {
         const valves = [valve({ valveId: "b" }), valve({ valveId: "a" })];
         expect(status(valves).valves).toEqual(valves);
+      });
+    });
+    describe("With a heat request", () => {
+      it("carries it in heatRequest", () => {
+        const request: HeatRequest = {
+          calling: true,
+          reason: "below_target",
+          counted: true,
+          heldOff: undefined,
+          undecided: false,
+          temperature: 19,
+          networks: new Map([["a", "below_target"]]),
+        };
+        expect(status([], "fresh", request).heatRequest).toBe(request);
       });
     });
   });

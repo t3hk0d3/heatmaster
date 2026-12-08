@@ -508,6 +508,9 @@ export async function executeEffects(
           );
           break;
         }
+        case "setHeatOutput":
+          // Plan 4a, Task 7 switches the output; until then nothing is commanded.
+          break;
         case "saveThermostats": {
           if (dropped) continue;
           try {
@@ -549,6 +552,14 @@ export async function executeEffects(
     }
   }
   return { error, unsent, unpushed, held, stores };
+}
+
+/**
+ * A room status as the snapshot holds it, JSON like the rest: without its heat request, whose
+ * `networks` is a map, until plan 4a's Task 8 gives the snapshot a JSON form of it.
+ */
+function snapshotStatus(status: RoomStatus | undefined): RoomStatus | undefined {
+  return status === undefined ? undefined : { ...status, heatRequest: undefined };
 }
 
 // ---- the runtime ---------------------------------------------------------------------------------
@@ -1291,6 +1302,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
+      // Plan 4a, Task 7 reads the output entities.
+      heatOutputs: new Map(),
     };
   }
 
@@ -1964,7 +1977,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           seasonOff: room?.seasonOff,
           houseModeChange: room?.houseModeChange,
           childLockSetting: config.rooms.get(areaId)?.childLock,
-          status: lastTick?.rooms.get(areaId),
+          status: snapshotStatus(lastTick?.rooms.get(areaId)),
         };
       },
     );

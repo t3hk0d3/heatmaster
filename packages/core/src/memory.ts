@@ -1,3 +1,5 @@
+import type { RoomHeatMemory } from "./heat-demand.ts";
+import type { HeatNetworkMemory, OutputMemory } from "./heat-output.ts";
 import type { Group, ValveSpec } from "./settings.ts";
 import type { Trails } from "./window.ts";
 
@@ -53,14 +55,36 @@ export type ValveMemory = Readonly<{
 
 export type RoomMemory = Readonly<{ freshSince: number | undefined }>;
 
+/**
+ * What heat demand keeps between ticks (D13, D20), never saved: each planned room's heat memory
+ * by room id, each network's by network id, and each output's by entity id (without `ha:`).
+ */
+export type HeatMemory = Readonly<{
+  rooms: ReadonlyMap<string, RoomHeatMemory>;
+  networks: ReadonlyMap<string, HeatNetworkMemory>;
+  outputs: ReadonlyMap<string, OutputMemory>;
+}>;
+
+export const EMPTY_HEAT_MEMORY: HeatMemory = {
+  rooms: new Map(),
+  networks: new Map(),
+  outputs: new Map(),
+};
+
 /** `trails` are the room sensors' short trails for the window drop rule (W5); never saved. */
 export type Memory = Readonly<{
   valves: ReadonlyMap<string, ValveMemory>;
   rooms: ReadonlyMap<string, RoomMemory>;
   trails: Trails;
+  heat: HeatMemory;
 }>;
 
-export const EMPTY_MEMORY: Memory = { valves: new Map(), rooms: new Map(), trails: new Map() };
+export const EMPTY_MEMORY: Memory = {
+  valves: new Map(),
+  rooms: new Map(),
+  trails: new Map(),
+  heat: EMPTY_HEAT_MEMORY,
+};
 
 /** Tokens a valve starts with in each bucket (*provisional*). */
 export const START_TOKENS = 4;
@@ -160,6 +184,36 @@ export function clampToNow(vm: ValveMemory, nowMs: number): ValveMemory {
 /** The same for a room: a `freshSince` later than `nowMs` becomes `nowMs`. */
 export function clampRoomToNow(rm: RoomMemory, nowMs: number): RoomMemory {
   return { freshSince: notAfter(rm.freshSince, nowMs) };
+}
+
+/**
+ * The same for heat demand (D22): every `holdSince`, `wantSince`, `lastCommand.at` and
+ * `runningSince` later than `nowMs` becomes `nowMs`.
+ */
+export function clampHeatToNow(heat: HeatMemory, nowMs: number): HeatMemory {
+  const rooms = new Map<string, RoomHeatMemory>();
+  for (const [roomId, room] of heat.rooms) {
+    const runningSince = new Map(
+      [...room.runningSince].map(([valveId, at]) => [valveId, notAfter(at, nowMs)]),
+    );
+    rooms.set(roomId, { ...room, runningSince });
+  }
+  const networks = new Map<string, HeatNetworkMemory>();
+  for (const [networkId, network] of heat.networks) {
+    networks.set(networkId, {
+      holdSince: notAfter(network.holdSince, nowMs),
+      wantSince: notAfter(network.wantSince, nowMs),
+    });
+  }
+  const outputs = new Map<string, OutputMemory>();
+  for (const [entity, output] of heat.outputs) {
+    const last = output.lastCommand;
+    outputs.set(entity, {
+      ...output,
+      lastCommand: last === undefined ? undefined : { ...last, at: notAfter(last.at, nowMs) },
+    });
+  }
+  return { rooms, networks, outputs };
 }
 
 /**

@@ -192,7 +192,7 @@ export type HeatCommandGates = Readonly<{ held: boolean; linkUp: boolean }>;
 const NO_OUTPUT_MEMORY: OutputMemory = { lastCommand: undefined, unfollowed: 0 };
 
 /** The entity id of an output's ref (`ha:<entity id>`). */
-function entityIdOf(ref: string): string {
+export function entityIdOf(ref: string): string {
   return ref.startsWith("ha:") ? ref.slice("ha:".length) : ref;
 }
 

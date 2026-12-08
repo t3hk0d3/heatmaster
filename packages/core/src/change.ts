@@ -7,7 +7,7 @@ import type { Pending } from "./join.ts";
 import { FRESH_STORED, memberships, withoutRecord } from "./ledger.ts";
 import type { Ledger, Membership, StoredConfig } from "./ledger.ts";
 import { contactId, sensorId } from "./model.ts";
-import type { Config, ContactRef, SensorRef } from "./model.ts";
+import type { Config, ContactRef, HeatNetwork, SensorRef } from "./model.ts";
 import type { DeviceState } from "./observation.ts";
 import { members } from "./settings.ts";
 import type { SettingKey, SettingValue, ValveSpec } from "./settings.ts";
@@ -49,7 +49,10 @@ export type ChangeRefusedCode =
   | "room_unknown"
   | "state_unreadable"
   | "schedule_unknown"
-  | "vacation_range_invalid";
+  | "vacation_range_invalid"
+  | "heat_network_unknown"
+  | "heat_network_no_outputs"
+  | "heat_network_armed";
 
 /** A config change, restore or forget that cannot be done. */
 export class ChangeRefused extends Error {
@@ -172,6 +175,41 @@ function checkSensors(
   }
 }
 
+/** The two networks' outputs are the same, in any order: each entity with the same `invert`. */
+function sameOutputs(before: HeatNetwork, after: HeatNetwork): boolean {
+  if (before.outputs.length !== after.outputs.length) return false;
+  return before.outputs.every((output) =>
+    after.outputs.some((other) => other.entity === output.entity && other.invert === output.invert),
+  );
+}
+
+/**
+ * Refuses with `heat_network_armed` (D32) when a network armed in `before` is gone from `config`
+ * or its outputs differ; a reorder or a change of its name is allowed.
+ */
+function checkArmedNetworks(config: Config, before: Config | undefined): void {
+  for (const network of before?.heatNetworks ?? []) {
+    if (!network.armed) continue;
+    const after = config.heatNetworks.find((candidate) => candidate.id === network.id);
+    if (after === undefined || !sameOutputs(network, after)) {
+      throw new ChangeRefused("heat_network_armed", { networkId: network.id });
+    }
+  }
+}
+
+/**
+ * The config with each network's `armed` taken from `before` (D24): a network `before` holds keeps
+ * its stored value, a new one is disarmed, and every one is disarmed when `before` is undefined.
+ */
+function withStoredArming(config: Config, before: Config | undefined): Config {
+  const heatNetworks = config.heatNetworks.map((network) => {
+    const armed =
+      before?.heatNetworks.find((candidate) => candidate.id === network.id)?.armed ?? false;
+    return network.armed === armed ? network : { ...network, armed };
+  });
+  return { ...config, heatNetworks };
+}
+
 /**
  * Plans the user's config change; see the task's pseudocode for the order of the refusals. The
  * document names no valve: what joins, waits or leaves is what the next tick's `reconcile` does
@@ -208,6 +246,7 @@ export function planChange(
   if (!options.haLinked && config.settings.timezone === undefined && !runningWithoutZone) {
     throw new ChangeRefused("timezone_missing");
   }
+  checkArmedNetworks(config, old?.config);
   checkSensors(config, old?.config, options.haLinked, sensors);
   checkContacts(config, old?.config, options.haLinked, contacts);
   const inUse = roomsOf(world.configState, world.stored, world.house)?.[0];
@@ -220,7 +259,9 @@ export function planChange(
   // again for the rooms there are, or for the areas the document has entries for.
   const base =
     old ?? (unreadable ? { ...FRESH_STORED, importedAreas: known(world, config) } : FRESH_STORED);
-  const stored: StoredConfig = { ...base, config, revision: revision + 1 };
+  // Arming happens only through `withHeatNetworkArmed`: the document's `armed` is ignored (D24).
+  const armedAsStored = withStoredArming(config, old?.config);
+  const stored: StoredConfig = { ...base, config: armedAsStored, revision: revision + 1 };
   const next = reconcile({ ...world, configState: "ok", stored });
   const writes = preview({
     ...world,
@@ -313,4 +354,30 @@ export function withHold(stored: StoredConfig, on: boolean): StoredConfig {
   if (stored.config.settings.holdWrites === on) return stored;
   const settings = { ...stored.config.settings, holdWrites: on };
   return { ...stored, config: { ...stored.config, settings }, revision: stored.revision + 1 };
+}
+
+/**
+ * Sets network `networkId`'s `armed` and raises the revision; returns `stored` itself when nothing
+ * changes. Refuses with `heat_network_unknown` for a network the config does not hold (the implicit
+ * `house` included) and with `heat_network_no_outputs` when arming a network without outputs.
+ */
+export function withHeatNetworkArmed(
+  stored: StoredConfig,
+  networkId: string,
+  armed: boolean,
+): StoredConfig {
+  const network = stored.config.heatNetworks.find((candidate) => candidate.id === networkId);
+  if (network === undefined) throw new ChangeRefused("heat_network_unknown", { networkId });
+  if (armed && network.outputs.length === 0) {
+    throw new ChangeRefused("heat_network_no_outputs", { networkId });
+  }
+  if (network.armed === armed) return stored;
+  const heatNetworks = stored.config.heatNetworks.map((candidate) =>
+    candidate === network ? { ...network, armed } : candidate,
+  );
+  return {
+    ...stored,
+    config: { ...stored.config, heatNetworks },
+    revision: stored.revision + 1,
+  };
 }

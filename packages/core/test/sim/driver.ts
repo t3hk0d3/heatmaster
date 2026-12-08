@@ -399,6 +399,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       thermostats,
       outdoor: undefined,
       presence,
+      heatOutputs: new Map(),
     };
   };
 

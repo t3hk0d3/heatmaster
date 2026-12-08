@@ -19,6 +19,7 @@ import {
   planChange,
   restoreValve,
   strandedValve,
+  withHeatNetworkArmed,
   withHold,
 } from "./change.ts";
 import type {
@@ -38,7 +39,7 @@ import { DAY_KEYS } from "./settings.ts";
 import type { SettingKey, SettingValues, ValveSpec } from "./settings.ts";
 import type { SensorReading } from "./temperature.ts";
 import { validateConfig } from "./validation.ts";
-import type { RawConfig, RawRoomEntry, RawSensor } from "./validation.ts";
+import type { RawConfig, RawHeatNetwork, RawRoomEntry, RawSensor } from "./validation.ts";
 
 const V1 = "z2m:0x00124b0000000001";
 const V2 = "z2m:0x00124b0000000002";
@@ -266,6 +267,40 @@ function savedLedger(effects: readonly Effect[]): Ledger {
   const save = effects.find((effect) => effect.kind === "saveLedger");
   if (save?.kind !== "saveLedger") throw new Error("no saveLedger");
   return save.ledger;
+}
+
+/** Network `a`: two outputs, armed unless told. */
+function networkA(over: Partial<RawHeatNetwork> = {}): RawHeatNetwork {
+  return {
+    id: "a",
+    name: "Boiler A",
+    outputs: [{ entity: "ha:switch.boiler_a" }, { entity: "ha:input_boolean.pump_a" }],
+    armed: true,
+    ...over,
+  };
+}
+
+/** Network `b`: one output, not armed unless told. */
+function networkB(over: Partial<RawHeatNetwork> = {}): RawHeatNetwork {
+  return { id: "b", name: "Boiler B", outputs: [{ entity: "ha:switch.boiler_b" }], ...over };
+}
+
+/** The builder document with the given heat networks. */
+function networksDoc(networks: readonly RawHeatNetwork[]): RawConfig {
+  return networks.length === 0 ? doc() : { ...doc(), heat_networks: networks };
+}
+
+/** A world whose stored config (revision 1) holds the given heat networks, armed as given. */
+function networksWorld(networks: readonly RawHeatNetwork[]): World {
+  const world = current({ rooms: [room("living", [V1])] });
+  const stored = storedOf(world);
+  const heatNetworks = validateConfig(networksDoc(networks)).heatNetworks;
+  return { ...world, stored: { ...stored, config: { ...stored.config, heatNetworks } } };
+}
+
+/** Whether network `id` is stored armed after the change. */
+function storedArmed(result: ChangePlan, id: string): boolean | undefined {
+  return result.stored.config.heatNetworks.find((network) => network.id === id)?.armed;
 }
 
 // Tests -----------------------------------------------------------------------------------------
@@ -968,6 +1003,170 @@ describe("change", () => {
         expect((caught as ConfigError).issues).toContainEqual(
           expect.objectContaining({ path: "releasing", code: "key_unknown" }),
         );
+      });
+    });
+  });
+
+  describe("planChange — heat networks", () => {
+    const armedA = networksWorld([networkA(), networkB()]);
+
+    describe("With a armed and a document adding, removing or re-pointing an output of a", () => {
+      it("throws ChangeRefused heat_network_armed with networkId a", () => {
+        const outputs = networkA().outputs ?? [];
+        const documents = [
+          [...outputs, { entity: "ha:switch.extra" }],
+          outputs.slice(1),
+          [{ entity: "ha:switch.other_boiler" }, ...outputs.slice(1)],
+        ].map((changed) => networksDoc([networkA({ outputs: changed }), networkB()]));
+        for (const raw of documents) {
+          const refused = refusal(() => plan(armedA, raw));
+          expect(refused.code).toBe("heat_network_armed");
+          expect(refused.data).toEqual({ networkId: "a" });
+        }
+      });
+    });
+
+    describe("With a armed and a document flipping one output's invert", () => {
+      it("throws ChangeRefused heat_network_armed", () => {
+        const outputs = [
+          { entity: "ha:switch.boiler_a", invert: true },
+          { entity: "ha:input_boolean.pump_a" },
+        ];
+        const raw = networksDoc([networkA({ outputs }), networkB()]);
+        expect(codeOf(() => plan(armedA, raw))).toBe("heat_network_armed");
+      });
+    });
+
+    describe("With a armed and a document deleting a, renaming its id, or removing every network", () => {
+      it("throws ChangeRefused heat_network_armed", () => {
+        const documents = [
+          networksDoc([networkB()]),
+          networksDoc([networkA({ id: "a2" }), networkB()]),
+          networksDoc([]),
+        ];
+        for (const raw of documents)
+          expect(codeOf(() => plan(armedA, raw))).toBe("heat_network_armed");
+      });
+    });
+
+    describe("With a armed and a document that sets a's armed false and removes its output", () => {
+      it("throws ChangeRefused heat_network_armed", () => {
+        const raw = networksDoc([networkA({ armed: false, outputs: [] }), networkB()]);
+        expect(codeOf(() => plan(armedA, raw))).toBe("heat_network_armed");
+      });
+    });
+
+    describe("With a armed and a document reordering a's outputs only", () => {
+      it("keeps a armed", () => {
+        const outputs = [...(networkA().outputs ?? [])].reverse();
+        const result = plan(armedA, networksDoc([networkA({ outputs }), networkB()]));
+        expect(storedArmed(result, "a")).toBe(true);
+      });
+    });
+
+    describe("With a armed and a document changing only a's name", () => {
+      it("accepts it and keeps a armed", () => {
+        const result = plan(armedA, networksDoc([networkA({ name: "Main boiler" }), networkB()]));
+        expect(result.stored.config.heatNetworks[0]?.name).toBe("Main boiler");
+        expect(storedArmed(result, "a")).toBe(true);
+      });
+    });
+
+    describe("With a forced disarm on a and a document removing a's output", () => {
+      it("accepts it", () => {
+        // The world's stored config reads a forced disarm as disarmed (D25).
+        const forced = networksWorld([networkA({ armed: false }), networkB()]);
+        const outputs = networkA().outputs?.slice(1) ?? [];
+        const result = plan(forced, networksDoc([networkA({ outputs }), networkB()]));
+        expect(result.stored.config.heatNetworks[0]?.outputs).toHaveLength(1);
+        expect(storedArmed(result, "a")).toBe(false);
+      });
+    });
+
+    describe("With b not armed and a document deleting b", () => {
+      it("accepts it", () => {
+        const result = plan(armedA, networksDoc([networkA()]));
+        expect(result.stored.config.heatNetworks.map((network) => network.id)).toEqual(["a"]);
+      });
+    });
+
+    describe("With a armed and a document setting armed false on a, outputs unchanged", () => {
+      it("keeps a armed", () => {
+        const result = plan(armedA, networksDoc([networkA({ armed: false }), networkB()]));
+        expect(storedArmed(result, "a")).toBe(true);
+      });
+    });
+
+    describe("With a not armed and a document setting armed true on a", () => {
+      it("keeps a not armed", () => {
+        const world = networksWorld([networkA({ armed: false }), networkB()]);
+        const result = plan(world, networksDoc([networkA({ armed: true }), networkB()]));
+        expect(storedArmed(result, "a")).toBe(false);
+      });
+    });
+
+    describe("With a document adding network c with armed true", () => {
+      it("stores c disarmed", () => {
+        const c = networkB({ id: "c", outputs: [{ entity: "ha:switch.boiler_c" }], armed: true });
+        const result = plan(armedA, networksDoc([networkA(), networkB(), c]));
+        expect(storedArmed(result, "c")).toBe(false);
+      });
+    });
+
+    describe("With an unreadable config overwritten by a document with a armed", () => {
+      it("stores a disarmed", () => {
+        const world: World = { ...armedA, configState: "unreadable", stored: undefined };
+        const result = plan(world, networksDoc([networkA(), networkB()]), {
+          overwriteUnreadable: true,
+        });
+        expect(storedArmed(result, "a")).toBe(false);
+      });
+    });
+  });
+
+  describe("withHeatNetworkArmed", () => {
+    const storedWith = (networks: readonly RawHeatNetwork[]): StoredConfig =>
+      storedOf(networksWorld(networks));
+
+    describe("With a armed true while false", () => {
+      it("sets armed and raises the revision", () => {
+        const stored = storedWith([networkA({ armed: false }), networkB()]);
+        const result = withHeatNetworkArmed(stored, "a", true);
+        expect(result.config.heatNetworks.map((network) => network.armed)).toEqual([true, false]);
+        expect(result.revision).toBe(stored.revision + 1);
+      });
+    });
+
+    describe("With the same value", () => {
+      it("returns stored itself", () => {
+        const stored = storedWith([networkA(), networkB()]);
+        expect(withHeatNetworkArmed(stored, "a", true)).toBe(stored);
+        expect(withHeatNetworkArmed(stored, "b", false)).toBe(stored);
+      });
+    });
+
+    describe("With network c, which does not exist, or house", () => {
+      it("throws ChangeRefused heat_network_unknown", () => {
+        const stored = storedWith([networkA(), networkB()]);
+        const implicit = storedWith([]);
+        for (const [given, id] of [
+          [stored, "c"],
+          [stored, "house"],
+          [implicit, "house"],
+        ] as const) {
+          const refused = refusal(() => withHeatNetworkArmed(given, id, true));
+          expect(refused.code).toBe("heat_network_unknown");
+          expect(refused.data).toEqual({ networkId: id });
+        }
+      });
+    });
+
+    describe("With armed true on a network without outputs", () => {
+      it("throws ChangeRefused heat_network_no_outputs", () => {
+        const stored = storedWith([networkA(), networkB({ outputs: [] })]);
+        const refused = refusal(() => withHeatNetworkArmed(stored, "b", true));
+        expect(refused.code).toBe("heat_network_no_outputs");
+        expect(refused.data).toEqual({ networkId: "b" });
       });
     });
   });

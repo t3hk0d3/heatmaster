@@ -866,6 +866,7 @@ export function makeWorld(
     thermostats: BUILDER_THERMOSTATS,
     outdoor: undefined,
     presence: undefined,
+    heatOutputs: new Map(),
     ...rest,
   };
 }

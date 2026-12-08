@@ -1,4 +1,5 @@
 import {
+  clampHeatToNow,
   clampRoomToNow,
   clampToNow,
   clearMarks,
@@ -116,7 +117,7 @@ function clampMemory(memory: Memory, transport: string, nowMs: number): Memory {
     if (id.startsWith(prefix)) valves.set(id, clampToNow(vm, nowMs));
   }
   const rooms = new Map([...memory.rooms].map(([id, rm]) => [id, clampRoomToNow(rm, nowMs)]));
-  return { ...memory, valves, rooms };
+  return { ...memory, valves, rooms, heat: clampHeatToNow(memory.heat, nowMs) };
 }
 
 function linkUp(inbox: Inbox, transport: string, specs: Specs, nowMs: number): Inbox {

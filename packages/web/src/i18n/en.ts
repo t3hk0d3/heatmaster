@@ -549,6 +549,11 @@ export const en = {
   "error.state_readable": "The saved room states can be read, so there is nothing to start over.",
   "error.schedule_unknown": "Schedule {scheduleId} does not exist.",
   "error.vacation_range_invalid": "The vacation must end after it starts and after now.",
+  "error.heat_network_unknown": "Heat network {networkId} does not exist.",
+  "error.heat_network_no_outputs":
+    "Heat network {networkId} has no outputs, so it cannot be armed.",
+  "error.heat_network_armed":
+    "Heat network {networkId} is armed: its outputs cannot change and it cannot be removed. Disarm it first.",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",

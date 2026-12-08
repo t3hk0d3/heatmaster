@@ -455,6 +455,11 @@ export const ru: Dictionary = {
   "error.schedule_unknown": "Расписания {scheduleId} нет.",
   "error.vacation_range_invalid":
     "Отпуск должен закончиться после начала и позже текущего момента.",
+  "error.heat_network_unknown": "Сети отопления {networkId} нет.",
+  "error.heat_network_no_outputs":
+    "У сети отопления {networkId} нет выходов, поэтому её нельзя активировать.",
+  "error.heat_network_armed":
+    "Сеть отопления {networkId} активирована: её выходы нельзя менять, а саму сеть — удалять. Сначала деактивируйте её.",
   "error.config_missing": "Конфигурации ещё нет.",
   "error.ask_limited": "Клапан {valveId} только что получил запрос. Повторите через минуту.",
   "error.not_started": "Heatmaster ещё не закончил запуск.",

@@ -1,4 +1,7 @@
 import { activePoint } from "./schedule.ts";
+import type { HeatRequest, HeatRequestReason } from "./heat-demand.ts";
+import type { HeatNetworkSource } from "./heat-network.ts";
+import type { HeatOutputReading, HeatOutputReason } from "./heat-output.ts";
 import type { HouseHoldStatus } from "./house-hold.ts";
 import type { ForcedMode, HouseReason, PlannedVacation } from "./house-mode.ts";
 import type { Pending } from "./join.ts";
@@ -92,7 +95,9 @@ export type SyncState = "in_sync" | "pending" | "not_holding" | "unverified" | "
 /**
  * `mode`, `setpoint`, `running` and `battery` are readings; `target` is the setpoint the valve is
  * wanted at, or its schedule's value now while it is wanted in `auto` without one. `childLock` is
- * the lock the valve shows.
+ * the lock the valve shows. `heatNetwork` and `heatNetworkSource` are a managed valve's network and
+ * where its membership comes from (undefined: not a managed valve of a planned room, or in no
+ * network).
  */
 export type ValveStatus = Readonly<{
   valveId: string;
@@ -106,6 +111,8 @@ export type ValveStatus = Readonly<{
   sync: SyncState;
   battery: number | undefined;
   childLock: LockState | undefined;
+  heatNetwork: string | undefined;
+  heatNetworkSource: HeatNetworkSource | undefined;
 }>;
 
 /**
@@ -140,6 +147,7 @@ export type WindowStatus = Readonly<{
  * `house` undefined: the room has no house mode (plan 3d). `heating` is false while an opening or
  * the season's hold holds the valves; while the Away hold does, the valves say, as they heat to the
  * Away °C. `childLock` is the room's policy and `childLockSource` the level that set it.
+ * `heatRequest` is the room's call for heat (undefined: none was judged).
  */
 export type RoomStatus = Readonly<{
   roomId: string;
@@ -161,6 +169,31 @@ export type RoomStatus = Readonly<{
   childLock: ChildLockPolicy;
   childLockSource: ChildLockSource;
   valves: readonly ValveStatus[];
+  heatRequest: HeatRequest | undefined;
+}>;
+
+/**
+ * One heat network after the tick (plan 4a). `on`, `since` and `reason` are its decided state
+ * (before any output's `invert`, D16); `want` what it wants; `stale` its inputs (D6); `rooms` the
+ * rooms it counts (D35), with the reason each calls it for; each output's `entity` is without `ha:`
+ * and `entityState` is its state as Home Assistant shows it (undefined: not read).
+ */
+export type HeatNetworkStatus = Readonly<{
+  networkId: string;
+  name: string;
+  implicit: boolean;
+  on: boolean;
+  since: number;
+  reason: HeatOutputReason;
+  want: boolean;
+  stale: boolean;
+  armed: boolean;
+  rooms: readonly Readonly<{ roomId: string; reason: HeatRequestReason }>[];
+  outputs: readonly Readonly<{
+    entity: string;
+    invert: boolean;
+    entityState: HeatOutputReading["state"] | undefined;
+  }>[];
 }>;
 
 /**
@@ -261,7 +294,8 @@ function roomHeating(valves: readonly ValveStatus[]): boolean | undefined {
 
 /**
  * `thermostat` undefined: the state file is unreadable; `window` undefined: no active opening;
- * `season` undefined: no season hold; `house` undefined: no house hold.
+ * `season` undefined: no season hold; `house` undefined: no house hold; `heatRequest` undefined:
+ * no heat request.
  */
 export function roomStatus(
   room: Room,
@@ -275,11 +309,10 @@ export function roomStatus(
   window: WindowStatus | undefined,
   season: SeasonHoldStatus | undefined,
   house: HouseHoldStatus | undefined,
+  heatRequest: HeatRequest | undefined,
 ): RoomStatus {
   const point = activePoint(week, now);
-  let target: number | undefined = point.temperature;
-  if (thermostat?.kind === "override") target = thermostat.target;
-  if (thermostat?.kind === "off") target = undefined;
+  const target = roomTarget(week, now, thermostat);
   return {
     roomId: room.id,
     currentTemperature: temperature.value,
@@ -301,7 +334,19 @@ export function roomStatus(
     childLock: room.childLock,
     childLockSource: room.childLockSource,
     valves,
+    heatRequest,
   };
+}
+
+/** The room's target: its week's now, an override's, or undefined while the room is off. */
+export function roomTarget(
+  week: ResolvedWeek,
+  now: Temporal.ZonedDateTime,
+  thermostat: Thermostat | undefined,
+): number | undefined {
+  if (thermostat?.kind === "override") return thermostat.target;
+  if (thermostat?.kind === "off") return undefined;
+  return activePoint(week, now).temperature;
 }
 
 /**

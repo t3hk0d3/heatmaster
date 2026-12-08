@@ -31,6 +31,7 @@ import {
   points,
   savedWeekOf,
   settled,
+  startsOf,
   weekOf,
   withExpectation,
 } from "../test/builders.ts";
@@ -53,6 +54,8 @@ import { fitted, weekKey } from "./desired.ts";
 import type { Desired } from "./desired.ts";
 import { applyEvent } from "./events.ts";
 import type { Event } from "./events.ts";
+import type { HeatRequest } from "./heat-demand.ts";
+import type { HeatNetworkMemory, HeatOutputReading, HeatOutputState } from "./heat-output.ts";
 import type { HouseState } from "./house-mode.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "./house.ts";
 import type { AreaMembership, HouseInput } from "./house.ts";
@@ -73,6 +76,9 @@ import {
 import type {
   ChildLockPolicy,
   Config,
+  HeatNetwork,
+  HeatRequestMode,
+  HeatTimingPatch,
   HouseMode,
   ManualChange,
   OutdoorSettings,
@@ -83,6 +89,7 @@ import type {
   SeasonOffSettings,
   SensorRef,
   SetPoint,
+  ValveEntry,
   Week,
   Weekday,
   WindowSettings,
@@ -104,10 +111,18 @@ import type {
   SettingKey,
   SettingValue,
   SettingValues,
+  ValveMode,
   ValveSpec,
 } from "./settings.ts";
-import { problemTrackerMissing } from "./status.ts";
-import type { Problem, ProblemKind, ValveStatus } from "./status.ts";
+import {
+  problemFrostFloor,
+  problemHeatFailSafe,
+  problemHeatOutputMaxOn,
+  problemHeatOutputNotArmed,
+  problemTrackerMissing,
+  problemValveNoHeatNetwork,
+} from "./status.ts";
+import type { HeatNetworkStatus, Problem, ProblemKind, ValveStatus } from "./status.ts";
 import type { SensorReading } from "./temperature.ts";
 import {
   EMPTY_THERMOSTAT_STATE,
@@ -489,7 +504,7 @@ function unmarkedVm(spec: ValveSpec): ValveMemory {
   const inbox = applyEvent(
     {
       states: new Map([[V, makeState({ nowMs: C0 })]]),
-      memory: { valves: new Map([[V, vm]]), rooms: new Map(), trails: new Map() },
+      memory: { ...EMPTY_MEMORY, valves: new Map([[V, vm]]) },
     },
     event,
     new Map([[V, spec]]),
@@ -710,6 +725,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           valves: new Map<string, ValveMemory>(),
           rooms: new Map(),
           trails: new Map(),
+          heat: EMPTY_MEMORY.heat,
         };
         for (const [index, group] of r.marks) {
           const id = ids[index];
@@ -747,6 +763,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           thermostats: EMPTY_THERMOSTAT_STATE,
           outdoor: undefined,
           presence: undefined,
+          heatOutputs: new Map(),
         };
         return { world, steps: r.steps };
       });
@@ -3061,7 +3078,7 @@ describe("control", () => {
   describe("tick — start buckets", () => {
     const fresh = (buckets: World["buckets"]): World => ({
       ...equalWorld(),
-      memory: { valves: new Map(), rooms: new Map(), trails: new Map() },
+      memory: EMPTY_MEMORY,
       buckets,
     });
     describe("With a valve that has no memory and a stamp for it", () => {
@@ -7830,6 +7847,1065 @@ describe("control", () => {
       });
       it("gives the room childLockSource schedule", () => {
         expect(result.rooms.get(BUILDER_ROOM)?.childLockSource).toBe("schedule");
+      });
+    });
+  });
+
+  // Heat networks in the tick (plan 4a, Task 5) --------------------------------------------------
+
+  const HV1 = "z2m:0x00124b00000000a1";
+  const HV2 = "z2m:0x00124b00000000a2";
+  const HV3 = "z2m:0x00124b00000000a3";
+  const BOILER_A = "switch.boiler_a";
+  const PUMP_A = "input_boolean.pump_a";
+  const BOILER_B = "switch.boiler_b";
+  const NO_TIMING: HeatTimingPatch = {
+    minRooms: undefined,
+    onDelayMs: undefined,
+    minOnMs: undefined,
+    minOffMs: undefined,
+    maxOnMs: undefined,
+  };
+
+  /**
+   * A valve of a heat test: heard `heardAgoMs` before now (0 unless told; null: never heard, its
+   * messages only replayed), showing `mode` (auto unless told), `local` and `running`, and in
+   * `network` by its own valve entry when given.
+   */
+  type HeatValve = Readonly<{
+    id: string;
+    heardAgoMs?: number | null;
+    local?: number;
+    running?: boolean;
+    mode?: ValveMode;
+    network?: string;
+  }>;
+
+  /**
+   * A room of a heat test: its one sensor reads `celsius`, seen `seenAgoMs` before now (no sensor
+   * without `celsius`); `contact` lists the window contact.
+   */
+  type HeatRoom = Readonly<{
+    id: string;
+    valves: readonly HeatValve[];
+    celsius?: number;
+    seenAgoMs?: number;
+    heatNetwork?: string;
+    heatRequest?: HeatRequestMode;
+    scheduleId?: string;
+    contact?: boolean;
+  }>;
+
+  function heatSensorOf(roomId: string): string {
+    return `ha:sensor.${roomId}`;
+  }
+
+  function heatRoomOf(spec: HeatRoom): Room {
+    return {
+      id: spec.id,
+      name: spec.id,
+      scheduleId: spec.scheduleId ?? BUILDER_SCHEDULE,
+      valves: spec.valves.map((valve) => ({ valveId: valve.id })),
+      sensors: spec.celsius === undefined ? [] : [{ ref: heatSensorOf(spec.id), weight: 1 }],
+      presets: NO_PRESETS,
+      overrideEnd: DEFAULT_SETTINGS.overrideEnd,
+      overrideDurationMs: DEFAULT_SETTINGS.overrideDurationMs,
+      contacts: spec.contact === true ? [{ ref: CONTACT }] : [],
+      window: DEFAULT_WINDOW_SETTINGS,
+      seasonOff: DEFAULT_SEASON_OFF,
+      houseModeChange: DEFAULT_SETTINGS.houseModeChange,
+      childLock: DEFAULT_SETTINGS.childLock,
+      childLockSource: "house",
+      heatNetwork: spec.heatNetwork,
+      heatRequest: spec.heatRequest ?? "count",
+    };
+  }
+
+  /** A network with the house timings, no output and not armed unless told. */
+  function heatNet(id: string, over: Partial<HeatNetwork> = {}): HeatNetwork {
+    return { id, name: id.toUpperCase(), outputs: [], armed: false, timing: NO_TIMING, ...over };
+  }
+
+  /** `a` armed with the boiler and the inverted pump. */
+  const ARMED_A = heatNet("a", {
+    armed: true,
+    outputs: [
+      { entity: `ha:${BOILER_A}`, invert: false },
+      { entity: `ha:${PUMP_A}`, invert: true },
+    ],
+  });
+
+  /**
+   * The rooms of a heat test, each valve a managed TRVZB showing `EQUAL`, at `BUILDER_NOW`: the
+   * given networks (none: the implicit one) and house default, the season by its only start, the
+   * schedules, the output entities' states, the saved output states, and the networks' memory.
+   * Both links are up.
+   */
+  function heatWorld(options: {
+    rooms: readonly HeatRoom[];
+    networks?: readonly HeatNetwork[];
+    houseNetwork?: string;
+    season?: Season;
+    schedules?: readonly Schedule[];
+    outputs?: Readonly<Record<string, HeatOutputReading["state"]>>;
+    saved?: Readonly<Record<string, HeatOutputState>>;
+    networkMemory?: Readonly<Record<string, HeatNetworkMemory>>;
+  }): World {
+    const rooms = options.rooms.map(heatRoomOf);
+    const base = makeConfig(
+      options.schedules === undefined ? {} : { schedules: options.schedules },
+    );
+    const valves = new Map<string, ValveEntry>();
+    for (const valve of options.rooms.flatMap((room) => room.valves)) {
+      if (valve.network !== undefined) valves.set(valve.id, { heatNetwork: valve.network });
+    }
+    const seasons =
+      options.season === undefined
+        ? base.settings.seasons
+        : { ...base.settings.seasons, starts: startsOf(`01-01 ${options.season}`) };
+    const config: Config = {
+      ...base,
+      settings: { ...base.settings, heatNetwork: options.houseNetwork, seasons },
+      heatNetworks: options.networks ?? [],
+      valves,
+    };
+    let ledger = EMPTY_LEDGER;
+    const devices = new Map<string, DeviceView>();
+    for (const valve of options.rooms.flatMap((room) => room.valves)) {
+      ledger = withRecord(ledger, {
+        valveId: valve.id,
+        profile: "sonoff_trvzb",
+        adoptedAt: NOW_MS - 24 * HOUR_MS,
+        originals: makeOriginals("trvzb"),
+      });
+      const heardAgoMs = valve.heardAgoMs === null ? undefined : (valve.heardAgoMs ?? 0);
+      devices.set(valve.id, {
+        name: valve.id,
+        spec: TRVZB,
+        usable: true,
+        state: makeState({
+          values: EQUAL,
+          readings: {
+            mode: valve.mode ?? "auto",
+            localTemperature: valve.local,
+            running: valve.running,
+          },
+          ...(heardAgoMs === undefined ? {} : { heardAgoMs }),
+        }),
+      });
+    }
+    const sensors = new Map<string, SensorReading>();
+    for (const room of options.rooms) {
+      if (room.celsius === undefined) continue;
+      const id = heatSensorOf(room.id);
+      sensors.set(id, {
+        sensorId: id,
+        value: room.celsius,
+        seenAt: NOW_MS - (room.seenAgoMs ?? 0),
+        pending: false,
+      });
+    }
+    const heatOutputs = new Map<string, HeatOutputReading>(
+      Object.entries(options.outputs ?? {}).map(([entityId, state]) => [
+        entityId,
+        { entityId, state },
+      ]),
+    );
+    return makeWorld({
+      config,
+      rooms,
+      ledger,
+      devices,
+      sensors,
+      links: { z2m: true, ha: true },
+      heatOutputs,
+      thermostats: {
+        ...BUILDER_THERMOSTATS,
+        heatOutputs: new Map(Object.entries(options.saved ?? {})),
+      },
+      memory: {
+        ...EMPTY_MEMORY,
+        heat: {
+          ...EMPTY_MEMORY.heat,
+          networks: new Map(Object.entries(options.networkMemory ?? {})),
+        },
+      },
+    });
+  }
+
+  /** The world with every sensor seen at its now. */
+  function seenNow(world: World): World {
+    const sensors = new Map(
+      [...world.sensors].map(([id, value]) => [id, { ...value, seenAt: nowOf(world) }]),
+    );
+    return { ...world, sensors };
+  }
+
+  /** The world with the room's sensor reading `celsius`, seen now. */
+  function withCelsius(world: World, roomId: string, celsius: number): World {
+    const id = heatSensorOf(roomId);
+    return withSensor(
+      world,
+      { sensorId: id, value: celsius, seenAt: nowOf(world), pending: false },
+      id,
+    );
+  }
+
+  /** The world's config changed by `update`. */
+  function withConfig(world: World, update: (config: Config) => Config): World {
+    const stored = storedOf(world);
+    return { ...world, stored: { ...stored, config: update(stored.config) } };
+  }
+
+  function networkOf(result: TickResult, networkId: string): HeatNetworkStatus {
+    const found = result.heat?.find((network) => network.networkId === networkId);
+    if (found === undefined) throw new Error(`no network ${networkId}`);
+    return found;
+  }
+
+  function requestOf(result: TickResult, roomId = BUILDER_ROOM): HeatRequest {
+    const found = result.rooms.get(roomId)?.heatRequest;
+    if (found === undefined) throw new Error(`no heat request for ${roomId}`);
+    return found;
+  }
+
+  function heatCommands(result: TickResult): readonly Effect[] {
+    return result.effects.filter((effect) => effect.kind === "setHeatOutput");
+  }
+
+  function savedHeat(result: TickResult): ReadonlyMap<string, HeatOutputState> {
+    const save = result.effects.find((effect) => effect.kind === "saveThermostats");
+    if (save?.kind !== "saveThermostats") throw new Error("no saveThermostats");
+    return save.state.heatOutputs;
+  }
+
+  const ON_1H: HeatOutputState = { on: true, since: NOW_MS - HOUR_MS, pulse: false };
+  const SETTLED_NETWORK: HeatNetworkMemory = { holdSince: undefined, wantSince: undefined };
+  /** A network that has wanted heat for a minute, past its on-delay. */
+  const WANTING: HeatNetworkMemory = { holdSince: undefined, wantSince: NOW_MS - MINUTE_MS };
+
+  describe("tick — heat networks", () => {
+    describe("With no network configured and a room 1 °C below its target", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }, { id: HV2 }], celsius: 19 }],
+      });
+      const first = tick(world);
+      const second = tick(seenNow(next(world, first, 30 * SECOND_MS)));
+      it("gives the room heatRequest calling below_target, counted, to house", () => {
+        expect(requestOf(first)).toMatchObject({
+          calling: true,
+          reason: "below_target",
+          counted: true,
+          networks: new Map([["house", "below_target"]]),
+        });
+      });
+      it("gives network house on after on_delay with reason demand", () => {
+        expect(networkOf(first, "house")).toMatchObject({ on: false, reason: "on_delay" });
+        expect(networkOf(second, "house")).toMatchObject({
+          on: true,
+          reason: "demand",
+          implicit: true,
+          name: "House",
+        });
+      });
+      it("gives every valve heatNetwork house from house", () => {
+        for (const valveId of [HV1, HV2]) {
+          expect(statusOf(first, valveId)).toMatchObject({
+            heatNetwork: "house",
+            heatNetworkSource: "house",
+          });
+        }
+      });
+      it("emits no setHeatOutput — guard (passes before)", () => {
+        expect(heatCommands(first)).toEqual([]);
+        expect(heatCommands(second)).toEqual([]);
+      });
+      it("raises no heat_output problem", () => {
+        const kinds = [...first.problems, ...second.problems].map((p) => p.kind);
+        expect(kinds.filter((kind) => kind.startsWith("heat_output"))).toEqual([]);
+      });
+    });
+
+    describe("With a network with an output, not armed, and demand on", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        networks: [heatNet("a", { outputs: [{ entity: `ha:${BOILER_A}`, invert: false }] })],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "off" },
+        saved: { a: ON_1H },
+        networkMemory: { a: WANTING },
+      });
+      const result = tick(world);
+      it("emits no setHeatOutput", () => {
+        expect(networkOf(result, "a").on).toBe(true);
+        expect(heatCommands(result)).toEqual([]);
+      });
+      it("raises heat_output_not_armed for that network", () => {
+        expect(problemsOf(result, "heat_output_not_armed")).toEqual([
+          problemHeatOutputNotArmed("a"),
+        ]);
+      });
+    });
+
+    describe("With a network armed with two outputs (one inverted), both off, and demand turning on", () => {
+      // Both outputs show the network off: the boiler off, the inverted pump on.
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        networks: [ARMED_A],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "off", [PUMP_A]: "on" },
+        networkMemory: { a: WANTING },
+      });
+      const result = tick(world);
+      it("saves state.json with that network on since now", () => {
+        expect(savedHeat(result).get("a")).toEqual({ on: true, since: NOW_MS, pulse: false });
+      });
+      it("emits setHeatOutput on for the first and off for the inverted one, after saveThermostats", () => {
+        expect(heatCommands(result)).toEqual([
+          { kind: "setHeatOutput", networkId: "a", entity: BOILER_A, on: true },
+          { kind: "setHeatOutput", networkId: "a", entity: PUMP_A, on: false },
+        ]);
+        const kinds = kindsOf(result.effects);
+        expect(kinds.indexOf("setHeatOutput")).toBeGreaterThan(kinds.indexOf("saveThermostats"));
+      });
+    });
+
+    describe("With armed and writes held", () => {
+      const world = held(
+        heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+          networks: [ARMED_A],
+          houseNetwork: "a",
+          outputs: { [BOILER_A]: "off", [PUMP_A]: "on" },
+          networkMemory: { a: WANTING },
+        }),
+      );
+      const result = tick(world);
+      it("emits no setHeatOutput", () => {
+        expect(heatCommands(result)).toEqual([]);
+      });
+      it("still saves the network on", () => {
+        expect(savedHeat(result).get("a")).toEqual({ on: true, since: NOW_MS, pulse: false });
+      });
+    });
+
+    describe("With armed and the Home Assistant link down", () => {
+      it("emits no setHeatOutput", () => {
+        const world = heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+          networks: [ARMED_A],
+          houseNetwork: "a",
+          outputs: { [BOILER_A]: "off", [PUMP_A]: "on" },
+          networkMemory: { a: WANTING },
+        });
+        const result = tick({ ...world, links: { z2m: true, ha: false } });
+        expect(networkOf(result, "a").on).toBe(true);
+        expect(heatCommands(result)).toEqual([]);
+      });
+    });
+
+    describe("With the state file unreadable", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        networks: [ARMED_A],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "off", [PUMP_A]: "on" },
+        networkMemory: { a: WANTING },
+      });
+      const result = tick({ ...world, thermostats: undefined });
+      it("gives heat undefined", () => {
+        expect(result.heat).toBeUndefined();
+      });
+      it("emits no setHeatOutput", () => {
+        expect(heatCommands(result)).toEqual([]);
+      });
+      it("still gives each room its heatRequest", () => {
+        expect(requestOf(result)).toMatchObject({ calling: true, reason: "below_target" });
+      });
+    });
+
+    describe("With the config unreadable", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+      });
+      const result = tick({ ...world, configState: "unreadable" });
+      it("gives heat undefined", () => {
+        expect(result.heat).toBeUndefined();
+      });
+      it("gives no room status — guard (passes before)", () => {
+        expect(result.rooms.size).toBe(0);
+      });
+    });
+
+    /** The schedule's Away and Vacation both held at `celsius`. */
+    function absentAt(celsius: number): Schedule {
+      const target = { kind: "target", target: { kind: "celsius", celsius } } as const;
+      return {
+        id: BUILDER_SCHEDULE,
+        name: "Default",
+        defaultWeek: weekOf([
+          { time: Temporal.PlainTime.from("00:00"), preset: "comfort", temperature: undefined },
+        ]),
+        seasons: {},
+        houseModes: { away: target, vacation: target },
+        childLock: undefined,
+      };
+    }
+
+    /** The world's house forced into `mode` an hour before now. */
+    function forcedInto(world: World, mode: HouseMode): World {
+      const since = nowOf(world) - HOUR_MS;
+      const house = makeHouseState({
+        mode,
+        since,
+        reason: "forced",
+        forced: { mode, at: since, rule: "cleared", occupied: false },
+      });
+      const state = world.thermostats ?? BUILDER_THERMOSTATS;
+      return { ...world, thermostats: { ...state, house } };
+    }
+
+    describe("With a room under Away at 15 °C and 14.0 measured", () => {
+      it("calls for below_target against 15", () => {
+        const at = (celsius: number) =>
+          forcedInto(
+            heatWorld({
+              rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius }],
+              schedules: [absentAt(15)],
+            }),
+            "away",
+          );
+        const result = tick(at(14));
+        expect(result.rooms.get(BUILDER_ROOM)?.house?.holdsValves).toBe(true);
+        expect(requestOf(result)).toMatchObject({ calling: true, reason: "below_target" });
+        // 14.8 is within the threshold of 15, though far below the schedule's 20.
+        expect(requestOf(tick(at(14.8))).calling).toBe(false);
+      });
+    });
+
+    describe("With a room in a Vacation span at 12 °C and 11.0 measured", () => {
+      it("calls for below_target against 12", () => {
+        const at = (celsius: number) =>
+          forcedInto(
+            heatWorld({
+              rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius }],
+              schedules: [absentAt(12)],
+            }),
+            "vacation",
+          );
+        const result = tick(at(11));
+        expect(result.rooms.get(BUILDER_ROOM)?.target).toBe(12);
+        expect(requestOf(result)).toMatchObject({ calling: true, reason: "below_target" });
+        expect(requestOf(tick(at(11.8))).calling).toBe(false);
+      });
+    });
+
+    describe("With a room held by the season and 15.0 against its schedule's 20", () => {
+      const result = tick(
+        heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 15 }],
+          season: "summer",
+        }),
+      );
+      it("gives heldOff season and no call", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.season?.holdsValves).toBe(true);
+        expect(requestOf(result)).toMatchObject({ calling: false, heldOff: "season" });
+      });
+    });
+
+    describe("With a room whose thermostat is off and 15.0", () => {
+      const base = heatWorld({ rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 15 }] });
+      const result = tick(withThermostat(base, makeThermostat({ kind: "off" })));
+      it("gives heldOff off and no call", () => {
+        expect(requestOf(result)).toMatchObject({ calling: false, heldOff: "off" });
+      });
+    });
+
+    describe("With a window open in Summer and the room at 4.8", () => {
+      const base = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 4.8, contact: true }],
+        season: "summer",
+      });
+      const world = withContact(base, contactAt(base, true, 31 * SECOND_MS));
+      const first = tick(world);
+      const second = tick(seenNow(next(world, first, 30 * SECOND_MS)));
+      it("calls for frost_floor, counted", () => {
+        expect(requestOf(first)).toMatchObject({
+          calling: true,
+          reason: "frost_floor",
+          counted: true,
+          heldOff: "window",
+        });
+      });
+      it("raises frost_floor for the room", () => {
+        expect(problemsOf(first, "frost_floor")).toEqual([problemFrostFloor(BUILDER_ROOM)]);
+      });
+      it("gives its network on with reason frost_floor after on_delay", () => {
+        expect(networkOf(first, "house")).toMatchObject({ on: false, reason: "on_delay" });
+        expect(networkOf(second, "house")).toMatchObject({ on: true, reason: "frost_floor" });
+      });
+    });
+
+    describe("With a room ignored and 1 °C below target", () => {
+      const result = tick(
+        heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19, heatRequest: "ignore" }],
+          networkMemory: { house: WANTING },
+        }),
+      );
+      it("gives heatRequest calling, not counted", () => {
+        expect(requestOf(result)).toMatchObject({ calling: true, counted: false });
+      });
+      it("leaves its network off with reason idle", () => {
+        expect(networkOf(result, "house")).toMatchObject({ on: false, reason: "idle", rooms: [] });
+      });
+    });
+
+    /** Network `a` with the boiler, not armed, as the house default. */
+    const OUTPUT_A = heatNet("a", { outputs: [{ entity: `ha:${BOILER_A}`, invert: false }] });
+
+    /**
+     * Every sensor seen 20 min ago and the valves replayed but never heard, in Winter, a valve in
+     * auto, 16 min after the hold began (wanting heat since then).
+     */
+    function failSafeWorld(networks: readonly HeatNetwork[]): World {
+      const id = networks[0]?.id ?? "house";
+      return heatWorld({
+        rooms: [
+          {
+            id: BUILDER_ROOM,
+            valves: [
+              { id: HV1, heardAgoMs: null, mode: "auto" },
+              { id: HV2, heardAgoMs: null, mode: "off" },
+            ],
+            celsius: 21,
+            seenAgoMs: 20 * MINUTE_MS,
+          },
+        ],
+        networks,
+        ...(networks.length === 0 ? {} : { houseNetwork: id }),
+        season: "winter",
+        networkMemory: {
+          [id]: { holdSince: NOW_MS - 16 * MINUTE_MS, wantSince: NOW_MS - 16 * MINUTE_MS },
+        },
+      });
+    }
+
+    describe("With every sensor dead and the valves only replayed (messageAt, no heardAt) for 16 min after the hold, in Winter, a valve in auto", () => {
+      const result = tick(failSafeWorld([OUTPUT_A]));
+      it("gives the network stale true with reason fail_safe", () => {
+        expect(networkOf(result, "a")).toMatchObject({
+          stale: true,
+          reason: "fail_safe",
+          on: true,
+        });
+      });
+      it("raises heat_fail_safe, critical, for a network with outputs", () => {
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("a", true)]);
+        expect(problemsOf(result, "heat_fail_safe")[0]?.severity).toBe("critical");
+      });
+    });
+
+    describe("With the same and no outputs", () => {
+      it("raises heat_fail_safe as a warning", () => {
+        const result = tick(failSafeWorld([]));
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("house", false)]);
+        expect(problemsOf(result, "heat_fail_safe")[0]?.severity).toBe("warning");
+      });
+    });
+
+    describe("With every sensor dead for 16 min and one valve heard 1 min ago", () => {
+      it("gives the network stale false", () => {
+        const world = heatWorld({
+          rooms: [
+            {
+              id: BUILDER_ROOM,
+              valves: [
+                { id: HV1, heardAgoMs: 16 * MINUTE_MS },
+                { id: HV2, heardAgoMs: MINUTE_MS },
+              ],
+              celsius: 20,
+              seenAgoMs: 16 * MINUTE_MS,
+            },
+            {
+              id: "bedroom",
+              valves: [{ id: HV3, heardAgoMs: 16 * MINUTE_MS }],
+              celsius: 20,
+              seenAgoMs: 16 * MINUTE_MS,
+            },
+          ],
+          networkMemory: { house: SETTLED_NETWORK },
+        });
+        expect(networkOf(tick(world), "house").stale).toBe(false);
+      });
+    });
+
+    describe("With only an unobservable sensor and every valve unheard for 16 min", () => {
+      it("gives the network stale true", () => {
+        const world = heatWorld({
+          rooms: [
+            {
+              id: BUILDER_ROOM,
+              valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }],
+              celsius: 20,
+            },
+          ],
+          networkMemory: { house: SETTLED_NETWORK },
+        });
+        const unobservable = {
+          ...world,
+          unobservableSensors: new Set([heatSensorOf(BUILDER_ROOM)]),
+        };
+        expect(networkOf(tick(world), "house").stale).toBe(false);
+        expect(networkOf(tick(unobservable), "house").stale).toBe(true);
+      });
+    });
+
+    describe("With only an invalid sensor reading (out of range) and every valve unheard for 16 min", () => {
+      it("gives the network stale true", () => {
+        const world = heatWorld({
+          rooms: [
+            { id: BUILDER_ROOM, valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }], celsius: 99 },
+          ],
+          networkMemory: { house: SETTLED_NETWORK },
+        });
+        expect(networkOf(tick(world), "house").stale).toBe(true);
+      });
+    });
+
+    describe("With a resumed season room (exempt override) whose sensor is fresh, the other rooms stale", () => {
+      it("gives the network stale false", () => {
+        const heated: Schedule = {
+          id: "heated",
+          name: "Heated",
+          defaultWeek: weekOf([
+            { time: Temporal.PlainTime.from("00:00"), preset: "comfort", temperature: undefined },
+          ]),
+          seasons: { summer: { kind: "default" } },
+          houseModes: {},
+          childLock: undefined,
+        };
+        const base = heatWorld({
+          rooms: [
+            { id: BUILDER_ROOM, valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }], celsius: 20 },
+            {
+              id: "bedroom",
+              valves: [{ id: HV2, heardAgoMs: 16 * MINUTE_MS }],
+              celsius: 20,
+              seenAgoMs: 16 * MINUTE_MS,
+              scheduleId: "heated",
+            },
+          ],
+          season: "summer",
+          schedules: [
+            {
+              id: BUILDER_SCHEDULE,
+              name: "Default",
+              defaultWeek: weekOf([
+                {
+                  time: Temporal.PlainTime.from("00:00"),
+                  preset: "comfort",
+                  temperature: undefined,
+                },
+              ]),
+              seasons: {},
+              houseModes: {},
+              childLock: undefined,
+            },
+            heated,
+          ],
+          networkMemory: { house: SETTLED_NETWORK },
+        });
+        const result = tick(withThermostat(base, makeThermostat()));
+        expect(result.rooms.get(BUILDER_ROOM)?.season?.holdsValves).toBe(false);
+        expect(networkOf(result, "house").stale).toBe(false);
+      });
+    });
+
+    describe("With network a fresh and network b's only room stale", () => {
+      it("gives a stale false and b stale true", () => {
+        const world = heatWorld({
+          rooms: [
+            {
+              id: BUILDER_ROOM,
+              valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }],
+              celsius: 20,
+              heatNetwork: "a",
+            },
+            {
+              id: "bedroom",
+              valves: [{ id: HV2, heardAgoMs: 16 * MINUTE_MS }],
+              celsius: 20,
+              seenAgoMs: 16 * MINUTE_MS,
+              heatNetwork: "b",
+            },
+          ],
+          networks: [heatNet("a"), heatNet("b")],
+          networkMemory: { a: SETTLED_NETWORK, b: SETTLED_NETWORK },
+        });
+        const result = tick(world);
+        expect(networkOf(result, "a").stale).toBe(false);
+        expect(networkOf(result, "b").stale).toBe(true);
+      });
+    });
+
+    describe("With stale inputs in Summer", () => {
+      it("gives the network off", () => {
+        const heated: Schedule = {
+          id: BUILDER_SCHEDULE,
+          name: "Default",
+          defaultWeek: weekOf([
+            { time: Temporal.PlainTime.from("00:00"), preset: "comfort", temperature: undefined },
+          ]),
+          seasons: { summer: { kind: "default" } },
+          houseModes: {},
+          childLock: undefined,
+        };
+        const world = heatWorld({
+          rooms: [
+            {
+              id: BUILDER_ROOM,
+              valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }],
+              celsius: 18,
+              seenAgoMs: 16 * MINUTE_MS,
+            },
+          ],
+          season: "summer",
+          schedules: [heated],
+          saved: { house: ON_1H },
+          networkMemory: { house: SETTLED_NETWORK },
+        });
+        const result = tick(world);
+        expect(requestOf(result).calling).toBe(true);
+        expect(networkOf(result, "house")).toMatchObject({ stale: true, on: false });
+      });
+    });
+
+    describe("With a valve running for 2 min in a room above target", () => {
+      it("calls for valve_heating", () => {
+        const world = heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1, running: true }], celsius: 21 }],
+        });
+        const first = tick(world);
+        expect(requestOf(first).calling).toBe(false);
+        const second = tick(seenNow(next(world, first, 2 * MINUTE_MS)));
+        expect(requestOf(second)).toMatchObject({ calling: true, reason: "valve_heating" });
+      });
+    });
+
+    describe("With the memory kept over two ticks", () => {
+      it("keeps the below latch from one tick to the next", () => {
+        const world = heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        });
+        const first = tick(world);
+        const warmer = withCelsius(next(world, first, MINUTE_MS), BUILDER_ROOM, 19.8);
+        expect(requestOf(tick(warmer))).toMatchObject({ calling: true, reason: "below_target" });
+        // Without the memory, 19.8 is within the threshold of 20.
+        expect(requestOf(tick({ ...warmer, memory: EMPTY_MEMORY })).calling).toBe(false);
+      });
+    });
+
+    describe("With a room no longer planned", () => {
+      it("drops its heat memory", () => {
+        const world = heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        });
+        const first = tick(world);
+        expect(first.memory.heat.rooms.has(BUILDER_ROOM)).toBe(true);
+        const unplanned = withConfig(next(world, first, MINUTE_MS), (config) => ({
+          ...config,
+          schedules: config.schedules.map((schedule) => ({ ...schedule, defaultWeek: weekOf([]) })),
+        }));
+        const second = tick(unplanned);
+        expect(second.rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(second.memory.heat.rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With output on for 6 h and outputs configured", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        networks: [OUTPUT_A],
+        houseNetwork: "a",
+        saved: { a: { on: true, since: NOW_MS - 6 * HOUR_MS, pulse: false } },
+        networkMemory: { a: WANTING },
+      });
+      const result = tick(world);
+      it("turns off with reason max_on", () => {
+        expect(networkOf(result, "a")).toMatchObject({ on: false, reason: "max_on" });
+        expect(savedHeat(result).get("a")).toEqual({ on: false, since: NOW_MS, pulse: true });
+      });
+      it("raises heat_output_max_on", () => {
+        expect(problemsOf(result, "heat_output_max_on")).toEqual([problemHeatOutputMaxOn("a")]);
+      });
+    });
+
+    describe("With a fresh memory (a start) and saved on", () => {
+      // The valve is not heard yet and shows off, and the sensor is 20 min old: stale, so the
+      // fail-safe would turn the network off, but it holds.
+      const world = heatWorld({
+        rooms: [
+          {
+            id: BUILDER_ROOM,
+            valves: [{ id: HV1, heardAgoMs: null, mode: "off" }],
+            celsius: 21,
+            seenAgoMs: 20 * MINUTE_MS,
+          },
+        ],
+        networks: [ARMED_A],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "on", [PUMP_A]: "off" },
+        saved: { a: ON_1H },
+      });
+      const result = tick(world);
+      it("keeps the network on with reason start_hold", () => {
+        expect(networkOf(result, "a")).toMatchObject({ on: true, reason: "start_hold" });
+      });
+      it("emits no setHeatOutput off", () => {
+        expect(heatCommands(result)).toEqual([]);
+      });
+      it("raises no heat_fail_safe", () => {
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([]);
+      });
+    });
+
+    describe("After a z2m link_up with every valve unknown, a sensor fresh, the network on and rooms calling before", () => {
+      const world = heatWorld({
+        rooms: [
+          { id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 },
+          { id: "bedroom", valves: [{ id: HV2 }], celsius: 21 },
+        ],
+        saved: { house: ON_1H },
+        networkMemory: { house: SETTLED_NETWORK },
+      });
+      const before = tick(world);
+      const states = new Map<string, DeviceState>();
+      for (const [id, view] of world.devices)
+        if (view.state !== undefined) states.set(id, view.state);
+      const specs = new Map([
+        [HV1, TRVZB],
+        [HV2, TRVZB],
+      ]);
+      const upAt = nowOf(world) + SECOND_MS;
+      const inbox = applyEvent(
+        { states, memory: before.memory },
+        { kind: "link_up", transport: "z2m" },
+        specs,
+        upAt,
+      );
+      let after = next(world, before, SECOND_MS);
+      for (const [id, state] of inbox.states) after = withState(after, state, id);
+      // Both rooms read 20.5 now: judged on temperature alone, neither would call.
+      after = withCelsius(
+        withCelsius({ ...after, memory: inbox.memory }, BUILDER_ROOM, 20.5),
+        "bedroom",
+        20.5,
+      );
+      const result = tick(after);
+      it("keeps each room's last request", () => {
+        expect(statusOf(result, HV1).liveness).toBe("unknown");
+        expect(requestOf(result)).toMatchObject({
+          calling: true,
+          reason: "below_target",
+          undecided: true,
+        });
+        expect(requestOf(result, "bedroom")).toMatchObject({ calling: false, undecided: true });
+      });
+      it("keeps the network on", () => {
+        expect(networkOf(before, "house").on).toBe(true);
+        expect(networkOf(result, "house")).toMatchObject({ on: true, reason: "start_hold" });
+      });
+    });
+
+    describe("With networks configured, no default, and a valve with no membership", () => {
+      const result = tick(
+        heatWorld({
+          rooms: [
+            {
+              id: BUILDER_ROOM,
+              valves: [
+                { id: HV1, network: "a" },
+                { id: HV2, running: true },
+              ],
+              celsius: 19,
+            },
+          ],
+          networks: [heatNet("a")],
+        }),
+      );
+      it("raises valve_no_heat_network for it", () => {
+        expect(problemsOf(result, "valve_no_heat_network")).toEqual([
+          problemValveNoHeatNetwork(HV2),
+        ]);
+        expect(statusOf(result, HV2)).toMatchObject({
+          heatNetwork: undefined,
+          heatNetworkSource: undefined,
+        });
+      });
+      it("counts its room's calls in no network through it", () => {
+        expect(requestOf(result).networks).toEqual(new Map([["a", "below_target"]]));
+        expect(networkOf(result, "a").rooms).toEqual([
+          { roomId: BUILDER_ROOM, reason: "below_target" },
+        ]);
+      });
+    });
+
+    describe("With a valve moved from a to b by its valve entry while a is on and the room calling", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1, network: "a" }], celsius: 19 }],
+        networks: [heatNet("a"), heatNet("b")],
+        saved: { a: { on: true, since: NOW_MS, pulse: false } },
+        networkMemory: { a: WANTING },
+      });
+      const first = tick(world);
+      const moved = withConfig(next(world, first, MINUTE_MS), (config) => ({
+        ...config,
+        valves: new Map([[HV1, { heatNetwork: "b" }]]),
+      }));
+      const second = tick(moved);
+      const third = tick(seenNow(next(moved, second, 5 * MINUTE_MS)));
+      it("keeps a on until min_on, then turns it off with reason idle", () => {
+        expect(networkOf(first, "a").on).toBe(true);
+        expect(networkOf(second, "a")).toMatchObject({ on: true, reason: "min_on" });
+        expect(networkOf(third, "a")).toMatchObject({ on: false, reason: "idle" });
+      });
+      it("turns b on after on_delay with reason demand", () => {
+        expect(networkOf(second, "b")).toMatchObject({ on: false, reason: "on_delay" });
+        expect(networkOf(third, "b")).toMatchObject({ on: true, reason: "demand" });
+      });
+      it("keeps the room's below latch", () => {
+        expect(second.memory.heat.rooms.get(BUILDER_ROOM)?.below).toBe(true);
+        expect(requestOf(second).networks).toEqual(new Map([["b", "below_target"]]));
+      });
+    });
+
+    describe("With network b, disarmed, deleted while on (config applied)", () => {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+        networks: [
+          ARMED_A,
+          heatNet("b", { outputs: [{ entity: `ha:${BOILER_B}`, invert: false }] }),
+        ],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "on", [PUMP_A]: "off", [BOILER_B]: "on" },
+        saved: { a: ON_1H, b: ON_1H },
+        networkMemory: { a: SETTLED_NETWORK, b: SETTLED_NETWORK },
+      });
+      const withOutputMemory: World = {
+        ...world,
+        memory: {
+          ...world.memory,
+          heat: {
+            ...world.memory.heat,
+            outputs: new Map([
+              [BOILER_B, { lastCommand: { on: true, at: NOW_MS - HOUR_MS }, unfollowed: 0 }],
+            ]),
+          },
+        },
+      };
+      const result = tick(
+        withConfig(withOutputMemory, (config) => ({ ...config, heatNetworks: [ARMED_A] })),
+      );
+      it("emits no setHeatOutput for b's entity", () => {
+        expect(heatCommands(result).filter((e) => "entity" in e && e.entity === BOILER_B)).toEqual(
+          [],
+        );
+      });
+      it("saves state.json without b", () => {
+        expect([...savedHeat(result).keys()]).toEqual(["a"]);
+      });
+      it("drops b's network and output memory", () => {
+        expect(result.memory.heat.networks.has("b")).toBe(false);
+        expect(result.memory.heat.outputs.has(BOILER_B)).toBe(false);
+      });
+    });
+
+    describe("With an ignored room calling a for frost_floor (its valve's reading) and b for below_target", () => {
+      const result = tick(
+        heatWorld({
+          rooms: [
+            {
+              id: BUILDER_ROOM,
+              valves: [
+                { id: HV1, network: "a", local: 4 },
+                { id: HV2, network: "b", local: 18 },
+              ],
+              celsius: 19,
+              heatRequest: "ignore",
+            },
+          ],
+          networks: [heatNet("a"), heatNet("b")],
+        }),
+      );
+      it("counts it in a", () => {
+        expect(requestOf(result).networks).toEqual(
+          new Map([
+            ["a", "frost_floor"],
+            ["b", "below_target"],
+          ]),
+        );
+        expect(networkOf(result, "a").rooms).toEqual([
+          { roomId: BUILDER_ROOM, reason: "frost_floor" },
+        ]);
+      });
+      it("does not count it in b", () => {
+        expect(networkOf(result, "b").rooms).toEqual([]);
+      });
+    });
+
+    /** Network `a` on for an hour, the z2m link down since now, every sensor fresh. */
+    function linkDownWorld(celsius: number): World {
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius }],
+        networks: [heatNet("a")],
+        houseNetwork: "a",
+        saved: { a: ON_1H },
+        networkMemory: { a: SETTLED_NETWORK },
+      });
+      return { ...world, links: { z2m: false, ha: true } };
+    }
+
+    describe("With the z2m link down 30 min, sensors fresh, every room at its target, a on", () => {
+      it("turns a off after min_on with reason idle", () => {
+        const world = linkDownWorld(20);
+        const first = tick(world);
+        expect(networkOf(first, "a")).toMatchObject({ on: true, reason: "start_hold" });
+        const result = tick(seenNow(next(world, first, 30 * MINUTE_MS)));
+        expect(networkOf(result, "a")).toMatchObject({ on: false, reason: "idle" });
+      });
+    });
+
+    describe("With the z2m link down 30 min, sensors fresh, a room 1 °C below target", () => {
+      const world = linkDownWorld(19);
+      const first = tick(world);
+      const result = tick(seenNow(next(world, first, 30 * MINUTE_MS)));
+      it("keeps calling below_target", () => {
+        expect(requestOf(result)).toMatchObject({
+          calling: true,
+          reason: "below_target",
+          undecided: true,
+        });
+      });
+      it("keeps a on", () => {
+        expect(networkOf(result, "a")).toMatchObject({ on: true, reason: "demand" });
+      });
+    });
+
+    describe("With a reading for an entity in no network", () => {
+      it("ignores it", () => {
+        const world = heatWorld({
+          rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 19 }],
+          networks: [ARMED_A],
+          houseNetwork: "a",
+          outputs: { [BOILER_A]: "on", [PUMP_A]: "off", "switch.stray": "unavailable" },
+          saved: { a: ON_1H },
+          networkMemory: { a: SETTLED_NETWORK },
+        });
+        const result = tick(world);
+        expect(heatCommands(result)).toEqual([]);
+        expect(problemsOf(result, "heat_output_missing")).toEqual([]);
+        expect(result.memory.heat.outputs.has("switch.stray")).toBe(false);
       });
     });
   });

@@ -261,8 +261,10 @@ export type {
 } from "./ledger.ts";
 export { upgradeStoredV2 } from "./upgrade.ts";
 export {
+  EMPTY_HEAT_MEMORY,
   EMPTY_MEMORY,
   START_TOKENS,
+  clampHeatToNow,
   clearMarks,
   mark,
   markByAge,
@@ -272,7 +274,15 @@ export {
   noteHeard,
   restoreThermostatGroup,
 } from "./memory.ts";
-export type { GroupMemory, Mark, Memory, RoomMemory, ValveMemory, WriteRecord } from "./memory.ts";
+export type {
+  GroupMemory,
+  HeatMemory,
+  Mark,
+  Memory,
+  RoomMemory,
+  ValveMemory,
+  WriteRecord,
+} from "./memory.ts";
 export {
   BACKOFF_MS,
   BUCKET,
@@ -368,9 +378,11 @@ export {
   problemValveSilent,
   problemValveUnsupported,
   roomStatus,
+  roomTarget,
   valveSync,
 } from "./status.ts";
 export type {
+  HeatNetworkStatus,
   HouseStatus,
   Problem,
   ProblemKind,
@@ -508,6 +520,7 @@ export {
   restoreValve,
   strandedValve,
   transportListed,
+  withHeatNetworkArmed,
   withHold,
 } from "./change.ts";
 export type {
@@ -632,6 +645,7 @@ export {
   HEAT_OUTPUT_REASONS,
   HEAT_OUTPUT_REPEAT_MS,
   INITIAL_HEAT_OUTPUT,
+  entityIdOf,
   heatHold,
   heatOutputCommand,
   heatOutputStep,

@@ -19,6 +19,29 @@ import {
 } from "./desired.ts";
 import type { Desired } from "./desired.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
+import { EMPTY_ROOM_HEAT, roomHeatRequest } from "./heat-demand.ts";
+import type {
+  HeatHeldOff,
+  HeatRequest,
+  HeatValveInput,
+  RoomHeatInput,
+  RoomHeatMemory,
+} from "./heat-demand.ts";
+import { heatNetworksOf, networkTiming, valveHeatNetwork } from "./heat-network.ts";
+import {
+  INITIAL_HEAT_OUTPUT,
+  entityIdOf,
+  heatHold,
+  heatOutputCommand,
+  heatOutputStep,
+  inputsStale,
+} from "./heat-output.ts";
+import type {
+  HeatNetworkMemory,
+  HeatOutputReading,
+  HeatOutputState,
+  OutputMemory,
+} from "./heat-output.ts";
 import { roomOfValves, roomsOf } from "./house.ts";
 import type { HouseInput } from "./house.ts";
 import { houseHoldStep, roomMode } from "./house-hold.ts";
@@ -30,7 +53,7 @@ import type { Pending } from "./join.ts";
 import { memberships, withoutRecord } from "./ledger.ts";
 import type { ConfigState, Ledger, Membership, StoredConfig, ValveRecord } from "./ledger.ts";
 import { mark, markByAge, markedReady, needsAsk, newValveMemory, since } from "./memory.ts";
-import type { Mark, Memory, RoomMemory, ValveMemory } from "./memory.ts";
+import type { HeatMemory, Mark, Memory, RoomMemory, ValveMemory } from "./memory.ts";
 import {
   WEEKDAYS,
   absenceCelsius,
@@ -102,7 +125,11 @@ import type {
 import {
   problemConfigUnreadable,
   problemFeedLost,
+  problemFrostFloor,
   problemHaLinkRequired,
+  problemHeatFailSafe,
+  problemHeatOutputMaxOn,
+  problemHeatOutputNotArmed,
   problemId,
   problemLedgerUnreadable,
   problemLinkDown,
@@ -121,11 +148,20 @@ import {
   problemValveOrphan,
   problemValvePending,
   problemValveSilent,
+  problemValveNoHeatNetwork,
   problemValveUnsupported,
   roomStatus,
+  roomTarget,
   valveSync,
 } from "./status.ts";
-import type { HouseStatus, Problem, RoomStatus, SeasonStatus, ValveStatus } from "./status.ts";
+import type {
+  HeatNetworkStatus,
+  HouseStatus,
+  Problem,
+  RoomStatus,
+  SeasonStatus,
+  ValveStatus,
+} from "./status.ts";
 import { aggregate, freshness } from "./temperature.ts";
 import type { Freshness, RoomTemperature, SensorReading } from "./temperature.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
@@ -213,7 +249,8 @@ export type BucketStart = Readonly<{
  * readings, keyed by contact id (`ha:<entity id>`). `outdoor` is the outdoor source's reading
  * (undefined: no source is configured, or no Home Assistant link is). `presence` is what the link
  * read of the trackers, keep-home entities and home zones (undefined: no Home Assistant link is
- * configured).
+ * configured). `heatOutputs` holds the heat output entities' states, keyed by entity id (without
+ * `ha:`); empty while the Home Assistant link is down (D26).
  */
 export type World = Readonly<{
   configState: ConfigState;
@@ -233,6 +270,7 @@ export type World = Readonly<{
   thermostats: ThermostatState | undefined;
   outdoor: OutdoorReading | undefined;
   presence: PresenceInput | undefined;
+  heatOutputs: ReadonlyMap<string, HeatOutputReading>;
 }>;
 
 export type Effect =
@@ -247,14 +285,17 @@ export type Effect =
   | Readonly<{ kind: "notifyWindowOpen"; roomId: string }>
   | Readonly<{ kind: "dismissWindowOpen"; roomId: string }>
   | Readonly<{ kind: "notifyAway" }>
-  | Readonly<{ kind: "dismissAway" }>;
+  | Readonly<{ kind: "dismissAway" }>
+  | Readonly<{ kind: "setHeatOutput"; networkId: string; entity: string; on: boolean }>;
 
 /**
  * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
  * `thermostats` is the thermostat state after this tick (undefined: the state file is unreadable).
  * `season` is the house's season (undefined while the config is unreadable); while the state file
  * is unreadable it has no gate, and heating follows the season alone. `house` is the house's mode
- * after the tick (undefined while the config or the state file is unreadable).
+ * after the tick (undefined while the config or the state file is unreadable). `heat` holds each
+ * heat network after the tick, in `heatNetworksOf` order (undefined while the config or the state
+ * file is unreadable).
  */
 export type TickResult = Readonly<{
   memory: Memory;
@@ -265,6 +306,7 @@ export type TickResult = Readonly<{
   thermostats: ThermostatState | undefined;
   season: SeasonStatus | undefined;
   house: HouseStatus | undefined;
+  heat: readonly HeatNetworkStatus[] | undefined;
 }>;
 
 /** One group to write: every desired key when `marked`, otherwise the differing ones. */
@@ -1174,7 +1216,8 @@ function judgeRooms(
  * config readable), the expectation of a valve that is not managed is dropped, unless its
  * membership is frozen (R16), and so are the opening (W14), the hold (S6) and the house hold (H12)
  * of a room that is not resolved, the opening listed in `dismissed` when it was active past its
- * limit. `given` itself when nothing changed.
+ * limit; `heatOutputs` are the networks' output states after the heat step. `given` itself when
+ * nothing changed.
  */
 function committed(
   given: ThermostatState,
@@ -1182,8 +1225,9 @@ function committed(
   expectations: ReadonlyMap<string, ValveExpectation>,
   kinds: ReadonlyMap<string, Membership>,
   prune: ReadonlySet<string> | undefined,
+  heatOutputs: ReadonlyMap<string, HeatOutputState>,
 ): Readonly<{ state: ThermostatState; dismissed: readonly string[] }> {
-  let changed = false;
+  let changed = heatOutputs !== given.heatOutputs;
   const rooms = new Map(given.rooms);
   for (const [roomId, plan] of plans) {
     const thermostat = plan.thermostat;
@@ -1254,7 +1298,7 @@ function committed(
     }
   }
   return {
-    state: changed ? { ...given, rooms, valves, windows, holds, houseHolds } : given,
+    state: changed ? { ...given, rooms, valves, windows, holds, houseHolds, heatOutputs } : given,
     dismissed,
   };
 }
@@ -2041,6 +2085,296 @@ function runValve(
   };
 }
 
+// Heat demand -----------------------------------------------------------------------------------
+
+/** The Home Assistant link's key in `World.links`. */
+const HA_LINK = "ha";
+
+/** A network's memory outside its hold, wanting nothing. */
+const NO_HOLD: HeatNetworkMemory = { holdSince: undefined, wantSince: undefined };
+
+/**
+ * The heat step's result. `requests` holds each planned room's request; `networks` is undefined
+ * while the config or the state file is unreadable, and so is `heatOutputs`, the networks' saved
+ * states after the step (the state's own map when unchanged).
+ */
+type HeatStep = Readonly<{
+  requests: ReadonlyMap<string, HeatRequest>;
+  networks: readonly HeatNetworkStatus[] | undefined;
+  heatOutputs: ReadonlyMap<string, HeatOutputState> | undefined;
+  memory: HeatMemory;
+  effects: readonly Effect[];
+  problems: readonly Problem[];
+}>;
+
+/** What holds the room's valves off, in order: the window, the season hold, the room off. */
+function heatHeldOff(plan: RoomPlan): HeatHeldOff | undefined {
+  if (plan.window.holdsValves) return "window";
+  if (plan.season.holdsValves) return "season";
+  if (plan.thermostat?.kind === "off") return "off";
+  return undefined;
+}
+
+/**
+ * The `below_target` target (D4): undefined while the room is off, the Away °C while the Away hold
+ * holds the valves, otherwise the room's target.
+ */
+function heatTarget(plan: RoomPlan, now: Temporal.ZonedDateTime): number | undefined {
+  if (plan.thermostat?.kind === "off") return undefined;
+  if (plan.house.holdsValves) return plan.house.celsius;
+  return roomTarget(plan.week, now, plan.thermostat);
+}
+
+/** The room's managed valves as its heat request reads them: liveness, readings and network. */
+function heatValves(
+  world: World,
+  plan: RoomPlan,
+  kinds: ReadonlyMap<string, Membership>,
+  statuses: ReadonlyMap<string, ValveStatus>,
+): readonly HeatValveInput[] {
+  return plan.room.valves.flatMap(({ valveId }): HeatValveInput[] => {
+    if (kinds.get(valveId) !== "managed") return [];
+    const status = statuses.get(valveId);
+    const readings = world.devices.get(valveId)?.state?.readings;
+    return [
+      {
+        valveId,
+        network: status?.heatNetwork,
+        liveness: status?.liveness ?? "unknown",
+        localTemperature: readings?.localTemperature,
+        running: readings?.running,
+      },
+    ];
+  });
+}
+
+/**
+ * The room's latest observation (D6): its used sensors' `seenAt`, unobservable sensors left out,
+ * and its managed valves' `heardAt`; undefined when there is none.
+ */
+function observedAt(
+  world: World,
+  plan: RoomPlan,
+  kinds: ReadonlyMap<string, Membership>,
+): number | undefined {
+  const instants: number[] = [];
+  for (const id of plan.temperature.used) {
+    const seenAt = world.sensors.get(id)?.seenAt;
+    if (!world.unobservableSensors.has(id) && seenAt !== undefined) instants.push(seenAt);
+  }
+  for (const { valveId } of plan.room.valves) {
+    const heardAt = world.devices.get(valveId)?.state?.heardAt;
+    if (kinds.get(valveId) === "managed" && heardAt !== undefined) instants.push(heardAt);
+  }
+  return instants.length === 0 ? undefined : Math.max(...instants);
+}
+
+/** The map with only the given keys; `map` itself when it holds no other. */
+function onlyKeys<V>(
+  map: ReadonlyMap<string, V>,
+  keys: ReadonlySet<string>,
+): ReadonlyMap<string, V> {
+  if ([...map.keys()].every((key) => keys.has(key))) return map;
+  return new Map([...map].filter(([key]) => keys.has(key)));
+}
+
+/**
+ * Heat demand in the tick (plan 4a), after the valve loop. While the config and the state file are
+ * readable, each network's hold runs first (D8); then each planned room's request, its `holding`
+ * from its valves' networks; then each network's output step over the rooms it counts (D35) and
+ * each output's command (D11). Networks and output entities that are gone are dropped from the
+ * memory and the saved states (D14, D32). With the config unreadable the memory is kept; with the
+ * state file unreadable the rooms are judged (holding nothing) and the networks' memory is kept.
+ */
+function stepHeat(
+  world: World,
+  config: Config | undefined,
+  state: ThermostatState | undefined,
+  plans: ReadonlyMap<string, RoomPlan>,
+  kinds: ReadonlyMap<string, Membership>,
+  statuses: ReadonlyMap<string, ValveStatus>,
+  season: SeasonStatus | undefined,
+  held: boolean,
+  nowMs: number,
+): HeatStep {
+  const memory = world.memory.heat;
+  if (config === undefined) {
+    return {
+      requests: new Map(),
+      networks: undefined,
+      heatOutputs: undefined,
+      memory,
+      effects: [],
+      problems: [],
+    };
+  }
+  const { heatDemand, frostFloorC, heatOutput } = config.settings;
+  const networks = heatNetworksOf(config);
+  const valves = new Map<string, readonly HeatValveInput[]>();
+  for (const [roomId, plan] of plans) valves.set(roomId, heatValves(world, plan, kinds, statuses));
+  const roomValves = (roomId: string): readonly HeatValveInput[] => valves.get(roomId) ?? [];
+  const networkValves = (networkId: string): readonly HeatValveInput[] =>
+    [...valves.values()].flat().filter((valve) => valve.network === networkId);
+
+  // Each network's hold (D8), over the rooms with a managed valve in it (D6).
+  const holds = new Map<string, Readonly<{ holding: boolean; memory: HeatNetworkMemory }>>();
+  const stale = new Map<string, boolean>();
+  if (state !== undefined) {
+    for (const network of networks) {
+      const observations = [...plans].flatMap(([roomId, plan]) =>
+        roomValves(roomId).some((valve) => valve.network === network.id)
+          ? [{ seasonHeld: plan.season.holdsValves, observedAt: observedAt(world, plan, kinds) }]
+          : [],
+      );
+      const isStale = inputsStale(observations, heatOutput.staleAfterMs, nowMs);
+      const undecided = networkValves(network.id).some((valve) => valve.liveness === "unknown");
+      stale.set(network.id, isStale);
+      holds.set(
+        network.id,
+        heatHold(
+          memory.networks.get(network.id),
+          isStale,
+          undecided,
+          heatOutput.staleAfterMs,
+          nowMs,
+        ),
+      );
+    }
+  }
+
+  // Each planned room's request.
+  const requests = new Map<string, HeatRequest>();
+  const rooms = new Map<string, RoomHeatMemory>();
+  const problems: Problem[] = [];
+  for (const [roomId, plan] of plans) {
+    const inputs = roomValves(roomId);
+    const input: RoomHeatInput = {
+      temperature: plan.temperature.value,
+      target: heatTarget(plan, world.now),
+      heldOff: heatHeldOff(plan),
+      mode: plan.room.heatRequest,
+      holding: inputs.some(
+        (valve) => valve.network !== undefined && holds.get(valve.network)?.holding === true,
+      ),
+      valves: inputs,
+    };
+    const judged = roomHeatRequest(
+      input,
+      memory.rooms.get(roomId) ?? EMPTY_ROOM_HEAT,
+      heatDemand,
+      frostFloorC,
+      nowMs,
+    );
+    requests.set(roomId, judged.request);
+    rooms.set(roomId, judged.memory);
+    if (judged.request.reason === "frost_floor") problems.push(problemFrostFloor(roomId));
+  }
+  if (state === undefined) {
+    return {
+      requests,
+      networks: undefined,
+      heatOutputs: undefined,
+      memory: { ...memory, rooms },
+      effects: [],
+      problems,
+    };
+  }
+
+  // Each network's output step and its outputs' commands.
+  const ids = new Set(networks.map((network) => network.id));
+  const saved = onlyKeys(state.heatOutputs, ids);
+  const heatOutputs = new Map(saved);
+  let outputsChanged = saved !== state.heatOutputs;
+  const networkMemory = new Map<string, HeatNetworkMemory>();
+  const outputMemory = new Map<string, OutputMemory>();
+  const effects: Effect[] = [];
+  const statusList: HeatNetworkStatus[] = [];
+  const gates = { held, linkUp: linkUp(world, HA_LINK) };
+  for (const network of networks) {
+    const id = network.id;
+    const hold = holds.get(id) ?? { holding: false, memory: NO_HOLD };
+    // D35: a network counts a room that calls it for `frost_floor`, or whose mode is `count`.
+    const counted = [...plans].flatMap(([roomId, plan]) => {
+      const reason = requests.get(roomId)?.networks.get(id);
+      if (reason === undefined) return [];
+      const counts = reason === "frost_floor" || plan.room.heatRequest === "count";
+      return counts ? [{ roomId, reason }] : [];
+    });
+    const frost = [...requests.values()].some((r) => r.networks.get(id) === "frost_floor");
+    // D7: the season allows heating and a valve of the network shows a mode that is not off.
+    const failSafeOn =
+      season?.heating.allowed === true &&
+      networkValves(id).some((valve) => {
+        const mode = world.devices.get(valve.valveId)?.state?.readings.mode;
+        return mode !== undefined && mode !== "off";
+      });
+    const before = saved.get(id) ?? INITIAL_HEAT_OUTPUT;
+    const isStale = stale.get(id) ?? false;
+    const step = heatOutputStep(
+      before,
+      hold.memory,
+      { counted: counted.length, frost, stale: isStale, holding: hold.holding, failSafeOn },
+      networkTiming(network, heatOutput),
+      nowMs,
+    );
+    networkMemory.set(id, step.memory);
+    if (step.state !== before) {
+      heatOutputs.set(id, step.state);
+      outputsChanged = true;
+    }
+    const hasOutputs = network.outputs.length > 0;
+    if (step.reason === "fail_safe") problems.push(problemHeatFailSafe(id, hasOutputs));
+    if (step.reason === "max_on" && hasOutputs) problems.push(problemHeatOutputMaxOn(id));
+    if (hasOutputs && !network.armed) problems.push(problemHeatOutputNotArmed(id));
+    for (const output of network.outputs) {
+      const entity = entityIdOf(output.entity);
+      const command = heatOutputCommand(
+        id,
+        output,
+        network.armed,
+        step.state.on,
+        world.heatOutputs.get(entity),
+        gates,
+        memory.outputs.get(entity),
+        nowMs,
+      );
+      outputMemory.set(entity, command.memory);
+      problems.push(...command.problems);
+      if (command.command !== undefined) {
+        effects.push({ kind: "setHeatOutput", networkId: id, ...command.command });
+      }
+    }
+    statusList.push({
+      networkId: id,
+      name: network.name,
+      implicit: config.heatNetworks.length === 0,
+      on: step.state.on,
+      since: step.state.since,
+      reason: step.reason,
+      want: step.want,
+      stale: isStale,
+      armed: network.armed,
+      rooms: counted,
+      outputs: network.outputs.map((output) => {
+        const entity = entityIdOf(output.entity);
+        return {
+          entity,
+          invert: output.invert,
+          entityState: world.heatOutputs.get(entity)?.state,
+        };
+      }),
+    });
+  }
+  return {
+    requests,
+    networks: statusList,
+    heatOutputs: outputsChanged ? heatOutputs : state.heatOutputs,
+    memory: { rooms, networks: networkMemory, outputs: outputMemory },
+    effects,
+    problems,
+  };
+}
+
 // Tick -------------------------------------------------------------------------------------------
 
 function readingsOf(
@@ -2245,6 +2579,8 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
         ...readingsOf(view?.state),
         target: undefined,
         sync: valveSync(kind, held, false, false, false),
+        heatNetwork: undefined,
+        heatNetworkSource: undefined,
         ...fields,
       });
     };
@@ -2270,6 +2606,18 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     const old = world.memory.valves.get(valveId);
     const spec = view?.spec;
     const plan = kind === "managed" ? plans.get(roomOf.get(valveId) ?? "") : undefined;
+    // Each managed valve of a planned room belongs to a heat network, or raises a problem (D29).
+    const membership =
+      plan === undefined || config === undefined
+        ? undefined
+        : valveHeatNetwork(valveId, plan.room, config);
+    const network: Partial<ValveStatus> = {
+      heatNetwork: membership?.networkId,
+      heatNetworkSource: membership?.source,
+    };
+    if (plan !== undefined && membership === undefined) {
+      valveProblems.push(problemValveNoHeatNetwork(valveId));
+    }
     if (view === undefined || spec === undefined || (kind === "managed" && plan === undefined)) {
       if (old !== undefined) valves.set(valveId, old);
       // `off` drops the original of a valve it cannot see too (C4).
@@ -2292,7 +2640,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
           valveProblems.push(problemReleaseStalled(valveId));
         }
       }
-      status({});
+      status(network);
       continue;
     }
 
@@ -2313,6 +2661,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       liveness: run.live,
       target: kind === "managed" ? run.target : undefined,
       sync: valveSync(kind, held, run.verified, run.pending, notHoldingGroups.length > 0),
+      ...network,
     });
   }
 
@@ -2329,6 +2678,12 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     for (const valveId of dropped) releasing.delete(valveId);
     saves.push({ kind: "saveConfig", stored: { ...stored, releasing } });
   }
+
+  const season =
+    config === undefined || view === undefined
+      ? undefined
+      : seasonStatus(config, world, view, nowMs);
+  const heat = stepHeat(world, config, expired, plans, kinds, statuses, season, held, nowMs);
 
   const rooms = new Map<string, RoomStatus>();
   const roomMemory = new Map<string, RoomMemory>();
@@ -2365,6 +2720,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
         ),
         plan.season.status,
         plan.house.status,
+        heat.requests.get(plan.room.id),
       ),
     );
   }
@@ -2385,10 +2741,19 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       ? new Set(resolved.map((room) => room.id))
       : undefined;
   const commit =
-    expired === undefined ? undefined : committed(expired, plans, expectations, kinds, prune);
+    expired === undefined
+      ? undefined
+      : committed(
+          expired,
+          plans,
+          expectations,
+          kinds,
+          prune,
+          heat.heatOutputs ?? expired.heatOutputs,
+        );
   const thermostats = commit?.state;
   // R20: mode and setpoint writes come after the state is saved, everything else before it; the
-  // window and Away notices come between them (W7, H14).
+  // window and Away notices and the heat output commands come between them (W7, H14, D12).
   const save: Effect[] =
     thermostats === undefined || thermostats === world.thermostats
       ? []
@@ -2405,12 +2770,13 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   // H14: the Away notice goes out after the save that holds `notifiedAt`.
   if (house?.notice !== undefined) notices.push(house.notice);
   return {
-    memory: { valves, rooms: roomMemory, trails },
+    memory: { valves, rooms: roomMemory, trails, heat: heat.memory },
     effects: [
       ...saves,
       ...valveEffects.filter((e) => !isThermostatWrite(e)),
       ...save,
       ...notices,
+      ...heat.effects,
       ...valveEffects.filter(isThermostatWrite),
     ],
     rooms,
@@ -2418,15 +2784,14 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       ...systemProblems(world, kinds),
       ...roomProblemList,
       ...houseProblems,
+      ...heat.problems,
       ...valveProblems,
     ]),
     pending,
     thermostats,
-    season:
-      config === undefined || view === undefined
-        ? undefined
-        : seasonStatus(config, world, view, nowMs),
+    season,
     house: house?.status,
+    heat: heat.networks,
   };
 }
 

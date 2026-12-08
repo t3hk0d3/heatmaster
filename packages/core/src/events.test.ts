@@ -4,6 +4,7 @@ import { applyEvent } from "./events.ts";
 import type { Event, Inbox } from "./events.ts";
 import { VALVE_SILENT_AFTER_MS, newState } from "./observation.ts";
 import type { Decoded, DeviceState } from "./observation.ts";
+import { EMPTY_ROOM_HEAT } from "./heat-demand.ts";
 import { EMPTY_MEMORY, newValveMemory } from "./memory.ts";
 import { REFILL_MS, SPACING_MS, importBucket, mayAsk, maySpend } from "./pacing.ts";
 import type { GroupMemory, Mark, Memory, ValveMemory } from "./memory.ts";
@@ -519,6 +520,51 @@ describe("events", () => {
       });
       it("valves of another transport keep their stamps", () => {
         expect(valve(out, OTHER)).toBe(other);
+      });
+    });
+
+    describe("With link_up after the clock was set back, and heat memory stamped in the future", () => {
+      const now = T0;
+      const ahead = T0 + 2 * 60 * 60 * SECOND_MS;
+      const earlier = T0 - 60 * SECOND_MS;
+      const base = inboxOf([[Z1, live(earlier)]], [[Z1, unmarked()]]);
+      const heat: Memory["heat"] = {
+        rooms: new Map([
+          [
+            "living",
+            {
+              ...EMPTY_ROOM_HEAT,
+              below: true,
+              runningSince: new Map([
+                [Z1, ahead],
+                [Z2, earlier],
+              ]),
+            },
+          ],
+        ]),
+        networks: new Map([["a", { holdSince: ahead, wantSince: ahead }]]),
+        outputs: new Map([
+          ["switch.boiler", { lastCommand: { on: true, at: ahead }, unfollowed: 2 }],
+        ]),
+      };
+      const out = apply(
+        { ...base, memory: { ...base.memory, heat } },
+        { kind: "link_up", transport: "z2m" },
+        now,
+      );
+      it("clamps holdSince, wantSince, lastCommand.at and every runningSince to now", () => {
+        expect(out.memory.heat.networks.get("a")).toEqual({ holdSince: now, wantSince: now });
+        expect(out.memory.heat.outputs.get("switch.boiler")).toEqual({
+          lastCommand: { on: true, at: now },
+          unfollowed: 2,
+        });
+        expect(out.memory.heat.rooms.get("living")?.runningSince).toEqual(
+          new Map([
+            [Z1, now],
+            [Z2, earlier],
+          ]),
+        );
+        expect(out.memory.heat.rooms.get("living")?.below).toBe(true);
       });
     });
 

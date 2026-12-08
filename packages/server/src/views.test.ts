@@ -54,6 +54,8 @@ function valveStatus(id: string, over: Partial<ValveStatus> = {}): ValveStatus {
     sync: "in_sync",
     battery: 88,
     childLock: undefined,
+    heatNetwork: undefined,
+    heatNetworkSource: undefined,
     ...over,
   };
 }
@@ -79,6 +81,7 @@ function status(roomId: string, valves: readonly ValveStatus[], over: Partial<Ro
     childLock: "off",
     childLockSource: "house",
     valves,
+    heatRequest: undefined,
     ...over,
   } satisfies RoomStatus;
 }
