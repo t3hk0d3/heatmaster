@@ -1147,7 +1147,7 @@ describe("runtime", () => {
         };
         await executeEffects(
           [
-            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true, heat: true },
             { kind: "publishSetpoint", valveId: A, celsius: 7 },
           ],
           context,
@@ -1162,7 +1162,7 @@ describe("runtime", () => {
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
-            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true, heat: true },
           ],
           rig.context,
         );
@@ -1176,7 +1176,7 @@ describe("runtime", () => {
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
-            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false, heat: false },
           ],
           rig.context,
         );
@@ -1190,8 +1190,14 @@ describe("runtime", () => {
         await executeEffects(
           [
             { kind: "saveConfig", stored: STORED },
-            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false },
-            { kind: "setHeatOutput", networkId: "b", entity: "switch.pump_b", on: true },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false, heat: false },
+            {
+              kind: "setHeatOutput",
+              networkId: "b",
+              entity: "switch.pump_b",
+              on: true,
+              heat: true,
+            },
           ],
           rig.context,
         );
@@ -1201,14 +1207,48 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a failed save before an inverted output's command that turns heating off (on true, heat false)", () => {
+      it("the command goes out", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        await executeEffects(
+          [
+            { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: true, heat: false },
+          ],
+          rig.context,
+        );
+        expect(rig.order).toContain(`switchHeatOutput ${HEAT_OUTPUT} on`);
+      });
+    });
+
+    describe("With a failed save before an inverted output's command that turns heating on (on false, heat true)", () => {
+      it("the output is not switched", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        await executeEffects(
+          [
+            { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false, heat: true },
+          ],
+          rig.context,
+        );
+        expect(rig.order.some((line) => line.startsWith("switchHeatOutput"))).toBe(false);
+      });
+    });
+
     describe("With a publish failing with mqtt_not_connected before setHeatOutput off and on", () => {
       it("only the off command goes out", async () => {
         const rig = execRig({ fail: { [`publish ${A}`]: "mqtt_not_connected" } });
         await executeEffects(
           [
             { kind: "publishSetpoint", valveId: A, celsius: 7 },
-            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false },
-            { kind: "setHeatOutput", networkId: "b", entity: "switch.pump_b", on: true },
+            { kind: "setHeatOutput", networkId: "a", entity: HEAT_OUTPUT, on: false, heat: false },
+            {
+              kind: "setHeatOutput",
+              networkId: "b",
+              entity: "switch.pump_b",
+              on: true,
+              heat: true,
+            },
           ],
           rig.context,
         );

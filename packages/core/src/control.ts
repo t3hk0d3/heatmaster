@@ -286,7 +286,14 @@ export type Effect =
   | Readonly<{ kind: "dismissWindowOpen"; roomId: string }>
   | Readonly<{ kind: "notifyAway" }>
   | Readonly<{ kind: "dismissAway" }>
-  | Readonly<{ kind: "setHeatOutput"; networkId: string; entity: string; on: boolean }>;
+  /** `on` is the entity's value (after `invert`); `heat` the network's decided state it serves. */
+  | Readonly<{
+      kind: "setHeatOutput";
+      networkId: string;
+      entity: string;
+      on: boolean;
+      heat: boolean;
+    }>;
 
 /**
  * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
@@ -2343,7 +2350,12 @@ function stepHeat(
       outputMemory.set(entity, command.memory);
       problems.push(...command.problems);
       if (command.command !== undefined) {
-        effects.push({ kind: "setHeatOutput", networkId: id, ...command.command });
+        effects.push({
+          kind: "setHeatOutput",
+          networkId: id,
+          ...command.command,
+          heat: step.state.on,
+        });
       }
     }
     statusList.push({

@@ -8160,10 +8160,10 @@ describe("control", () => {
       it("saves state.json with that network on since now", () => {
         expect(savedHeat(result).get("a")).toEqual({ on: true, since: NOW_MS, pulse: false });
       });
-      it("emits setHeatOutput on for the first and off for the inverted one, after saveThermostats", () => {
+      it("emits setHeatOutput on for the first and off for the inverted one, both with heat true, after saveThermostats", () => {
         expect(heatCommands(result)).toEqual([
-          { kind: "setHeatOutput", networkId: "a", entity: BOILER_A, on: true },
-          { kind: "setHeatOutput", networkId: "a", entity: PUMP_A, on: false },
+          { kind: "setHeatOutput", networkId: "a", entity: BOILER_A, on: true, heat: true },
+          { kind: "setHeatOutput", networkId: "a", entity: PUMP_A, on: false, heat: true },
         ]);
         const kinds = kindsOf(result.effects);
         expect(kinds.indexOf("setHeatOutput")).toBeGreaterThan(kinds.indexOf("saveThermostats"));
@@ -8201,6 +8201,26 @@ describe("control", () => {
         const result = tick({ ...world, links: { z2m: true, ha: false } });
         expect(networkOf(result, "a").on).toBe(true);
         expect(heatCommands(result)).toEqual([]);
+      });
+    });
+
+    describe("With a network armed with two outputs (one inverted), both on, and demand ended", () => {
+      // Both outputs show the network on: the boiler on, the inverted pump off.
+      const world = heatWorld({
+        rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1 }], celsius: 21 }],
+        networks: [ARMED_A],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "on", [PUMP_A]: "off" },
+        saved: { a: ON_1H },
+        networkMemory: { a: SETTLED_NETWORK },
+      });
+      const result = tick(world);
+      it("emits setHeatOutput off for the first and on for the inverted one, both with heat false", () => {
+        expect(networkOf(result, "a").on).toBe(false);
+        expect(heatCommands(result)).toEqual([
+          { kind: "setHeatOutput", networkId: "a", entity: BOILER_A, on: false, heat: false },
+          { kind: "setHeatOutput", networkId: "a", entity: PUMP_A, on: true, heat: false },
+        ]);
       });
     });
 
