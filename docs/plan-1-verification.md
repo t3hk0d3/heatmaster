@@ -288,3 +288,16 @@ was recorded with its `child_lock` and `last_seen`.
   Heatmaster showed it `in_sync` at target 18. A fresh `auto` (01:59:15) and the same week re-written in
   one message (01:59:56) left it at 23.5. Setting 18 by hand (`heat` 18, 02:01:07) and then `auto`
   (02:01:26) left it at `auto` 18, `in_sync`. See `docs/device-notes.md` item 30 and `docs/backlog.md`.
+
+## 0.8.2: the live fixes (2026-12-09, UTC)
+
+- Release: tag `v0.8.2` built and published; `main` pushed. App backup `3d379b7b` (0.8.1) taken first.
+  Installed at about 11:55; `stale_after_min` raised from 15 to 120 by an apply (revision 29).
+- The mancave valve answered `auto` 18 at midday with its week at 22 (a `get` at 11:59:09, 12:00:46 and
+  12:02:19). The reports before 12:00:51 fell inside the 2 min after the start-up week write and were left
+  alone. On the 12:02:19 report Heatmaster wrote `{heat, 22}` (12:02:21); the follow-up `auto` waited for a
+  write token (0.21 left after the start-up writes) and went out at 12:26:04. At 12:28 the valve showed
+  `auto` 22, `in_sync`, two thermostat writes in 24 h and no `setting_not_holding`. The house network was
+  fresh (`demand`); the only problem left is `valve_temperature_implausible`.
+- Seen: the valve again failed to take its own schedule point (`auto` 18 at noon), so this TRVZB's schedule
+  or clock is suspect; TRVZB firmware 5129 is offered (it runs 5124).
