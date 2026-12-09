@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.1
+
+- The room's sensor decides the frost floor. While a room has a fresh sensor, only its temperature counts
+  for `frost_floor`; a valve's own temperature counts only in a room with no fresh sensor. In 0.8.0 a
+  valve whose own sensor was stuck below the floor made its room call for heat forever.
+- A live valve whose own temperature is more than 8 C below its room's fresh temperature raises
+  `valve_temperature_implausible` (warning), and its heating report no longer counts for `valve_heating`.
+  The API's `heatRequest` on a room lists such valves in `implausible`.
+
 ## 0.8.0
 
 - Heat demand. Each managed room calls for heat with one reason: `frost_floor` (its temperature, or a

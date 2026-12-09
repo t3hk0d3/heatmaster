@@ -1008,11 +1008,11 @@ switching itself.
 Each managed room is judged at every tick, and calls for heat with one reason, checked in this
 order:
 
-| Reason          | Starts when                                                                      | Ends when                                       |
-| --------------- | -------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `frost_floor`   | the room's temperature, or a live valve's own temperature, is below the floor    | all of them are at least 0.5 °C above the floor |
-| `below_target`  | the room's temperature is below the target by more than the threshold            | the room's temperature reaches the target       |
-| `valve_heating` | a live valve has reported `running_state: heat` without a break for the debounce | no valve of the room does                       |
+| Reason          | Starts when                                                                               | Ends when                                       |
+| --------------- | ----------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `frost_floor`   | the room's temperature (with no fresh sensor, also a live valve's own) is below the floor | all of them are at least 0.5 °C above the floor |
+| `below_target`  | the room's temperature is below the target by more than the threshold                     | the room's temperature reaches the target       |
+| `valve_heating` | a live valve has reported `running_state: heat` without a break for the debounce          | no valve of the room does                       |
 
 - **The threshold** is `settings.heat_demand.threshold_c` (0.1 to 2, default 0.3 °C). **The
   debounce** is `settings.heat_demand.running_debounce_min` (0 to 15 minutes, default 2).
@@ -1028,6 +1028,15 @@ order:
   preset (default 7 °C), which sets a room's target. It covers **planned rooms only**: a room Heatmaster
   does not manage never calls. A room below the floor calls even when it is held off, and even
   when it is set to `ignore`.
+- **The room's sensor decides the frost floor.** While the room has a fresh sensor, only its
+  temperature counts for the frost floor, and a valve's own `local_temperature` does not. Only in a
+  room with no fresh sensor does each live valve's own reading count too: one valve below the floor
+  is enough to call for that valve's network.
+- **An implausible valve.** A live valve whose own reading is more than 8 °C below the room's fresh
+  temperature is implausible (a stuck or faulty sensor): the warning
+  `valve_temperature_implausible` names it, and its `running_state` does not count for
+  `valve_heating` either. The warning clears when the reading comes back within 8 °C, or when the
+  room loses its fresh sensor (the valve's reading then counts for the frost floor again).
 - **A valve counts as live** under the usual rule (it reported recently). A valve that has not been
   heard yet after a start or a Zigbee2MQTT reconnect is not counted as off (see
   [The start hold](#the-start-hold)).
@@ -1037,7 +1046,8 @@ order:
 - The request's latches (calling or not, and since when a valve has been running) are kept in
   memory. After a restart they start again.
 
-The problem `frost_floor` (critical) is raised for a room while it calls for the frost floor.
+The problem `frost_floor` (critical) is raised for a room while it calls for the frost floor, and
+`valve_temperature_implausible` (warning) for each implausible valve of a planned room.
 
 ### Heat networks
 
@@ -1064,9 +1074,9 @@ timings.
 - **Split rooms.** A room's valves may be in different networks. A call from the room's temperature
   (`below_target`, and `frost_floor` from the room's own reading) goes to every network that holds
   one of its live or not yet heard valves. A `valve_heating` call, and a `frost_floor` call from
-  one valve's own reading, go only to that valve's network. A room counts once per network.
-  `ignore` applies to all of the room's networks. The page shows each valve's network when a
-  room's valves are split.
+  one valve's own reading (in a room with no fresh sensor), go only to that valve's network. A room
+  counts once per network. `ignore` applies to all of the room's networks. The page shows each
+  valve's network when a room's valves are split.
 
 ### When a network calls for heat
 
@@ -1176,7 +1186,8 @@ confirmation.
 - **The API** carries `heatNetworks` in the state (`id`, `name`, `implicit`, `armed`, `on`,
   `reason`, `since`, `stale`, `rooms` with each room's `roomId` and `reason`, and `outputs` with
   each output's `entity`, `invert` and `entityState`), `heatRequest` on a room (`calling`,
-  `reason`, `counted`, `heldOff`, `undecided` and `networks`), and two fields on a valve:
+  `reason`, `counted`, `heldOff`, `undecided`, `networks` and `implausible`, the ids of its
+  implausible valves), and two fields on a valve:
   `heatNetwork` (the network's id) and `heatNetworkSource` (`valve`, `room` or `house`). `on` is
   the network's decided state before any `invert`.
 
