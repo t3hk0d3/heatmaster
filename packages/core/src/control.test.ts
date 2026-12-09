@@ -179,8 +179,11 @@ const EQUAL: SettingValues = {
   ...BUILDER_THERMOSTAT,
   setpoint: 20,
 };
-/** The same for a TRV-ZBT, active group 3. */
-const EQUAL_ZBT: SettingValues = { ...EQUAL, active_group: 3 };
+/**
+ * The same for a TRV-ZBT, active group 3, at setpoint 17: a value of its week, not the one in
+ * force, which a TRV-ZBT in `auto` holds (M15) and which matches on its schedule.
+ */
+const EQUAL_ZBT: SettingValues = { ...EQUAL, setpoint: 17, active_group: 3 };
 
 // World helpers ---------------------------------------------------------------------------------
 
@@ -4422,14 +4425,77 @@ describe("control", () => {
       });
     });
 
-    describe("With the valve showing auto 20 less than 10 s after its own auto write", () => {
-      it("publishes nothing (the echo keeps the old setpoint)", () => {
-        const base = withValues(equalWorld(), { system_mode: "heat", setpoint: 22 });
-        const ended = confirmedAt(base, HEAT_22);
-        const first = tick(ended);
+    describe("With the echo auto 22 heard less than 10 s after its own auto write, the last report heard", () => {
+      // The override at 22 has ended; the auto write's echo keeps the old setpoint (item 27).
+      const ended = confirmedAt(
+        withValues(equalWorld(), { system_mode: "heat", setpoint: 22 }),
+        HEAT_22,
+      );
+      const first = tick(ended);
+      const echo = hear(next(ended, first, SECOND_MS), { system_mode: "auto", setpoint: 22 });
+      // After plan 1's 2-min backoff, so only the verdict can hold a write back.
+      const result = tick(later(echo, 3 * MINUTE_MS));
+      it("the auto write goes out", () => {
         expect(publishes(valveEffects(first))).toEqual([{ system_mode: "auto" }]);
-        const echo = hear(next(ended, first, SECOND_MS), { system_mode: "auto", setpoint: 22 });
-        expect(thermostatWrites(tick(later(echo, SECOND_MS)).effects)).toEqual([]);
+      });
+      it("publishes nothing 3 min later, and the valve is in_sync", () => {
+        expect(thermostatWrites(result.effects)).toEqual([]);
+        expect(statusOf(result).sync).toBe("in_sync");
+      });
+    });
+
+    describe("With a correction that gets no answer", () => {
+      it("it is sent again once plan 1's 2-min backoff has passed, not before", () => {
+        // The stuck report was heard a minute before; a full bucket, so tokens do not hold the
+        // retry back.
+        const stuck = later(stuckWorld(), MINUTE_MS);
+        let world = updateVm(stuck, (vm) => ({ ...vm, tokens: BUCKET, tokensAt: nowOf(stuck) }));
+        const start = nowOf(world);
+        const at: number[] = [];
+        for (let i = 0; i < 10; i++) {
+          const result = tick(world);
+          if (thermostatWrites(result.effects, V).length > 0) at.push(nowOf(world) - start);
+          world = next(world, result, 30 * SECOND_MS);
+        }
+        expect(at).toEqual([0, 2 * MINUTE_MS]);
+      });
+    });
+
+    describe("With a person setting 23 in Home Assistant: Zigbee2MQTT's echo auto 23 (not heard), a tick, then the valve's heat 23", () => {
+      const base = equalWorld();
+      const state = stateOf(base);
+      // The optimistic echo repeats the stored last_seen: merged, not heard.
+      const specs = new Map<string, ValveSpec>([[V, viewOf(base).spec ?? makeSpec("trvzb")]]);
+      const inbox = applyEvent(
+        { states: new Map([[V, state]]), memory: base.memory },
+        {
+          kind: "device_message",
+          deviceId: V,
+          decoded: { values: { setpoint: 23 }, readings: EMPTY_READINGS, groupDays: false },
+          lifeToken: state.lifeToken,
+        },
+        specs,
+        nowOf(base),
+      );
+      const echoed = withState({ ...base, memory: inbox.memory }, inbox.states.get(V));
+      const afterEcho = tick(later(echoed, SECOND_MS));
+      const answered = hear(next(later(echoed, SECOND_MS), afterEcho, SECOND_MS), {
+        system_mode: "heat",
+        setpoint: 23,
+      });
+      const result = tick(answered);
+      it("the echo is merged but not heard", () => {
+        expect(stateOf(echoed).values.setpoint).toBe(23);
+        expect(stateOf(echoed).heardAt).toBe(state.heardAt);
+      });
+      it("no correction is sent after the echo", () => {
+        expect(thermostatWrites(afterEcho.effects)).toEqual([]);
+      });
+      it("heat 23, once heard, is adopted as a person's change", () => {
+        expect(stateAfter(result).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 23,
+        });
       });
     });
 
@@ -4502,12 +4568,18 @@ describe("control", () => {
       const writes: Effect[] = [];
       let last: TickResult | undefined;
       let notHoldingAt: number | undefined;
+      /** The bucket's level before each tick, and the ticks that wrote. */
+      const levels: number[] = [];
+      const wroteAt: number[] = [];
       // 90 min of ticks 30 s apart.
       for (let i = 0; i < 180; i++) {
+        const before = vmOf(world);
+        levels.push(before.tokens + (nowOf(world) - before.tokensAt) / REFILL_MS);
         const result = tick(world);
         last = result;
         const own = thermostatWrites(result.effects, V);
         writes.push(...own);
+        if (own.length > 0) wroteAt.push(i);
         if (notHoldingAt === undefined && problemsOf(result, "setting_not_holding").length > 0) {
           notHoldingAt = writes.length;
         }
@@ -4523,6 +4595,12 @@ describe("control", () => {
           { system_mode: "heat", setpoint: 20 },
           { system_mode: "heat", setpoint: 20 },
         ]);
+      });
+      it("writes again only once a token has refilled: below one token just before each later write", () => {
+        for (const i of wroteAt.slice(1)) {
+          expect(levels[i - 1]).toBeLessThan(1);
+          expect(levels[i]).toBeGreaterThanOrEqual(1);
+        }
       });
       it("after NOT_HOLDING_AFTER unmarked writes, sync is not_holding and setting_not_holding is raised", () => {
         expect(notHoldingAt).toBe(NOT_HOLDING_AFTER);

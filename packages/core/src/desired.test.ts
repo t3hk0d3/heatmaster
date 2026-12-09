@@ -557,6 +557,7 @@ describe("desired", () => {
           pointValues: undefined,
           afterThermostatWriteMs: undefined,
           afterScheduleWriteMs: undefined,
+          newestHeard: true,
         };
         expect(thermostatWanted(TRV_ZBT, override, ctx).setpoint).toBe(30);
       });

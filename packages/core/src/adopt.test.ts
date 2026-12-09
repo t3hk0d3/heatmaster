@@ -108,7 +108,11 @@ function sent(wanted: ThermostatWanted, atMs: number, from: ThermostatSeen): Sen
 // Adapter contexts -------------------------------------------------------------------------------
 
 /** No write recorded to the valve. */
-const NO_WRITES = { afterThermostatWriteMs: undefined, afterScheduleWriteMs: undefined } as const;
+const NO_WRITES = {
+  afterThermostatWriteMs: undefined,
+  afterScheduleWriteMs: undefined,
+  newestHeard: true,
+} as const;
 
 const NO_WEEK: AdapterContext = {
   inForce: undefined,

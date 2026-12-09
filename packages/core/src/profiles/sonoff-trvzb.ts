@@ -24,23 +24,30 @@ import type { AdapterContext, ThermostatAdapter } from "../thermostat-adapter.ts
 export const AUTO_SETTLE_MS = 10 * 1000;
 
 /**
- * In `auto` on its schedule the valve matches at a value in force near the report's time, or at
- * any value while its week is unknown, while the report may still be the echo of a thermostat write
- * (`AUTO_SETTLE_MS`) or come before a new week takes effect (up to 40 s late, device notes item 3;
- * `SCHEDULE_SKEW_MS`). A state that is not scheduled matches at any value, as before.
+ * In `auto` on its schedule the valve matches at a value in force near the report's time. It also
+ * matches at any value while no correction can be formed (its week or the value in force unknown),
+ * while the newest message is not the valve's own (an echo of cached values, such as a setpoint set
+ * in Home Assistant: the valve's answer decides), and while the report may still be the echo of a
+ * thermostat write (heard less than `AUTO_SETTLE_MS` after it) or come before a new week takes
+ * effect (up to 40 s late, device notes item 3; `SCHEDULE_SKEW_MS`, counted also from before the
+ * write, as the old week's report stays the newest until then). A report heard before the newest
+ * thermostat write is judged: the backoff keeps a write from repeating. A state that is not
+ * scheduled matches at any value, as before.
  */
 function autoMatches(
   expected: ThermostatWanted,
   seen: ThermostatSeen,
   ctx: AdapterContext,
 ): boolean {
-  if (!expected.scheduled || ctx.pointValues === undefined) return true;
+  if (!expected.scheduled || ctx.pointValues === undefined || ctx.inForce === undefined)
+    return true;
   if (seen.setpoint !== undefined && ctx.pointValues.has(seen.setpoint)) return true;
-  const settling = (afterMs: number | undefined, settleMs: number): boolean =>
-    afterMs !== undefined && afterMs < settleMs;
+  if (!ctx.newestHeard) return true;
+  const echo = ctx.afterThermostatWriteMs;
+  const week = ctx.afterScheduleWriteMs;
   return (
-    settling(ctx.afterThermostatWriteMs, AUTO_SETTLE_MS) ||
-    settling(ctx.afterScheduleWriteMs, SCHEDULE_SKEW_MS)
+    (echo !== undefined && echo >= 0 && echo < AUTO_SETTLE_MS) ||
+    (week !== undefined && week < SCHEDULE_SKEW_MS)
   );
 }
 

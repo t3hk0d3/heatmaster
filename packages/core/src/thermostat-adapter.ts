@@ -16,13 +16,16 @@ export type WeekContext = Readonly<{
  * What the core tells an adapter: the valve's week (`WeekContext`), and how long after the
  * newest thermostat write (`afterThermostatWriteMs`) and the newest schedule write
  * (`afterScheduleWriteMs`) to the valve its report was heard; negative when heard before it,
- * undefined without a report time or a recorded write. Both compare stable facts, never the tick's
+ * undefined without a report time or a recorded write. `newestHeard` is false while the newest
+ * message about the valve was not heard from it (an echo or a replay with an old `last_seen`, whose
+ * values Zigbee2MQTT merged before the valve answered). All compare stable facts, never the tick's
  * now.
  */
 export type AdapterContext = WeekContext &
   Readonly<{
     afterThermostatWriteMs: number | undefined;
     afterScheduleWriteMs: number | undefined;
+    newestHeard: boolean;
   }>;
 
 /**

@@ -16,6 +16,7 @@ const NO_WEEK: AdapterContext = {
   pointValues: undefined,
   afterThermostatWriteMs: undefined,
   afterScheduleWriteMs: undefined,
+  newestHeard: true,
 };
 
 /** A confirmed week of 17, 19 and 21, with 19 in force; no write recorded. */
@@ -25,6 +26,7 @@ const WEEK: AdapterContext = {
   pointValues: new Set([19]),
   afterThermostatWriteMs: undefined,
   afterScheduleWriteMs: undefined,
+  newestHeard: true,
 };
 
 /** The TRVZB's state on its schedule: `auto` alone. */
@@ -132,8 +134,26 @@ describe("thermostat adapters", () => {
         });
       });
       describe("With the valve showing auto at a value not in pointValues, heard before the last write", () => {
-        it("matches (the report says nothing of the write)", () => {
+        it("does not match (it is judged; the backoff keeps the write from repeating)", () => {
           const ctx = { ...WEEK, afterThermostatWriteMs: -60 * 1000 };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(false);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues, heard before the last schedule write", () => {
+        it("matches (the old week's report stays the newest until the valve takes the new one)", () => {
+          const ctx = { ...WEEK, afterScheduleWriteMs: -2 * 1000 };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(true);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues from a message not heard (an echo of a Home Assistant setpoint)", () => {
+        it("matches: the valve's own answer decides", () => {
+          const ctx = { ...WEEK, newestHeard: false };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23), ctx)).toBe(true);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues and inForce undefined (no correction can be formed)", () => {
+        it("matches", () => {
+          const ctx = { ...WEEK, inForce: undefined };
           expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(true);
         });
       });

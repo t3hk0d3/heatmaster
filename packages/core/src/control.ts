@@ -1541,6 +1541,7 @@ function judgedValve(
       newestWrite(vm, "thermostat", expectation?.sent[0]?.at),
     ),
     afterScheduleWriteMs: afterWrite(heardAt, newestWrite(vm, "schedule", undefined)),
+    newestHeard: newestHeard(state),
   };
   const values = context.weekValues;
   // H12: in Vacation only today's overlaid slot from now on counts as the valve's week, so a knob
@@ -1588,6 +1589,12 @@ function newestWrite(
   const times = (vm.groups[group]?.writes ?? []).map((w) => w.at);
   if (sentAt !== undefined) times.push(sentAt);
   return times.length === 0 ? undefined : Math.max(...times);
+}
+
+/** The newest message about the valve was heard from it: no echo or replay arrived after it. */
+function newestHeard(state: DeviceState | undefined): boolean {
+  const { heardAt, messageAt } = state ?? { heardAt: undefined, messageAt: undefined };
+  return heardAt === undefined || messageAt === undefined || messageAt <= heardAt;
 }
 
 /** How long after `writtenAt` a report heard at `heardAt` was heard; undefined without either. */

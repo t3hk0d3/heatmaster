@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  BACKOFF_MS,
   BUCKET,
   DEFAULT_HEAT_OUTPUT,
   HEAT_OUTPUT_REPEAT_MS,
@@ -794,9 +795,14 @@ describe("scenarios", () => {
         for (const write of thermostat) {
           expect(["system_mode", "setpoint"]).toEqual(expect.arrayContaining(write.keys));
         }
-        // Plan 1's pacing: tokens and backoff.
+        // Plan 1's pacing: the n-th write waits at least the n-th backoff step after the one before
+        // (2 min, 10 min, 1 h, then 6 h), so 23 h hold 7 of them (heat, auto, …), give or take two.
         expect(thermostat.length).toBeGreaterThanOrEqual(NOT_HOLDING_AFTER);
-        expect(thermostat.length).toBeLessThanOrEqual(BUCKET + 23 * (HOUR_MS / REFILL_MS));
+        expect(thermostat.length).toBeLessThanOrEqual(9);
+        thermostat.slice(1).forEach((write, i) => {
+          const step = BACKOFF_MS[Math.min(i, BACKOFF_MS.length - 1)] ?? 0;
+          expect(write.at - (thermostat[i]?.at ?? 0)).toBeGreaterThanOrEqual(step / 1000);
+        });
         expect(problemKinds(sim)).toContain("setting_not_holding");
       });
 
@@ -1336,6 +1342,24 @@ describe("scenarios", () => {
         expect(truth.activeGroup).toBe(3);
         // The builder day holds 20 from 06:30 to 22:00.
         expect(truth.setpoint).toBe(20);
+      });
+    });
+
+    describe("A TRVZB in sync but held at auto 17, off its week (as the live valve after an override)", () => {
+      it("it is corrected with heat 20 then auto, nothing is adopted, and it ends at auto 20 in sync", () => {
+        const { sim } = build({ rooms: [{ id: "r1", valves: [[A, "trvzb"]] }] });
+        sim.valve(a).setup({ setpoint: 17 });
+        sim.step(0);
+        sim.runTo(2 * HOUR_MS);
+        const values = thermostatPublishes(sim, a).map((e) =>
+          e.effect.kind === "publish" ? e.effect.values : undefined,
+        );
+        // The builder day holds 20 from 06:30 to 22:00.
+        expect(values).toEqual([{ system_mode: "heat", setpoint: 20 }, { system_mode: "auto" }]);
+        expect(savedRooms(sim, 0)).not.toContainEqual(expect.anything());
+        expect(sim.valve(a).truth()).toMatchObject({ mode: "auto", setpoint: 20 });
+        expect(sync(sim, a)).toBe("in_sync");
+        expect(problemKinds(sim)).not.toContain("setting_not_holding");
       });
     });
 
