@@ -198,13 +198,22 @@ keep its {setting}" is shown. Heatmaster never undoes a change made on a valve o
 The two models behave differently, so the rules differ:
 
 - **TRVZB.** The knob's first click switches the valve to `heat` at its last manual setpoint, and
-  more clicks change it; turning below 4 °C switches it to `off`. In `auto` its setpoint is not
-  judged (the valve moves it itself at schedule points), so a person shows as a change of mode.
+  more clicks change it; turning below 4 °C switches it to `off`. In `auto` its setpoint is never
+  taken for a person's change (the valve moves it itself at schedule points), so a person shows as a
+  change of mode.
 - **TRV-ZBT.** The knob changes the setpoint and the valve stays in `auto`; the top button toggles
   `auto` and `heat`. On its schedule, a setpoint that is any value of the valve's own week is the
   valve's doing; any other value is a person's. Heatmaster keeps the week a state was confirmed
   under, so a restart does not make the valve's week unknown.
 - In `heat`, which is only used by an override, the setpoint must match exactly on both models.
+
+**A TRVZB in `auto` off its week.** On its schedule a TRVZB is in sync only while its setpoint is a
+value its week has in force within 2 minutes of its report. A report less than 10 seconds after a mode
+or setpoint write, or less than 2 minutes after a week write, is not judged by its setpoint: the valve
+may still be taking it. A TRVZB that stays at another value (`auto` alone does not always move it) is
+written `heat` at the value in force and then, on a later tick, `auto`, which takes the week's value.
+Both writes are paced like any other, and a valve that never takes them shows "does not keep its
+thermostat".
 
 **The 10-second settle.** After an override or off starts, from any source, no mode or setpoint is
 written to any of the room's valves for 10 seconds, so a knob turned several clicks, or a slider

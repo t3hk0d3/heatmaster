@@ -65,7 +65,7 @@ Short list; the sections below hold the measurements. Fixtures: `packages/core/t
     - Every message carries `child_lock`, from Zigbee2MQTT's cache. A `get` is answered on both models.
     - **A TRVZB can lose its lock without reporting it** (2026-12-08): `heating/mancave` answered a `get` with `UNLOCK` while Zigbee2MQTT and Home Assistant had shown `LOCK` since 12-05; it was last read `LOCK` on 12-03. Schedule writes were ruled out as the cause. Only a `get` shows the valve's own value. One confirmation took 14 s.
 30. **A TRVZB's own sensor can stick (2026-12-09).** `heating/mancave` has reported `local_temperature: 4` since 2026-12-04 16:52, and a `get` answers 4 too, while the room is at 21–21.5 °C and `external_temperature_input` is 21.2. It reports `running_state: heat` in `auto` at 18 °C. The valve may be faulty; taking the batteries out and back in is untried. Heatmaster 0.8.1 flags it `valve_temperature_implausible` and ignores its heating.
-    - The same valve, back in `auto` after a `heat` 23.5 override, **kept 23.5** instead of its week's 18 (2026-12-09 01:54–02:01), through a fresh `auto` and a re-written week. Unlike M1 and M26, `auto` did not take the schedule's current point. Writing `heat` 18 and then `auto` left it at `auto` 18. Whether a healthy TRVZB does this was not tested.
+    - The same valve, back in `auto` after a `heat` 23.5 override, **kept 23.5** instead of its week's 18 (2026-12-09 01:54–02:01), through a fresh `auto` and a re-written week. Unlike M1 and M26, `auto` did not take the schedule's current point. Writing `heat` 18 and then `auto` left it at `auto` 18. Whether a healthy TRVZB does this was not tested. Heatmaster 0.8.2 corrects this with `heat` at the point and then `auto`.
 
 ## Restore cards
 

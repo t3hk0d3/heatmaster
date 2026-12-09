@@ -7,6 +7,11 @@
   change can be silent for most of an hour, so a network went stale, and raised the critical
   `heat_fail_safe`, while nothing was wrong. A stored `stale_after_min` of 15 stays valid; 60 or more is
   advised.
+- Fixed: a TRVZB left in `auto` at a value its week does not have in force showed as in sync. On its
+  schedule its setpoint now counts: a value off the week's points near its report is out of sync (a report
+  within 10 seconds of a thermostat write, or 2 minutes of a week write, is not judged), and Heatmaster
+  writes `heat` at the value in force and then `auto`, which takes the week's value; `auto` alone did not
+  move it. Both writes are paced; a valve that never takes them raises `setting_not_holding`.
 
 ## 0.8.1
 

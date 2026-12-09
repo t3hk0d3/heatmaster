@@ -209,7 +209,3 @@ Known follow-ups left after 0.8.0.
   the 5.5/5.6 latch) no longer test their valve half.
 - **Own-entity check is too broad:** an output id starting with `heatmaster_` is refused even for
   `input_boolean`, which Heatmaster never publishes (`input_boolean.heatmaster_test_boiler_a` was refused).
-- **`in_sync` for an `auto` valve off its week (0.8.1, live):** the mancave TRVZB sat at `auto` 23.5 after an
-  override ended, with the week at 18 for that time, and Heatmaster showed it `in_sync`. An `auto` valve whose
-  setpoint matches no value of its week near `heardAt` should be out of sync (and fixed by `heat` at the target
-  and then `auto`, which worked by hand).
