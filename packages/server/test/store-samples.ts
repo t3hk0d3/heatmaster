@@ -53,8 +53,17 @@ export const SAMPLE_RELEASED_VALVE = "z2m:0x00124b00aaaaaaaa";
 
 /** A full version 3 stored config: a membership, an HA change and an upgrade report. */
 export function sampleStored(): StoredConfig {
+  const config = validateConfig(rawConfig());
   return {
-    config: validateConfig(rawConfig()),
+    // `stale_after_min` 15, as fixtures/stores/house-config.v3.json stores it: a value saved by
+    // 0.8.1 and before (its default then) stays valid since 0.8.2 made 120 the default.
+    config: {
+      ...config,
+      settings: {
+        ...config.settings,
+        heatOutput: { ...config.settings.heatOutput, staleAfterMs: 15 * 60 * 1000 },
+      },
+    },
     revision: 3,
     releasing: new Map([[SAMPLE_RELEASED_VALVE, 1_700_000_000_000]]),
     membership: {

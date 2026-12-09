@@ -418,7 +418,10 @@ function seedHa(ha: FakeHa): void {
 const TRVZB_STATE = {
   temperature_sensor_select: "local_temperature",
   system_mode: "auto",
-  occupied_heating_setpoint: 17,
+  // A TRVZB in auto takes the week written to it (M1); the fake only caches values and does not.
+  // It starts at the written week's value in force at the story's start (20 at 10:00 local), so it
+  // is never off its week and corrected (plan 4a2).
+  occupied_heating_setpoint: 20,
   frost_protection_temperature: 7,
   open_window: "OFF",
   local_temperature: 19.3,
