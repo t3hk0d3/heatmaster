@@ -172,6 +172,21 @@ export function charge(vm: ValveMemory, group: Group, nowMs: number, marked: boo
   });
 }
 
+/**
+ * `charge` for a write that does not count toward not holding: the `auto` that completes a
+ * working correction (the correction and it count as one write). It pays as any write and its time
+ * counts for the backoff; the group's mark is unchanged.
+ */
+export function chargeUncounted(vm: ValveMemory, group: Group, nowMs: number): ValveMemory {
+  const taken = group === "child_lock" ? takeLock(vm, nowMs) : take(vm, nowMs);
+  const gm = vm.groups[group];
+  if (gm === undefined) return taken;
+  return withGroup(taken, group, {
+    ...gm,
+    writes: keptWrites([...gm.writes, { at: nowMs, marked: true }]),
+  });
+}
+
 /** Groups with `NOT_HOLDING_AFTER` or more unmarked writes in the window. */
 export function notHolding(vm: ValveMemory, nowMs: number): readonly Group[] {
   const groups: Group[] = [];

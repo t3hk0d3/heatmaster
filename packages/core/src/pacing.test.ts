@@ -7,6 +7,7 @@ import {
   SPACING_MS,
   charge,
   chargeAsk,
+  chargeUncounted,
   dropDesired,
   REFILL_MS,
   exportBucket,
@@ -374,6 +375,33 @@ describe("pacing", () => {
         expect(charge(once, "schedule", T0 + 30 * MINUTE_MS, false).tokens).toBe(START_TOKENS - 1);
         const full = { ...unmarked(), tokens: BUCKET };
         expect(charge(full, "schedule", T0 + 30 * MINUTE_MS, false).tokens).toBe(BUCKET - 1);
+      });
+    });
+  });
+
+  describe("chargeUncounted", () => {
+    describe("Always (the auto that completes a working correction)", () => {
+      const before = charge(unmarked(), "sensor_source", T0, false);
+      const now = T0 + 3 * MINUTE_MS;
+      const vm = chargeUncounted(before, "sensor_source", now);
+      it("one token is taken and lastWriteAt is now", () => {
+        expect(vm.tokens).toBeCloseTo(before.tokens - 1 + 3 / 30, 9);
+        expect(vm.lastWriteAt).toBe(now);
+      });
+      it("the write counts for the backoff: the next waits 10 min", () => {
+        expect(mayWrite(vm, "sensor_source", now + 10 * MINUTE_MS - 1)).toBe(false);
+        expect(mayWrite(vm, "sensor_source", now + 10 * MINUTE_MS)).toBe(true);
+      });
+      it("the write does not count toward not holding", () => {
+        const third = charge(vm, "sensor_source", now + 10 * MINUTE_MS, false);
+        expect(notHolding(third, now + 10 * MINUTE_MS)).toEqual([]);
+      });
+    });
+    describe("On a marked group", () => {
+      it("the mark is unchanged", () => {
+        const before = newValveMemory(TRV_ZBT, T0);
+        const vm = chargeUncounted(before, "schedule", T0 + MINUTE_MS);
+        expect(vm.groups.schedule?.mark).toEqual(before.groups.schedule?.mark);
       });
     });
   });

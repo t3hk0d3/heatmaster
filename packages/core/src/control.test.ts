@@ -4453,6 +4453,50 @@ describe("control", () => {
       });
     });
 
+    describe("After an override ends, with the valve left at auto 23.5 by the auto write (the live sequence)", () => {
+      // The override at 22 has ended: the room is on its schedule and the valve still in heat 22.
+      let world = confirmedAt(
+        withValues(equalWorld(), { system_mode: "heat", setpoint: 22 }),
+        HEAT_22,
+      );
+      const writes: Effect[] = [];
+      const raised: number[] = [];
+      let last: TickResult | undefined;
+      // 2 h of ticks 30 s apart, as pacing (tokens, backoff) allows. The valve answers each write
+      // 30 s later: the first auto with
+      // auto 23.5 (it keeps the override's value), the correction with heat 20, the next auto
+      // with auto 20.
+      for (let i = 0; i < 240; i++) {
+        const result = tick(world);
+        last = result;
+        const own = thermostatWrites(result.effects, V);
+        writes.push(...own);
+        if (problemsOf(result, "setting_not_holding").length > 0) raised.push(i);
+        world = next(world, result, 30 * SECOND_MS);
+        const values = publishes(own)[0];
+        if (values === undefined) continue;
+        if (values.system_mode === "heat") {
+          world = hear(world, values);
+        } else {
+          const setpoint = writes.length === 1 ? 23.5 : 20;
+          world = hear(world, { system_mode: "auto", setpoint });
+        }
+      }
+      it("publishes auto, then the correction {heat, 20}, then auto, and nothing more", () => {
+        expect(publishes(writes)).toEqual([
+          { system_mode: "auto" },
+          { system_mode: "heat", setpoint: 20 },
+          { system_mode: "auto" },
+        ]);
+      });
+      it("ends in_sync, with no setting_not_holding at any tick", () => {
+        if (last === undefined) throw new Error("no tick");
+        expect(statusOf(last).sync).toBe("in_sync");
+        expect(raised).toEqual([]);
+        expect(stateAfter(last).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
     describe("With a valve that keeps showing auto 23.5 after each correction", () => {
       let world = stuckWorld();
       const writes: Effect[] = [];

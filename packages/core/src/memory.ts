@@ -1,6 +1,7 @@
 import type { RoomHeatMemory } from "./heat-demand.ts";
 import type { HeatNetworkMemory, OutputMemory } from "./heat-output.ts";
 import type { Group, ValveSpec } from "./settings.ts";
+import type { ThermostatWanted } from "./thermostat.ts";
 import type { Trails } from "./window.ts";
 
 /**
@@ -33,7 +34,9 @@ export type GroupMemory = Readonly<{
  * empty and no free ask went out in the last `REFILL_MS` (`freeAskAt`, kept across a restart), so a
  * valve whose bucket ran dry before a restart is still asked to report at the start.
  * `tokens` pay for every write and refresh but the child lock's, which has a bucket of its own:
- * `lockTokens`, counted at `lockTokensAt`.
+ * `lockTokens`, counted at `lockTokensAt`. `correction` is the adapter's correction last written to
+ * the valve, until its next thermostat write: that write, once the valve shows the correction, does
+ * not count toward not holding (`chargeUncounted`).
  */
 export type ValveMemory = Readonly<{
   groups: Readonly<Partial<Record<Group, GroupMemory>>>;
@@ -51,6 +54,7 @@ export type ValveMemory = Readonly<{
   lastPushAt: number | undefined;
   feedLostSince: number | undefined;
   equalSince: number | undefined;
+  correction: ThermostatWanted | undefined;
 }>;
 
 export type RoomMemory = Readonly<{ freshSince: number | undefined }>;
@@ -140,6 +144,7 @@ export function newValveMemory(spec: ValveSpec, nowMs: number): ValveMemory {
     lastPushAt: undefined,
     feedLostSince: undefined,
     equalSince: undefined,
+    correction: undefined,
   };
 }
 
@@ -286,10 +291,10 @@ export function needsAsk(vm: ValveMemory, spec: ValveSpec, heardAt: number | und
 }
 
 /**
- * `current` with the `thermostat` group's memory and the token state (`tokens`, `tokensAt`,
- * `lastWriteAt`) of `start`, for a thermostat publish that was held back behind a failed save
- * (R20): as if it had never been charged. The rest of `current` (a push sent, other groups) is
- * kept. A `start` without a thermostat group gives a result without one.
+ * `current` with the `thermostat` group's memory, its last `correction` and the token state
+ * (`tokens`, `tokensAt`, `lastWriteAt`) of `start`, for a thermostat publish that was held back
+ * behind a failed save (R20): as if it had never been charged. The rest of `current` (a push sent,
+ * other groups) is kept. A `start` without a thermostat group gives a result without one.
  */
 export function restoreThermostatGroup(current: ValveMemory, start: ValveMemory): ValveMemory {
   const groups: Partial<Record<Group, GroupMemory>> = { ...current.groups };
@@ -301,5 +306,6 @@ export function restoreThermostatGroup(current: ValveMemory, start: ValveMemory)
     tokens: start.tokens,
     tokensAt: start.tokensAt,
     lastWriteAt: start.lastWriteAt,
+    correction: start.correction,
   };
 }

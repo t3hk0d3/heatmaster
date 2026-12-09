@@ -293,6 +293,7 @@ export {
   WINDOW_MS,
   charge,
   chargeAsk,
+  chargeUncounted,
   dropDesired,
   exportBucket,
   importBucket,

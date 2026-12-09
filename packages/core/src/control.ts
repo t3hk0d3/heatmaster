@@ -79,6 +79,7 @@ import type { GateReason, OutdoorReading } from "./outdoor.ts";
 import {
   charge,
   chargeAsk,
+  chargeUncounted,
   dropDesired,
   mayAsk,
   maySpend,
@@ -1670,6 +1671,23 @@ function thermostatPart(
 }
 
 /**
+ * The valve shows the correction last written to it (`vm.correction`), so a thermostat write now
+ * completes that correction.
+ */
+function completesCorrection(
+  spec: ValveSpec,
+  vm: ValveMemory,
+  judged: JudgedValve | undefined,
+): boolean {
+  const last = vm.correction;
+  return (
+    last !== undefined &&
+    judged !== undefined &&
+    spec.thermostat.matches(last, judged.seen, judged.ctx)
+  );
+}
+
+/**
  * The desired values a write carries: `desired`, with the thermostat group's taken from the
  * adapter's `correction` when there is one. Only the write changes: the group's desired key stays
  * the wanted state's, so its writes count toward `setting_not_holding` as one value.
@@ -2017,8 +2035,14 @@ function runValve(
     );
     if (pick !== undefined) {
       action = { kind: "publish", valveId, values: pick.values };
-      vm = charge(vm, pick.group, nowMs, pick.marked);
       published = pick.group === "thermostat";
+      // A correction and the write that follows it once the valve shows it count as one write
+      // toward not holding; both pay and back off as any write.
+      vm =
+        published && completesCorrection(spec, vm, thermostat?.judged)
+          ? chargeUncounted(vm, pick.group, nowMs)
+          : charge(vm, pick.group, nowMs, pick.marked);
+      if (published) vm = { ...vm, correction };
       scheduleSent = pick.group === "schedule";
       // S12a: the days written are trusted only from the answer to a day ask after the settle.
       if (scheduleSent && readBack(spec)) vm = awaitDays(vm, nowMs);
