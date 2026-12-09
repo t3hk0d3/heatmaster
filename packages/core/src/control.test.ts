@@ -8387,7 +8387,7 @@ describe("control", () => {
 
     /**
      * Every sensor seen 20 min ago and the valves replayed but never heard, in Winter, a valve in
-     * auto, 16 min after the hold began (wanting heat since then).
+     * auto, 121 min after the hold began (wanting heat since then).
      */
     function failSafeWorld(networks: readonly HeatNetwork[]): World {
       const id = networks[0]?.id ?? "house";
@@ -8400,19 +8400,19 @@ describe("control", () => {
               { id: HV2, heardAgoMs: null, mode: "off" },
             ],
             celsius: 21,
-            seenAgoMs: 20 * MINUTE_MS,
+            seenAgoMs: 130 * MINUTE_MS,
           },
         ],
         networks,
         ...(networks.length === 0 ? {} : { houseNetwork: id }),
         season: "winter",
         networkMemory: {
-          [id]: { holdSince: NOW_MS - 16 * MINUTE_MS, wantSince: NOW_MS - 16 * MINUTE_MS },
+          [id]: { holdSince: NOW_MS - 121 * MINUTE_MS, wantSince: NOW_MS - 121 * MINUTE_MS },
         },
       });
     }
 
-    describe("With every sensor dead and the valves only replayed (messageAt, no heardAt) for 16 min after the hold, in Winter, a valve in auto", () => {
+    describe("With every sensor dead and the valves only replayed (messageAt, no heardAt) for 121 min after the hold, in Winter, a valve in auto", () => {
       const result = tick(failSafeWorld([OUTPUT_A]));
       it("gives the network stale true with reason fail_safe", () => {
         expect(networkOf(result, "a")).toMatchObject({
@@ -8424,6 +8424,44 @@ describe("control", () => {
       it("raises heat_fail_safe, critical, for a network with outputs", () => {
         expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("a", true)]);
         expect(problemsOf(result, "heat_fail_safe")[0]?.severity).toBe("critical");
+      });
+    });
+
+    /** Default settings (stale_after 120 min): the room's sensor and its valve silent for `silentMs`. */
+    function silentWorld(silentMs: number): World {
+      return heatWorld({
+        rooms: [
+          {
+            id: BUILDER_ROOM,
+            valves: [{ id: HV1, heardAgoMs: silentMs, mode: "auto" }],
+            celsius: 21,
+            seenAgoMs: silentMs,
+          },
+        ],
+        networks: [OUTPUT_A],
+        houseNetwork: "a",
+        season: "winter",
+        networkMemory: { a: SETTLED_NETWORK },
+      });
+    }
+
+    describe("With a room whose sensor and valve are both silent for 47 min, default settings", () => {
+      const result = tick(silentWorld(47 * MINUTE_MS));
+      it("gives the network stale false", () => {
+        expect(networkOf(result, "a").stale).toBe(false);
+      });
+      it("raises no heat_fail_safe", () => {
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([]);
+      });
+    });
+
+    describe("With the sensor and the valve both silent for 121 min, default settings", () => {
+      const result = tick(silentWorld(121 * MINUTE_MS));
+      it("gives the network stale true", () => {
+        expect(networkOf(result, "a").stale).toBe(true);
+      });
+      it("raises heat_fail_safe", () => {
+        expect(problemsOf(result, "heat_fail_safe")).toEqual([problemHeatFailSafe("a", true)]);
       });
     });
 
@@ -8451,14 +8489,14 @@ describe("control", () => {
               { id: HV2, heardAgoMs: null, mode: modes[1] },
             ],
             celsius: 21,
-            seenAgoMs: 20 * MINUTE_MS,
+            seenAgoMs: 130 * MINUTE_MS,
           },
         ],
         networks,
         ...(networks.length === 0 ? {} : { houseNetwork: id }),
         season: "winter",
         networkMemory: {
-          [id]: { holdSince: NOW_MS - 16 * MINUTE_MS, wantSince },
+          [id]: { holdSince: NOW_MS - 121 * MINUTE_MS, wantSince },
         },
       });
     }
@@ -8497,24 +8535,24 @@ describe("control", () => {
       });
     });
 
-    describe("With every sensor dead for 16 min and one valve heard 1 min ago", () => {
+    describe("With every sensor dead for 121 min and one valve heard 1 min ago", () => {
       it("gives the network stale false", () => {
         const world = heatWorld({
           rooms: [
             {
               id: BUILDER_ROOM,
               valves: [
-                { id: HV1, heardAgoMs: 16 * MINUTE_MS },
+                { id: HV1, heardAgoMs: 121 * MINUTE_MS },
                 { id: HV2, heardAgoMs: MINUTE_MS },
               ],
               celsius: 20,
-              seenAgoMs: 16 * MINUTE_MS,
+              seenAgoMs: 121 * MINUTE_MS,
             },
             {
               id: "bedroom",
-              valves: [{ id: HV3, heardAgoMs: 16 * MINUTE_MS }],
+              valves: [{ id: HV3, heardAgoMs: 121 * MINUTE_MS }],
               celsius: 20,
-              seenAgoMs: 16 * MINUTE_MS,
+              seenAgoMs: 121 * MINUTE_MS,
             },
           ],
           networkMemory: { house: SETTLED_NETWORK },
@@ -8523,13 +8561,13 @@ describe("control", () => {
       });
     });
 
-    describe("With only an unobservable sensor and every valve unheard for 16 min", () => {
+    describe("With only an unobservable sensor and every valve unheard for 121 min", () => {
       it("gives the network stale true", () => {
         const world = heatWorld({
           rooms: [
             {
               id: BUILDER_ROOM,
-              valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }],
+              valves: [{ id: HV1, heardAgoMs: 121 * MINUTE_MS }],
               celsius: 20,
             },
           ],
@@ -8544,11 +8582,11 @@ describe("control", () => {
       });
     });
 
-    describe("With only an invalid sensor reading (out of range) and every valve unheard for 16 min", () => {
+    describe("With only an invalid sensor reading (out of range) and every valve unheard for 121 min", () => {
       it("gives the network stale true", () => {
         const world = heatWorld({
           rooms: [
-            { id: BUILDER_ROOM, valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }], celsius: 99 },
+            { id: BUILDER_ROOM, valves: [{ id: HV1, heardAgoMs: 121 * MINUTE_MS }], celsius: 99 },
           ],
           networkMemory: { house: SETTLED_NETWORK },
         });
@@ -8570,12 +8608,12 @@ describe("control", () => {
         };
         const base = heatWorld({
           rooms: [
-            { id: BUILDER_ROOM, valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }], celsius: 20 },
+            { id: BUILDER_ROOM, valves: [{ id: HV1, heardAgoMs: 121 * MINUTE_MS }], celsius: 20 },
             {
               id: "bedroom",
-              valves: [{ id: HV2, heardAgoMs: 16 * MINUTE_MS }],
+              valves: [{ id: HV2, heardAgoMs: 121 * MINUTE_MS }],
               celsius: 20,
-              seenAgoMs: 16 * MINUTE_MS,
+              seenAgoMs: 121 * MINUTE_MS,
               scheduleId: "heated",
             },
           ],
@@ -8611,15 +8649,15 @@ describe("control", () => {
           rooms: [
             {
               id: BUILDER_ROOM,
-              valves: [{ id: HV1, heardAgoMs: 16 * MINUTE_MS }],
+              valves: [{ id: HV1, heardAgoMs: 121 * MINUTE_MS }],
               celsius: 20,
               heatNetwork: "a",
             },
             {
               id: "bedroom",
-              valves: [{ id: HV2, heardAgoMs: 16 * MINUTE_MS }],
+              valves: [{ id: HV2, heardAgoMs: 121 * MINUTE_MS }],
               celsius: 20,
-              seenAgoMs: 16 * MINUTE_MS,
+              seenAgoMs: 121 * MINUTE_MS,
               heatNetwork: "b",
             },
           ],
@@ -8632,7 +8670,7 @@ describe("control", () => {
       });
     });
 
-    describe("With stale inputs in Summer", () => {
+    describe("With stale inputs in Summer, stale_after 15 min", () => {
       it("gives the network off", () => {
         const heated: Schedule = {
           id: BUILDER_SCHEDULE,
@@ -8658,7 +8696,17 @@ describe("control", () => {
           saved: { house: ON_1H },
           networkMemory: { house: SETTLED_NETWORK },
         });
-        const result = tick(world);
+        // A 0.8.0 config may hold stale_after 15 min; under the 120 min default a live valve and a
+        // counted sensor are never both older than the limit.
+        const result = tick(
+          withConfig(world, (config) => ({
+            ...config,
+            settings: {
+              ...config.settings,
+              heatOutput: { ...config.settings.heatOutput, staleAfterMs: 15 * MINUTE_MS },
+            },
+          })),
+        );
         expect(requestOf(result).calling).toBe(true);
         expect(networkOf(result, "house")).toMatchObject({ stale: true, on: false });
       });
@@ -8725,7 +8773,7 @@ describe("control", () => {
     });
 
     describe("With a fresh memory (a start) and saved on", () => {
-      // The valve is not heard yet and shows off, and the sensor is 20 min old: stale, so the
+      // The valve is not heard yet and shows off, and the sensor is 130 min old: stale, so the
       // fail-safe would turn the network off, but it holds.
       const world = heatWorld({
         rooms: [
@@ -8733,7 +8781,7 @@ describe("control", () => {
             id: BUILDER_ROOM,
             valves: [{ id: HV1, heardAgoMs: null, mode: "off" }],
             celsius: 21,
-            seenAgoMs: 20 * MINUTE_MS,
+            seenAgoMs: 130 * MINUTE_MS,
           },
         ],
         networks: [ARMED_A],
@@ -9010,20 +9058,20 @@ describe("control", () => {
       return { ...world, links: { z2m: false, ha: true } };
     }
 
-    describe("With the z2m link down 30 min, sensors fresh, every room at its target, a on", () => {
+    describe("With the z2m link down 121 min, sensors fresh, every room at its target, a on", () => {
       it("turns a off after min_on with reason idle", () => {
         const world = linkDownWorld(20);
         const first = tick(world);
         expect(networkOf(first, "a")).toMatchObject({ on: true, reason: "start_hold" });
-        const result = tick(seenNow(next(world, first, 30 * MINUTE_MS)));
+        const result = tick(seenNow(next(world, first, 121 * MINUTE_MS)));
         expect(networkOf(result, "a")).toMatchObject({ on: false, reason: "idle" });
       });
     });
 
-    describe("With the z2m link down 30 min, sensors fresh, a room 1 °C below target", () => {
+    describe("With the z2m link down 121 min, sensors fresh, a room 1 °C below target", () => {
       const world = linkDownWorld(19);
       const first = tick(world);
-      const result = tick(seenNow(next(world, first, 30 * MINUTE_MS)));
+      const result = tick(seenNow(next(world, first, 121 * MINUTE_MS)));
       it("keeps calling below_target", () => {
         expect(requestOf(result)).toMatchObject({
           calling: true,

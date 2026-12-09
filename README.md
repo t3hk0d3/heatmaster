@@ -1111,9 +1111,10 @@ The output then follows the want with these timings, per network:
 
 Heatmaster needs fresh readings to judge. A network's inputs are **stale** when none of the rooms
 with a valve in it, outside a season hold, has had a fresh sensor reading or valve report for
-`settings.heat_output.stale_after_min` (15 to 60, default 15; valves report up to 11 minutes
-apart). While stale, the want is replaced: **on** if heating is allowed (see [Seasons](#seasons))
-and at least one valve of the network is known not to be `off`, otherwise off. The minimum times
+`settings.heat_output.stale_after_min` (15 to 240, default 120). A fed valve in a steady room reports
+only about every 30 minutes, and a room sensor that reports only on change can be silent for most of
+an hour, so a short limit makes a healthy network flap; 60 or more is advised. While stale, the want is
+replaced: **on** if heating is allowed (see [Seasons](#seasons)) and at least one valve of the network is known not to be `off`, otherwise off. The minimum times
 still apply. The problem `heat_fail_safe` is raised for as long as the inputs are stale outside
 the start hold, whatever reason the network shows: the fail-safe may hold it off, or a timing may
 hold it. It is critical, or a warning when the network has no outputs. The page says so on the
@@ -1206,7 +1207,7 @@ settings:
     threshold_c: 0.3
     running_debounce_min: 2
   heat_output:
-    stale_after_min: 15
+    stale_after_min: 120
     min_rooms: 1
     on_delay_s: 30
     min_on_min: 5

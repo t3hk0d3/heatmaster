@@ -1644,16 +1644,23 @@ describe("validation", () => {
       it("gives settings.frostFloorC 5", () => {
         expect(config().settings.frostFloorC).toBe(5);
       });
-      it("gives settings.heatOutput min_rooms 1, on_delay 30 s, min_on 5 min, min_off 5 min, max_on 6 h, stale_after 15 min", () => {
+      it("gives settings.heatOutput min_rooms 1, on_delay 30 s, min_on 5 min, min_off 5 min, max_on 6 h, stale_after 120 min", () => {
         expect(config().settings.heatOutput).toEqual({
           minRooms: 1,
           onDelayMs: 30 * 1000,
           minOnMs: 5 * 60 * 1000,
           minOffMs: 5 * 60 * 1000,
           maxOnMs: 6 * 60 * 60 * 1000,
-          staleAfterMs: 15 * 60 * 1000,
+          staleAfterMs: 120 * 60 * 1000,
         });
       });
+      it.each([15, 240])(
+        "accepts stale_after_min %j (15: a 0.8.0/0.8.1 config stays valid)",
+        (minutes) => {
+          const parsed = validateConfig(withSetting(["heat_output", "stale_after_min"], minutes));
+          expect(parsed.settings.heatOutput.staleAfterMs).toBe(minutes * 60 * 1000);
+        },
+      );
       it("gives no heat networks, no valve entries and no default network", () => {
         expect(config().heatNetworks).toEqual([]);
         expect(config().valves.size).toBe(0);
@@ -1855,13 +1862,13 @@ describe("validation", () => {
       );
     });
 
-    describe("With each range's upper edge + 1 (on_delay_s 601, min_on_min 61, min_off_min 61, max_on_min 1441, stale_after_min 61, min_rooms 21, running_debounce_min 16, threshold_c 2.1, frost_floor_c 10.1), in settings or a network", () => {
+    describe("With each range's upper edge + 1 (on_delay_s 601, min_on_min 61, min_off_min 61, max_on_min 1441, stale_after_min 241, min_rooms 21, running_debounce_min 16, threshold_c 2.1, frost_floor_c 10.1), in settings or a network", () => {
       it.each([
         ...ranged(["heat_output", "on_delay_s"], 601),
         ...ranged(["heat_output", "min_on_min"], 61),
         ...ranged(["heat_output", "min_off_min"], 61),
         ...ranged(["heat_output", "max_on_min"], 1441),
-        ...ranged(["heat_output", "stale_after_min"], 61),
+        ...ranged(["heat_output", "stale_after_min"], 241),
         ...ranged(["heat_output", "min_rooms"], 21),
         ...ranged(["heat_demand", "running_debounce_min"], 16),
         ...ranged(["heat_demand", "threshold_c"], 2.1),
@@ -1977,7 +1984,7 @@ describe("validation", () => {
           min_on_min: 5,
           min_off_min: 5,
           max_on_min: 360,
-          stale_after_min: 15,
+          stale_after_min: 120,
         });
       });
       it("writes no heat_networks, no valves, no heat_network and no heat_request", () => {

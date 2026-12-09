@@ -501,7 +501,7 @@ export const DEFAULT_HEAT_OUTPUT: HeatOutputDefaults = {
   minOnMs: 5 * 60 * 1000,
   minOffMs: 5 * 60 * 1000,
   maxOnMs: 6 * 60 * 60 * 1000,
-  staleAfterMs: 15 * 60 * 1000,
+  staleAfterMs: 120 * 60 * 1000,
 };
 
 /** The id of the implicit network that shows demand while no network is configured. */

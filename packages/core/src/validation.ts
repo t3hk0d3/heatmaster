@@ -1183,7 +1183,7 @@ function parseHeatOutputDefaults(report: Report, path: string, value: unknown): 
     at(path, "stale_after_min"),
     read(obj, "stale_after_min"),
     15,
-    60,
+    240,
   );
   const out: HeatOutputDefaults = {
     minRooms: patch.minRooms ?? defaults.minRooms,

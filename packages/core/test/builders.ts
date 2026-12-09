@@ -396,7 +396,7 @@ const arbHeatOutputDefaults: fc.Arbitrary<HeatOutputDefaults> = fc.record({
   minOnMs: minutes(0, 30),
   minOffMs: minutes(0, 60),
   maxOnMs: minutes(30, 1440),
-  staleAfterMs: minutes(15, 60),
+  staleAfterMs: minutes(15, 240),
 });
 
 const NETWORK_IDS = ["a", "b", "boiler_a", "wing2"] as const;

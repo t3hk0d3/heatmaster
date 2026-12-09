@@ -22,7 +22,9 @@ const NOW = 1_800_000_000_000;
 const SECOND_MS = 1000;
 const MINUTE_MS = 60 * SECOND_MS;
 const HOUR_MS = 60 * MINUTE_MS;
-const STALE_AFTER_MS = 15 * MINUTE_MS;
+const STALE_AFTER_MS = 120 * MINUTE_MS;
+/** A short stale_after, so a hold that outlasts it can be walked minute by minute. */
+const SHORT_STALE_AFTER_MS = 15 * MINUTE_MS;
 const TIMING: HeatTiming = {
   minRooms: 1,
   onDelayMs: 30 * SECOND_MS,
@@ -112,33 +114,33 @@ function command(
 
 describe("heat-output", () => {
   describe("inputsStale", () => {
-    describe("With one room observed 14 min ago, stale_after 15 min", () => {
+    describe("With one room observed 119 min ago, stale_after 120 min", () => {
       it("is false", () => {
-        expect(inputsStale([observed(14 * MINUTE_MS)], STALE_AFTER_MS, NOW)).toBe(false);
+        expect(inputsStale([observed(119 * MINUTE_MS)], STALE_AFTER_MS, NOW)).toBe(false);
       });
     });
-    describe("With every room observed 16 min ago", () => {
+    describe("With every room observed 121 min ago", () => {
       it("is true", () => {
-        const rooms = [observed(16 * MINUTE_MS), observed(16 * MINUTE_MS)];
+        const rooms = [observed(121 * MINUTE_MS), observed(121 * MINUTE_MS)];
         expect(inputsStale(rooms, STALE_AFTER_MS, NOW)).toBe(true);
       });
     });
-    describe("With a room never observed and another 16 min ago", () => {
+    describe("With a room never observed and another 121 min ago", () => {
       it("is true", () => {
-        const rooms = [observed(undefined), observed(16 * MINUTE_MS)];
+        const rooms = [observed(undefined), observed(121 * MINUTE_MS)];
         expect(inputsStale(rooms, STALE_AFTER_MS, NOW)).toBe(true);
       });
     });
-    describe("With a season-held room observed now and the other 16 min ago", () => {
+    describe("With a season-held room observed now and the other 121 min ago", () => {
       it("is true", () => {
-        const rooms = [observed(0, { seasonHeld: true }), observed(16 * MINUTE_MS)];
+        const rooms = [observed(0, { seasonHeld: true }), observed(121 * MINUTE_MS)];
         expect(inputsStale(rooms, STALE_AFTER_MS, NOW)).toBe(true);
       });
     });
     describe("With every room season-held", () => {
       it("is false", () => {
         const rooms = [
-          observed(16 * MINUTE_MS, { seasonHeld: true }),
+          observed(121 * MINUTE_MS, { seasonHeld: true }),
           observed(undefined, { seasonHeld: true }),
         ];
         expect(inputsStale(rooms, STALE_AFTER_MS, NOW)).toBe(false);
@@ -189,16 +191,22 @@ describe("heat-output", () => {
     describe("After a z2m link_up 15 min ago with a valve still unknown", () => {
       it("stops holding", () => {
         const memory = network({ holdSince: NOW - 15 * MINUTE_MS });
-        expect(heatHold(memory, false, true, STALE_AFTER_MS, NOW).holding).toBe(false);
+        expect(heatHold(memory, false, true, SHORT_STALE_AFTER_MS, NOW).holding).toBe(false);
       });
     });
-    describe("With the link flapping every 5 min, never fully decided, for 20 min", () => {
+    describe("With the link flapping every 5 min, never fully decided, for 20 min, stale_after 15 min", () => {
       it("stops holding after stale_after from the first holdSince", () => {
         let memory: HeatNetworkMemory = network();
         const holding: boolean[] = [];
         for (let minute = 0; minute <= 20; minute++) {
           // Each link-up (every 5 min) makes every valve unknown; in between some stay unknown.
-          const result = heatHold(memory, false, true, STALE_AFTER_MS, NOW + minute * MINUTE_MS);
+          const result = heatHold(
+            memory,
+            false,
+            true,
+            SHORT_STALE_AFTER_MS,
+            NOW + minute * MINUTE_MS,
+          );
           holding.push(result.holding);
           memory = result.memory;
         }
@@ -223,14 +231,14 @@ describe("heat-output", () => {
     describe("With a fresh decided tick before, then inputs stale", () => {
       it("does not hold (fail-safe applies)", () => {
         const fresh = heatHold(network(), false, false, STALE_AFTER_MS, NOW);
-        const stale = heatHold(fresh.memory, true, false, STALE_AFTER_MS, NOW + 16 * MINUTE_MS);
+        const stale = heatHold(fresh.memory, true, false, STALE_AFTER_MS, NOW + 121 * MINUTE_MS);
         const input = house({ stale: true, holding: stale.holding, failSafeOn: true });
         const step = heatOutputStep(
           output(true, 10 * MINUTE_MS),
           stale.memory,
           input,
           TIMING,
-          NOW + 16 * MINUTE_MS,
+          NOW + 121 * MINUTE_MS,
         );
         expect([stale.holding, stale.memory.holdSince, step.reason]).toEqual([
           false,
