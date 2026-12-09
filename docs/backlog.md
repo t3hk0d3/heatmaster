@@ -207,3 +207,19 @@ Known follow-ups left after 0.8.0.
   HA heat-request entity does not list the implausible valves (the problem and the API do); the simulator has no
   property that a degraded room's valve reading still calls frost; two older heat-demand tests (silent valve,
   the 5.5/5.6 latch) no longer test their valve half.
+- **A network goes stale while its room is steady (0.8.1, live).** `stale_after` (15 min) is measured from the
+  room's last observation: a used sensor's `last_reported` and a managed valve's fresh `last_seen`. Heatmaster
+  subscribes only to `state_changed`, and a same-value sensor report sends no such event, so a steady room
+  sensor stops counting; a valve that reports rarely (its own sensor stuck) adds little. Live on Кабинет, network
+  `b` went stale three times in an hour (00:53:46, 01:11:46, 01:44:16 UTC) and raised the critical
+  `heat_fail_safe` each time, fresh again on the next report. The fail-safe kept the output on, so nothing
+  was lost, but the problem flaps. Options: subscribe to `state_reported` too, or measure freshness the way the
+  room temperature does (120 min). Not explained: the stale at 00:53:46 means nothing was heard after about
+  00:38:46, although Кабинет's override was set at 00:39:13 and again at 00:50:11, each of which should have
+  written to the valve.
+- **Own-entity check is too broad:** an output id starting with `heatmaster_` is refused even for
+  `input_boolean`, which Heatmaster never publishes (`input_boolean.heatmaster_test_boiler_a` was refused).
+- **`in_sync` for an `auto` valve off its week (0.8.1, live):** the mancave TRVZB sat at `auto` 23.5 after an
+  override ended, with the week at 18 for that time, and Heatmaster showed it `in_sync`. An `auto` valve whose
+  setpoint matches no value of its week near `heardAt` should be out of sync (and fixed by `heat` at the target
+  and then `auto`, which worked by hand).

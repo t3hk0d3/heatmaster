@@ -249,3 +249,42 @@ was recorded with its `child_lock` and `last_seen`.
   answered `LOCK` on both valves.
 - Seen: Zigbee2MQTT's cache can show a lock the valve no longer holds; only a `get` shows it, which
   is why `child_lock` is in the refresh.
+
+## Plan 4a (0.8.0, 0.8.1): heat networks, room Кабинет (2026-12-08/09, UTC)
+
+Кабинет holds one valve, `heating/mancave` (TRVZB). No boiler is wired: the outputs were two test helpers,
+`input_boolean.test_boiler_a` and `input_boolean.test_boiler_b`, created for the check and deleted after it.
+
+- Release 0.8.0: tag `v0.8.0` built and published; `main` fast-forwarded. App backup `81f2e26d` (0.7.0)
+  taken first.
+- Found at install: Кабинет called `frost_floor` at once. The valve's own sensor has read 4 °C since
+  2026-12-04 16:52 (a `get` answered 4 too) while the room sensor read 21.2 °C. With a boiler armed, that
+  would have heated without end. Fixed in 0.8.1: with a fresh room sensor, only the room temperature
+  decides the frost floor, and a live valve more than 8 °C below it is `valve_temperature_implausible`
+  and its heating is ignored.
+- Release 0.8.1 (00:26): no frost call; the only problem was `valve_temperature_implausible`.
+- Two networks, `a` (the default) and `b`, applied unarmed (00:27:22): `binary_sensor.heatmaster_a_heat_demand`
+  and `_b_` appeared, the implicit house entity went away, and `heat_output_not_armed` was raised for both.
+  - Override 23.5 (00:27:33): `a` wanted heat from 00:28:16 (the 30 s on-delay plus a tick). Neither helper
+    changed in 10 min.
+  - `a` armed (00:37:43): helper A on at 00:37:43.8.
+  - Override cleared (00:38:19): helper A off at 00:38:18.1, its 5 min minimum on long past.
+  - Override set again (00:39:13): helper A on at 00:43:46.6, held by the 5 min minimum off after 00:38:18.
+  - Override cleared (00:44:52): helper A off at 00:48:46.6, exactly the minimum on after it went on.
+- A valve entry (00:50): `z2m:0xc09b9efffeae3e00` → `b`. The valve showed network `b` from `valve`. With `b`
+  armed and the override set (00:50:11), helper B went on at 00:50:41.4 and helper A stayed off.
+  - An apply that removed `b`'s output was refused with 409 `heat_network_armed`.
+  - Helper B switched off by hand (00:51:31.4): back on at 00:51:46.6; no `heat_output_not_following`.
+- Stale check, one hour with both networks armed and `b` on (00:53–01:53): **failed**. `b` went stale at
+  00:53:46, 01:11:46 and 01:44:16, each time raising the critical `heat_fail_safe` with reason `fail_safe`,
+  and was fresh again at 00:56:20 and 01:20:13. Each stale came 15 min after the room's last observation
+  (the room sensor changed only once, at 01:29:11, 21.5 → 21.4 °C). The fail-safe kept helper B on, so the
+  output did not change. Cause and options: `docs/backlog.md`, "A network goes stale while its room is
+  steady". `a`, with no rooms, stayed idle and fresh.
+- End (01:54): override deleted, both networks disarmed, the original config applied (revision 28, no
+  networks or valve entries), both helpers deleted. The implicit `binary_sensor.heatmaster_heat_demand` was
+  back (off), network `house`. The only problem left is `valve_temperature_implausible`.
+- Found at the end: the valve went to `auto` but kept 23.5 (a `get` at 01:55:53 and 01:58:14), and
+  Heatmaster showed it `in_sync` at target 18. A fresh `auto` (01:59:15) and the same week re-written in
+  one message (01:59:56) left it at 23.5. Setting 18 by hand (`heat` 18, 02:01:07) and then `auto`
+  (02:01:26) left it at `auto` 18, `in_sync`. See `docs/device-notes.md` item 30 and `docs/backlog.md`.
