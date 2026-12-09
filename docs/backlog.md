@@ -209,3 +209,11 @@ Known follow-ups left after 0.8.0.
   the 5.5/5.6 latch) no longer test their valve half.
 - **Own-entity check is too broad:** an output id starting with `heatmaster_` is refused even for
   `input_boolean`, which Heatmaster never publishes (`input_boolean.heatmaster_test_boiler_a` was refused).
+- **A lost TRVZB day write shows as thermostat corrections (0.8.2):** when Zigbee2MQTT's cache shows the new
+  days but the valve still runs its old week, its old-week value is off its point, so it gets paced `heat` /
+  `auto` corrections (about 7 publishes a day) and `setting_not_holding` on the thermostat, while the real
+  fault is the week, which only the daily re-check re-sends. Prefer a week resend when the off-point value is
+  in `previousPoints`.
+- **Stale at 00:53:46 in the 2026-12-09 live check:** overrides at 00:39 and 00:50 should have written to the
+  valve, but nothing was heard from it after about 00:38:46. Likely, not proven: five override changes in
+  23 minutes spent the valve's heating-write tokens, so those writes were held.

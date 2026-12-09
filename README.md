@@ -210,10 +210,12 @@ The two models behave differently, so the rules differ:
 **A TRVZB in `auto` off its week.** On its schedule a TRVZB is in sync only while its setpoint is a
 value its week has in force within 2 minutes of its report. A report less than 10 seconds after a mode
 or setpoint write, or less than 2 minutes after a week write, is not judged by its setpoint: the valve
-may still be taking it. A TRVZB that stays at another value (`auto` alone does not always move it) is
+may still be taking it. Nor is a message the valve did not send itself, such as Zigbee2MQTT's echo of
+a setpoint set in Home Assistant: the valve's own answer decides, so a person's change is adopted as
+before. A TRVZB that stays at another value (`auto` alone does not always move it) is
 written `heat` at the value in force and then, on a later tick, `auto`, which takes the week's value.
-Both writes are paced like any other, and a valve that never takes them shows "does not keep its
-thermostat".
+Both writes are paced like any other, and count as one write when the valve takes them; a valve that
+never takes them shows "does not keep its mode and target temperature".
 
 **The 10-second settle.** After an override or off starts, from any source, no mode or setpoint is
 written to any of the room's valves for 10 seconds, so a knob turned several clicks, or a slider
@@ -1124,10 +1126,11 @@ with a valve in it, outside a season hold, has had a fresh sensor reading or val
 reports only about every 30 minutes, and a room sensor that reports only on change can be silent for
 most of an hour, so a short limit makes a healthy network flap; 60 or more is advised. While stale,
 the want is replaced: **on** if heating is allowed (see [Seasons](#seasons)) and at least one valve
-of the network is known not to be `off`, otherwise off. The minimum times still apply. The problem `heat_fail_safe` is raised for as long as the inputs are stale outside
-the start hold, whatever reason the network shows: the fail-safe may hold it off, or a timing may
-hold it. It is critical, or a warning when the network has no outputs. The page says so on the
-network's block, and the API carries `stale`.
+of the network is known not to be `off`, otherwise off. The minimum times still apply. The problem
+`heat_fail_safe` is raised for as long as the inputs are stale outside the start hold, whatever
+reason the network shows: the fail-safe may hold it off, or a timing may hold it. It is critical, or
+a warning when the network has no outputs. The page says so on the network's block, and the API
+carries `stale`.
 
 #### The start hold
 
