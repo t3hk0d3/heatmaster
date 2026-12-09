@@ -3,6 +3,7 @@ import {
   BUCKET,
   DEFAULT_HEAT_OUTPUT,
   HEAT_OUTPUT_REPEAT_MS,
+  NOT_HOLDING_AFTER,
   REFILL_MS,
   SCHEDULE,
   START_TOKENS,
@@ -362,6 +363,8 @@ describe("scenarios", () => {
       it("after 2 h it is reported silent (from 2 h 30 s on the 30 s grid), and it is not asked again", () => {
         const { sim } = build({ rooms: [{ id: "r1", valves: [[A, "trvzb"]] }] });
         sim.valve(valveIdOf(A)).setPolicy(() => "lose");
+        // At 17, off its week, it moves first at 06:30, so that is the first time it speaks.
+        sim.valve(valveIdOf(A)).setup({ setpoint: 17 });
         sim.step(0);
         sim.runTo(VALVE_SILENT_AFTER_MS);
         expect(problemKinds(sim)).not.toContain("valve_silent");
@@ -771,18 +774,36 @@ describe("scenarios", () => {
         return built;
       }
 
-      it("the bridge shows the new days and nothing is written again that day", () => {
+      /** The publishes that carry days. */
+      function dayWrites(sim: SimDriver, id: string): { at: number; keys: SettingKey[] }[] {
+        return published(sim, id).filter((w) => w.keys.includes("day_mon"));
+      }
+
+      it("the bridge shows the new days and the days are not written again that day", () => {
         const { sim } = run(23 * HOUR_MS);
         const id = valveIdOf(A);
-        expect(published(sim, id)).toHaveLength(1);
+        expect(dayWrites(sim, id)).toHaveLength(1);
         expect(sim.bridge.cache(id)[Z2M_DAY_PAYLOAD.mon]).toBe(wantedTexts(sim, "r1", "trvzb").mon);
         expect(sim.valve(id).truth().schedules[1]).toEqual(factoryWeek("trvzb"));
+      });
+
+      it("the valve, in auto off its week, gets only paced corrections (heat at the value in force, then auto) and setting_not_holding", () => {
+        const { sim } = run(23 * HOUR_MS);
+        const id = valveIdOf(A);
+        const thermostat = published(sim, id).filter((w) => !w.keys.includes("day_mon"));
+        for (const write of thermostat) {
+          expect(["system_mode", "setpoint"]).toEqual(expect.arrayContaining(write.keys));
+        }
+        // Plan 1's pacing: tokens and backoff.
+        expect(thermostat.length).toBeGreaterThanOrEqual(NOT_HOLDING_AFTER);
+        expect(thermostat.length).toBeLessThanOrEqual(BUCKET + 23 * (HOUR_MS / REFILL_MS));
+        expect(problemKinds(sim)).toContain("setting_not_holding");
       });
 
       it("when the group is 24 h old it is marked, and once the valve was heard (it is asked if it does not speak by itself) the seven days are published in full", () => {
         const { sim } = run(27 * HOUR_MS);
         const id = valveIdOf(A);
-        const writes = published(sim, id);
+        const writes = dayWrites(sim, id);
         expect(writes).toHaveLength(2);
         expect(writes[1]?.keys).toEqual(SEVEN_DAYS);
         expect(writes[1]?.at).toBeGreaterThanOrEqual(24 * 3600);

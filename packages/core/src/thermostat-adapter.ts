@@ -6,11 +6,24 @@ import type { Thermostat, ThermostatSeen, ThermostatWanted } from "./thermostat.
  * the week the valve runs; `pointValues` are every temperature in force near the report's time.
  * Each is undefined when no such week applies. Temperatures are clamped and rounded as setpoints.
  */
-export type AdapterContext = Readonly<{
+export type WeekContext = Readonly<{
   inForce: number | undefined;
   weekValues: ReadonlySet<number> | undefined;
   pointValues: ReadonlySet<number> | undefined;
 }>;
+
+/**
+ * What the core tells an adapter: the valve's week (`WeekContext`), and how long after the
+ * newest thermostat write (`afterThermostatWriteMs`) and the newest schedule write
+ * (`afterScheduleWriteMs`) to the valve its report was heard; negative when heard before it,
+ * undefined without a report time or a recorded write. Both compare stable facts, never the tick's
+ * now.
+ */
+export type AdapterContext = WeekContext &
+  Readonly<{
+    afterThermostatWriteMs: number | undefined;
+    afterScheduleWriteMs: number | undefined;
+  }>;
 
 /**
  * Every difference between valve models in the `thermostat` group (R24).
@@ -18,11 +31,19 @@ export type AdapterContext = Readonly<{
  *   clamps it).
  * - `matches`: the valve shows the expected state, so a write is confirmed and no write is needed.
  * - `explains`: what the valve shows is Heatmaster's own doing; it holds whenever `matches` does.
+ * - `correction`: asked only when the valve does not match `expected`: the state to write instead
+ *   of it, because a write of `expected` would not move the valve; undefined writes `expected`.
+ *   The next tick writes `expected` once the valve shows the correction, which never matches it.
  */
 export type ThermostatAdapter = Readonly<{
   wanted: (thermostat: Thermostat, ctx: AdapterContext) => ThermostatWanted;
   matches: (expected: ThermostatWanted, seen: ThermostatSeen, ctx: AdapterContext) => boolean;
   explains: (expected: ThermostatWanted, seen: ThermostatSeen, ctx: AdapterContext) => boolean;
+  correction: (
+    expected: ThermostatWanted,
+    seen: ThermostatSeen,
+    ctx: AdapterContext,
+  ) => ThermostatWanted | undefined;
 }>;
 
 /**

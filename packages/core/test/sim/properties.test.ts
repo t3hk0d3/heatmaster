@@ -1990,7 +1990,7 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       );
     });
 
-    describe("With a TRVZB captured in auto with setpoint 17, set to heat at 22 by a person, then removed from its room", () => {
+    describe("With a TRVZB captured in auto at its week's value in force, 16, set to heat at 22 by a person, then removed from its room", () => {
       const plan: FaultPlan = {
         initial,
         steps: [
@@ -2003,14 +2003,14 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         ],
       };
       it(
-        "a valve captured in auto with setpoint 17 ends in auto, whatever its setpoint",
+        "a valve captured in auto with setpoint 16 ends in auto, whatever its setpoint",
         () => {
           const { report, rig } = execute(plan);
           nothingBroken(report);
           const released = rig.sim
             .ledger()
             ?.released.find((r) => r.record.valveId === VALVE_IDS[0]);
-          expect(released?.record.originals).toMatchObject({ system_mode: "auto", setpoint: 17 });
+          expect(released?.record.originals).toMatchObject({ system_mode: "auto", setpoint: 16 });
           expect(rig.sim.valve(VALVE_IDS[0]).truth().mode).toBe("auto");
         },
         PLAN_MS,

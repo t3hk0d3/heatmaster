@@ -551,7 +551,13 @@ describe("desired", () => {
           origin: { source: "api", valveId: undefined },
           since: T0,
         } as const;
-        const ctx = { inForce: undefined, weekValues: undefined, pointValues: undefined };
+        const ctx = {
+          inForce: undefined,
+          weekValues: undefined,
+          pointValues: undefined,
+          afterThermostatWriteMs: undefined,
+          afterScheduleWriteMs: undefined,
+        };
         expect(thermostatWanted(TRV_ZBT, override, ctx).setpoint).toBe(30);
       });
     });

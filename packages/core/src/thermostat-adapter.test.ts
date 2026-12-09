@@ -1,26 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { makeThermostat } from "../test/builders.ts";
 import { TRV_ZBT_THERMOSTAT } from "./profiles/sonoff-trv-zbt.ts";
-import { TRVZB_THERMOSTAT } from "./profiles/sonoff-trvzb.ts";
+import { AUTO_SETTLE_MS, TRVZB_THERMOSTAT } from "./profiles/sonoff-trvzb.ts";
+import { SCHEDULE_SKEW_MS } from "./desired.ts";
 import { SCHEDULE } from "./thermostat.ts";
 import type { ThermostatSeen, ThermostatWanted } from "./thermostat.ts";
 import { commonMatch } from "./thermostat-adapter.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
 import type { ValveMode } from "./settings.ts";
 
-/** No week known. */
+/** No week known, no write recorded. */
 const NO_WEEK: AdapterContext = {
   inForce: undefined,
   weekValues: undefined,
   pointValues: undefined,
+  afterThermostatWriteMs: undefined,
+  afterScheduleWriteMs: undefined,
 };
 
-/** A confirmed week of 17, 19 and 21, with 19 in force. */
+/** A confirmed week of 17, 19 and 21, with 19 in force; no write recorded. */
 const WEEK: AdapterContext = {
   inForce: 19,
   weekValues: new Set([17, 19, 21]),
   pointValues: new Set([19]),
+  afterThermostatWriteMs: undefined,
+  afterScheduleWriteMs: undefined,
 };
+
+/** The TRVZB's state on its schedule: `auto` alone. */
+const SCHEDULED_AUTO: ThermostatWanted = { mode: "auto", setpoint: undefined, scheduled: true };
 
 function expected(mode: ValveMode, setpoint?: number, scheduled = false): ThermostatWanted {
   return { mode, setpoint, scheduled };
@@ -100,12 +108,95 @@ describe("thermostat adapters", () => {
         });
       });
     });
-    describe("matches", () => {
-      describe("With expected auto and seen auto 17", () => {
-        it("true", () => {
+    describe("matches (wanted auto, scheduled)", () => {
+      describe("With the valve showing auto at a value of pointValues", () => {
+        it("matches", () => {
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 19), WEEK)).toBe(true);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues, heard 10 s or more after the last write", () => {
+        it("does not match", () => {
+          const ctx = { ...WEEK, afterThermostatWriteMs: AUTO_SETTLE_MS };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(false);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues and no write recorded", () => {
+        it("does not match", () => {
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), WEEK)).toBe(false);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues, heard less than 10 s after the last write", () => {
+        it("matches (the echo of the auto write)", () => {
+          const ctx = { ...WEEK, afterThermostatWriteMs: AUTO_SETTLE_MS - 1 };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(true);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues, heard before the last write", () => {
+        it("matches (the report says nothing of the write)", () => {
+          const ctx = { ...WEEK, afterThermostatWriteMs: -60 * 1000 };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(true);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues, heard less than 2 min after the last schedule write", () => {
+        it("matches (the valve takes a new week up to 40 s late)", () => {
+          const ctx = { ...WEEK, afterScheduleWriteMs: SCHEDULE_SKEW_MS - 1 };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(true);
+        });
+      });
+      describe("With the valve showing auto at a value not in pointValues, heard 2 min or more after the last schedule write", () => {
+        it("does not match", () => {
+          const ctx = { ...WEEK, afterScheduleWriteMs: SCHEDULE_SKEW_MS };
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), ctx)).toBe(false);
+        });
+      });
+      describe("With pointValues undefined (week unconfirmed)", () => {
+        it("matches, as before", () => {
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("auto", 23.5), NO_WEEK)).toBe(true);
+        });
+      });
+      describe("With the valve showing heat at the scheduled value", () => {
+        it("does not match (mode differs), as before", () => {
+          expect(TRVZB_THERMOSTAT.matches(SCHEDULED_AUTO, seen("heat", 19), WEEK)).toBe(false);
+        });
+      });
+    });
+    describe("matches (wanted auto, not scheduled)", () => {
+      describe("With the valve showing auto at a value not in pointValues", () => {
+        it("matches, as before", () => {
+          expect(TRVZB_THERMOSTAT.matches(expected("auto", 23.5), seen("auto", 23.5), WEEK)).toBe(
+            true,
+          );
+        });
+      });
+    });
+    describe("correction", () => {
+      describe("With wanted auto on its schedule, the valve showing auto 23.5 and 19 in force", () => {
+        it("heat at 19, not scheduled", () => {
+          expect(TRVZB_THERMOSTAT.correction(SCHEDULED_AUTO, seen("auto", 23.5), WEEK)).toEqual(
+            expected("heat", 19),
+          );
+        });
+      });
+      describe("With the valve showing heat 23.5", () => {
+        it("undefined: auto alone moves it", () => {
           expect(
-            TRVZB_THERMOSTAT.matches(expected("auto", undefined, true), seen("auto", 17), WEEK),
-          ).toBe(true);
+            TRVZB_THERMOSTAT.correction(SCHEDULED_AUTO, seen("heat", 23.5), WEEK),
+          ).toBeUndefined();
+        });
+      });
+      describe("With inForce undefined", () => {
+        it("undefined", () => {
+          const ctx = { ...WEEK, inForce: undefined };
+          expect(
+            TRVZB_THERMOSTAT.correction(SCHEDULED_AUTO, seen("auto", 23.5), ctx),
+          ).toBeUndefined();
+        });
+      });
+      describe("With wanted heat 22", () => {
+        it("undefined", () => {
+          expect(
+            TRVZB_THERMOSTAT.correction(expected("heat", 22), seen("auto", 23.5), WEEK),
+          ).toBeUndefined();
         });
       });
     });
@@ -195,11 +286,28 @@ describe("thermostat adapters", () => {
           ).toBe(true);
         });
       });
+      describe("With auto at a manual setpoint inside its week values, written a minute ago", () => {
+        it("matches, unchanged", () => {
+          const ctx = { ...WEEK, afterThermostatWriteMs: 60 * 1000 };
+          expect(
+            TRV_ZBT_THERMOSTAT.matches(expected("auto", 19, true), seen("auto", 21), ctx),
+          ).toBe(true);
+        });
+      });
       describe("With expected auto 20.5 not scheduled (adopted) and seen auto 21, a value of its week", () => {
         it("false", () => {
           expect(TRV_ZBT_THERMOSTAT.matches(expected("auto", 20.5), seen("auto", 21), WEEK)).toBe(
             false,
           );
+        });
+      });
+    });
+    describe("correction", () => {
+      describe("With expected auto 19 scheduled and seen auto 24, no value of its week", () => {
+        it("undefined: auto at the value in force holds it", () => {
+          expect(
+            TRV_ZBT_THERMOSTAT.correction(expected("auto", 19, true), seen("auto", 24), WEEK),
+          ).toBeUndefined();
         });
       });
     });

@@ -57,6 +57,8 @@ export const TRV_ZBT_THERMOSTAT: ThermostatAdapter = {
     (commonMatch(expected, seen) === undefined &&
       !expected.scheduled &&
       holds(ctx.pointValues, seen.setpoint)),
+  // `auto` with the value in force replaces a held value by itself (M15).
+  correction: () => undefined,
 };
 
 /**

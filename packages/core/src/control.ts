@@ -1516,7 +1516,8 @@ function todayHeld(
  * `heardAt` are `previousPoints`. The points near `heardAt` of the week last written to it, when
  * that is the desired week, are `writtenPoints`: it may run that week before a message confirms it.
  * While the room is in Vacation the adapter's week values are today's overlaid slot from now on
- * (`todayValues`, H12); the saved week keeps the whole week's.
+ * (`todayValues`, H12); the saved week keeps the whole week's. The adapter is also told how long
+ * after the newest thermostat and schedule writes the report was heard (`afterWrite`).
  */
 function judgedValve(
   valveId: string,
@@ -1531,14 +1532,15 @@ function judgedValve(
   const saved = expectation?.roomId === plan.room.id ? expectation.week : undefined;
   const confirmed = confirmedWeek(spec, vm, state, days);
   const key = weekKey(days);
-  const context: AdapterContext = thermostatContext(
-    spec,
-    confirmed,
-    usableSavedWeek(spec, state, saved),
-    days,
-    state?.heardAt,
-    now,
-  );
+  const heardAt = state?.heardAt;
+  const context: AdapterContext = {
+    ...thermostatContext(spec, confirmed, usableSavedWeek(spec, state, saved), days, heardAt, now),
+    afterThermostatWriteMs: afterWrite(
+      heardAt,
+      newestWrite(vm, "thermostat", expectation?.sent[0]?.at),
+    ),
+    afterScheduleWriteMs: afterWrite(heardAt, newestWrite(vm, "schedule", undefined)),
+  };
   const values = context.weekValues;
   // H12: in Vacation only today's overlaid slot from now on counts as the valve's week, so a knob
   // turned to a value of the normal week is seen as a change.
@@ -1573,6 +1575,28 @@ function judgedValve(
   };
 }
 
+/**
+ * The instant of the newest write of `group` recorded in the valve's memory, or `sentAt` (a write
+ * the expectation keeps, which outlives the memory across a restart) when that is newer.
+ */
+function newestWrite(
+  vm: ValveMemory,
+  group: Group,
+  sentAt: number | undefined,
+): number | undefined {
+  const times = (vm.groups[group]?.writes ?? []).map((w) => w.at);
+  if (sentAt !== undefined) times.push(sentAt);
+  return times.length === 0 ? undefined : Math.max(...times);
+}
+
+/** How long after `writtenAt` a report heard at `heardAt` was heard; undefined without either. */
+function afterWrite(
+  heardAt: number | undefined,
+  writtenAt: number | undefined,
+): number | undefined {
+  return heardAt === undefined || writtenAt === undefined ? undefined : heardAt - writtenAt;
+}
+
 /** The week the valve's expectation saved for the room (R23), undefined for another room's. */
 function savedOfRoom(judged: JudgedValve, plan: RoomPlan): SavedWeek | undefined {
   const e = judged.expectation;
@@ -1595,12 +1619,13 @@ function followed(plan: RoomPlan, thermostat: Thermostat): Thermostat {
 /**
  * What a managed valve of a planned room is wanted at for the room's state: its frost protection,
  * always; and, while the state is readable, its mode and setpoint (`wanted`) with the adapter's
- * verdict on what it shows (`matches`, undefined without a state). While the room's opening holds
- * its valves, the mode and setpoint are the window's (W3); else, while the season's hold holds
- * them, the hold's (S7); else, while the Away hold holds them, `frost_heat` at the Away °C (D1);
- * otherwise the thermostat's (`followed`). In Vacation a valve that follows the schedule and whose
- * today's day must be held for the overlaid one (`todayHeld`, `vm` having noted this tick's days)
- * is held the same way at the Vacation °C (H10).
+ * verdict on what it shows (`matches`, undefined without a state) and, where it does not match,
+ * the adapter's `correction`, written in place of `wanted` (`forWrite`). While the room's opening
+ * holds its valves, the mode and setpoint are the window's (W3); else, while the season's hold
+ * holds them, the hold's (S7); else, while the Away hold holds them, `frost_heat` at the Away °C
+ * (D1); otherwise the thermostat's (`followed`). In Vacation a valve that follows the schedule and
+ * whose today's day must be held for the overlaid one (`todayHeld`, `vm` having noted this tick's
+ * days) is held the same way at the Vacation °C (H10).
  */
 function thermostatPart(
   spec: ValveSpec,
@@ -1613,10 +1638,11 @@ function thermostatPart(
   desired: Desired;
   wanted: ThermostatWanted | undefined;
   matches: boolean | undefined;
+  correction: ThermostatWanted | undefined;
 }> {
   const frost = frostDesired(spec, plan.frost);
   if (plan.thermostat === undefined || judged === undefined) {
-    return { desired: frost, wanted: undefined, matches: undefined };
+    return { desired: frost, wanted: undefined, matches: undefined, correction: undefined };
   }
   const { window, season, house } = plan;
   const thermostat = followed(plan, plan.thermostat);
@@ -1632,12 +1658,24 @@ function thermostatPart(
   ) {
     wanted = windowWanted(spec, "frost_heat", house.celsius);
   } else wanted = thermostatWanted(spec, thermostat, judged.ctx);
+  const matches =
+    state === undefined ? undefined : spec.thermostat.matches(wanted, judged.seen, judged.ctx);
   return {
     desired: { ...frost, ...thermostatDesired(wanted) },
     wanted,
-    matches:
-      state === undefined ? undefined : spec.thermostat.matches(wanted, judged.seen, judged.ctx),
+    matches,
+    correction:
+      matches === false ? spec.thermostat.correction(wanted, judged.seen, judged.ctx) : undefined,
   };
+}
+
+/**
+ * The desired values a write carries: `desired`, with the thermostat group's taken from the
+ * adapter's `correction` when there is one. Only the write changes: the group's desired key stays
+ * the wanted state's, so its writes count toward `setting_not_holding` as one value.
+ */
+function forWrite(desired: Desired, correction: ThermostatWanted | undefined): Desired {
+  return correction === undefined ? desired : { ...desired, ...thermostatDesired(correction) };
 }
 
 /**
@@ -1722,21 +1760,22 @@ function matched(
 
 /**
  * The expectation after the tick: confirmed where the valve matches `wanted`, and, when the tick
- * publishes the thermostat group to it, the write first in `sent` (an equal one dropped, at most
- * `SENT_KEPT`) with what the valve showed.
+ * publishes the thermostat group to it, the state it carries (`published`: `wanted` or the
+ * adapter's correction) first in `sent` (an equal one dropped, at most `SENT_KEPT`) with what the
+ * valve showed, so the valve showing it is Heatmaster's own doing.
  */
 function nextExpectation(
   judged: JudgedValve,
   e: ValveExpectation,
   wanted: ThermostatWanted,
   matches: boolean | undefined,
-  published: boolean,
+  published: ThermostatWanted | undefined,
   nowMs: number,
 ): ValveExpectation {
   const next = matches === true ? matched(judged, e, wanted) : e;
-  if (!published) return next;
-  const write: SentWrite = { wanted, at: nowMs, from: judged.seen };
-  const sent = [write, ...next.sent.filter((s) => !sameWanted(s.wanted, wanted))];
+  if (published === undefined) return next;
+  const write: SentWrite = { wanted: published, at: nowMs, from: judged.seen };
+  const sent = [write, ...next.sent.filter((s) => !sameWanted(s.wanted, published))];
   return { ...next, sent: sent.slice(0, SENT_KEPT) };
 }
 
@@ -1898,6 +1937,7 @@ function runValve(
   let desired: Desired = {};
   let wanted: ThermostatWanted | undefined;
   let matches: boolean | undefined;
+  let correction: ThermostatWanted | undefined;
   if (managedPlan !== undefined && week !== undefined) {
     const source = spec.externalSensor
       ? wantedSource(managedPlan.fresh, managedPlan.rm, vm, nowMs)
@@ -1913,11 +1953,12 @@ function runValve(
     vm = noteAll(vm, spec, own);
     wanted = part.wanted;
     matches = part.matches;
+    correction = part.correction;
   } else if (kind === "releasing") {
     desired = released;
     vm = noteAll(vm, spec, desired);
   }
-  const cands = candidates(spec, desired, state, vm, false, matches);
+  const cands = candidates(spec, forWrite(desired, correction), state, vm, false, matches);
   // While the room settles, its valves get no mode or setpoint write (R6).
   const settling = managedPlan?.settling === true;
   const markedDesired = spec.groups.some(
@@ -2069,7 +2110,7 @@ function runValve(
           thermostat.expectation,
           wanted,
           matches,
-          published,
+          published ? (correction ?? wanted) : undefined,
           nowMs,
         );
   // The week a schedule write carries is kept, so a lost one leaves the week before explained.
@@ -2890,6 +2931,7 @@ export function preview(world: World): readonly PlannedWrite[] {
     for (let round = 0; round < PREVIEW_ROUNDS; round++) {
       let desired: Desired = {};
       let matches: boolean | undefined;
+      let correction: ThermostatWanted | undefined;
       if (plan !== undefined) {
         const source = !spec.externalSensor
           ? undefined
@@ -2908,12 +2950,13 @@ export function preview(world: World): readonly PlannedWrite[] {
         desired = { ...desired, ...own };
         vm = noteAll(vm, spec, own);
         matches = part.matches;
+        correction = part.correction;
       } else if (record !== undefined) {
         desired = releaseDesired(spec, record);
         vm = noteAll(vm, spec, desired);
       }
       const settling = plan?.settling === true;
-      const first = candidates(spec, desired, state, vm, true, matches).find(
+      const first = candidates(spec, forWrite(desired, correction), state, vm, true, matches).find(
         (s) => !(settling && s.group === "thermostat"),
       );
       if (first === undefined) break;

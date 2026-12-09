@@ -297,6 +297,11 @@ export function createSimValve(options: SimValveOptions): SimValve {
     return week === undefined ? undefined : activePoint(week, zoned(nowMs + offsetMs)).temperature;
   };
 
+  // A TRVZB in auto shows its week's value in force (M1); only a setpoint given says otherwise.
+  if (model === "trvzb" && state.mode === "auto" && options.setpoint === undefined) {
+    state.setpoint = inForce(options.nowMs) ?? state.setpoint;
+  }
+
   /** In auto, the setpoint becomes the running week's value in force; true when it moved. */
   const takeSchedule = (nowMs: number): boolean => {
     const value = inForce(nowMs);
@@ -643,5 +648,10 @@ export function createSimValve(options: SimValveOptions): SimValve {
     if (change.select !== undefined) state.select = change.select;
     if (change.activeGroup !== undefined) state.activeGroup = change.activeGroup;
     if (change.days !== undefined) applyDays(change.days.group, change.days.texts);
+    // A TRVZB in auto shows its week's value in force (M1), as of the valve's last look at it.
+    const moved = change.days !== undefined || change.mode !== undefined;
+    if (model === "trvzb" && state.mode === "auto" && moved && change.setpoint === undefined) {
+      state.setpoint = inForce(pointsSeenAt - offsetMs) ?? state.setpoint;
+    }
   }
 }

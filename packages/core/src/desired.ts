@@ -8,7 +8,7 @@ import type { DeviceState } from "./observation.ts";
 import type { FittedWeek, ResolvedDay, ResolvedPoint, ResolvedWeek } from "./schedule.ts";
 import type { Group, SensorSource, SettingKey, SettingValue, ValveSpec } from "./settings.ts";
 import type { SavedWeek, Thermostat, ThermostatWanted } from "./thermostat.ts";
-import type { AdapterContext } from "./thermostat-adapter.ts";
+import type { AdapterContext, WeekContext } from "./thermostat-adapter.ts";
 
 /**
  * How far ahead of now a TRV-ZBT's value in force is taken (R18), and how close to a report's time
@@ -216,7 +216,7 @@ export function thermostatContext(
   desired: ResolvedWeek,
   heardAt: number | undefined,
   now: Temporal.ZonedDateTime,
-): AdapterContext {
+): WeekContext {
   const points = (week: ResolvedWeek): ReadonlySet<number> | undefined =>
     heardAt === undefined
       ? undefined

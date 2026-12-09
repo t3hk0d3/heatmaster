@@ -107,10 +107,14 @@ function sent(wanted: ThermostatWanted, atMs: number, from: ThermostatSeen): Sen
 
 // Adapter contexts -------------------------------------------------------------------------------
 
+/** No write recorded to the valve. */
+const NO_WRITES = { afterThermostatWriteMs: undefined, afterScheduleWriteMs: undefined } as const;
+
 const NO_WEEK: AdapterContext = {
   inForce: undefined,
   weekValues: undefined,
   pointValues: undefined,
+  ...NO_WRITES,
 };
 
 /** A confirmed week of these values; `points` are the values in force near the report. */
@@ -119,12 +123,13 @@ function weekCtx(values: readonly number[], points?: readonly number[]): Adapter
     inForce: undefined,
     weekValues: new Set(values),
     pointValues: points === undefined ? undefined : new Set(points),
+    ...NO_WRITES,
   };
 }
 
 /** A week known only from the expectation's saved week: no value in force, no points. */
 function savedCtx(values: readonly number[]): AdapterContext {
-  return { inForce: undefined, weekValues: new Set(values), pointValues: undefined };
+  return { inForce: undefined, weekValues: new Set(values), pointValues: undefined, ...NO_WRITES };
 }
 
 // Inputs -----------------------------------------------------------------------------------------
@@ -924,6 +929,49 @@ describe("adopt", () => {
             ]),
           );
           expect(result.thermostat).toBe(SCHEDULE);
+        });
+      });
+      describe("With an auto write echoed with the old setpoint 22, the point at 19, heard 1 s after the write", () => {
+        it("still confirms the write", () => {
+          const ctx = { ...weekCtx([17, 19], [19]), afterThermostatWriteMs: SECOND_MS };
+          const result = adopt(
+            input([
+              valve({ shows: seen("auto", 22), heardAt: at("10:00:01"), expectation: echo, ctx }),
+            ]),
+          );
+          expect(result.thermostat).toBe(SCHEDULE);
+          expect(expectationOf(result)?.confirmed).toMatchObject({ mode: "auto", scheduled: true });
+          expect(expectationOf(result)?.sent).toEqual([]);
+        });
+      });
+      describe("With a TRVZB confirmed auto showing auto 23.5, the point at 19, long after any write", () => {
+        it("nothing is adopted (explains is unchanged)", () => {
+          const result = adopt(
+            input([valve({ shows: seen("auto", 23.5), ctx: weekCtx([17, 19], [19]) })]),
+          );
+          expect(result.thermostat).toBe(SCHEDULE);
+          expect(expectationOf(result)?.confirmed).toEqual(AUTO);
+        });
+      });
+      describe("With a TRVZB sent the correction heat 19 showing heat 19", () => {
+        it("nothing is adopted and heat 19 is confirmed", () => {
+          const correction = { mode: "heat", setpoint: 19, scheduled: false } as const;
+          const expectation = makeExpectation({
+            confirmed: AUTO,
+            sent: [sent(correction, at("10:00"), seen("auto", 23.5))],
+          });
+          const result = adopt(
+            input([
+              valve({
+                shows: seen("heat", 19),
+                heardAt: at("10:00:02"),
+                expectation,
+                ctx: weekCtx([17, 19], [19]),
+              }),
+            ]),
+          );
+          expect(result.thermostat).toBe(SCHEDULE);
+          expect(expectationOf(result)?.confirmed).toEqual(correction);
         });
       });
       describe("With a TRVZB confirmed auto showing auto 23 after its week was rewritten", () => {

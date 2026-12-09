@@ -98,7 +98,7 @@ import { EDIT_GROUP_SETTLE_MS, newState } from "./observation.ts";
 import type { Decoded, DeviceState } from "./observation.ts";
 import { Z2M_DAY_PAYLOAD, encodeDay } from "./profiles/sonoff-codec.ts";
 import { TRV_ZBT_BINDING, TRV_ZBT_SPEC } from "./profiles/sonoff-trv-zbt.ts";
-import { BUCKET, REFILL_MS, charge, chargeAsk, noteDesired } from "./pacing.ts";
+import { BUCKET, NOT_HOLDING_AFTER, REFILL_MS, charge, chargeAsk, noteDesired } from "./pacing.ts";
 import { activePoint, resolveWeek } from "./schedule.ts";
 import type { ResolvedDay, ResolvedWeek } from "./schedule.ts";
 import { seasonWeek } from "./season.ts";
@@ -170,12 +170,14 @@ function sevenDays(day: ResolvedDay): SettingValues {
 
 /**
  * What a TRVZB holds when it equals the desired values of a room without sensors on its schedule:
- * frost protection 7, auto, and setpoint 17 (a value of the builder week).
+ * frost protection 7, auto, and setpoint 20 (the builder week's value in force at noon: a TRVZB in
+ * `auto` shows the point in force).
  */
 const EQUAL: SettingValues = {
   ...sevenDays(BUILDER_DAY),
   sensor_source: "internal",
   ...BUILDER_THERMOSTAT,
+  setpoint: 20,
 };
 /** The same for a TRV-ZBT, active group 3. */
 const EQUAL_ZBT: SettingValues = { ...EQUAL, active_group: 3 };
@@ -3329,10 +3331,12 @@ describe("control", () => {
           expect(publishes(valveEffects(tick(world)))).toEqual([{ system_mode: "auto" }]);
         });
       });
-      describe("With a room on its schedule and a TRVZB showing auto 23 after its week was rewritten", () => {
-        it("no thermostat write", () => {
-          const world = withValues(equalWorld(), { system_mode: "auto", setpoint: 23 });
-          expect(thermostatWrites(tick(world).effects)).toEqual([]);
+      describe("With a room on its schedule and a TRVZB showing auto 23 long after its week was rewritten", () => {
+        it("a correcting publish of heat at the value in force, 20 (23 is no value of the week)", () => {
+          const world = hear(equalWorld(), { system_mode: "auto", setpoint: 23 });
+          expect(publishes(valveEffects(tick(world)))).toEqual([
+            { system_mode: "heat", setpoint: 20 },
+          ]);
         });
       });
       describe("With a room overridden next_change at 22 and a TRV-ZBT in auto at 22", () => {
@@ -4122,7 +4126,7 @@ describe("control", () => {
       it("its from is what the valve showed in the tick it was published", () => {
         const base = equalWorld();
         const result = tick(withThermostat(base, overrideAt(base, MINUTE_MS)));
-        expect(expectationAfter(result)?.sent[0]?.from).toEqual({ mode: "auto", setpoint: 17 });
+        expect(expectationAfter(result)?.sent[0]?.from).toEqual({ mode: "auto", setpoint: 20 });
       });
     });
 
@@ -4343,6 +4347,153 @@ describe("control", () => {
   function effectIndex(result: TickResult, kind: Effect["kind"]): number {
     return result.effects.findIndex((e) => e.kind === kind);
   }
+
+  // A TRVZB in auto off its schedule (plan 4a2, Task 2) -----------------------------------------
+
+  describe("tick — a managed TRVZB on its schedule", () => {
+    /** The builder TRVZB, settled in auto at 20, then heard in auto at 23.5, long after any write. */
+    function stuckWorld(): World {
+      return hear(equalWorld(), { setpoint: 23.5 });
+    }
+
+    describe("With the valve showing auto 23.5 and the point at 20, heard long after the last write", () => {
+      const result = tick(stuckWorld());
+      it("publishes {system_mode: heat, setpoint: 20} once", () => {
+        expect(publishes(valveEffects(result))).toEqual([{ system_mode: "heat", setpoint: 20 }]);
+      });
+      it("the valve's sync is pending, not in_sync", () => {
+        expect(statusOf(result).sync).toBe("pending");
+      });
+      it("the write is kept as sent, as heat 20", () => {
+        expect(expectationAfter(result)?.sent[0]?.wanted).toEqual({
+          mode: "heat",
+          setpoint: 20,
+          scheduled: false,
+        });
+      });
+    });
+
+    describe("With the valve then showing heat 20", () => {
+      const stuck = stuckWorld();
+      const first = tick(stuck);
+      const shown = hear(next(stuck, first, SECOND_MS), { system_mode: "heat", setpoint: 20 });
+      const echoed = tick(shown);
+      // Plan 1's backoff: the second write of the group waits 2 min.
+      const result = tick(next(shown, echoed, 2 * MINUTE_MS));
+      it("the room stays on its schedule (Heatmaster's own write, not a person's change)", () => {
+        expect(stateAfter(echoed).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+      it("publishes {system_mode: auto}", () => {
+        expect(thermostatWrites(echoed.effects)).toEqual([]);
+        expect(publishes(valveEffects(result))).toEqual([{ system_mode: "auto" }]);
+      });
+    });
+
+    describe("With the valve then showing auto 20", () => {
+      const stuck = stuckWorld();
+      const first = tick(stuck);
+      const shown = hear(next(stuck, first, SECOND_MS), { system_mode: "heat", setpoint: 20 });
+      const echoed = tick(shown);
+      const writing = next(shown, echoed, 2 * MINUTE_MS);
+      const auto = tick(writing);
+      const taken = hear(next(writing, auto, 15 * SECOND_MS), { system_mode: "auto" });
+      const result = tick(taken);
+      const after = tick(next(taken, result, 10 * MINUTE_MS));
+      it("publishes nothing more; sync is in_sync", () => {
+        expect(thermostatWrites(result.effects)).toEqual([]);
+        expect(thermostatWrites(after.effects)).toEqual([]);
+        expect(statusOf(after).sync).toBe("in_sync");
+      });
+      it("the valve is confirmed in auto on its schedule", () => {
+        expect(expectationAfter(after)?.confirmed).toMatchObject({ mode: "auto", scheduled: true });
+        expect(stateAfter(after).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With the valve showing auto 17 heard 30 s after the 06:30 point (17 to 20)", () => {
+      it("publishes nothing (the point skew absorbs the late valve)", () => {
+        const base = equalWorld();
+        const at = base.now
+          .add({ days: 1 })
+          .with({ hour: 6, minute: 30, second: 30, millisecond: 0 }).epochMilliseconds;
+        const late = hear(later(base, at - nowOf(base)), { setpoint: 17 });
+        expect(thermostatWrites(tick(later(late, 5 * SECOND_MS)).effects)).toEqual([]);
+      });
+    });
+
+    describe("With the valve showing auto 20 less than 10 s after its own auto write", () => {
+      it("publishes nothing (the echo keeps the old setpoint)", () => {
+        const base = withValues(equalWorld(), { system_mode: "heat", setpoint: 22 });
+        const ended = confirmedAt(base, HEAT_22);
+        const first = tick(ended);
+        expect(publishes(valveEffects(first))).toEqual([{ system_mode: "auto" }]);
+        const echo = hear(next(ended, first, SECOND_MS), { system_mode: "auto", setpoint: 22 });
+        expect(thermostatWrites(tick(later(echo, SECOND_MS)).effects)).toEqual([]);
+      });
+    });
+
+    describe("With the room's week changed to 22 at noon and the valve still at 20 after the day write", () => {
+      const base = equalWorld();
+      const changed = withWeekDay(base, points("00:00/17 06:30/22 22:00/17"));
+      const first = tick(changed);
+      const written = publishes(valveEffects(first));
+      const dayEcho = hear(next(changed, first, SECOND_MS), written[0] ?? {});
+      it("the day write goes first and no thermostat write follows it while the valve takes the week", () => {
+        expect(Object.keys(written[0] ?? {})).toContain("day_mon");
+        expect(thermostatWrites(first.effects)).toEqual([]);
+        // The valve takes a new week up to 40 s late (device notes item 3).
+        const [, effects] = drive(dayEcho, 15, 3 * SECOND_MS);
+        expect(thermostatWrites(effects)).toEqual([]);
+      });
+      it("still at 20 when heard 2 min after the day write: publishes heat at 22", () => {
+        const stale = hear(later(dayEcho, 2 * MINUTE_MS), {});
+        const result = tick(stale);
+        expect(publishes(valveEffects(result))).toEqual([{ system_mode: "heat", setpoint: 22 }]);
+      });
+    });
+
+    describe("With a valve that keeps showing auto 23.5 after each correction", () => {
+      let world = stuckWorld();
+      const writes: Effect[] = [];
+      let last: TickResult | undefined;
+      let notHoldingAt: number | undefined;
+      // 90 min of ticks 30 s apart.
+      for (let i = 0; i < 180; i++) {
+        const result = tick(world);
+        last = result;
+        const own = thermostatWrites(result.effects, V);
+        writes.push(...own);
+        if (notHoldingAt === undefined && problemsOf(result, "setting_not_holding").length > 0) {
+          notHoldingAt = writes.length;
+        }
+        world = next(world, result, 30 * SECOND_MS);
+        // A fresh report 30 s after each write and every 5 min: still auto 23.5.
+        if (own.length > 0 || i % 10 === 9) {
+          world = hear(world, { system_mode: "auto", setpoint: 23.5 });
+        }
+      }
+      it("stops writing once the pacing tokens run out: three corrections in 90 min", () => {
+        expect(publishes(writes)).toEqual([
+          { system_mode: "heat", setpoint: 20 },
+          { system_mode: "heat", setpoint: 20 },
+          { system_mode: "heat", setpoint: 20 },
+        ]);
+      });
+      it("after NOT_HOLDING_AFTER unmarked writes, sync is not_holding and setting_not_holding is raised", () => {
+        expect(notHoldingAt).toBe(NOT_HOLDING_AFTER);
+        if (last === undefined) throw new Error("no tick");
+        expect(statusOf(last).sync).toBe("not_holding");
+        expect(problemsOf(last, "setting_not_holding")[0]?.data).toMatchObject({
+          setting: "thermostat",
+        });
+      });
+      it("nothing is adopted", () => {
+        if (last === undefined) throw new Error("no tick");
+        expect(stateAfter(last).rooms.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+  });
 
   describe("tick — open windows", () => {
     describe("With a room on its schedule and a contact open for 31 s", () => {
@@ -4572,7 +4723,8 @@ describe("control", () => {
     });
 
     describe("With a valve set to auto while on schedule during an opening", () => {
-      const turned = hear(openWorld(), { system_mode: "auto" });
+      // In `auto` the valve takes the point in force, 20, at once (M12).
+      const turned = hear(openWorld(), { system_mode: "auto", setpoint: 20 });
       const result = tick(turned);
       it("keeps the room on its schedule", () => {
         expect(stateAfter(result).rooms.has(BUILDER_ROOM)).toBe(false);
