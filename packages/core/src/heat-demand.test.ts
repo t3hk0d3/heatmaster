@@ -17,6 +17,7 @@ const FLOOR_C = 5;
 const SETTINGS: HeatDemandSettings = { thresholdC: 0.3, runningDebounceMs: 2 * MINUTE_MS };
 const V1 = "z2m:0x0000000000000001";
 const V2 = "z2m:0x0000000000000002";
+const V3 = "z2m:0x0000000000000003";
 
 function valve(
   options: {
@@ -98,6 +99,7 @@ const LAST_SPLIT: HeatRequest = {
     ["a", "below_target"],
     ["b", "valve_heating"],
   ]),
+  implausible: [],
 };
 
 describe("heat-demand", () => {
@@ -536,11 +538,12 @@ describe("heat-demand", () => {
     });
 
     describe("With a room at 12 and a live valve's local temperature 4.8", () => {
-      it("calls for frost_floor", () => {
+      it("does not call for frost_floor (the fresh room temperature decides)", () => {
         const { request } = step(
           room({ temperature: 12, target: 10, valves: [valve({ localTemperature: 4.8 })] }),
         );
-        expect(request.reason).toBe("frost_floor");
+        expect(request.reason).not.toBe("frost_floor");
+        expect(request.calling).toBe(false);
       });
     });
 
@@ -604,10 +607,22 @@ describe("heat-demand", () => {
       });
     });
 
-    describe("With 4.9 and 19.0 against 20", () => {
+    describe("With no fresh temperature, valve 1 (a) at 4.9 and valve 2 (b) at 19.0, against 20", () => {
       it("gives the reason frost_floor", () => {
         const { request } = step(
-          room({ temperature: 19.0, target: 20, valves: [valve({ localTemperature: 4.9 })] }),
+          room({
+            target: 20,
+            valves: [
+              valve({ valveId: V1, network: "a", localTemperature: 4.9 }),
+              valve({ valveId: V2, network: "b", localTemperature: 19.0 }),
+            ],
+          }),
+        );
+        expect(request.networks).toEqual(
+          calls([
+            ["a", "frost_floor"],
+            ["b", "below_target"],
+          ]),
         );
         expect(request.reason).toBe("frost_floor");
       });
@@ -649,15 +664,13 @@ describe("heat-demand", () => {
       });
     });
 
-    describe("With the same room at 12, valve 1 reading 4.8", () => {
+    describe("With the same room without a fresh temperature, valve 1 reading 4.8 and valve 2 12", () => {
       it("calls a for frost_floor and not b", () => {
         const { request } = step(
           room({
-            temperature: 12,
-            target: 10,
             valves: [
               valve({ valveId: V1, network: "a", localTemperature: 4.8 }),
-              valve({ valveId: V2, network: "b" }),
+              valve({ valveId: V2, network: "b", localTemperature: 12 }),
             ],
           }),
         );
@@ -727,6 +740,162 @@ describe("heat-demand", () => {
           }),
         );
         expect(request.networks).toEqual(calls([["a", "below_target"]]));
+      });
+    });
+
+    describe("With a fresh room temperature of 21.2 and a live valve reading 4 (floor 5)", () => {
+      const { request } = step(
+        room({ temperature: 21.2, valves: [valve({ localTemperature: 4 })] }),
+      );
+
+      it("does not call for frost_floor", () => {
+        expect(request.reason).not.toBe("frost_floor");
+        expect(request.calling).toBe(false);
+      });
+
+      it("lists the valve as implausible", () => {
+        expect(request.implausible).toEqual([V1]);
+      });
+    });
+
+    describe("With a fresh room temperature of 4.5 and a live valve reading 21 (floor 5)", () => {
+      const { request } = step(
+        room({
+          temperature: 4.5,
+          valves: [
+            valve({ valveId: V1, network: "a", localTemperature: 21 }),
+            valve({ valveId: V2, network: "b", localTemperature: 21 }),
+          ],
+        }),
+      );
+
+      it("calls frost_floor for the networks of the room's live valves", () => {
+        expect(request.networks).toEqual(
+          calls([
+            ["a", "frost_floor"],
+            ["b", "frost_floor"],
+          ]),
+        );
+      });
+
+      it("lists no valve as implausible", () => {
+        expect(request.implausible).toEqual([]);
+      });
+    });
+
+    describe("With a fresh room temperature of 21 and a live valve reading 12.9", () => {
+      it("lists the valve as implausible (more than 8 °C below)", () => {
+        const { request } = step(
+          room({ temperature: 21, valves: [valve({ localTemperature: 12.9 })] }),
+        );
+        expect(request.implausible).toEqual([V1]);
+      });
+    });
+
+    describe("With a fresh room temperature of 21 and a live valve reading 13", () => {
+      it("lists no valve as implausible (exactly 8 °C below is plausible)", () => {
+        const { request } = step(
+          room({ temperature: 21, valves: [valve({ localTemperature: 13 })] }),
+        );
+        expect(request.implausible).toEqual([]);
+      });
+    });
+
+    describe("With a fresh room temperature of 21 and live valves 2 and 1 reading 4", () => {
+      it("lists both, sorted by id", () => {
+        const { request } = step(
+          room({
+            temperature: 21,
+            valves: [
+              valve({ valveId: V2, localTemperature: 4 }),
+              valve({ valveId: V1, localTemperature: 4 }),
+            ],
+          }),
+        );
+        expect(request.implausible).toEqual([V1, V2]);
+      });
+    });
+
+    describe("With no fresh room temperature and a live valve reading 4 (floor 5)", () => {
+      const { request } = step(
+        room({
+          valves: [
+            valve({ valveId: V1, network: "a", localTemperature: 4 }),
+            valve({ valveId: V2, network: "b", localTemperature: 20 }),
+          ],
+        }),
+      );
+
+      it("calls frost_floor for that valve's network (degraded room, as before)", () => {
+        expect(request.networks).toEqual(calls([["a", "frost_floor"]]));
+      });
+
+      it("lists no valve as implausible", () => {
+        expect(request.implausible).toEqual([]);
+      });
+    });
+
+    describe("With a frost latch held by a valve reading, then the room gets a fresh temperature of 20", () => {
+      it("releases the frost latch", () => {
+        const valves = [
+          valve({ valveId: V1, network: "a", localTemperature: 4 }),
+          valve({ valveId: V2, network: "b", localTemperature: 20 }),
+        ];
+        const latched = step(room({ valves }));
+        expect(latched.memory.frost).toEqual(new Set(["a"]));
+        const result = step(room({ temperature: 20, valves }), latched.memory);
+        expect(result.memory.frost.size).toBe(0);
+        expect(result.request.reason).not.toBe("frost_floor");
+      });
+    });
+
+    describe("With an implausible valve reporting running heat past the debounce", () => {
+      const result = step(
+        room({
+          temperature: 20.5,
+          target: 20,
+          valves: [valve({ localTemperature: 4, running: true })],
+        }),
+        remembered({ runningSince: [[V1, NOW - 10 * MINUTE_MS]] }),
+      );
+
+      it("does not call valve_heating", () => {
+        expect(result.request.reason).not.toBe("valve_heating");
+        expect(result.request.calling).toBe(false);
+      });
+
+      it("keeps no runningSince for that valve", () => {
+        expect(result.memory.runningSince.has(V1)).toBe(false);
+      });
+    });
+
+    describe("With a plausible valve reporting running heat past the debounce (guard)", () => {
+      it("calls valve_heating", () => {
+        const { request } = step(
+          room({
+            temperature: 20.5,
+            target: 20,
+            valves: [valve({ localTemperature: 20, running: true })],
+          }),
+          remembered({ runningSince: [[V1, NOW - 10 * MINUTE_MS]] }),
+        );
+        expect(request.reason).toBe("valve_heating");
+      });
+    });
+
+    describe("With an undecided or non-live valve reading 4 beside a fresh room temperature", () => {
+      it("lists no valve as implausible (only live valves are judged)", () => {
+        const { request } = step(
+          room({
+            temperature: 21,
+            valves: [
+              valve({ valveId: V1, localTemperature: 21 }),
+              valve({ valveId: V2, liveness: "unknown", localTemperature: 4 }),
+              valve({ valveId: V3, liveness: "silent", localTemperature: 4 }),
+            ],
+          }),
+        );
+        expect(request.implausible).toEqual([]);
       });
     });
   });

@@ -376,6 +376,7 @@ export {
   problemValvePending,
   problemValveNoHeatNetwork,
   problemValveSilent,
+  problemValveTemperatureImplausible,
   problemValveUnsupported,
   roomStatus,
   roomTarget,
@@ -632,6 +633,7 @@ export {
   FROST_FLOOR_HYSTERESIS_C,
   HEAT_REQUEST_REASONS,
   roomHeatRequest,
+  VALVE_IMPLAUSIBLE_BELOW_C,
 } from "./heat-demand.ts";
 export type {
   HeatHeldOff,

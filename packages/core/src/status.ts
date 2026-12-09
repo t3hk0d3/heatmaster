@@ -81,7 +81,8 @@ export type ProblemKind =
   | "heat_output_not_armed"
   | "heat_output_missing"
   | "heat_output_not_following"
-  | "valve_no_heat_network";
+  | "valve_no_heat_network"
+  | "valve_temperature_implausible";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -627,4 +628,12 @@ export function problemHeatOutputNotFollowing(entity: string, networkId: string)
 /** Heat networks are configured, but the valve belongs to none of them. */
 export function problemValveNoHeatNetwork(valveId: string): Problem {
   return problem("valve_no_heat_network", "valve", valveId, "warning");
+}
+
+/**
+ * A live valve's own reading is more than `VALVE_IMPLAUSIBLE_BELOW_C` below its room's fresh
+ * temperature, so neither its reading nor its running state counts for the heat request.
+ */
+export function problemValveTemperatureImplausible(valveId: string): Problem {
+  return problem("valve_temperature_implausible", "valve", valveId, "warning");
 }

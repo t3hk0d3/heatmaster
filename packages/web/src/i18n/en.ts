@@ -552,6 +552,8 @@ export const en = {
     "The output {name} of heat network {network} does not follow Heatmaster's commands",
   "problem.valve_no_heat_network":
     "Valve {name} belongs to no heat network, so its room's calls for heat reach no heat source",
+  "problem.valve_temperature_implausible":
+    "Valve {name} reads more than 8 °C below its room's sensor, so its reading and its heating report are ignored",
 
   "error.config_unreadable":
     "The configuration cannot be read, so it cannot be changed. See the notice at the top of the page.",

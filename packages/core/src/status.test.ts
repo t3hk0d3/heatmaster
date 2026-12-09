@@ -43,6 +43,7 @@ import {
   problemValvePending,
   problemValveSilent,
   problemValveNoHeatNetwork,
+  problemValveTemperatureImplausible,
   problemValveUnsupported,
   problemOutdoorSourceMissing,
   problemTrackerMissing,
@@ -376,6 +377,7 @@ describe("status", () => {
           undecided: false,
           temperature: 19,
           networks: new Map([["a", "below_target"]]),
+          implausible: [],
         };
         expect(status([], "fresh", request).heatRequest).toBe(request);
       });
@@ -530,8 +532,15 @@ describe("status", () => {
             ["network"],
           ],
           [problemValveNoHeatNetwork(V1), "valve_no_heat_network", "valve", "warning", []],
+          [
+            problemValveTemperatureImplausible(V1),
+            "valve_temperature_implausible",
+            "valve",
+            "warning",
+            [],
+          ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(43);
+        expect(new Set(table.map((row) => row[1])).size).toBe(44);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);

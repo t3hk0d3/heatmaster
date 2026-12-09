@@ -2935,6 +2935,7 @@ describe("discovery (heat networks)", () => {
           counted: true,
           undecided: false,
           networks: { a: "below_target", b: "below_target" },
+          implausible: [],
         });
         expect(message).toMatchObject({
           heat_request: "ON",
@@ -2946,7 +2947,13 @@ describe("discovery (heat networks)", () => {
     });
     describe("With a room not calling", () => {
       it("heat_request OFF, heat_request_reason null", () => {
-        const message = payload({ calling: false, counted: true, undecided: false, networks: {} });
+        const message = payload({
+          calling: false,
+          counted: true,
+          undecided: false,
+          networks: {},
+          implausible: [],
+        });
         expect(message).toMatchObject({ heat_request: "OFF", heat_request_reason: null });
       });
     });

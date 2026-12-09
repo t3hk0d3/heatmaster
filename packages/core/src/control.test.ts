@@ -121,6 +121,7 @@ import {
   problemHeatOutputNotArmed,
   problemTrackerMissing,
   problemValveNoHeatNetwork,
+  problemValveTemperatureImplausible,
 } from "./status.ts";
 import type { HeatNetworkStatus, Problem, ProblemKind, ValveStatus } from "./status.ts";
 import type { SensorReading } from "./temperature.ts";
@@ -8903,7 +8904,7 @@ describe("control", () => {
       });
     });
 
-    describe("With an ignored room calling a for frost_floor (its valve's reading) and b for below_target", () => {
+    describe("With an ignored room without a sensor calling a for frost_floor (its valve's reading) and b for below_target", () => {
       const result = tick(
         heatWorld({
           rooms: [
@@ -8913,7 +8914,6 @@ describe("control", () => {
                 { id: HV1, network: "a", local: 4 },
                 { id: HV2, network: "b", local: 18 },
               ],
-              celsius: 19,
               heatRequest: "ignore",
             },
           ],
@@ -8933,6 +8933,68 @@ describe("control", () => {
       });
       it("does not count it in b", () => {
         expect(networkOf(result, "b").rooms).toEqual([]);
+      });
+    });
+
+    /** The world with the valve's own temperature reading `celsius`. */
+    function withLocal(world: World, valveId: string, celsius: number): World {
+      const state = stateOf(world, valveId);
+      return withState(
+        world,
+        { ...state, readings: { ...state.readings, localTemperature: celsius } },
+        valveId,
+      );
+    }
+
+    /** The room's sensor reads 21.2 while its valve's own reading is 4: implausible. */
+    const implausibleWorld = heatWorld({
+      rooms: [{ id: BUILDER_ROOM, valves: [{ id: HV1, local: 4 }], celsius: 21.2 }],
+    });
+    const implausibleFirst = tick(implausibleWorld);
+
+    describe("With a managed room whose live valve is implausible", () => {
+      const first = implausibleFirst;
+
+      it("raises valve_temperature_implausible (warning) with the valve as subject", () => {
+        expect(problemsOf(first, "valve_temperature_implausible")).toEqual([
+          problemValveTemperatureImplausible(HV1),
+        ]);
+        expect(problemsOf(first, "valve_temperature_implausible")[0]?.severity).toBe("warning");
+        expect(problemsOf(first, "valve_temperature_implausible")[0]?.subject).toEqual({
+          kind: "valve",
+          id: HV1,
+        });
+      });
+    });
+
+    describe("With the reading back within 8 °C on a later tick", () => {
+      it("the problem clears", () => {
+        const later30s = next(implausibleWorld, implausibleFirst, 30 * SECOND_MS);
+        const second = tick(withLocal(later30s, HV1, 14));
+        expect(problemsOf(second, "valve_temperature_implausible")).toEqual([]);
+      });
+    });
+
+    describe("With the room's sensor going stale (degraded)", () => {
+      it("the problem clears and the valve's reading counts for frost_floor again", () => {
+        const later30s = next(implausibleWorld, implausibleFirst, 30 * SECOND_MS);
+        const id = heatSensorOf(BUILDER_ROOM);
+        const stale = withSensor(
+          later30s,
+          {
+            sensorId: id,
+            value: 21.2,
+            seenAt: nowOf(later30s) - 121 * MINUTE_MS,
+            pending: false,
+          },
+          id,
+        );
+        const second = tick(stale);
+        expect(problemsOf(second, "valve_temperature_implausible")).toEqual([]);
+        expect(requestOf(second)).toMatchObject({
+          reason: "frost_floor",
+          networks: new Map([["house", "frost_floor"]]),
+        });
       });
     });
 

@@ -446,6 +446,8 @@ export const ru: Dictionary = {
     "Выход {name} сети отопления {network} не выполняет команды Heatmaster",
   "problem.valve_no_heat_network":
     "Клапан {name} не входит ни в одну сеть отопления, поэтому запросы тепла его комнаты не доходят до источника тепла",
+  "problem.valve_temperature_implausible":
+    "Клапан {name} показывает температуру более чем на 8 °C ниже датчика комнаты, поэтому его показания и отчёт о нагреве не учитываются",
   "problem.sensor_unlabellable":
     "Датчик {name} есть в конфигурации, но в реестре Home Assistant его нет, поэтому Heatmaster не может его пометить",
 

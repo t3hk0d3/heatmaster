@@ -149,6 +149,7 @@ import {
   problemValvePending,
   problemValveSilent,
   problemValveNoHeatNetwork,
+  problemValveTemperatureImplausible,
   problemValveUnsupported,
   roomStatus,
   roomTarget,
@@ -2275,6 +2276,9 @@ function stepHeat(
     requests.set(roomId, judged.request);
     rooms.set(roomId, judged.memory);
     if (judged.request.reason === "frost_floor") problems.push(problemFrostFloor(roomId));
+    for (const valveId of judged.request.implausible) {
+      problems.push(problemValveTemperatureImplausible(valveId));
+    }
   }
   if (state === undefined) {
     return {

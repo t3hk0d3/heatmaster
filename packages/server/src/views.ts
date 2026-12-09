@@ -120,6 +120,7 @@ function heatRequestView(request: HeatRequestSnapshot): HeatRequestView {
     heldOff: request.heldOff,
     undecided: request.undecided,
     networks: request.networks,
+    implausible: request.implausible,
   });
 }
 

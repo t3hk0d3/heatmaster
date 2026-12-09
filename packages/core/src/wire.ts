@@ -180,7 +180,8 @@ export type SeasonView = Readonly<{
 /**
  * A room's call for heat. `calling` and `reason` are the call; `counted` says whether it counts
  * toward its networks; `heldOff` why a room that would call does not; `undecided` that no valve is
- * live yet and one is not decided; `networks` maps each network it calls to the reason.
+ * live yet and one is not decided; `networks` maps each network it calls to the reason;
+ * `implausible` lists the valves whose own reading is implausible (their ids, sorted).
  */
 export type HeatRequestView = Readonly<{
   calling: boolean;
@@ -189,6 +190,7 @@ export type HeatRequestView = Readonly<{
   heldOff?: HeatHeldOff;
   undecided: boolean;
   networks: Readonly<Record<string, HeatRequestReason>>;
+  implausible: readonly string[];
 }>;
 
 /**

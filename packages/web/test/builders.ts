@@ -132,5 +132,12 @@ export function heatNetworkView(over: Partial<HeatNetworkView> = {}): HeatNetwor
 }
 
 export function heatRequestView(over: Partial<HeatRequestView> = {}): HeatRequestView {
-  return { calling: false, counted: true, undecided: false, networks: {}, ...over };
+  return {
+    calling: false,
+    counted: true,
+    undecided: false,
+    networks: {},
+    implausible: [],
+    ...over,
+  };
 }

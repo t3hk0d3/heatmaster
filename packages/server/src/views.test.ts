@@ -1375,6 +1375,7 @@ describe("views (heat)", () => {
           undecided: false,
           temperature: 4.5,
           networks: { a: "frost_floor" },
+          implausible: [],
         } as const;
         const [view] = viewOf({
           rooms: [room("living", { status: status("living", [], { heatRequest }) })],
@@ -1386,6 +1387,7 @@ describe("views (heat)", () => {
           heldOff: "window",
           undecided: false,
           networks: { a: "frost_floor" },
+          implausible: [],
         });
       });
     });
@@ -1399,6 +1401,7 @@ describe("views (heat)", () => {
           undecided: false,
           temperature: 20,
           networks: {},
+          implausible: [],
         } as const;
         const [view] = viewOf({
           rooms: [room("living", { status: status("living", [], { heatRequest }) })],
@@ -1408,7 +1411,26 @@ describe("views (heat)", () => {
           counted: true,
           undecided: false,
           networks: {},
+          implausible: [],
         });
+      });
+    });
+    describe("With an implausible valve", () => {
+      it("the view's heatRequest.implausible lists its id", () => {
+        const heatRequest = {
+          calling: false,
+          reason: undefined,
+          counted: true,
+          heldOff: undefined,
+          undecided: false,
+          temperature: 21.2,
+          networks: {},
+          implausible: [A],
+        } as const;
+        const [view] = viewOf({
+          rooms: [room("living", { status: status("living", [], { heatRequest }) })],
+        }).rooms;
+        expect(view?.heatRequest?.implausible).toEqual([A]);
       });
     });
     describe("With a valve in b from its valve entry", () => {

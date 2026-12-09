@@ -133,6 +133,7 @@ describe("i18n", () => {
             "heat_output_missing",
             "heat_output_not_following",
             "valve_no_heat_network",
+            "valve_temperature_implausible",
           ].map((kind) => `problem.${kind}`),
           ...[
             "no_area",
@@ -271,6 +272,16 @@ describe("i18n", () => {
             expect(Object.hasOwn(DICTIONARIES[language], key), `${language} ${key}`).toBe(true);
           }
         }
+      });
+    });
+    describe("problem texts", () => {
+      describe("valve_temperature_implausible", () => {
+        it("has en and ru texts naming the valve", () => {
+          for (const language of ["en", "ru"] as const) {
+            const text = DICTIONARIES[language]["problem.valve_temperature_implausible"];
+            expect(places(text), language).toEqual(["name"]);
+          }
+        });
       });
     });
     describe("en and ru", () => {

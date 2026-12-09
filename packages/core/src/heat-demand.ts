@@ -18,6 +18,12 @@ export type HeatHeldOff = "window" | "season" | "off" | "no_live_valve";
 /** The band above the frost floor that every source must reach before a frost call ends, in °C. */
 export const FROST_FLOOR_HYSTERESIS_C = 0.5;
 
+/**
+ * A live valve whose own reading is more than this below the room's fresh temperature is
+ * implausible (spec, Amendment 0.8.1), in °C.
+ */
+export const VALVE_IMPLAUSIBLE_BELOW_C = 8;
+
 /** One of a room's managed valves; `network` undefined: the valve belongs to no network. */
 export type HeatValveInput = Readonly<{
   valveId: string;
@@ -28,9 +34,10 @@ export type HeatValveInput = Readonly<{
 }>;
 
 /**
- * What a room's heat request is judged on. `target` is the `below_target` target (undefined while
- * `off`); `heldOff` the hold on the room's valves, if any; `holding`: a network of the room's
- * valves is in its hold (D8).
+ * What a room's heat request is judged on. `temperature` is the room's fresh temperature (undefined:
+ * the room is degraded); `target` is the `below_target` target (undefined while `off`); `heldOff`
+ * the hold on the room's valves, if any; `holding`: a network of the room's valves is in its hold
+ * (D8).
  */
 export type RoomHeatInput = Readonly<{
   temperature: number | undefined;
@@ -44,7 +51,8 @@ export type RoomHeatInput = Readonly<{
 /**
  * A room's call for heat. `reason` is the first reason across `networks`; `counted`: the call
  * counts toward its networks (`frost_floor`, or the room's mode is `count`); `undecided`: no valve
- * is live and at least one is not decided yet; `temperature` is the judged temperature.
+ * is live and at least one is not decided yet; `temperature` is the judged temperature;
+ * `implausible` the ids of the live valves whose own reading is implausible, sorted.
  */
 export type HeatRequest = Readonly<{
   calling: boolean;
@@ -54,6 +62,7 @@ export type HeatRequest = Readonly<{
   undecided: boolean;
   temperature: number | undefined;
   networks: ReadonlyMap<string, HeatRequestReason>;
+  implausible: readonly string[];
 }>;
 
 /**
@@ -81,10 +90,11 @@ const EDGE_STEP_C = 0.01;
 const JUDGED_STEP_C = 0.1;
 
 /**
- * A room's heat request and its next memory (spec "Room heat request", D3, D5, D8, D30). Frost is
- * judged per network from the judged temperature and each live valve's own reading; an undecided
- * room replays its last request while a network of its valves holds, except while held off, when
- * only frost calls.
+ * A room's heat request and its next memory (spec "Room heat request", D3, D5, D8, D30, Amendment
+ * 0.8.1). Frost is judged per network from the judged temperature, and, only while the room has no
+ * fresh temperature, each live valve's own reading; an implausible valve's running state does not
+ * count. An undecided room replays its last request while a network of its valves holds, except
+ * while held off, when only frost calls.
  */
 export function roomHeatRequest(
   input: RoomHeatInput,
@@ -99,12 +109,13 @@ export function roomHeatRequest(
   const heldOff =
     input.heldOff ?? (live.length === 0 && pending.length === 0 ? "no_live_valve" : undefined);
   const temperature = judgedTemperature(input.temperature, live);
+  const implausible = implausibleValves(input.temperature, live);
   const roomNetworks = networksOf([...live, ...pending]);
   const frost = frostLatches(
     memory.frost,
     temperature,
     roomNetworks.size > 0 ? roomNetworks : networksOf(input.valves),
-    live,
+    input.temperature === undefined ? live : [],
     frostFloorC,
   );
   const calls = new Map<string, HeatRequestReason>();
@@ -115,7 +126,7 @@ export function roomHeatRequest(
     for (const [network, reason] of replayed) {
       if (reason !== "frost_floor" && !calls.has(network)) calls.set(network, reason);
     }
-    const request = requestOf(calls, input.mode, heldOff, true, temperature);
+    const request = requestOf(calls, input.mode, heldOff, true, temperature, implausible);
     return { request, memory: { ...memory, frost, last: request } };
   }
 
@@ -130,7 +141,7 @@ export function roomHeatRequest(
 
   const runningSince = new Map<string, number>();
   for (const valve of live) {
-    if (valve.running !== true) continue;
+    if (valve.running !== true || implausible.includes(valve.valveId)) continue;
     const since = memory.runningSince.get(valve.valveId) ?? nowMs;
     runningSince.set(valve.valveId, since);
     const heating = heldOff === undefined && nowMs - since >= settings.runningDebounceMs;
@@ -139,7 +150,7 @@ export function roomHeatRequest(
     }
   }
 
-  const request = requestOf(calls, input.mode, heldOff, undecided, temperature);
+  const request = requestOf(calls, input.mode, heldOff, undecided, temperature, implausible);
   return { request, memory: { frost, below, runningSince, last: request } };
 }
 
@@ -157,6 +168,22 @@ function judgedTemperature(
   return roundHalfUp(sum / readings.length, JUDGED_STEP_C);
 }
 
+/**
+ * The ids of the live valves whose own reading is more than `VALVE_IMPLAUSIBLE_BELOW_C` below the
+ * room's fresh temperature, sorted; none without a fresh temperature.
+ */
+function implausibleValves(
+  room: number | undefined,
+  live: readonly HeatValveInput[],
+): readonly string[] {
+  if (room === undefined) return [];
+  const limit = edge(room - VALVE_IMPLAUSIBLE_BELOW_C);
+  return live
+    .filter((valve) => valve.localTemperature !== undefined && valve.localTemperature < limit)
+    .map((valve) => valve.valveId)
+    .sort();
+}
+
 /** The networks of `valves`, without the valves that belong to none. */
 function networksOf(valves: readonly HeatValveInput[]): ReadonlySet<string> {
   const networks = new Set<string>();
@@ -166,15 +193,16 @@ function networksOf(valves: readonly HeatValveInput[]): ReadonlySet<string> {
 
 /**
  * The networks latched for `frost_floor`. Each network's sources are the judged temperature (for
- * `judgedNetworks`) and each live valve's own reading (for its network). A latch starts when a
- * source is below the floor, and holds while a source is below floor + hysteresis; a network with
- * no source has no latch.
+ * `judgedNetworks`) and the own reading of each valve of `valves` (for its network): the live
+ * valves of a room without a fresh temperature, none otherwise. A latch starts when a source is
+ * below the floor, and holds while a source is below floor + hysteresis; a network with no source
+ * has no latch.
  */
 function frostLatches(
   latched: ReadonlySet<string>,
   judged: number | undefined,
   judgedNetworks: ReadonlySet<string>,
-  live: readonly HeatValveInput[],
+  valves: readonly HeatValveInput[],
   floorC: number,
 ): ReadonlySet<string> {
   const sources = new Map<string, number[]>();
@@ -184,7 +212,7 @@ function frostLatches(
     else known.push(celsius);
   };
   if (judged !== undefined) for (const network of judgedNetworks) add(network, judged);
-  for (const valve of live) {
+  for (const valve of valves) {
     if (valve.network !== undefined && valve.localTemperature !== undefined) {
       add(valve.network, valve.localTemperature);
     }
@@ -204,6 +232,7 @@ function requestOf(
   heldOff: HeatHeldOff | undefined,
   undecided: boolean,
   temperature: number | undefined,
+  implausible: readonly string[],
 ): HeatRequest {
   const present = new Set(networks.values());
   const reason = HEAT_REQUEST_REASONS.find((candidate) => present.has(candidate));
@@ -215,6 +244,7 @@ function requestOf(
     undecided,
     temperature,
     networks,
+    implausible,
   };
 }
 
