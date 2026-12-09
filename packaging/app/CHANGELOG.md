@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.2
+
+- Fixed: `heat_output.stale_after_min` now defaults to 120 and accepts 15 to 240 (it was 15, range 15 to 60).
+  A fed valve in a steady room reports about every 30 minutes and a room sensor that reports only on
+  change can be silent for most of an hour, so a network went stale, and raised the critical
+  `heat_fail_safe`, while nothing was wrong. A stored `stale_after_min` of 15 stays valid; 60 or more is
+  advised.
+
 ## 0.8.1
 
 - The room's sensor decides the frost floor. While a room has a fresh sensor, only its temperature counts
