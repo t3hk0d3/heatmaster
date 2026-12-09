@@ -203,3 +203,7 @@ Known follow-ups left after 0.8.0.
 
 - `README.md`: the "While the config cannot be saved" paragraph swallowed the next one; several lines are not wrapped.
 - The page's Russian text reads oddly; it is to be rewritten with the full web UI, not piecemeal.
+- **Implausible valve sensor (0.8.1):** the 8 °C limit has no hysteresis, so the warning can flap at the edge; the
+  HA heat-request entity does not list the implausible valves (the problem and the API do); the simulator has no
+  property that a degraded room's valve reading still calls frost; two older heat-demand tests (silent valve,
+  the 5.5/5.6 latch) no longer test their valve half.
