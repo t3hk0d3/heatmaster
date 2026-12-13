@@ -465,6 +465,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       outdoor: undefined,
       presence,
       heatOutputs: heatOutputReadings(haUp),
+      noticeOutcomes: [],
+      notifyServices: undefined,
     };
   };
 

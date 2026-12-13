@@ -550,6 +550,14 @@ export async function executeEffects(
           void context.switchHeatOutput(effect.entity, effect.on).catch(() => undefined);
           break;
         }
+        case "noticeShow":
+        case "noticePush":
+        case "noticeDismiss":
+        case "noticeClearPush": {
+          // Stub: Task 10 (plan 4b) carries the notices out and reports each delivery back as
+          // `World.noticeOutcomes`.
+          break;
+        }
         case "saveThermostats": {
           if (dropped) continue;
           try {
@@ -1372,6 +1380,9 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
       heatOutputs: ha?.heatOutputs() ?? new Map(),
+      // Task 10 (plan 4b) supplies the outcomes and the services Home Assistant offers.
+      noticeOutcomes: [],
+      notifyServices: undefined,
     };
   }
 

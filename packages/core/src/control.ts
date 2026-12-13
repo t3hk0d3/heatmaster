@@ -55,6 +55,7 @@ import type { ConfigState, Ledger, Membership, StoredConfig, ValveRecord } from 
 import { mark, markByAge, markedReady, needsAsk, newValveMemory, since } from "./memory.ts";
 import type { HeatMemory, Mark, Memory, RoomMemory, ValveMemory } from "./memory.ts";
 import {
+  DEFAULT_NOTIFICATIONS,
   WEEKDAYS,
   absenceCelsius,
   effectivePresets,
@@ -72,6 +73,8 @@ import type {
   SeasonOffSettings,
   Weekday,
 } from "./model.ts";
+import { planNotices } from "./notices.ts";
+import type { NoticeEffect, NoticeOutcome } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
 import { aggregateOutdoor, gateStep, heatingVerdict, outdoorProblems } from "./outdoor.ts";
@@ -252,7 +255,9 @@ export type BucketStart = Readonly<{
  * (undefined: no source is configured, or no Home Assistant link is). `presence` is what the link
  * read of the trackers, keep-home entities and home zones (undefined: no Home Assistant link is
  * configured). `heatOutputs` holds the heat output entities' states, keyed by entity id (without
- * `ha:`); empty while the Home Assistant link is down (D26).
+ * `ha:`); empty while the Home Assistant link is down (D26). `noticeOutcomes` are the deliveries
+ * the server carried out since the last tick (plan 4b); `notifyServices` are the `notify.` services
+ * Home Assistant offers (undefined: not known).
  */
 export type World = Readonly<{
   configState: ConfigState;
@@ -273,6 +278,8 @@ export type World = Readonly<{
   outdoor: OutdoorReading | undefined;
   presence: PresenceInput | undefined;
   heatOutputs: ReadonlyMap<string, HeatOutputReading>;
+  noticeOutcomes: readonly NoticeOutcome[];
+  notifyServices: ReadonlySet<string> | undefined;
 }>;
 
 export type Effect =
@@ -295,7 +302,8 @@ export type Effect =
       entity: string;
       on: boolean;
       heat: boolean;
-    }>;
+    }>
+  | NoticeEffect;
 
 /**
  * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
@@ -2841,7 +2849,31 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
           prune,
           heat.heatOutputs ?? expired.heatOutputs,
         );
-  const thermostats = commit?.state;
+  const problemList = unique([
+    ...systemProblems(world, kinds),
+    ...roomProblemList,
+    ...houseProblems,
+    ...heat.problems,
+    ...valveProblems,
+  ]);
+  // Notices are planned last, from the final problem list (plan 4b). They need the state file to
+  // keep what was tried; the config and the state must both be readable for the list to be whole.
+  const noticePlan =
+    commit === undefined
+      ? undefined
+      : planNotices(
+          problemList,
+          !problemList.some((p) => p.kind === "config_unreadable"),
+          commit.state.notices,
+          world.noticeOutcomes,
+          config?.settings.notifications ?? DEFAULT_NOTIFICATIONS,
+          world.notifyServices,
+          nowMs,
+        );
+  const thermostats =
+    commit === undefined || noticePlan === undefined || noticePlan.state === commit.state.notices
+      ? commit?.state
+      : { ...commit.state, notices: noticePlan.state };
   // R20: mode and setpoint writes come after the state is saved, everything else before it; the
   // window and Away notices and the heat output commands come between them (W7, H14, D12).
   const save: Effect[] =
@@ -2867,16 +2899,11 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       ...save,
       ...notices,
       ...heat.effects,
+      ...(noticePlan?.effects ?? []),
       ...valveEffects.filter(isThermostatWrite),
     ],
     rooms,
-    problems: unique([
-      ...systemProblems(world, kinds),
-      ...roomProblemList,
-      ...houseProblems,
-      ...heat.problems,
-      ...valveProblems,
-    ]),
+    problems: unique([...problemList, ...(noticePlan?.problems ?? [])]),
     pending,
     thermostats,
     season,

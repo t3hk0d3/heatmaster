@@ -878,6 +878,8 @@ export function makeWorld(
     outdoor: undefined,
     presence: undefined,
     heatOutputs: new Map(),
+    noticeOutcomes: [],
+    notifyServices: undefined,
     ...rest,
   };
 }

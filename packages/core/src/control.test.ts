@@ -1,4 +1,5 @@
 import { fc, test as fcTest } from "@fast-check/vitest";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   BUILDER_DAY,
@@ -94,6 +95,8 @@ import type {
   Weekday,
   WindowSettings,
 } from "./model.ts";
+import { EMPTY_NOTICES } from "./notices.ts";
+import type { NoticeEntry } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, newState } from "./observation.ts";
 import type { Decoded, DeviceState } from "./observation.ts";
 import { Z2M_DAY_PAYLOAD, encodeDay } from "./profiles/sonoff-codec.ts";
@@ -395,6 +398,14 @@ function drive(world: World, rounds: number, stepMs: number): [World, Effect[]] 
 
 function valveEffects(result: TickResult, valveId = V): readonly Effect[] {
   return result.effects.filter((e) => "valveId" in e && e.valveId === valveId);
+}
+
+/**
+ * The effects without the thermostat saves and the notices of plan 4b: the first sight of a problem
+ * saves its notice entry, which the tests about other effects do not look at.
+ */
+function ownEffects(result: TickResult): readonly Effect[] {
+  return result.effects.filter((e) => e.kind !== "saveThermostats" && !e.kind.startsWith("notice"));
 }
 
 function kindsOf(effects: readonly Effect[]): readonly string[] {
@@ -770,6 +781,8 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           outdoor: undefined,
           presence: undefined,
           heatOutputs: new Map(),
+          noticeOutcomes: [],
+          notifyServices: undefined,
         };
         return { world, steps: r.steps };
       });
@@ -1258,7 +1271,7 @@ describe("control", () => {
       const world = withView(makeManaged(), undefined);
       it("no effects for it and a valve_unsupported problem", () => {
         const result = tick(world);
-        expect(result.effects).toEqual([]);
+        expect(ownEffects(result)).toEqual([]);
         expect(problemsOf(result, "valve_unsupported").map((p) => p.subject.id)).toEqual([V]);
       });
       it("no ValveMemory is created for it", () => {
@@ -1303,7 +1316,7 @@ describe("control", () => {
       it("no effects at all and a config_unreadable problem", () => {
         const world = { ...equalWorld(), configState: "unreadable" as const, stored: undefined };
         const result = tick(world);
-        expect(result.effects).toEqual([]);
+        expect(ownEffects(result)).toEqual([]);
         expect(problemsOf(result, "config_unreadable")).toHaveLength(1);
       });
     });
@@ -1311,7 +1324,7 @@ describe("control", () => {
       it("no effects at all and a ledger_unreadable problem", () => {
         const world = { ...withValues(equalWorld(), { day_sat: OTHER_DAY }), ledger: undefined };
         const result = tick(world);
-        expect(result.effects).toEqual([]);
+        expect(ownEffects(result)).toEqual([]);
         expect(problemsOf(result, "ledger_unreadable")).toHaveLength(1);
       });
     });
@@ -2547,7 +2560,7 @@ describe("control", () => {
           house: { kind: "frozen", membership: liveHouseOf(live).membership, reason: "link_down" },
         };
         expect(publishes(valveEffects(tick(live)))).toEqual([sevenDays(OTHER_DAY)]);
-        expect(tick(frozen).effects).toEqual(tick(live).effects);
+        expect(ownEffects(tick(frozen))).toEqual(ownEffects(tick(live)));
       });
     });
 
@@ -2909,7 +2922,7 @@ describe("control", () => {
       it("one paced refresh is its only effect", () => {
         const world = withState(joining(), undefined);
         const first = tick(world);
-        expect(first.effects).toEqual([{ kind: "refresh", valveId: V, days: false }]);
+        expect(ownEffects(first)).toEqual([{ kind: "refresh", valveId: V, days: false }]);
         expect(tick(next(world, first, MINUTE_MS)).effects).toEqual([]);
       });
     });
@@ -2931,7 +2944,7 @@ describe("control", () => {
         );
         expect(kinds.has(V)).toBe(false);
         const result = tick(world);
-        expect(result.effects).toEqual([]);
+        expect(ownEffects(result)).toEqual([]);
         expect(problemsOf(result, "valve_pending")).toEqual([]);
         expect(result.pending).toEqual([]);
       });
@@ -3263,8 +3276,20 @@ describe("control", () => {
     );
   }
 
-  function saveIndex(result: TickResult): number {
-    return result.effects.findIndex((e) => e.kind === "saveThermostats");
+  /**
+   * Where the thermostat state is saved, -1 for never. With `world`, a save that only differs from
+   * the world's state in its notices (a problem's first sighting, plan 4b) does not count.
+   */
+  function saveIndex(result: TickResult, world?: World): number {
+    return result.effects.findIndex(
+      (e) =>
+        e.kind === "saveThermostats" &&
+        (world?.thermostats === undefined ||
+          !isDeepStrictEqual(world.thermostats, {
+            ...e.state,
+            notices: world.thermostats.notices,
+          })),
+    );
   }
 
   describe("tick", () => {
@@ -3565,7 +3590,7 @@ describe("control", () => {
           };
           const result = tick(world);
           expect(stateAfter(result).rooms.has("gone")).toBe(true);
-          expect(saveIndex(result)).toBe(-1);
+          expect(saveIndex(result, world)).toBe(-1);
         });
       });
     });
@@ -3925,11 +3950,12 @@ describe("control", () => {
         const evening = (time: string): Temporal.ZonedDateTime =>
           Temporal.ZonedDateTime.from(`2026-11-17T${time}+01:00[Europe/Amsterdam]`);
         let world = withValues({ ...base, now: evening("21:58:00") }, { setpoint: 20 });
+        const first = world;
         const before = tick(world);
         world = hear(next(world, before, 2 * MINUTE_MS), { setpoint: 17 });
         const after = tick(later(world, 30 * SECOND_MS));
-        expect(saveIndex(before)).toBe(-1);
-        expect(saveIndex(after)).toBe(-1);
+        expect(saveIndex(before, first)).toBe(-1);
+        expect(saveIndex(after, world)).toBe(-1);
         expect(thermostatWrites([...before.effects, ...after.effects])).toEqual([]);
       });
     });
@@ -9372,6 +9398,84 @@ describe("control", () => {
         expect(heatCommands(result)).toEqual([]);
         expect(problemsOf(result, "heat_output_missing")).toEqual([]);
         expect(result.memory.heat.outputs.has("switch.stray")).toBe(false);
+      });
+    });
+  });
+
+  describe("tick (notices)", () => {
+    const NOW = BUILDER_NOW.epochMilliseconds;
+    const LINK_KEY = "link_down:system:z2m";
+    const LINK_NOTICE = "heatmaster_problem_link_down_system_z2m";
+    const downWorld = (entry: NoticeEntry | undefined, extra: Partial<World> = {}): World =>
+      makeWorld({
+        links: { z2m: false },
+        thermostats: {
+          ...BUILDER_THERMOSTATS,
+          notices: entry === undefined ? EMPTY_NOTICES : new Map([[LINK_KEY, entry]]),
+        },
+        ...extra,
+      });
+    const sixMinutes: NoticeEntry = {
+      severity: "critical",
+      since: NOW - 6 * MINUTE_MS,
+      shownAt: undefined,
+      pushedAt: undefined,
+      triedAt: undefined,
+    };
+
+    describe("With an error problem lasting past delay", () => {
+      const result = tick(downWorld(sixMinutes));
+      it("emits noticeShow after the problem's own effects", () => {
+        const kinds = kindsOf(result.effects);
+        expect(kinds).toContain("noticeShow");
+        expect(kinds.indexOf("noticeShow")).toBeGreaterThan(kinds.indexOf("saveThermostats"));
+        expect(result.effects.find((e) => e.kind === "noticeShow")).toMatchObject({
+          id: LINK_NOTICE,
+        });
+      });
+      it("emits saveThermostats holding the new notice entry", () => {
+        const save = result.effects.find((e) => e.kind === "saveThermostats");
+        expect(save?.kind === "saveThermostats" && save.state.notices.get(LINK_KEY)).toEqual({
+          ...sixMinutes,
+          triedAt: NOW,
+        });
+      });
+    });
+
+    describe("With the state file unreadable", () => {
+      const result = tick(downWorld(undefined, { thermostats: undefined }));
+      it("emits no notice effect", () => {
+        expect(kindsOf(result.effects).filter((k) => k.startsWith("notice"))).toEqual([]);
+      });
+    });
+
+    describe("With a notify service missing from World.notifyServices", () => {
+      const base = makeConfig();
+      const config: Config = {
+        ...base,
+        settings: {
+          ...base.settings,
+          notifications: { enabled: true, delayMs: 5 * 60 * 1000, push: ["notify.phone"] },
+        },
+      };
+      const result = tick(makeWorld({ config, notifyServices: new Set(["notify.other"]) }));
+      it("lists notify_service_missing among the problems", () => {
+        expect(problemsOf(result, "notify_service_missing")).toHaveLength(1);
+      });
+    });
+
+    describe("With a noticeOutcome ok for a shown problem", () => {
+      const tried: NoticeEntry = { ...sixMinutes, triedAt: NOW - MINUTE_MS };
+      const result = tick(
+        downWorld(tried, {
+          noticeOutcomes: [{ id: LINK_NOTICE, channel: "show", ok: true, at: NOW - 500 }],
+        }),
+      );
+      it("the saved entry has shownAt at the outcome's instant", () => {
+        const save = result.effects.find((e) => e.kind === "saveThermostats");
+        expect(save?.kind === "saveThermostats" && save.state.notices.get(LINK_KEY)?.shownAt).toBe(
+          NOW - 500,
+        );
       });
     });
   });
