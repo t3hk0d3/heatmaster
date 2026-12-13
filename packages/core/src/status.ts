@@ -284,7 +284,7 @@ export function valveSync(
 
 /**
  * Why `sync` is not `in_sync`. A pending valve is `valve_silent` when it is silent, else
- * `waiting_for_budget` when its pacing has no token or is in backoff (`budgetWaiting`), else
+ * `waiting_for_budget` when pacing refused a write the tick wanted (`budgetWaiting`), else
  * `waiting_for_valve`.
  */
 export function valveSyncReason(

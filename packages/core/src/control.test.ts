@@ -2105,6 +2105,50 @@ describe("control", () => {
         expect(statusOf(tick(world)).syncReason).toBeUndefined();
       });
     });
+    describe("With a managed valve that wants a write and pacing allows it", () => {
+      const values = { ...EQUAL_ZBT, active_group: 1 };
+      const base = settled(makeManaged({ model: "trv_zbt", state: makeState({ values }) }));
+      const result = tick(updateVm(base, neverWritten));
+      it("it publishes this tick, is pending and says waiting_for_valve", () => {
+        expect(publishes(valveEffects(result)).length).toBeGreaterThan(0);
+        expect(statusOf(result)).toMatchObject({
+          sync: "pending",
+          syncReason: "waiting_for_valve",
+        });
+      });
+    });
+    describe("With a managed valve that wants a write and pacing refuses it (tokens spent)", () => {
+      const values = { ...EQUAL_ZBT, active_group: 1 };
+      const base = settled(makeManaged({ model: "trv_zbt", state: makeState({ values }) }));
+      const world = updateVm(updateVm(base, neverWritten), (vm) => ({
+        ...vm,
+        tokens: 0,
+        tokensAt: nowOf(base),
+      }));
+      const result = tick(world);
+      it("it publishes nothing, is pending and says waiting_for_budget", () => {
+        expect(publishes(valveEffects(result))).toEqual([]);
+        expect(statusOf(result)).toMatchObject({
+          sync: "pending",
+          syncReason: "waiting_for_budget",
+        });
+      });
+    });
+    describe("With a managed valve that wants a write and has been silent for 3 h", () => {
+      const values = { ...EQUAL_ZBT, active_group: 1 };
+      const base = settled(makeManaged({ model: "trv_zbt", state: makeState({ values }) }));
+      const world = withState(updateVm(base, neverWritten), {
+        ...stateOf(base),
+        heardAt: nowOf(base) - 3 * HOUR_MS,
+      });
+      it("it is unverified and says not_heard (a silent valve is never verified, so never pending)", () => {
+        expect(statusOf(tick(world))).toMatchObject({
+          liveness: "silent",
+          sync: "unverified",
+          syncReason: "not_heard",
+        });
+      });
+    });
     describe("With a managed valve that has no DeviceView", () => {
       it('its ValveStatus has the valve id as its name, liveness "unknown" and no readings', () => {
         const status = statusOf(tick(withView(makeManaged(), undefined)));

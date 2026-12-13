@@ -86,7 +86,6 @@ import {
   chargeAsk,
   chargeUncounted,
   dropDesired,
-  budgetWaiting,
   mayAsk,
   maySpend,
   mayWrite,
@@ -1386,6 +1385,8 @@ type ValveRun = Readonly<{
   live: Liveness;
   verified: boolean;
   pending: boolean;
+  /** This tick wanted to write the valve and pacing refused it (no token, backoff or spacing). */
+  budgetRefused: boolean;
   target: number | undefined;
   problems: readonly Problem[];
 }>;
@@ -1968,6 +1969,7 @@ function runValve(
       live,
       verified: false,
       pending: false,
+      budgetRefused: false,
       target: managedPlan === undefined ? undefined : valveTarget(part?.wanted, scheduled),
       problems,
     };
@@ -2053,13 +2055,13 @@ function runValve(
   }
   let published = false;
   let scheduleSent = false;
+  let budgetRefused = false;
   if (canAct && action === undefined) {
-    const pick = cands.find(
-      (s) =>
-        !(settling && s.group === "thermostat") &&
-        !(wrongGroup && s.group === "schedule") &&
-        mayWrite(vm, s.group, nowMs, s.values),
+    const eligible = cands.filter(
+      (s) => !(settling && s.group === "thermostat") && !(wrongGroup && s.group === "schedule"),
     );
+    const pick = eligible.find((s) => mayWrite(vm, s.group, nowMs, s.values));
+    budgetRefused = pick === undefined && eligible.length > 0;
     if (pick !== undefined) {
       action = { kind: "publish", valveId, values: pick.values };
       published = pick.group === "thermostat";
@@ -2094,11 +2096,14 @@ function runValve(
     week !== undefined &&
     scheduleHeard(vm, spec, state, week.days) &&
     mode === "auto" &&
-    action === undefined &&
-    maySpend(vm, nowMs)
+    action === undefined
   ) {
-    action = { kind: "publishSetpoint", valveId, celsius: scheduled };
-    vm = { ...spend(vm, nowMs), nudgeDue: false };
+    if (!maySpend(vm, nowMs)) {
+      budgetRefused = true;
+    } else {
+      action = { kind: "publishSetpoint", valveId, celsius: scheduled };
+      vm = { ...spend(vm, nowMs), nudgeDue: false };
+    }
   }
 
   vm = withFeedLost(vm, state, nowMs);
@@ -2180,6 +2185,7 @@ function runValve(
     live,
     verified: canRead && live === "live",
     pending: cands.length > 0 || markedDesired,
+    budgetRefused,
     target: managedPlan === undefined ? undefined : valveTarget(wanted, scheduled),
     problems,
   };
@@ -2825,7 +2831,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
         sync: valveSync(kind, held, run.verified, run.pending, notHoldingGroups.length > 0),
         ...network,
       },
-      budgetWaiting(run.vm, nowMs),
+      run.budgetRefused,
     );
   }
 

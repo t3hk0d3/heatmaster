@@ -198,18 +198,6 @@ export function notHolding(vm: ValveMemory, nowMs: number): readonly Group[] {
   return groups;
 }
 
-/** Whether a write now would wait for the valve's budget: no token, or a group in backoff. */
-export function budgetWaiting(vm: ValveMemory, nowMs: number): boolean {
-  if (!hasToken(vm, nowMs)) return true;
-  return Object.values(vm.groups).some(
-    (gm) =>
-      !backedOff(
-        recent(gm, nowMs).map((w) => w.at),
-        nowMs,
-      ),
-  );
-}
-
 /** For the one write that belongs to no group (the setpoint after a schedule change). */
 export function maySpend(vm: ValveMemory, nowMs: number): boolean {
   return spaced(vm, nowMs) && hasToken(vm, nowMs);

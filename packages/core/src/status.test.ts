@@ -205,12 +205,7 @@ describe("status", () => {
         expect(valveSyncReason("pending", true, true)).toBe("valve_silent");
       });
     });
-    describe("With pending, no token", () => {
-      it("gives waiting_for_budget", () => {
-        expect(valveSyncReason("pending", false, true)).toBe("waiting_for_budget");
-      });
-    });
-    describe("With pending, in backoff", () => {
+    describe("With pending and pacing having refused a wanted write (no token, backoff or spacing)", () => {
       it("gives waiting_for_budget", () => {
         expect(valveSyncReason("pending", false, true)).toBe("waiting_for_budget");
       });
