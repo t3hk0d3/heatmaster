@@ -66,6 +66,7 @@ import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "./ledger.ts
 import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
 import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "./memory.ts";
 import type { ValveMemory } from "./memory.ts";
+import type { Warming } from "./health.ts";
 import {
   DEFAULT_HOUSE_MODES,
   DEFAULT_PRESETS,
@@ -120,6 +121,7 @@ import type {
 } from "./settings.ts";
 import {
   problemFrostFloor,
+  problemRoomNotWarming,
   problemHeatFailSafe,
   problemHeatOutputMaxOn,
   problemHeatOutputNotArmed,
@@ -9594,6 +9596,194 @@ describe("control", () => {
         expect(save?.kind === "saveThermostats" && save.state.notices.get(LINK_KEY)?.shownAt).toBe(
           NOW - 500,
         );
+      });
+    });
+  });
+
+  describe("tick (warming)", () => {
+    const HOUR = 60 * MINUTE_MS;
+    const WARMING_ROOM = BUILDER_ROOM;
+    const flat = (since: number, startC = 19): ReadonlyMap<string, Warming> =>
+      new Map([[WARMING_ROOM, { since, startC }]]);
+    /** A room at 19.1 °C whose valves run, with a window of `since` kept in memory. */
+    function warmingWorld(
+      options: {
+        valves?: readonly { id: string; running?: boolean }[];
+        networks?: readonly HeatNetwork[];
+        houseNetwork?: string;
+        outputs?: Readonly<Record<string, HeatOutputReading["state"]>>;
+        saved?: Readonly<Record<string, HeatOutputState>>;
+        warming?: ReadonlyMap<string, Warming>;
+      } = {},
+    ): World {
+      const base = heatWorld({
+        rooms: [
+          {
+            id: WARMING_ROOM,
+            valves: options.valves ?? [{ id: HV1, running: true }],
+            celsius: 19.1,
+          },
+        ],
+        ...(options.networks === undefined ? {} : { networks: options.networks }),
+        ...(options.houseNetwork === undefined ? {} : { houseNetwork: options.houseNetwork }),
+        ...(options.outputs === undefined ? {} : { outputs: options.outputs }),
+        ...(options.saved === undefined ? {} : { saved: options.saved }),
+      });
+      return {
+        ...base,
+        memory: {
+          ...base.memory,
+          health: {
+            ...base.memory.health,
+            warming: options.warming ?? flat(NOW_MS - HOUR),
+          },
+        },
+      };
+    }
+    const notWarming = (result: TickResult): readonly Problem[] =>
+      problemsOf(result, "room_not_warming");
+
+    describe("With a room's valve running an hour and the room flat", () => {
+      const result = tick(warmingWorld());
+      it("raises room_not_warming with its rise", () => {
+        expect(notWarming(result)).toEqual([problemRoomNotWarming(WARMING_ROOM, 19.1 - 19)]);
+        expect(notWarming(result).map((p) => [p.severity, p.data])).toEqual([
+          ["warning", { rise: "0.1" }],
+        ]);
+      });
+      it("keeps the window", () => {
+        expect(result.memory.health.warming.get(WARMING_ROOM)).toEqual({
+          since: NOW_MS - HOUR,
+          startC: 19,
+        });
+      });
+    });
+    describe("With a room whose valve starts running", () => {
+      const result = tick(warmingWorld({ warming: new Map() }));
+      it("starts a window at now and the room's temperature, with no problem", () => {
+        expect(result.memory.health.warming.get(WARMING_ROOM)).toEqual({
+          since: NOW_MS,
+          startC: 19.1,
+        });
+        expect(notWarming(result)).toEqual([]);
+      });
+    });
+    describe("With an hour passed and the room risen 0.3", () => {
+      const result = tick(warmingWorld({ warming: flat(NOW_MS - HOUR, 18.8) }));
+      it("raises nothing and restarts the window", () => {
+        expect(notWarming(result)).toEqual([]);
+        expect(result.memory.health.warming.get(WARMING_ROOM)).toEqual({
+          since: NOW_MS,
+          startC: 19.1,
+        });
+      });
+    });
+    describe("With no valve running", () => {
+      const result = tick(warmingWorld({ valves: [{ id: HV1, running: false }] }));
+      it("raises nothing and drops the window", () => {
+        expect(notWarming(result)).toEqual([]);
+        expect(result.memory.health.warming.size).toBe(0);
+      });
+    });
+    describe("With two valves, one running", () => {
+      const result = tick(
+        warmingWorld({
+          valves: [
+            { id: HV1, running: false },
+            { id: HV2, running: true },
+          ],
+        }),
+      );
+      it("judges the room", () => {
+        expect(notWarming(result)).toHaveLength(1);
+      });
+    });
+    describe("With the window open (Review Focus 5)", () => {
+      const base = warmingWorld();
+      const world = withOpening(
+        withRooms(base, (rooms) => rooms.map((r) => ({ ...r, contacts: [{ ref: CONTACT }] }))),
+        makeOpening({ startedAt: NOW_MS - 10 * MINUTE_MS }),
+      );
+      const result = tick(withContact(world, contactAt(world, true, 10 * MINUTE_MS)));
+      it("does not raise it", () => {
+        expect(notWarming(result)).toEqual([]);
+      });
+      it("drops the window", () => {
+        expect(result.memory.health.warming.size).toBe(0);
+      });
+    });
+    describe("With the room's network armed with outputs and decided off (Review Focus 5)", () => {
+      const world = warmingWorld({
+        networks: [ARMED_A],
+        houseNetwork: "a",
+        outputs: { [BOILER_A]: "off", [PUMP_A]: "on" },
+        saved: { a: { on: false, since: NOW_MS - 2 * HOUR, pulse: false } },
+      });
+      const result = tick(world);
+      it("does not raise it", () => {
+        expect(networkOf(result, "a").on).toBe(false);
+        expect(notWarming(result)).toEqual([]);
+      });
+      it("drops the window", () => {
+        expect(result.memory.health.warming.size).toBe(0);
+      });
+    });
+    describe("With the room's network with no outputs, decided off", () => {
+      const result = tick(
+        warmingWorld({
+          networks: [heatNet("a")],
+          houseNetwork: "a",
+          saved: { a: { on: false, since: NOW_MS - 2 * HOUR, pulse: false } },
+        }),
+      );
+      it("judges the room", () => {
+        expect(networkOf(result, "a").on).toBe(false);
+        expect(notWarming(result)).toHaveLength(1);
+      });
+    });
+    describe("With the room off", () => {
+      const base = warmingWorld();
+      const result = tick(withThermostat(base, makeThermostat({ kind: "off" })));
+      it("does not raise it", () => {
+        expect(result.rooms.get(WARMING_ROOM)?.thermostat?.kind).toBe("off");
+        expect(notWarming(result)).toEqual([]);
+      });
+    });
+    describe("With a room held by its season", () => {
+      const held = heldPair("2026-06-10T12:00");
+      const running = withState(held, {
+        ...stateOf(held),
+        readings: { ...stateOf(held).readings, running: true },
+      });
+      const result = tick({
+        ...running,
+        memory: {
+          ...running.memory,
+          health: { ...running.memory.health, warming: flat(nowOf(running) - HOUR) },
+        },
+      });
+      it("raises nothing", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.season?.holdsValves).toBe(true);
+        expect(notWarming(result)).toEqual([]);
+      });
+    });
+    describe("With a room that has no temperature", () => {
+      const base = warmingWorld();
+      const result = tick({ ...base, sensors: new Map() });
+      it("raises nothing and drops the window", () => {
+        expect(notWarming(result)).toEqual([]);
+        expect(result.memory.health.warming.size).toBe(0);
+      });
+    });
+    describe("With a window kept for a room that is gone", () => {
+      const base = warmingWorld();
+      const gone = new Map([...flat(NOW_MS - HOUR), ["gone", { since: NOW_MS, startC: 20 }]]);
+      const result = tick({
+        ...base,
+        memory: { ...base.memory, health: { ...base.memory.health, warming: gone } },
+      });
+      it("drops its entry", () => {
+        expect([...result.memory.health.warming.keys()]).toEqual([WARMING_ROOM]);
       });
     });
   });

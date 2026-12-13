@@ -18,7 +18,8 @@ import {
   windowWanted,
 } from "./desired.ts";
 import type { Desired } from "./desired.ts";
-import { stepBattery } from "./health.ts";
+import { stepBattery, warmingStep } from "./health.ts";
+import type { Warming } from "./health.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { EMPTY_ROOM_HEAT, roomHeatRequest } from "./heat-demand.ts";
 import type {
@@ -130,6 +131,7 @@ import type {
 import {
   problemConfigUnreadable,
   problemFeedLost,
+  problemRoomNotWarming,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
@@ -2245,6 +2247,53 @@ function heatValves(
 }
 
 /**
+ * The warming check for every planned room (plan 4b, check 3): each room's window stepped by its
+ * valves' `running` readings. A room is judged unless it has a window opening, is off, is held by
+ * its season, has no temperature, or a network of its valves has outputs and is decided off.
+ * Rooms that are no longer planned lose their window.
+ */
+function stepWarming(
+  world: World,
+  plans: ReadonlyMap<string, RoomPlan>,
+  kinds: ReadonlyMap<string, Membership>,
+  statuses: ReadonlyMap<string, ValveStatus>,
+  networks: readonly HeatNetworkStatus[] | undefined,
+): Readonly<{ memory: ReadonlyMap<string, Warming>; problems: readonly Problem[] }> {
+  const decidedOff = new Set(
+    (networks ?? []).flatMap((n) => (n.outputs.length > 0 && !n.on ? [n.networkId] : [])),
+  );
+  const memory = new Map<string, Warming>();
+  const problems: Problem[] = [];
+  for (const [roomId, plan] of plans) {
+    const managed = plan.room.valves.filter(({ valveId }) => kinds.get(valveId) === "managed");
+    const running = managed.some(
+      ({ valveId }) => world.devices.get(valveId)?.state?.readings.running === true,
+    );
+    const offBoiler = managed.some(({ valveId }) => {
+      const network = statuses.get(valveId)?.heatNetwork;
+      return network !== undefined && decidedOff.has(network);
+    });
+    const temperature = plan.temperature.value;
+    const judged =
+      plan.window.opening === undefined &&
+      plan.thermostat?.kind !== "off" &&
+      !plan.season.holdsValves &&
+      temperature !== undefined &&
+      !offBoiler;
+    const step = warmingStep(
+      world.memory.health.warming.get(roomId),
+      { judged, running, temperature },
+      world.now.epochMilliseconds,
+    );
+    if (step.warming !== undefined) memory.set(roomId, step.warming);
+    if (step.problem && step.warming !== undefined && temperature !== undefined) {
+      problems.push(problemRoomNotWarming(roomId, temperature - step.warming.startC));
+    }
+  }
+  return { memory, problems };
+}
+
+/**
  * The room's latest observation (D6): its used sensors' `seenAt`, unobservable sensors left out,
  * and its managed valves' `heardAt`; undefined when there is none.
  */
@@ -2871,6 +2920,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     if (reading !== undefined)
       batteryProblems.push(problemValveBatteryLow(valveId, level, reading));
   }
+  const warmingStepped = stepWarming(world, plans, kinds, statuses, heat.networks);
   const problemList = unique([
     ...systemProblems(world, kinds),
     ...roomProblemList,
@@ -2878,6 +2928,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     ...heat.problems,
     ...valveProblems,
     ...batteryProblems,
+    ...warmingStepped.problems,
   ]);
   // Notices are planned last, from the final problem list (plan 4b). They need the state file to
   // keep what was tried; the config and the state must both be readable for the list to be whole.
@@ -2920,7 +2971,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       rooms: roomMemory,
       trails,
       heat: heat.memory,
-      health: { ...world.memory.health, battery },
+      health: { ...world.memory.health, battery, warming: warmingStepped.memory },
     },
     effects: [
       ...saves,

@@ -9,8 +9,11 @@ export type BatteryLevel = "warning" | "error";
 /** Replaced by the schedule check (plan 4b, task 6). */
 export type ScheduleCheck = Readonly<{ placeholder: never }>;
 
-/** Replaced by the warming check (plan 4b, task 7). */
-export type Warming = Readonly<{ placeholder: never }>;
+/**
+ * A room's warming window: when its valves began to run (`since`) and the room's temperature
+ * then (`startC`). The room is judged once the window has lasted `WARMING_WINDOW_MS`.
+ */
+export type Warming = Readonly<{ since: number; startC: number }>;
 
 /** What the checks keep between ticks, by valve id (battery, schedule) and room id (warming). */
 export type HealthMemory = Readonly<{
@@ -62,11 +65,48 @@ export function stepBattery(
   return next;
 }
 
+/** Warming check: a room's valves run this long... */
+export const WARMING_WINDOW_MS = 60 * 60 * 1000;
+/** ...and the room must have risen at least this many °C over it. */
+export const WARMING_RISE_C = 0.3;
+/** Temperatures are read in tenths, so a rise is compared with this much slack. */
+const RISE_SLACK_C = 1e-9;
+
+export type WarmingInput = Readonly<{
+  /** False while the room cannot be expected to warm: window open, off, season hold, no temperature, boiler off. */
+  judged: boolean;
+  /** At least one of the room's valves reports running. */
+  running: boolean;
+  temperature: number | undefined;
+}>;
+
 /**
- * The health memory with every instant later than now brought back to now. No check keeps an
- * instant yet (the battery holds a level only); the schedule and warming checks add `nowMs` and
- * theirs.
+ * A room's warming window after a tick. No window while the room is not judged, no valve runs or
+ * there is no temperature. A rise of `WARMING_RISE_C` restarts the window at the current
+ * temperature; a window that has lasted `WARMING_WINDOW_MS` without that rise is a problem, held
+ * until the rise comes or the window ends.
  */
-export function clampHealthToNow(health: HealthMemory): HealthMemory {
-  return health;
+export function warmingStep(
+  warming: Warming | undefined,
+  input: WarmingInput,
+  nowMs: number,
+): Readonly<{ warming: Warming | undefined; problem: boolean }> {
+  const { judged, running, temperature } = input;
+  if (!judged || !running || temperature === undefined)
+    return { warming: undefined, problem: false };
+  if (warming === undefined)
+    return { warming: { since: nowMs, startC: temperature }, problem: false };
+  if (temperature - warming.startC + RISE_SLACK_C >= WARMING_RISE_C) {
+    return { warming: { since: nowMs, startC: temperature }, problem: false };
+  }
+  return { warming, problem: nowMs - warming.since >= WARMING_WINDOW_MS };
+}
+
+/** The health memory with every instant later than now brought back to now. */
+export function clampHealthToNow(health: HealthMemory, nowMs: number): HealthMemory {
+  const warming = new Map<string, Warming>();
+  for (const [roomId, window] of health.warming) {
+    warming.set(roomId, window.since > nowMs ? { ...window, since: nowMs } : window);
+  }
+  return { ...health, warming };
 }

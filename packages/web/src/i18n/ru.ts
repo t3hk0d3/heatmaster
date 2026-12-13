@@ -450,6 +450,8 @@ export const ru: Dictionary = {
   "problem.valve_temperature_implausible":
     "Клапан {name} показывает температуру более чем на 8 °C ниже датчика комнаты, поэтому его показания и отчёт о нагреве не учитываются",
   "problem.valve_battery_low": "У клапана {name} низкий заряд батареи: {battery} %",
+  "problem.room_not_warming":
+    "В комнате «{name}» не теплеет уже час, хотя клапаны греют: рост {rise} °C",
   "problem.notify_service_missing":
     "Служба уведомлений {name} указана в настройках, но Home Assistant её не предоставляет, поэтому ничего в неё не отправляется",
   "problem.sensor_unlabellable":

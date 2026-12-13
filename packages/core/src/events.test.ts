@@ -528,14 +528,18 @@ describe("events", () => {
       const health: Memory["health"] = {
         ...EMPTY_MEMORY.health,
         battery: new Map([[Z1, "warning" as const]]),
+        warming: new Map([["living", { since: T0 + 10 * SECOND_MS, startC: 19 }]]),
       };
       const out = apply(
         { ...base, memory: { ...base.memory, health } },
         { kind: "link_up", transport: "z2m" },
         T0,
       );
-      it("clamps health instants to now and keeps the battery levels", () => {
+      it("keeps the battery levels", () => {
         expect(out.memory.health.battery).toEqual(new Map([[Z1, "warning"]]));
+      });
+      it("clamps a warming window's since to now and keeps its start temperature", () => {
+        expect(out.memory.health.warming.get("living")).toEqual({ since: T0, startC: 19 });
       });
     });
 

@@ -87,7 +87,8 @@ export type ProblemKind =
   | "valve_no_heat_network"
   | "valve_temperature_implausible"
   | "notify_service_missing"
-  | "valve_battery_low";
+  | "valve_battery_low"
+  | "room_not_warming";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -481,6 +482,16 @@ export function problemValveBatteryLow(
   battery: number,
 ): Problem {
   return problem("valve_battery_low", "valve", valveId, level, { battery: String(battery) });
+}
+
+/**
+ * A room whose valves have run for an hour without the room warming (plan 4b). `rise` is the °C
+ * gained since the window began, to a tenth.
+ */
+export function problemRoomNotWarming(roomId: string, riseC: number): Problem {
+  return problem("room_not_warming", "room", roomId, "warning", {
+    rise: String(Math.round(riseC * 10) / 10 || 0),
+  });
 }
 
 /** The state file could not be read: no mode or setpoint is written (R10). */

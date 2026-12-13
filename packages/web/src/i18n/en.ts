@@ -556,6 +556,8 @@ export const en = {
   "problem.valve_temperature_implausible":
     "Valve {name} reads more than 8 °C below its room's sensor, so its reading and its heating report are ignored",
   "problem.valve_battery_low": "Valve {name} has a low battery: {battery} %",
+  "problem.room_not_warming":
+    "{name} has not warmed up in an hour although its valves are heating: it rose {rise} °C",
   "problem.notify_service_missing":
     "The notification service {name} is listed in the settings but Home Assistant does not offer it, so nothing is sent to it",
 

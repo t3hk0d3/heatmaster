@@ -123,7 +123,7 @@ function clampMemory(memory: Memory, transport: string, nowMs: number): Memory {
     valves,
     rooms,
     heat: clampHeatToNow(memory.heat, nowMs),
-    health: clampHealthToNow(memory.health),
+    health: clampHealthToNow(memory.health, nowMs),
   };
 }
 
