@@ -18,6 +18,7 @@ import {
   windowWanted,
 } from "./desired.ts";
 import type { Desired } from "./desired.ts";
+import { stepBattery } from "./health.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { EMPTY_ROOM_HEAT, roomHeatRequest } from "./heat-demand.ts";
 import type {
@@ -129,6 +130,7 @@ import type {
 import {
   problemConfigUnreadable,
   problemFeedLost,
+  problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
   problemHeatFailSafe,
@@ -2011,7 +2013,13 @@ function runValve(
     roomTemperature !== undefined &&
     !offUnfed &&
     ctx.config !== undefined &&
-    pushDue(vm, roomTemperature, ctx.config.settings.externalWriteIntervalMs, nowMs)
+    pushDue(
+      vm,
+      roomTemperature,
+      ctx.config.settings.externalWriteIntervalMs,
+      nowMs,
+      state.readings.feedLost === true && vm.feedLostSince === undefined,
+    )
   ) {
     push = { kind: "pushTemperature", valveId, celsius: roomTemperature };
     vm = pushed(vm, roomTemperature, nowMs);
@@ -2849,12 +2857,27 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
           prune,
           heat.heatOutputs ?? expired.heatOutputs,
         );
+  const batteryReadings = new Map<string, number | undefined>();
+  for (const [valveId, kind] of kinds) {
+    if (kind === "managed") {
+      batteryReadings.set(valveId, world.devices.get(valveId)?.state?.readings.battery);
+    }
+  }
+  const battery = stepBattery(world.memory.health.battery, batteryReadings);
+  const batteryProblems: Problem[] = [];
+  for (const [valveId, level] of battery) {
+    const reading = batteryReadings.get(valveId);
+    // A level kept while the valve reports no battery has no reading to show.
+    if (reading !== undefined)
+      batteryProblems.push(problemValveBatteryLow(valveId, level, reading));
+  }
   const problemList = unique([
     ...systemProblems(world, kinds),
     ...roomProblemList,
     ...houseProblems,
     ...heat.problems,
     ...valveProblems,
+    ...batteryProblems,
   ]);
   // Notices are planned last, from the final problem list (plan 4b). They need the state file to
   // keep what was tried; the config and the state must both be readable for the list to be whole.
@@ -2892,7 +2915,13 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   // H14: the Away notice goes out after the save that holds `notifiedAt`.
   if (house?.notice !== undefined) notices.push(house.notice);
   return {
-    memory: { valves, rooms: roomMemory, trails, heat: heat.memory },
+    memory: {
+      valves,
+      rooms: roomMemory,
+      trails,
+      heat: heat.memory,
+      health: { ...world.memory.health, battery },
+    },
     effects: [
       ...saves,
       ...valveEffects.filter((e) => !isThermostatWrite(e)),

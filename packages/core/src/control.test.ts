@@ -60,6 +60,7 @@ import type { HeatNetworkMemory, HeatOutputReading, HeatOutputState } from "./he
 import type { HouseState } from "./house-mode.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "./house.ts";
 import type { AreaMembership, HouseInput } from "./house.ts";
+import { HEARTBEAT_MS } from "./feed.ts";
 import { reconcile } from "./join.ts";
 import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "./ledger.ts";
 import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
@@ -743,6 +744,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           rooms: new Map(),
           trails: new Map(),
           heat: EMPTY_MEMORY.heat,
+          health: EMPTY_MEMORY.health,
         };
         for (const [index, group] of r.marks) {
           const id = ids[index];
@@ -1862,10 +1864,67 @@ describe("control", () => {
       it("a feed_lost problem", () => {
         const base = fedWorld(EQUAL, { feedLost: true });
         const first = tick(base);
-        expect(problemsOf(first, "feed_lost")).toEqual([]);
         const world = next(base, first, 61 * MINUTE_MS);
         const result = tick(withSensor(world, freshReading(world, 20)));
         expect(problemsOf(result, "feed_lost").map((p) => p.subject.id)).toEqual([V]);
+      });
+    });
+    describe("With a valve fed the room temperature that newly reports remote_source_offline", () => {
+      const base = fedWorld();
+      const gap = DEFAULT_SETTINGS.externalWriteIntervalMs + MINUTE_MS;
+      const lostAfter = (world: World, ms: number): World => {
+        const later_ = later(world, ms);
+        const state = stateOf(later_);
+        return withSensor(
+          withState(later_, { ...state, readings: { ...state.readings, feedLost: true } }),
+          freshReading(later_, 20),
+        );
+      };
+      it("emits pushTemperature on that tick even though the heartbeat is not due", () => {
+        expect(gap).toBeLessThan(HEARTBEAT_MS);
+        const calm = tick(withSensor(later(base, gap), freshReading(later(base, gap), 20)));
+        expect(kindsOf(valveEffects(calm))).not.toContain("pushTemperature");
+        const result = tick(lostAfter(base, gap));
+        expect(kindsOf(valveEffects(result))).toContain("pushTemperature");
+      });
+      it("keeps the feed's minimum spacing", () => {
+        const lost = lostAfter(base, MINUTE_MS);
+        const pushedAt = nowOf(lost) - MINUTE_MS;
+        const recent = withVm(lost, { ...vmOf(lost), feedAt: pushedAt, lastPushAt: pushedAt });
+        expect(kindsOf(valveEffects(tick(recent)))).not.toContain("pushTemperature");
+      });
+      it("pushes once, not on every tick while it stays lost", () => {
+        const first = tick(lostAfter(base, gap));
+        const world = lostAfter(next(base, first, gap), 0);
+        const second = tick(world);
+        expect(kindsOf(valveEffects(second))).not.toContain("pushTemperature");
+      });
+      it("raises feed_lost at error once it has lasted 10 min", () => {
+        const first = tick(lostAfter(base, gap));
+        expect(problemsOf(first, "feed_lost")).toEqual([]);
+        const early = next(lostAfter(base, gap), first, 9 * MINUTE_MS);
+        expect(problemsOf(tick(lostAfter(early, 0)), "feed_lost")).toEqual([]);
+        const world = next(lostAfter(base, gap), first, 10 * MINUTE_MS);
+        const result = tick(lostAfter(world, 0));
+        expect(problemsOf(result, "feed_lost").map((p) => [p.subject.id, p.severity])).toEqual([
+          [V, "error"],
+        ]);
+      });
+      it("clears feed_lost when it reports remote_temperature again", () => {
+        const first = tick(lostAfter(base, gap));
+        const world = next(lostAfter(base, gap), first, 11 * MINUTE_MS);
+        const lost = tick(lostAfter(world, 0));
+        expect(problemsOf(lost, "feed_lost")).toHaveLength(1);
+        const back = next(lostAfter(world, 0), lost, MINUTE_MS);
+        const state = stateOf(back);
+        const ok = withState(back, { ...state, readings: { ...state.readings, feedLost: false } });
+        expect(problemsOf(tick(withSensor(ok, freshReading(ok, 20))), "feed_lost")).toEqual([]);
+      });
+    });
+    describe("Guard (passes before): with a valve showing local_temperature while wanted external", () => {
+      it("writes the sensor source external", () => {
+        const world = fedWorld({ ...EQUAL, sensor_source: "internal" });
+        expect(publishes(valveEffects(tick(world)))).toEqual([{ sensor_source: "external" }]);
       });
     });
     describe("With a valve that is off, not fed, and shows its feed lost", () => {
@@ -1875,6 +1934,65 @@ describe("control", () => {
         const world = next(base, first, 61 * MINUTE_MS);
         const result = tick(withSensor(world, freshReading(world, 20)));
         expect(problemsOf(result, "feed_lost")).toEqual([]);
+      });
+    });
+  });
+
+  describe("tick (battery)", () => {
+    const withBattery = (battery: number | undefined): World =>
+      settled(makeManaged({ state: makeState({ values: EQUAL, readings: { battery } }) }));
+    describe("With a managed valve at battery 15", () => {
+      it("raises valve_battery_low warning with data battery 15", () => {
+        const found = problemsOf(tick(withBattery(15)), "valve_battery_low");
+        expect(found.map((p) => [p.subject.id, p.severity, p.data])).toEqual([
+          [V, "warning", { battery: "15" }],
+        ]);
+      });
+    });
+    describe("With it at 8", () => {
+      it("raises it at error", () => {
+        const found = problemsOf(tick(withBattery(8)), "valve_battery_low");
+        expect(found.map((p) => p.severity)).toEqual(["error"]);
+      });
+    });
+    describe("With it at 50", () => {
+      it("raises nothing and keeps no level", () => {
+        const result = tick(withBattery(50));
+        expect(problemsOf(result, "valve_battery_low")).toEqual([]);
+        expect(result.memory.health.battery.size).toBe(0);
+      });
+    });
+    describe("With a battery that rose to 21 after a warning", () => {
+      it("keeps the warning, and clears it at 22", () => {
+        const first = tick(withBattery(15));
+        expect(first.memory.health.battery.get(V)).toBe("warning");
+        const at21 = tick({ ...next(withBattery(21), first, MINUTE_MS), memory: first.memory });
+        expect(problemsOf(at21, "valve_battery_low")).toHaveLength(1);
+        const at22 = tick({ ...next(withBattery(22), at21, MINUTE_MS), memory: at21.memory });
+        expect(problemsOf(at22, "valve_battery_low")).toEqual([]);
+        expect(at22.memory.health.battery.size).toBe(0);
+      });
+    });
+    describe("With a valve that reports no battery after a warning", () => {
+      it("keeps the level", () => {
+        const first = tick(withBattery(15));
+        const result = tick({
+          ...next(withBattery(undefined), first, MINUTE_MS),
+          memory: first.memory,
+        });
+        expect(result.memory.health.battery.get(V)).toBe("warning");
+      });
+    });
+    describe("With a level kept for a valve that is no longer managed", () => {
+      it("removes its entry", () => {
+        const world = withBattery(50);
+        const battery = new Map([["z2m:gone", "error" as const]]);
+        const result = tick({
+          ...world,
+          memory: { ...world.memory, health: { ...world.memory.health, battery } },
+        });
+        expect(result.memory.health.battery.size).toBe(0);
+        expect(problemsOf(result, "valve_battery_low")).toEqual([]);
       });
     });
   });

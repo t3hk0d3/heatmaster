@@ -320,6 +320,15 @@ export {
   wantedSource,
 } from "./feed.ts";
 export {
+  BATTERY_ERROR_BELOW,
+  BATTERY_ERROR_CLEARS_AT,
+  BATTERY_WARNING_BELOW,
+  BATTERY_WARNING_CLEARS_AT,
+  EMPTY_HEALTH_MEMORY,
+  batteryStep,
+} from "./health.ts";
+export type { BatteryLevel, HealthMemory, ScheduleCheck, Warming } from "./health.ts";
+export {
   SCHEDULE_SKEW_MS,
   differing,
   fitted,
@@ -339,6 +348,7 @@ export {
   SYSTEM_ID,
   problemConfigUnreadable,
   problemFeedLost,
+  problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
   problemHeatFailSafe,

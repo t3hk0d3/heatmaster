@@ -379,7 +379,8 @@ export const ru: Dictionary = {
   "problem.sensor_out_of_range": "Датчик {name} показывает неправдоподобную температуру",
   "problem.sensor_liveness_unobservable":
     "Heatmaster не может определить, работает ли датчик {name}",
-  "problem.feed_lost": "Клапан {name} не получает температуру комнаты",
+  "problem.feed_lost":
+    "Клапан {name} не получает температуру комнаты и использует собственный датчик",
   "problem.state_unreadable":
     "Сохранённые состояния комнат не удаётся прочитать. Heatmaster не записывает режим и уставку ни в один клапан, пока вы не начнёте заново",
   "problem.store_write_failed":
@@ -448,6 +449,7 @@ export const ru: Dictionary = {
     "Клапан {name} не входит ни в одну сеть отопления, поэтому запросы тепла его комнаты не доходят до источника тепла",
   "problem.valve_temperature_implausible":
     "Клапан {name} показывает температуру более чем на 8 °C ниже датчика комнаты, поэтому его показания и отчёт о нагреве не учитываются",
+  "problem.valve_battery_low": "У клапана {name} низкий заряд батареи: {battery} %",
   "problem.notify_service_missing":
     "Служба уведомлений {name} указана в настройках, но Home Assistant её не предоставляет, поэтому ничего в неё не отправляется",
   "problem.sensor_unlabellable":

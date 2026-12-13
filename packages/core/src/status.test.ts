@@ -9,6 +9,7 @@ import {
   problemContactLabelUnused,
   problemContactUnavailable,
   problemFeedLost,
+  problemValveBatteryLow,
   problemFrostFloor,
   problemHeatFailSafe,
   HA_LINK_KEY,
@@ -459,7 +460,7 @@ describe("status", () => {
             "warning",
             [],
           ],
-          [problemFeedLost(V1), "feed_lost", "valve", "warning", []],
+          [problemFeedLost(V1), "feed_lost", "valve", "error", []],
           [problemStateUnreadable(), "state_unreadable", "system", "error", []],
           [problemStoreWriteFailed("config"), "store_write_failed", "system", "error", ["store"]],
           [problemTickFailed(), "tick_failed", "system", "error", []],
@@ -562,8 +563,15 @@ describe("status", () => {
             "warning",
             [],
           ],
+          [
+            problemValveBatteryLow(V1, "warning", 15),
+            "valve_battery_low",
+            "valve",
+            "warning",
+            ["battery"],
+          ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(45);
+        expect(new Set(table.map((row) => row[1])).size).toBe(46);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);

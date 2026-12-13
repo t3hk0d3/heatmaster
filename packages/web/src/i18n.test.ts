@@ -135,6 +135,7 @@ describe("i18n", () => {
             "valve_no_heat_network",
             "valve_temperature_implausible",
             "notify_service_missing",
+            "valve_battery_low",
           ].map((kind) => `problem.${kind}`),
           ...[
             "no_area",

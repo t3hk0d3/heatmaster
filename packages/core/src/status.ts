@@ -86,7 +86,8 @@ export type ProblemKind =
   | "heat_output_not_following"
   | "valve_no_heat_network"
   | "valve_temperature_implausible"
-  | "notify_service_missing";
+  | "notify_service_missing"
+  | "valve_battery_low";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -470,7 +471,16 @@ export function problemSensorLivenessUnobservable(sensorId: string): Problem {
 }
 
 export function problemFeedLost(valveId: string): Problem {
-  return problem("feed_lost", "valve", valveId, "warning");
+  return problem("feed_lost", "valve", valveId, "error");
+}
+
+/** A valve's battery is low (plan 4b): `warning` below 20 %, `error` below 10 %. */
+export function problemValveBatteryLow(
+  valveId: string,
+  level: "warning" | "error",
+  battery: number,
+): Problem {
+  return problem("valve_battery_low", "valve", valveId, level, { battery: String(battery) });
 }
 
 /** The state file could not be read: no mode or setpoint is written (R10). */

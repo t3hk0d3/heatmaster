@@ -1,3 +1,4 @@
+import { EMPTY_HEALTH_MEMORY, type HealthMemory } from "./health.ts";
 import type { RoomHeatMemory } from "./heat-demand.ts";
 import type { HeatNetworkMemory, OutputMemory } from "./heat-output.ts";
 import type { Group, ValveSpec } from "./settings.ts";
@@ -81,6 +82,7 @@ export type Memory = Readonly<{
   rooms: ReadonlyMap<string, RoomMemory>;
   trails: Trails;
   heat: HeatMemory;
+  health: HealthMemory;
 }>;
 
 export const EMPTY_MEMORY: Memory = {
@@ -88,6 +90,7 @@ export const EMPTY_MEMORY: Memory = {
   rooms: new Map(),
   trails: new Map(),
   heat: EMPTY_HEAT_MEMORY,
+  health: EMPTY_HEALTH_MEMORY,
 };
 
 /** Tokens a valve starts with in each bucket (*provisional*). */

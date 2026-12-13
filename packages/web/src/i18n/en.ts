@@ -482,7 +482,8 @@ export const en = {
   "problem.sensor_out_of_range": "Sensor {name} reports an implausible temperature",
   "problem.sensor_liveness_unobservable":
     "Heatmaster cannot tell whether sensor {name} is still alive",
-  "problem.feed_lost": "Valve {name} is not receiving the room temperature",
+  "problem.feed_lost":
+    "Valve {name} is not receiving the room temperature and is using its own sensor",
   "problem.state_unreadable":
     "The saved room states cannot be read. Heatmaster writes no mode or setpoint to any valve until you start over",
   "problem.store_write_failed":
@@ -554,6 +555,7 @@ export const en = {
     "Valve {name} belongs to no heat network, so its room's calls for heat reach no heat source",
   "problem.valve_temperature_implausible":
     "Valve {name} reads more than 8 °C below its room's sensor, so its reading and its heating report are ignored",
+  "problem.valve_battery_low": "Valve {name} has a low battery: {battery} %",
   "problem.notify_service_missing":
     "The notification service {name} is listed in the settings but Home Assistant does not offer it, so nothing is sent to it",
 

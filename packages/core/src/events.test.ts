@@ -523,6 +523,22 @@ describe("events", () => {
       });
     });
 
+    describe("With link_up after the clock was set back, and health memory held", () => {
+      const base = inboxOf([[Z1, live(T0 - 60 * SECOND_MS)]], [[Z1, unmarked()]]);
+      const health: Memory["health"] = {
+        ...EMPTY_MEMORY.health,
+        battery: new Map([[Z1, "warning" as const]]),
+      };
+      const out = apply(
+        { ...base, memory: { ...base.memory, health } },
+        { kind: "link_up", transport: "z2m" },
+        T0,
+      );
+      it("clamps health instants to now and keeps the battery levels", () => {
+        expect(out.memory.health.battery).toEqual(new Map([[Z1, "warning"]]));
+      });
+    });
+
     describe("With link_up after the clock was set back, and heat memory stamped in the future", () => {
       const now = T0;
       const ahead = T0 + 2 * 60 * 60 * SECOND_MS;

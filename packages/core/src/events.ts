@@ -1,3 +1,4 @@
+import { clampHealthToNow } from "./health.ts";
 import {
   clampHeatToNow,
   clampRoomToNow,
@@ -117,7 +118,13 @@ function clampMemory(memory: Memory, transport: string, nowMs: number): Memory {
     if (id.startsWith(prefix)) valves.set(id, clampToNow(vm, nowMs));
   }
   const rooms = new Map([...memory.rooms].map(([id, rm]) => [id, clampRoomToNow(rm, nowMs)]));
-  return { ...memory, valves, rooms, heat: clampHeatToNow(memory.heat, nowMs) };
+  return {
+    ...memory,
+    valves,
+    rooms,
+    heat: clampHeatToNow(memory.heat, nowMs),
+    health: clampHealthToNow(memory.health),
+  };
 }
 
 function linkUp(inbox: Inbox, transport: string, specs: Specs, nowMs: number): Inbox {

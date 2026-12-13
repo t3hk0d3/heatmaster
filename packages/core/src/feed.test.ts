@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TRVZB_THERMOSTAT } from "./profiles/sonoff-trvzb.ts";
-import { pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
+import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { newValveMemory, type RoomMemory } from "./memory.ts";
 import type { ValveSpec } from "./settings.ts";
 import type { Freshness } from "./temperature.ts";
@@ -43,6 +43,12 @@ function freshFor(ms: number, now: number): RoomMemory {
 }
 
 describe("feed", () => {
+  describe("FEED_LOST_AFTER_MS", () => {
+    it("is 10 min", () => {
+      expect(FEED_LOST_AFTER_MS).toBe(10 * MINUTE_MS);
+    });
+  });
+
   describe("pushDue", () => {
     describe("With nothing pushed yet", () => {
       it("returns true", () => {
@@ -87,6 +93,24 @@ describe("feed", () => {
     describe("With the feed stopped, the interval at 60 min, and 30 min passed since the last push", () => {
       it("returns true", () => {
         expect(pushDue(stopped(FED), 20, 60 * MINUTE_MS, T0 + 30 * MINUTE_MS)).toBe(true);
+      });
+    });
+  });
+
+  describe("pushDue (feed newly lost)", () => {
+    describe("With the feed newly lost, no change, and the interval passed since the push", () => {
+      it("returns true although the heartbeat is not due", () => {
+        expect(pushDue(FED, 20, INTERVAL_MS, T0 + INTERVAL_MS, true)).toBe(true);
+      });
+    });
+    describe("With the feed newly lost and the interval not passed", () => {
+      it("returns false", () => {
+        expect(pushDue(FED, 20, INTERVAL_MS, T0 + INTERVAL_MS - 1, true)).toBe(false);
+      });
+    });
+    describe("With the feed not newly lost, no change, and the interval passed", () => {
+      it("returns false", () => {
+        expect(pushDue(FED, 20, INTERVAL_MS, T0 + INTERVAL_MS, false)).toBe(false);
       });
     });
   });

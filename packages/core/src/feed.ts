@@ -12,17 +12,23 @@ export const HEARTBEAT_MS = 30 * MINUTE_MS;
 /** How long a room must stay fresh before the valve is switched back to the external sensor. */
 export const RETURN_HOLD_MS = 10 * MINUTE_MS;
 /** A fed valve that reports its feed lost for this long has a problem. */
-export const FEED_LOST_AFTER_MS = 60 * MINUTE_MS;
+export const FEED_LOST_AFTER_MS = 10 * MINUTE_MS;
 
 function tenths(celsius: number): number {
   return Math.round(roundHalfUp(celsius, 0.1) * 10);
 }
 
+/**
+ * Whether a fed valve is pushed the room temperature now. `lostNow` is true on the tick the valve
+ * newly reports its feed lost (`remote_source_offline`): the push then skips the heartbeat wait
+ * but keeps the minimum spacing of `intervalMs` since the last push.
+ */
 export function pushDue(
   vm: ValveMemory,
   temperature: number,
   intervalMs: number,
   nowMs: number,
+  lostNow = false,
 ): boolean {
   if (vm.feedAt === undefined) {
     return (
@@ -31,6 +37,9 @@ export function pushDue(
     );
   }
   const elapsed = since(vm.feedAt, nowMs);
+  if (lostNow && vm.lastPushAt !== undefined && since(vm.lastPushAt, nowMs) >= intervalMs) {
+    return true;
+  }
   const changed =
     vm.feedValue !== undefined &&
     Math.abs(tenths(temperature) - tenths(vm.feedValue)) >= tenths(THRESHOLD);
