@@ -303,13 +303,14 @@ describe("health", () => {
       judged: true,
       ...over,
     });
-    const due: ScheduleCheck = { due: POINT, misses: [], checkedAt: T0 };
+    const base = { raised: false, lastMiss: undefined } as const;
+    const due: ScheduleCheck = { ...base, due: POINT, misses: [], checkedAt: T0 };
     const DAY_MS = 24 * 60 * MINUTE_MS;
 
     describe("With a new point and nothing else yet", () => {
       const out = scheduleStep(undefined, input({ change: POINT }), T0 + 5 * 1000);
       it("makes the point due and records nothing", () => {
-        expect(out.check).toEqual({ due: POINT, misses: [], checkedAt: T0 + 5 * 1000 });
+        expect(out.check).toEqual({ ...base, due: POINT, misses: [], checkedAt: T0 + 5 * 1000 });
         expect(out.problem).toBe(false);
       });
     });
@@ -367,7 +368,7 @@ describe("health", () => {
       });
     });
     describe("With nothing heard since the point", () => {
-      const out = scheduleStep(due, input({ heardAt: T0 - 1000, setpoint: 22 }), JUDGE_AT);
+      const out = scheduleStep(due, input({ heardAt: T0 - 3 * MINUTE_MS, setpoint: 22 }), JUDGE_AT);
       it("records a miss", () => {
         expect(out.check.misses).toEqual([T0]);
       });
@@ -386,7 +387,12 @@ describe("health", () => {
         JUDGE_AT + MINUTE_MS,
       );
       it("records nothing", () => {
-        expect(out.check).toEqual({ due: undefined, misses: [], checkedAt: JUDGE_AT + MINUTE_MS });
+        expect(out.check).toEqual({
+          ...base,
+          due: undefined,
+          misses: [],
+          checkedAt: JUDGE_AT + MINUTE_MS,
+        });
         expect(out.problem).toBe(false);
       });
     });
@@ -399,7 +405,7 @@ describe("health", () => {
     });
     describe("With judged false and an old miss", () => {
       const out = scheduleStep(
-        { due: undefined, misses: [T0 - MINUTE_MS], checkedAt: T0 },
+        { ...base, due: undefined, misses: [T0 - MINUTE_MS], checkedAt: T0 },
         input({ judged: false }),
         T0 + MINUTE_MS,
       );
@@ -409,7 +415,7 @@ describe("health", () => {
     });
     describe("With two misses within 24 h", () => {
       const out = scheduleStep(
-        { due: POINT, misses: [T0 - 3 * 60 * MINUTE_MS], checkedAt: T0 },
+        { ...base, due: POINT, misses: [T0 - 3 * 60 * MINUTE_MS], checkedAt: T0 },
         input({ heardAt: T0 + 1000, setpoint: 18 }),
         JUDGE_AT,
       );
@@ -427,7 +433,7 @@ describe("health", () => {
     describe("With the last miss 24 h old", () => {
       const nowMs = T0 + DAY_MS;
       const out = scheduleStep(
-        { due: undefined, misses: [T0 - 60 * MINUTE_MS, T0], checkedAt: nowMs - 1000 },
+        { ...base, due: undefined, misses: [T0 - 60 * MINUTE_MS, T0], checkedAt: nowMs - 1000 },
         input({ judged: true }),
         nowMs,
       );
@@ -436,10 +442,67 @@ describe("health", () => {
         expect(out.problem).toBe(false);
       });
     });
+    describe("With misses at T0 and T0 + 12 h that raised the problem", () => {
+      const raised: ScheduleCheck = {
+        ...base,
+        due: undefined,
+        misses: [T0, T0 + 12 * 60 * MINUTE_MS],
+        checkedAt: T0,
+        raised: true,
+        lastMiss: { at: T0 + 12 * 60 * MINUTE_MS, expected: 22, shown: 18 },
+      };
+      it("still holds it 24 h and a millisecond after the first", () => {
+        expect(scheduleStep(raised, input({ judged: false }), T0 + DAY_MS + 1).problem).toBe(true);
+      });
+      it("clears it 24 h and a millisecond after the newest", () => {
+        const out = scheduleStep(raised, input({ judged: false }), T0 + 36 * 60 * MINUTE_MS + 1);
+        expect(out.problem).toBe(false);
+        expect(out.check.raised).toBe(false);
+      });
+    });
+    describe("With one miss and a partner more than 24 h before it", () => {
+      const out = scheduleStep(
+        { ...base, due: POINT, misses: [T0 - 25 * 60 * MINUTE_MS], checkedAt: T0 },
+        input({ heardAt: T0 + 1000, setpoint: 18 }),
+        JUDGE_AT,
+      );
+      it("raises nothing", () => {
+        expect(out.check.misses).toEqual([T0]);
+        expect(out.problem).toBe(false);
+      });
+    });
+    describe("With a miss recorded", () => {
+      const out = scheduleStep(
+        { ...base, due: POINT, misses: [T0 - MINUTE_MS], checkedAt: T0 },
+        input({ heardAt: T0 + 1000, setpoint: 18 }),
+        JUDGE_AT,
+      );
+      it("keeps the point's value and what the valve showed", () => {
+        expect(out.check.lastMiss).toEqual({ at: T0, expected: 22, shown: 18 });
+      });
+      it("still has them a day later while judged false", () => {
+        const later = scheduleStep(out.check, input({ judged: false }), T0 + 20 * 60 * MINUTE_MS);
+        expect(later.check.lastMiss).toEqual({ at: T0, expected: 22, shown: 18 });
+        expect(later.problem).toBe(true);
+      });
+    });
+    describe("With a report 5 s before the point already showing its value", () => {
+      const out = scheduleStep(due, input({ heardAt: T0 - 5000, setpoint: 22 }), T0 + 10 * 1000);
+      it("counts the point as taken", () => {
+        expect(out.check.due).toBeUndefined();
+        expect(out.check.misses).toEqual([]);
+      });
+    });
     describe("With the last miss just under 24 h old", () => {
       const nowMs = T0 + DAY_MS - 1;
       const out = scheduleStep(
-        { due: undefined, misses: [T0, T0 + MINUTE_MS], checkedAt: nowMs - 1000 },
+        {
+          due: undefined,
+          misses: [T0, T0 + MINUTE_MS],
+          checkedAt: nowMs - 1000,
+          raised: true,
+          lastMiss: { at: T0 + MINUTE_MS, expected: 22, shown: 18 },
+        },
         input({ judged: true }),
         nowMs,
       );
@@ -472,6 +535,8 @@ describe("health", () => {
               due: { at: T0 + 5 * MINUTE_MS, value: 22 },
               misses: [T0 - MINUTE_MS, T0 + 2 * MINUTE_MS],
               checkedAt: T0 + MINUTE_MS,
+              raised: true,
+              lastMiss: { at: T0 + 2 * MINUTE_MS, expected: 22, shown: 18 },
             },
           ],
         ]),
@@ -482,12 +547,20 @@ describe("health", () => {
           due: { at: T0, value: 22 },
           misses: [T0 - MINUTE_MS, T0],
           checkedAt: T0,
+          raised: true,
+          lastMiss: { at: T0, expected: 22, shown: 18 },
         });
       });
     });
     describe("With a check wholly in the past", () => {
       it("leaves it alone", () => {
-        const check = { due: { at: T0 - 1, value: 20 }, misses: [T0 - 5], checkedAt: T0 - 1 };
+        const check: ScheduleCheck = {
+          due: { at: T0 - 1, value: 20 },
+          misses: [T0 - 5],
+          checkedAt: T0 - 1,
+          raised: false,
+          lastMiss: undefined,
+        };
         const out = clampHealthToNow(
           { ...EMPTY_HEALTH_MEMORY, schedule: new Map([["a", check]]) },
           T0,

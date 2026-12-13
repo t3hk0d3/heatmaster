@@ -23,7 +23,14 @@ export type ScheduleCheck = Readonly<{
   due: SchedulePoint | undefined;
   misses: readonly number[];
   checkedAt: number;
+  /** Two misses fell within 24 h of each other; held until 24 h after the newest miss. */
+  raised: boolean;
+  /** The newest miss: the point's instant, the value its week had and what the valve showed. */
+  lastMiss: ScheduleMiss | undefined;
 }>;
+
+/** A missed point: when it came, the value it had and what the valve showed (undefined: nothing). */
+export type ScheduleMiss = Readonly<{ at: number; expected: number; shown: number | undefined }>;
 
 /**
  * A room's warming window: when its valves began to run (`since`) and the room's temperature
@@ -124,6 +131,8 @@ export const SCHEDULE_JUDGE_AFTER_MS = 5 * 60 * 1000;
 export const SCHEDULE_MISS_WINDOW_MS = 24 * 60 * 60 * 1000;
 /** ...and this many misses within it are a problem. */
 export const SCHEDULE_MISSES_FOR_PROBLEM = 2;
+/** A tick looks back no further than this over a gap since the last one. */
+export const SCHEDULE_LOOKBACK_MS = 60 * 60 * 1000;
 /** The most points one span is walked over; a span is a tick apart, so this is never reached. */
 const MAX_POINTS_WALKED = 64;
 
@@ -176,6 +185,9 @@ export type ScheduleInput = Readonly<{
  * `SCHEDULE_JUDGE_AFTER_MS` after the point (also when nothing was heard since). Misses older
  * than `SCHEDULE_MISS_WINDOW_MS` drop; `SCHEDULE_MISSES_FOR_PROBLEM` or more are a problem, which
  * therefore lasts a day past the last miss.
+ * Once two misses fall within 24 h of each other, `raised` holds the problem until 24 h after the
+ * newest; a miss with no partner within 24 h raises nothing. A lapse that is not graced only drops
+ * the due point: it can lose misses, never invent them.
  */
 export function scheduleStep(
   check: ScheduleCheck | undefined,
@@ -183,20 +195,29 @@ export function scheduleStep(
   nowMs: number,
 ): Readonly<{ check: ScheduleCheck; problem: boolean }> {
   const misses = (check?.misses ?? []).filter((at) => nowMs - at < SCHEDULE_MISS_WINDOW_MS);
+  let lastMiss = check?.lastMiss;
+  let raised =
+    check?.raised === true &&
+    lastMiss !== undefined &&
+    nowMs - lastMiss.at < SCHEDULE_MISS_WINDOW_MS;
   let due = input.judged ? (input.change ?? check?.due) : undefined;
   if (due !== undefined) {
-    const heard = input.heardAt !== undefined && input.heardAt >= due.at;
-    const taken = heard && input.mode === "auto" && input.setpoint === due.value;
+    // The valve's clock may run a few seconds ahead (M25, M30): a report just before the point
+    // that already shows its value has taken it.
+    const early = input.heardAt !== undefined && input.heardAt >= due.at - SCHEDULE_SKEW_MS;
+    const taken = early && input.mode === "auto" && input.setpoint === due.value;
     const wrong = input.heardAt !== undefined && input.heardAt >= due.at + SCHEDULE_SKEW_MS;
     if (taken) due = undefined;
     else if (wrong || nowMs - due.at >= SCHEDULE_JUDGE_AFTER_MS) {
       misses.push(due.at);
+      lastMiss = { at: due.at, expected: due.value, shown: input.setpoint };
+      if (misses.length >= SCHEDULE_MISSES_FOR_PROBLEM) raised = true;
       due = undefined;
     }
   }
   return {
-    check: { due, misses, checkedAt: nowMs },
-    problem: misses.length >= SCHEDULE_MISSES_FOR_PROBLEM,
+    check: { due, misses, checkedAt: nowMs, raised, lastMiss },
+    problem: raised,
   };
 }
 
@@ -213,6 +234,11 @@ export function clampHealthToNow(health: HealthMemory, nowMs: number): HealthMem
         check.due !== undefined && check.due.at > nowMs ? { ...check.due, at: nowMs } : check.due,
       misses: check.misses.map((at) => Math.min(at, nowMs)),
       checkedAt: Math.min(check.checkedAt, nowMs),
+      raised: check.raised,
+      lastMiss:
+        check.lastMiss !== undefined && check.lastMiss.at > nowMs
+          ? { ...check.lastMiss, at: nowMs }
+          : check.lastMiss,
     });
   }
   return { ...health, warming, schedule };

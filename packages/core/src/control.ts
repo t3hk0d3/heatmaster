@@ -19,7 +19,13 @@ import {
   windowWanted,
 } from "./desired.ts";
 import type { Desired } from "./desired.ts";
-import { pointChangeBetween, scheduleStep, stepBattery, warmingStep } from "./health.ts";
+import {
+  SCHEDULE_LOOKBACK_MS,
+  pointChangeBetween,
+  scheduleStep,
+  stepBattery,
+  warmingStep,
+} from "./health.ts";
 import type { ScheduleCheck, Warming } from "./health.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { EMPTY_ROOM_HEAT, roomHeatRequest } from "./heat-demand.ts";
@@ -1407,6 +1413,8 @@ type ScheduleSight = Readonly<{
   seen: ThermostatSeen;
   expected: number;
   judged: boolean;
+  /** The newest schedule write to the valve: the points it carries are excused for a while. */
+  scheduleWrittenAt: number | undefined;
 }>;
 
 /** The desired value keys of one group, joined in member order. */
@@ -1989,7 +1997,18 @@ function runValve(
       pending: false,
       budgetRefused: false,
       target: managedPlan === undefined ? undefined : valveTarget(part?.wanted, scheduled),
-      schedule: undefined,
+      // A valve that is only briefly not observed keeps its check, judged at nothing.
+      schedule:
+        managedPlan === undefined || week === undefined || scheduled === undefined
+          ? undefined
+          : {
+              days: week.days,
+              heardAt: state?.heardAt,
+              seen: state === undefined ? NOTHING_SEEN : seenOf(state),
+              expected: scheduled,
+              judged: false,
+              scheduleWrittenAt: undefined,
+            },
       problems,
     };
   }
@@ -2212,6 +2231,7 @@ function runValve(
         : scheduleSightOf(
             thermostat,
             state,
+            vm,
             week.days,
             scheduled,
             wanted,
@@ -2235,6 +2255,7 @@ function runValve(
 function scheduleSightOf(
   thermostat: ValveThermostat | undefined,
   state: DeviceState,
+  vm: ValveMemory,
   days: ResolvedWeek,
   expected: number,
   wanted: ThermostatWanted | undefined,
@@ -2258,7 +2279,14 @@ function scheduleSightOf(
     wanted.scheduled &&
     seen.mode === "auto" &&
     !graced;
-  return { days, heardAt: state.heardAt, seen, expected, judged };
+  return {
+    days,
+    heardAt: state.heardAt,
+    seen,
+    expected,
+    judged,
+    scheduleWrittenAt: newestWrite(vm, "schedule", undefined),
+  };
 }
 
 // Heat demand -----------------------------------------------------------------------------------
@@ -2371,15 +2399,12 @@ function stepWarming(
   return { memory, problems };
 }
 
-/** The schedule check looks back no further than this over a gap between two ticks. */
-const SCHEDULE_LOOKBACK_MS = 60 * 60 * 1000;
-
 /**
  * The schedule check for every managed valve of a planned room that is observed (plan 4b, check
  * 2): each valve's check stepped by the point its week changed at since the last tick and what it
  * shows. A valve without a check starts one with no point due and no misses (a restart starts
- * afresh). Valves that are no longer managed, planned or observed lose their check. The problem
- * names the value the week has now and what the valve shows.
+ * afresh). Valves that are no longer managed or planned lose their check; one that is briefly not
+ * observed keeps it. The problem names the newest miss's value and what the valve showed then.
  */
 function stepSchedule(
   world: World,
@@ -2391,7 +2416,7 @@ function stepSchedule(
   for (const [valveId, sight] of sights) {
     const old = world.memory.health.schedule.get(valveId);
     const from = Math.max(old?.checkedAt ?? nowMs, nowMs - SCHEDULE_LOOKBACK_MS);
-    const change =
+    const found =
       old === undefined || !sight.judged
         ? undefined
         : pointChangeBetween(
@@ -2399,6 +2424,16 @@ function stepSchedule(
             Temporal.Instant.fromEpochMilliseconds(from).toZonedDateTimeISO(world.now.timeZoneId),
             world.now,
           );
+    // The week the valve was just written carries this point: it may take it late (Review Focus
+    // 4). The grace follows the point, not the moment the valve's report arrives.
+    const written = sight.scheduleWrittenAt;
+    const excused = (point: { at: number } | undefined): boolean =>
+      point !== undefined &&
+      written !== undefined &&
+      point.at >= written &&
+      point.at <= written + SCHEDULE_SKEW_MS;
+    const change = excused(found) ? undefined : found;
+    const judged = sight.judged && !excused(change ?? old?.due);
     const step = scheduleStep(
       old,
       {
@@ -2406,13 +2441,14 @@ function stepSchedule(
         heardAt: sight.heardAt,
         setpoint: sight.seen.setpoint,
         mode: sight.seen.mode,
-        judged: sight.judged,
+        judged,
       },
       nowMs,
     );
     memory.set(valveId, step.check);
-    if (step.problem && sight.seen.setpoint !== undefined) {
-      problems.push(problemValveOffSchedule(valveId, sight.expected, sight.seen.setpoint));
+    const miss = step.check.lastMiss;
+    if (step.problem && miss?.shown !== undefined) {
+      problems.push(problemValveOffSchedule(valveId, miss.expected, miss.shown));
     }
   }
   return { memory, problems };

@@ -9653,10 +9653,10 @@ describe("control", () => {
   });
 
   describe("tick (schedule check)", () => {
-    const at = (day: "mon" | "tue", time: string): number =>
-      Temporal.ZonedDateTime.from(
-        `2026-11-${day === "mon" ? "16" : "17"}T${time}+01:00[Europe/Amsterdam]`,
-      ).epochMilliseconds;
+    const DATES = { mon: "16", tue: "17", wed: "18" } as const;
+    const at = (day: keyof typeof DATES, time: string): number =>
+      Temporal.ZonedDateTime.from(`2026-11-${DATES[day]}T${time}+01:00[Europe/Amsterdam]`)
+        .epochMilliseconds;
     const MON_22 = at("mon", "22:00:00");
     const TUE_0630 = at("tue", "06:30:00");
 
@@ -9709,6 +9709,23 @@ describe("control", () => {
       });
       it("raises valve_off_schedule with expected and shown", () => {
         expect(offSchedule(second.result)).toEqual([problemValveOffSchedule(V, 20, 17)]);
+      });
+    });
+    describe("With the problem raised and the valve corrected since", () => {
+      const second = missTuesday(missMonday(equalWorld()));
+      const later = step(second.world, at("tue", "12:00:00"), 20);
+      it("still reports the newest miss's values", () => {
+        expect(offSchedule(later.result)).toEqual([problemValveOffSchedule(V, 20, 17)]);
+      });
+      it("holds past 24 h after the first miss", () => {
+        const night = step(later.world, at("tue", "23:00:00"), 17);
+        expect(offSchedule(night.result)).toHaveLength(1);
+      });
+      it("clears 24 h after the newest miss", () => {
+        const near = step(later.world, at("wed", "06:29:00"), 17);
+        const next = step(near.world, at("wed", "06:31:00"), 20, at("wed", "06:30:40"));
+        expect(offSchedule(near.result)).toHaveLength(1);
+        expect(offSchedule(next.result)).toEqual([]);
       });
     });
     describe("With a TRVZB missing one point", () => {
@@ -9775,6 +9792,54 @@ describe("control", () => {
       it("records nothing for a point heard inside the schedule-write grace", () => {
         expect(checkOf(seen.result)).toMatchObject({ due: undefined, misses: [] });
         expect(checkOf(judged.result)?.misses).toEqual([]);
+      });
+    });
+    describe("With the week written 90 s before a point and the valve heard only 2 min later", () => {
+      const before = step(equalWorld(), at("mon", "21:59:00"), 20);
+      const vm = [...before.world.memory.valves.values()][0];
+      const schedule = vm?.groups.schedule;
+      const written: World = {
+        ...before.world,
+        memory: {
+          ...before.world.memory,
+          valves: new Map(
+            [...before.world.memory.valves].map(([id, valve]) => [
+              id,
+              {
+                ...valve,
+                groups: {
+                  ...valve.groups,
+                  schedule: {
+                    desiredKey: schedule?.desiredKey,
+                    mark: schedule?.mark,
+                    assertedAt: schedule?.assertedAt ?? 0,
+                    writes: [{ at: at("mon", "21:58:30"), marked: false }],
+                  },
+                },
+              },
+            ]),
+          ),
+        },
+      };
+      const seen = step(written, at("mon", "22:00:45"), 20, at("mon", "22:00:40"));
+      const judged = step(seen.world, at("mon", "22:05:30"), 20, at("mon", "22:04:50"));
+      it("excuses the point though the report was heard outside the grace", () => {
+        expect(checkOf(seen.result)).toMatchObject({ due: undefined, misses: [] });
+        expect(checkOf(judged.result)?.misses).toEqual([]);
+      });
+    });
+    describe("With a valve that is briefly not observed", () => {
+      const second = missTuesday(missMonday(equalWorld()));
+      const view = second.world.devices.get(V);
+      const devices = new Map(second.world.devices);
+      if (view !== undefined) devices.set(V, { ...view, state: undefined });
+      const result = tick({ ...second.world, devices, now: atTime(at("tue", "07:00:00")) });
+      it("keeps its misses and judges nothing", () => {
+        expect(checkOf(result)).toMatchObject({
+          due: undefined,
+          misses: [MON_22, TUE_0630],
+          raised: true,
+        });
       });
     });
     describe("With writes held", () => {
@@ -9858,7 +9923,13 @@ describe("control", () => {
     });
     describe("With a check for a valve that is no longer managed", () => {
       const base = equalWorld();
-      const kept: ScheduleCheck = { due: undefined, misses: [NOW_MS], checkedAt: NOW_MS };
+      const kept: ScheduleCheck = {
+        due: undefined,
+        misses: [NOW_MS],
+        checkedAt: NOW_MS,
+        raised: false,
+        lastMiss: undefined,
+      };
       const world: World = {
         ...base,
         memory: {
