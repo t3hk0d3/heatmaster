@@ -365,6 +365,16 @@ export type Room = Readonly<{
   heatRequest: HeatRequestMode;
 }>;
 
+/**
+ * `enabled` false sends no notice. `delayMs`: how long a problem must last before it is shown.
+ * `push`: the `notify.<name>` services a critical problem is also sent to.
+ */
+export type NotificationSettings = Readonly<{
+  enabled: boolean;
+  delayMs: number;
+  push: readonly string[];
+}>;
+
 export type Settings = Readonly<{
   /** Milliseconds. */
   externalWriteIntervalMs: number;
@@ -400,6 +410,8 @@ export type Settings = Readonly<{
   heatNetwork: string | undefined;
   /** The timing every heat network starts from, and when its inputs go stale. */
   heatOutput: HeatOutputDefaults;
+  /** Which problems reach Home Assistant's notifications and phones, and how late. */
+  notifications: NotificationSettings;
 }>;
 
 /** `rooms` holds the entries, keyed by area id; entries for areas that are no room are kept. */
@@ -512,6 +524,12 @@ export const MAX_HEAT_NETWORKS = 8;
 export const MAX_HEAT_OUTPUTS = 4;
 export const MAX_VALVE_ENTRIES = 256;
 
+export const DEFAULT_NOTIFICATIONS: NotificationSettings = {
+  enabled: true,
+  delayMs: 5 * 60 * 1000,
+  push: [],
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   externalWriteIntervalMs: 5 * 60 * 1000,
   sensorStaleAfterMs: 120 * 60 * 1000,
@@ -530,6 +548,7 @@ export const DEFAULT_SETTINGS: Settings = {
   frostFloorC: DEFAULT_FROST_FLOOR_C,
   heatNetwork: undefined,
   heatOutput: DEFAULT_HEAT_OUTPUT,
+  notifications: DEFAULT_NOTIFICATIONS,
 };
 
 /** Defaults (writes held), no schedule, no default schedule, no entry. */

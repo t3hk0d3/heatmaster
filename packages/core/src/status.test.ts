@@ -11,6 +11,7 @@ import {
   problemFeedLost,
   problemFrostFloor,
   problemHeatFailSafe,
+  HA_LINK_KEY,
   problemHeatOutputMaxOn,
   problemHeatOutputMissing,
   problemHeatOutputNotArmed,
@@ -384,6 +385,19 @@ describe("status", () => {
     });
   });
 
+  describe("problemLinkDown", () => {
+    describe("With a valve transport link", () => {
+      it("is critical", () => {
+        expect(problemLinkDown("z2m").severity).toBe("critical");
+      });
+    });
+    describe("With the HA link", () => {
+      it("is error", () => {
+        expect(problemLinkDown(HA_LINK_KEY).severity).toBe("error");
+      });
+    });
+  });
+
   describe("problem constructors", () => {
     describe("For every ProblemKind", () => {
       it("the kind, severity, subject kind and data keys match the table", () => {
@@ -392,6 +406,7 @@ describe("status", () => {
           [problemLedgerUnreadable(), "ledger_unreadable", "system", "error", []],
           [problemPacingUnreadable(), "pacing_unreadable", "system", "warning", []],
           [problemLinkDown("ha"), "link_down", "system", "error", ["link"]],
+          [problemLinkDown("z2m"), "link_down", "system", "critical", ["link"]],
           [
             problemTransportUnusable("z2m", "bridge_unknown"),
             "transport_unusable",
@@ -518,14 +533,14 @@ describe("status", () => {
           [problemHeatOutputMaxOn("a"), "heat_output_max_on", "heat_network", "error", []],
           [problemHeatOutputNotArmed("a"), "heat_output_not_armed", "heat_network", "warning", []],
           [
-            problemHeatOutputMissing("switch.boiler", "a", "missing"),
+            problemHeatOutputMissing("switch.boiler", "a", "missing", false),
             "heat_output_missing",
             "entity",
             "error",
             ["network", "state"],
           ],
           [
-            problemHeatOutputNotFollowing("switch.boiler", "a"),
+            problemHeatOutputNotFollowing("switch.boiler", "a", false),
             "heat_output_not_following",
             "entity",
             "error",
@@ -562,8 +577,8 @@ describe("status", () => {
           problemHeatFailSafe("a", true),
           problemHeatOutputMaxOn("a"),
           problemHeatOutputNotArmed("a"),
-          problemHeatOutputMissing("switch.boiler", "a", "unavailable"),
-          problemHeatOutputNotFollowing("switch.boiler", "a"),
+          problemHeatOutputMissing("switch.boiler", "a", "unavailable", false),
+          problemHeatOutputNotFollowing("switch.boiler", "a", false),
           problemValveNoHeatNetwork(V1),
         ]).toEqual([
           of("frost_floor", { kind: "room", id: "living" }, "critical"),

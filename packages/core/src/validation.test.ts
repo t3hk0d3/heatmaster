@@ -15,6 +15,7 @@ import {
 import {
   DEFAULT_HEAT_DEMAND,
   DEFAULT_HEAT_OUTPUT,
+  DEFAULT_NOTIFICATIONS,
   DEFAULT_HOUSE_MODES,
   DEFAULT_SEASON_OFF,
   DEFAULT_SEASON_SETTINGS,
@@ -194,6 +195,7 @@ describe("validation", () => {
           frostFloorC: 5,
           heatNetwork: undefined,
           heatOutput: DEFAULT_HEAT_OUTPUT,
+          notifications: DEFAULT_NOTIFICATIONS,
         });
         expect(config.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
         expect(config.rooms.get("a")?.sensors[0]?.weight).toBe(1);
@@ -1968,6 +1970,90 @@ describe("validation", () => {
           "heat_request_unsupported",
           "rooms.office.heat_request",
         );
+      });
+    });
+  });
+
+  describe("parseConfig (settings.notifications)", () => {
+    const withNotifications = (notifications: unknown): Record<string, unknown> =>
+      patched(["settings", "notifications"], notifications);
+    describe("With no notifications section", () => {
+      it("gives enabled true, delayMs 5 min, push []", () => {
+        expect(validateConfig(validRaw()).settings.notifications).toEqual({
+          enabled: true,
+          delayMs: 5 * 60_000,
+          push: [],
+        });
+      });
+    });
+    describe("With delay_min 0 and 60", () => {
+      it("accepts each", () => {
+        for (const delay of [0, 60]) {
+          expect(
+            validateConfig(withNotifications({ delay_min: delay })).settings.notifications.delayMs,
+          ).toBe(delay * 60_000);
+        }
+      });
+    });
+    describe("With delay_min -1 or 61", () => {
+      it("reports setting_out_of_range at settings.notifications.delay_min", () => {
+        for (const delay of [-1, 61]) {
+          expectIssue(
+            withNotifications({ delay_min: delay }),
+            "setting_out_of_range",
+            "settings.notifications.delay_min",
+          );
+        }
+      });
+    });
+    describe('With push ["notify.mobile_app_pixel_9"]', () => {
+      it("accepts it", () => {
+        expect(
+          validateConfig(withNotifications({ push: ["notify.mobile_app_pixel_9"] })).settings
+            .notifications.push,
+        ).toEqual(["notify.mobile_app_pixel_9"]);
+      });
+    });
+    describe('With push ["mobile_app_pixel_9"] or ["light.kitchen"]', () => {
+      it("reports a refusal at settings.notifications.push[0]", () => {
+        for (const entry of ["mobile_app_pixel_9", "light.kitchen"]) {
+          expectIssue(
+            withNotifications({ push: [entry] }),
+            "type_invalid",
+            "settings.notifications.push[0]",
+          );
+        }
+      });
+    });
+    describe("With an unknown key under notifications", () => {
+      it("reports key_unknown, as other sections do", () => {
+        expectIssue(
+          withNotifications({ loud: true }),
+          "key_unknown",
+          "settings.notifications.loud",
+        );
+      });
+    });
+    describe("configToRaw", () => {
+      describe("With notifications at their defaults", () => {
+        it("round-trips through parseConfig unchanged", () => {
+          const config = validateConfig(validRaw());
+          expect(validateConfig(configToRaw(config)).settings.notifications).toEqual(
+            config.settings.notifications,
+          );
+        });
+      });
+      describe("With notifications set", () => {
+        it("round-trips through parseConfig unchanged", () => {
+          const config = validateConfig(
+            withNotifications({ enabled: false, delay_min: 10, push: ["notify.family"] }),
+          );
+          expect(validateConfig(configToRaw(config)).settings.notifications).toEqual({
+            enabled: false,
+            delayMs: 10 * 60_000,
+            push: ["notify.family"],
+          });
+        });
       });
     });
   });

@@ -6,6 +6,7 @@ export {
   DEFAULT_FROST_FLOOR_C,
   DEFAULT_HEAT_DEMAND,
   DEFAULT_HEAT_OUTPUT,
+  DEFAULT_NOTIFICATIONS,
   DEFAULT_HOUSE_MODES,
   DEFAULT_OVERRIDE_DURATION_MS,
   DEFAULT_SEASON_OFF,
@@ -57,6 +58,7 @@ export type {
   HeatDemandSettings,
   HeatNetwork,
   HeatOutputDefaults,
+  NotificationSettings,
   HeatOutputRef,
   HeatRequestMode,
   HeatTiming,
@@ -123,6 +125,7 @@ export type {
   RawHeatNetwork,
   RawHeatOutput,
   RawHeatOutputDefaults,
+  RawNotifications,
   RawHeatTiming,
   RawHouseModes,
   RawPresence,
@@ -332,6 +335,7 @@ export {
 } from "./desired.ts";
 export type { Desired, DesiredValue, Reason } from "./desired.ts";
 export {
+  HA_LINK_KEY,
   SYSTEM_ID,
   problemConfigUnreadable,
   problemFeedLost,

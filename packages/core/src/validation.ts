@@ -12,6 +12,7 @@ import {
   DEFAULT_FROST_FLOOR_C,
   DEFAULT_HEAT_DEMAND,
   DEFAULT_HEAT_OUTPUT,
+  DEFAULT_NOTIFICATIONS,
   DEFAULT_HOUSE_MODES,
   DEFAULT_PRESETS,
   DEFAULT_SEASON_OFF,
@@ -51,6 +52,7 @@ import type {
   HeatOutputDefaults,
   HeatOutputRef,
   HeatTimingPatch,
+  NotificationSettings,
   HouseModeSetting,
   HouseModeSettings,
   OutdoorSettings,
@@ -251,6 +253,13 @@ export type RawSettings = Readonly<{
   frost_floor_c?: number;
   heat_network?: string;
   heat_output?: RawHeatOutputDefaults;
+  notifications?: RawNotifications;
+}>;
+
+export type RawNotifications = Readonly<{
+  enabled?: boolean;
+  delay_min?: number;
+  push?: readonly string[];
 }>;
 
 /** A day plan: "HH:MM" to a temperature or a preset name. */
@@ -1203,6 +1212,38 @@ function parseHeatOutputDefaults(report: Report, path: string, value: unknown): 
   return out;
 }
 
+const NOTIFY_SERVICE_PATTERN = /^notify\.[a-z0-9_]+$/;
+
+function parseNotifications(report: Report, path: string, value: unknown): NotificationSettings {
+  const obj = asObject(report, path, value === undefined ? {} : value, [
+    "enabled",
+    "delay_min",
+    "push",
+  ]);
+  const defaults = DEFAULT_NOTIFICATIONS;
+  const delay = optionalWhole(report, at(path, "delay_min"), read(obj, "delay_min"), 0, 60);
+  const push: string[] = [];
+  const rawPush = read(obj, "push");
+  if (Array.isArray(rawPush)) {
+    rawPush.forEach((item: unknown, index) => {
+      const itemPath = atIndex(at(path, "push"), index);
+      if (typeof item !== "string") typeInvalid(report, itemPath, "a text");
+      else if (!NOTIFY_SERVICE_PATTERN.test(item)) {
+        report(
+          itemPath,
+          "type_invalid",
+          "expected a notify service such as notify.mobile_app_phone",
+        );
+      } else push.push(item);
+    });
+  } else if (rawPush !== undefined) typeInvalid(report, at(path, "push"), "a list");
+  return {
+    enabled: optionalBoolean(report, at(path, "enabled"), read(obj, "enabled")) ?? defaults.enabled,
+    delayMs: delay === undefined ? defaults.delayMs : delay * MS_PER_MINUTE,
+    push,
+  };
+}
+
 function parseSettings(report: Report, path: string, value: unknown): Settings {
   const obj = asObject(report, path, value === undefined ? {} : value, [
     "external_write_interval_min",
@@ -1222,6 +1263,7 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     "frost_floor_c",
     "heat_network",
     "heat_output",
+    "notifications",
   ]);
   const interval = parseWholeMinutes(
     report,
@@ -1298,6 +1340,11 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     at(path, "heat_output"),
     read(obj, "heat_output"),
   );
+  const notifications = parseNotifications(
+    report,
+    at(path, "notifications"),
+    read(obj, "notifications"),
+  );
 
   return {
     externalWriteIntervalMs: interval * MS_PER_MINUTE,
@@ -1320,6 +1367,7 @@ function parseSettings(report: Report, path: string, value: unknown): Settings {
     frostFloorC,
     heatNetwork: typeof rawHeatNetwork === "string" ? heatNetwork : undefined,
     heatOutput,
+    notifications,
   };
 }
 
@@ -2315,6 +2363,12 @@ function entryToRaw(entry: RoomEntry): RawRoomEntry {
   };
 }
 
+/** Defaults are left out of the raw document, so a config that never set them stays readable by 0.8.x. */
+function notificationsAreDefault(n: NotificationSettings): boolean {
+  const d = DEFAULT_NOTIFICATIONS;
+  return n.enabled === d.enabled && n.delayMs === d.delayMs && n.push.length === 0;
+}
+
 /** The raw document of a Config; it holds only JSON types. */
 export function configToRaw(config: Config): RawConfig {
   const { settings } = config;
@@ -2344,6 +2398,15 @@ export function configToRaw(config: Config): RawConfig {
         ...heatTimingToRaw(settings.heatOutput),
         stale_after_min: settings.heatOutput.staleAfterMs / MS_PER_MINUTE,
       },
+      ...(notificationsAreDefault(settings.notifications)
+        ? {}
+        : {
+            notifications: {
+              enabled: settings.notifications.enabled,
+              delay_min: settings.notifications.delayMs / MS_PER_MINUTE,
+              push: settings.notifications.push,
+            },
+          }),
     },
     presets: presetsToRaw(config.presets),
     schedules: config.schedules.map((schedule) => ({

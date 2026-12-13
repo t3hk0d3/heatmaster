@@ -45,6 +45,7 @@ import type {
   HouseState,
   HeatNetwork,
   HeatOutputDefaults,
+  NotificationSettings,
   HouseModeSettings,
   QuietHours,
   AreaMembership,
@@ -399,6 +400,15 @@ const arbHeatOutputDefaults: fc.Arbitrary<HeatOutputDefaults> = fc.record({
   staleAfterMs: minutes(15, 240),
 });
 
+const arbNotifications: fc.Arbitrary<NotificationSettings> = fc.record({
+  enabled: fc.boolean(),
+  delayMs: minutes(0, 60),
+  push: fc.uniqueArray(
+    fc.constantFrom("notify.mobile_app_pixel_9", "notify.mobile_app_ipad", "notify.family"),
+    { maxLength: 3 },
+  ),
+});
+
 const NETWORK_IDS = ["a", "b", "boiler_a", "wing2"] as const;
 const VALVE_IDS = ["z2m:0x1", "z2m:0x2", "z2m:0x3"] as const;
 
@@ -476,6 +486,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         frostFloorC: fc.integer({ min: 30, max: 100 }).map((n) => n / 10),
         heatNetwork: networkRef,
         heatOutput: arbHeatOutputDefaults,
+        notifications: arbNotifications,
       }),
       presets: fc.record({
         comfort: halfDegree,

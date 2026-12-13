@@ -489,7 +489,7 @@ describe("heat-output", () => {
         const result = command({ memory: remembered(true, 60_000, 3) });
         expect([result.memory.unfollowed, result.problems]).toEqual([
           4,
-          [problemHeatOutputNotFollowing(ENTITY, "a")],
+          [problemHeatOutputNotFollowing(ENTITY, "a", true)],
         ]);
         expect(result.problems[0]?.subject).toEqual({ kind: "entity", id: ENTITY });
         expect(result.problems[0]?.data).toEqual({ network: "a" });
@@ -500,7 +500,7 @@ describe("heat-output", () => {
         const result = command({ memory: remembered(true, 30_000, 4) });
         expect([result.command, result.problems]).toEqual([
           undefined,
-          [problemHeatOutputNotFollowing(ENTITY, "a")],
+          [problemHeatOutputNotFollowing(ENTITY, "a", true)],
         ]);
       });
     });
@@ -531,7 +531,7 @@ describe("heat-output", () => {
           gates: { held: true, linkUp: true },
           reading: reading("missing"),
         });
-        expect(result.problems).toEqual([problemHeatOutputMissing(ENTITY, "a", "missing")]);
+        expect(result.problems).toEqual([problemHeatOutputMissing(ENTITY, "a", "missing", true)]);
       });
     });
     describe("With the link down", () => {
@@ -549,14 +549,43 @@ describe("heat-output", () => {
         expect(result.command).toBeUndefined();
       });
       it("raises heat_output_missing with state unavailable", () => {
-        expect(result.problems).toEqual([problemHeatOutputMissing(ENTITY, "a", "unavailable")]);
+        expect(result.problems).toEqual([
+          problemHeatOutputMissing(ENTITY, "a", "unavailable", true),
+        ]);
         expect(result.problems[0]?.data.state).toBe("unavailable");
+      });
+    });
+    describe("With an armed network whose entity reads unavailable", () => {
+      it("raises heat_output_missing at critical", () => {
+        const result = command({ reading: reading("unavailable") });
+        expect(result.problems[0]).toMatchObject({
+          kind: "heat_output_missing",
+          severity: "critical",
+        });
+      });
+    });
+    describe("With the same network not armed", () => {
+      it("raises heat_output_missing at error", () => {
+        const result = command({ armed: false, reading: reading("unavailable") });
+        expect(result.problems[0]).toMatchObject({
+          kind: "heat_output_missing",
+          severity: "error",
+        });
+      });
+    });
+    describe("With an armed network past the not-following count", () => {
+      it("raises heat_output_not_following at critical", () => {
+        const result = command({ memory: remembered(true, 60_000, 3) });
+        expect(result.problems[0]).toMatchObject({
+          kind: "heat_output_not_following",
+          severity: "critical",
+        });
       });
     });
     describe("With the entity missing while not armed", () => {
       it("raises heat_output_missing with state missing", () => {
         const result = command({ armed: false, reading: reading("missing") });
-        expect(result.problems).toEqual([problemHeatOutputMissing(ENTITY, "a", "missing")]);
+        expect(result.problems).toEqual([problemHeatOutputMissing(ENTITY, "a", "missing", false)]);
         expect(result.problems[0]?.data.state).toBe("missing");
       });
     });

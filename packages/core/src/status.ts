@@ -31,6 +31,9 @@ import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
  * `heat_network` is a heat network by its id; `entity` is a Home Assistant entity by its id
  * (without `ha:`).
  */
+/** The key of the Home Assistant link in `World.links`. */
+export const HA_LINK_KEY = "ha";
+
 export type SubjectKind =
   "system" | "room" | "valve" | "sensor" | "area" | "label" | "heat_network" | "entity";
 export type Subject = Readonly<{ kind: SubjectKind; id: string }>;
@@ -380,8 +383,11 @@ export function problemLedgerUnreadable(): Problem {
   return problem("ledger_unreadable", "system", SYSTEM_ID, "error");
 }
 
+/** A valve transport's link is critical; the Home Assistant link, which carries the notices, is not. */
 export function problemLinkDown(link: string): Problem {
-  return problem("link_down", "system", link, "error", { link });
+  return problem("link_down", "system", link, link === HA_LINK_KEY ? "error" : "critical", {
+    link,
+  });
 }
 
 /** A second Heatmaster instance is the reason `another_instance`. */
@@ -616,13 +622,23 @@ export function problemHeatOutputMissing(
   entity: string,
   networkId: string,
   state: "missing" | "unavailable",
+  armed: boolean,
 ): Problem {
-  return problem("heat_output_missing", "entity", entity, "error", { network: networkId, state });
+  return problem("heat_output_missing", "entity", entity, armed ? "critical" : "error", {
+    network: networkId,
+    state,
+  });
 }
 
 /** A network's output entity (its id, without `ha:`) did not follow its commands. */
-export function problemHeatOutputNotFollowing(entity: string, networkId: string): Problem {
-  return problem("heat_output_not_following", "entity", entity, "error", { network: networkId });
+export function problemHeatOutputNotFollowing(
+  entity: string,
+  networkId: string,
+  armed: boolean,
+): Problem {
+  return problem("heat_output_not_following", "entity", entity, armed ? "critical" : "error", {
+    network: networkId,
+  });
 }
 
 /** Heat networks are configured, but the valve belongs to none of them. */

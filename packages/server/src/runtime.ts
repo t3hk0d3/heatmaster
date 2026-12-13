@@ -12,6 +12,7 @@ import {
   EMPTY_READINGS,
   EMPTY_THERMOSTAT_STATE,
   FRESH_STORED,
+  HA_LINK_KEY,
   REFILL_MS,
   SETTING_KEYS,
   VALVE_SILENT_AFTER_MS,
@@ -148,7 +149,6 @@ export const DIRECT_ASK_WINDOW_LIMIT = 6;
 export const CLOCK_JUMP_MS = 5 * MINUTE_MS;
 /** Registry changes are acted on once this long has passed without another one. */
 export const HA_SETTLE_MS = 5 * SECOND_MS;
-export const HA_LINK_KEY = "ha";
 
 const HA_PREFIX = "ha:";
 

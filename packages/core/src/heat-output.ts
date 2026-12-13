@@ -231,11 +231,11 @@ export function heatOutputCommand(
   // The latest command counted in `kept` has not yet had its repeat interval to be followed.
   const notFollowing = (kept: OutputMemory): readonly Problem[] =>
     kept.unfollowed - 1 >= HEAT_OUTPUT_NOT_FOLLOWING_AFTER
-      ? [problemHeatOutputNotFollowing(entity, networkId)]
+      ? [problemHeatOutputNotFollowing(entity, networkId, armed)]
       : [];
   if (!gates.linkUp || reading?.entityId !== entity) return idle();
   if (reading.state === "missing" || reading.state === "unavailable") {
-    return idle([problemHeatOutputMissing(entity, networkId, reading.state)]);
+    return idle([problemHeatOutputMissing(entity, networkId, reading.state, armed)]);
   }
   const wanted = on !== output.invert;
   if (!armed || gates.held || (reading.state === "on") === wanted) return idle();
