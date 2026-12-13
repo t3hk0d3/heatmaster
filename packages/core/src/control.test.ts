@@ -2141,11 +2141,11 @@ describe("control", () => {
         ...stateOf(base),
         heardAt: nowOf(base) - 3 * HOUR_MS,
       });
-      it("it is unverified and says not_heard (a silent valve is never verified, so never pending)", () => {
+      it("it is unverified and says valve_silent", () => {
         expect(statusOf(tick(world))).toMatchObject({
           liveness: "silent",
           sync: "unverified",
-          syncReason: "not_heard",
+          syncReason: "valve_silent",
         });
       });
     });

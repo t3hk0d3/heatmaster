@@ -283,7 +283,8 @@ export function valveSync(
 }
 
 /**
- * Why `sync` is not `in_sync`. A pending valve is `valve_silent` when it is silent, else
+ * Why `sync` is not `in_sync`. Frozen and held come first; then a silent valve is `valve_silent`;
+ * then `unverified` is `not_heard`, `not_holding` is `not_taken`, and `pending` is
  * `waiting_for_budget` when pacing refused a write the tick wanted (`budgetWaiting`), else
  * `waiting_for_valve`.
  */
@@ -292,21 +293,13 @@ export function valveSyncReason(
   silent: boolean,
   budgetWaiting: boolean,
 ): SyncReason | undefined {
-  switch (sync) {
-    case "in_sync":
-      return undefined;
-    case "frozen":
-      return "frozen";
-    case "held":
-      return "writes_held";
-    case "unverified":
-      return "not_heard";
-    case "not_holding":
-      return "not_taken";
-    case "pending":
-      if (silent) return "valve_silent";
-      return budgetWaiting ? "waiting_for_budget" : "waiting_for_valve";
-  }
+  if (sync === "in_sync") return undefined;
+  if (sync === "frozen") return "frozen";
+  if (sync === "held") return "writes_held";
+  if (silent) return "valve_silent";
+  if (sync === "unverified") return "not_heard";
+  if (sync === "not_holding") return "not_taken";
+  return budgetWaiting ? "waiting_for_budget" : "waiting_for_valve";
 }
 
 function worstSync(valves: readonly ValveStatus[]): SyncState {

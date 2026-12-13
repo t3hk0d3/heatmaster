@@ -205,6 +205,24 @@ describe("status", () => {
         expect(valveSyncReason("pending", true, true)).toBe("valve_silent");
       });
     });
+    describe("With unverified and a silent valve", () => {
+      it("gives valve_silent", () => {
+        expect(valveSyncReason("unverified", true, false)).toBe("valve_silent");
+      });
+    });
+    describe("With unverified and a valve that is not silent", () => {
+      it("gives not_heard", () => {
+        expect(valveSyncReason("unverified", false, false)).toBe("not_heard");
+      });
+    });
+    describe("With frozen or held and a silent valve", () => {
+      it("gives frozen and writes_held", () => {
+        expect([
+          valveSyncReason("frozen", true, false),
+          valveSyncReason("held", true, false),
+        ]).toEqual(["frozen", "writes_held"]);
+      });
+    });
     describe("With pending and pacing having refused a wanted write (no token, backoff or spacing)", () => {
       it("gives waiting_for_budget", () => {
         expect(valveSyncReason("pending", false, true)).toBe("waiting_for_budget");
