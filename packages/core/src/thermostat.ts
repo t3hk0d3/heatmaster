@@ -1119,10 +1119,13 @@ function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap
 /**
  * Reads `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs, notices }` of
  * `state.json` (S2, H2, D14); undefined for anything not well formed, including a missing
- * `windows`, `season`, `holds`, `house`, `house_holds` or `heat_outputs` key, a heat output
- * missing `on`, `since` or `pulse`, an unknown season, gate state, house mode, reason or force
+ * `windows`, `season`, `holds`, `house`, `house_holds`, `heat_outputs` or `notices` key, a heat
+ * output
+ * missing `on`, `since` or `pulse`, a notice missing `severity` or `since` or of an unknown
+ * severity, an unknown season, gate state, house mode, reason or force
  * rule, a planned vacation that does not end after it starts, an unknown key, or an instant of an
- * opening, the season, a hold, the house or a heat output that is not finite or is negative. A
+ * opening, the season, a hold, the house, a heat output or a notice (`since`, `shown_at`,
+ * `pushed_at`, `tried_at`) that is not finite or is negative. A
  * missing `rooms` or `valves` key is an empty map.
  */
 export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefined {

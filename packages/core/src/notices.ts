@@ -1,6 +1,6 @@
 import type { NotificationSettings } from "./model.ts";
 import { problemId, problemNotifyServiceMissing } from "./status.ts";
-import type { Problem, Severity } from "./status.ts";
+import type { Problem, ProblemKind, Severity } from "./status.ts";
 
 /**
  * What a problem's notice has done (plan 4b). `since` is when the problem reached its present
@@ -38,6 +38,16 @@ export type NoticeEffect =
 
 /** An undelivered notice is emitted again after this long. */
 export const NOTICE_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * The kinds that report the conditions that make a problem list incomplete: they are planned even
+ * on an incomplete tick.
+ */
+export const SELF_REPORTING_KINDS: readonly ProblemKind[] = [
+  "config_unreadable",
+  "state_unreadable",
+  "tick_failed",
+];
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { warning: 0, error: 1, critical: 2 };
 
@@ -107,7 +117,8 @@ function settled(state: NoticeState, next: Map<string, NoticeEntry>): NoticeStat
 /**
  * Turns a tick's problems into notice effects (plan 4b). An error or critical problem that lasts
  * `settings.delayMs` is shown, a critical one is also pushed to `settings.push`, and each is
- * dismissed or cleared when the problem goes. Nothing is planned from an incomplete tick, and a
+ * dismissed or cleared when the problem goes (also when its delivery was only tried). An incomplete
+ * tick plans only the `SELF_REPORTING_KINDS` problems and retires nothing. A
  * delivery is emitted again at most every `NOTICE_RETRY_MS` until an ok outcome arrives. The
  * returned `problems` list each configured push service `services` (the services Home Assistant
  * has, undefined while unknown) does not hold; those services are left out of the pushes.
@@ -135,29 +146,9 @@ export function planNotices(
           .filter((service) => !services.has(service))
           .map(problemNotifyServiceMissing);
   const entries = withOutcomes(state, outcomes);
-  if (!complete) return { state: settled(state, entries), effects: [], problems: missing };
-
   const effects: NoticeEffect[] = [];
-  const retire = (key: string, entry: NoticeEntry): void => {
-    const id = noticeId(key);
-    if (entry.shownAt !== undefined) effects.push({ kind: "noticeDismiss", id });
-    if (entry.pushedAt !== undefined && known.length > 0) {
-      effects.push({ kind: "noticeClearPush", id, services: known });
-    }
-  };
 
-  if (!settings.enabled) {
-    for (const [key, entry] of entries) retire(key, entry);
-    return { state: settled(state, new Map()), effects, problems: missing };
-  }
-
-  const present = byId(problems);
-  for (const [key, entry] of entries) {
-    if (present.has(key)) continue;
-    retire(key, entry);
-    entries.delete(key);
-  }
-  for (const [key, problem] of present) {
+  const planProblem = (key: string, problem: Problem): void => {
     const before = entries.get(key);
     const risen =
       before === undefined || SEVERITY_RANK[problem.severity] > SEVERITY_RANK[before.severity];
@@ -184,6 +175,41 @@ export function planNotices(
       entry = { ...entry, triedAt: nowMs };
     }
     entries.set(key, entry);
+  };
+
+  // An incomplete list cannot say a problem is gone, but the problems that report the very
+  // conditions that make it incomplete are still planned, and nothing is retired.
+  if (!complete) {
+    if (settings.enabled) {
+      for (const [key, problem] of byId(problems)) {
+        if (SELF_REPORTING_KINDS.includes(problem.kind)) planProblem(key, problem);
+      }
+    }
+    return { state: settled(state, entries), effects, problems: missing };
   }
+
+  // A notice that may have gone out (shown, or tried and not yet confirmed) is taken back.
+  const retire = (key: string, entry: NoticeEntry): void => {
+    const id = noticeId(key);
+    const sent = entry.shownAt !== undefined || entry.triedAt !== undefined;
+    if (sent) effects.push({ kind: "noticeDismiss", id });
+    const pushed =
+      entry.pushedAt !== undefined ||
+      (entry.triedAt !== undefined && entry.severity === "critical");
+    if (pushed && known.length > 0) effects.push({ kind: "noticeClearPush", id, services: known });
+  };
+
+  if (!settings.enabled) {
+    for (const [key, entry] of entries) retire(key, entry);
+    return { state: settled(state, new Map()), effects, problems: missing };
+  }
+
+  const present = byId(problems);
+  for (const [key, entry] of entries) {
+    if (present.has(key)) continue;
+    retire(key, entry);
+    entries.delete(key);
+  }
+  for (const [key, problem] of present) planProblem(key, problem);
   return { state: settled(state, entries), effects, problems: missing };
 }

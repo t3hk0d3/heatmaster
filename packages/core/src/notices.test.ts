@@ -3,7 +3,13 @@ import { DEFAULT_NOTIFICATIONS } from "./model.ts";
 import type { NotificationSettings } from "./model.ts";
 import { EMPTY_NOTICES, NOTICE_RETRY_MS, noticeId, planNotices } from "./notices.ts";
 import type { NoticeEffect, NoticeOutcome, NoticeState } from "./notices.ts";
-import { problemFrostFloor, problemId, problemSensorStale, problemValveSilent } from "./status.ts";
+import {
+  problemConfigUnreadable,
+  problemFrostFloor,
+  problemId,
+  problemSensorStale,
+  problemValveSilent,
+} from "./status.ts";
 import type { Problem } from "./status.ts";
 
 const MINUTE_MS = 60 * 1000;
@@ -174,10 +180,99 @@ describe("notices", () => {
     describe("With a problem that clears before its show was confirmed", () => {
       const shown = run(EMPTY_NOTICES, [SILENT], 0, 5);
       const cleared = plan(shown.state, [], 6);
-      it("emits nothing for it, and nothing later", () => {
-        expect(cleared.effects).toEqual([]);
+      it("emits noticeDismiss", () => {
+        expect(cleared.effects).toEqual([{ kind: "noticeDismiss", id: noticeId(SILENT_ID) }]);
+      });
+      it("emits nothing later", () => {
         expect(run(cleared.state, [], 7, 30).effects).toEqual([]);
         expect(cleared.state.size).toBe(0);
+      });
+    });
+
+    describe("With a critical problem tried but not confirmed that clears", () => {
+      it("emits noticeDismiss and noticeClearPush", () => {
+        const tried = run(EMPTY_NOTICES, [FROST], 0, 5, PUSH);
+        const cleared = plan(tried.state, [], 6, { settings: PUSH });
+        expect(cleared.effects).toEqual([
+          { kind: "noticeDismiss", id: noticeId(FROST_ID) },
+          { kind: "noticeClearPush", id: noticeId(FROST_ID), services: ["notify.a", "notify.b"] },
+        ]);
+      });
+    });
+
+    describe("With an entry never tried that clears", () => {
+      it("emits nothing", () => {
+        const waiting = run(EMPTY_NOTICES, [SILENT], 0, 4);
+        expect(plan(waiting.state, [], 5).effects).toEqual([]);
+      });
+    });
+
+    describe("With enabled false and a pushed critical entry", () => {
+      it("emits noticeClearPush", () => {
+        const state = confirmed([FROST], PUSH);
+        const step = plan(state, [FROST], 10, { settings: { ...PUSH, enabled: false } });
+        expect(step.effects).toContainEqual({
+          kind: "noticeClearPush",
+          id: noticeId(FROST_ID),
+          services: ["notify.a", "notify.b"],
+        });
+      });
+    });
+
+    describe("With complete false and config_unreadable present past the delay", () => {
+      const CONFIG = problemConfigUnreadable();
+      const CONFIG_ID = problemId(CONFIG);
+      it("emits noticeShow for it", () => {
+        let state = EMPTY_NOTICES;
+        const effects: NoticeEffect[] = [];
+        for (let minute = 0; minute <= 5; minute += 1) {
+          const step = plan(state, [CONFIG], minute, { complete: false });
+          state = step.state;
+          effects.push(...step.effects);
+        }
+        expect(effects).toEqual([{ kind: "noticeShow", id: noticeId(CONFIG_ID), problem: CONFIG }]);
+      });
+      it("dismisses no other shown problem that is missing, and keeps its entry", () => {
+        const state = confirmed([SILENT]);
+        const step = plan(state, [CONFIG], 10, { complete: false });
+        expect(step.effects).toEqual([]);
+        expect(step.state.get(SILENT_ID)).toEqual(state.get(SILENT_ID));
+      });
+      it("dismisses it once complete is true and it is absent", () => {
+        let state = EMPTY_NOTICES;
+        for (let minute = 0; minute <= 5; minute += 1) {
+          state = plan(state, [CONFIG], minute, { complete: false }).state;
+        }
+        const step = plan(state, [], 6);
+        expect(step.effects).toEqual([{ kind: "noticeDismiss", id: noticeId(CONFIG_ID) }]);
+      });
+    });
+
+    describe("With the same problem id twice at warning and critical", () => {
+      it("plans the critical one", () => {
+        const warning: Problem = { ...FROST, severity: "warning" };
+        const { effects } = run(EMPTY_NOTICES, [warning, FROST], 0, 5);
+        expect(effects).toEqual([{ kind: "noticeShow", id: noticeId(FROST_ID), problem: FROST }]);
+      });
+    });
+
+    describe("With an outcome for an entry already dropped", () => {
+      it("is ignored", () => {
+        const step = plan(EMPTY_NOTICES, [], 3, { outcomes: [ok(noticeId(SILENT_ID), "show", 2)] });
+        expect(step.effects).toEqual([]);
+        expect(step.state.size).toBe(0);
+      });
+    });
+
+    describe("With an ok outcome on an incomplete tick", () => {
+      it("is applied", () => {
+        const shown = run(EMPTY_NOTICES, [SILENT], 0, 5);
+        const step = plan(shown.state, [], 6, {
+          complete: false,
+          outcomes: [ok(noticeId(SILENT_ID), "show", 5)],
+        });
+        expect(step.effects).toEqual([]);
+        expect(step.state.get(SILENT_ID)?.shownAt).toBe(T0 + 5 * MINUTE_MS);
       });
     });
 
