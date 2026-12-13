@@ -99,6 +99,16 @@ export type Problem = Readonly<{
 
 export type SyncState = "in_sync" | "pending" | "not_holding" | "unverified" | "held" | "frozen";
 
+/** Why a valve is out of sync (undefined: it is in sync). */
+export type SyncReason =
+  | "frozen"
+  | "writes_held"
+  | "not_heard"
+  | "not_taken"
+  | "waiting_for_budget"
+  | "waiting_for_valve"
+  | "valve_silent";
+
 /**
  * `mode`, `setpoint`, `running` and `battery` are readings; `target` is the setpoint the valve is
  * wanted at, or its schedule's value now while it is wanted in `auto` without one. `childLock` is
@@ -116,6 +126,7 @@ export type ValveStatus = Readonly<{
   target: number | undefined;
   running: boolean | undefined;
   sync: SyncState;
+  syncReason: SyncReason | undefined;
   battery: number | undefined;
   childLock: LockState | undefined;
   heatNetwork: string | undefined;
@@ -269,6 +280,33 @@ export function valveSync(
   if (notHolding) return "not_holding";
   if (pending) return "pending";
   return "in_sync";
+}
+
+/**
+ * Why `sync` is not `in_sync`. A pending valve is `valve_silent` when it is silent, else
+ * `waiting_for_budget` when its pacing has no token or is in backoff (`budgetWaiting`), else
+ * `waiting_for_valve`.
+ */
+export function valveSyncReason(
+  sync: SyncState,
+  silent: boolean,
+  budgetWaiting: boolean,
+): SyncReason | undefined {
+  switch (sync) {
+    case "in_sync":
+      return undefined;
+    case "frozen":
+      return "frozen";
+    case "held":
+      return "writes_held";
+    case "unverified":
+      return "not_heard";
+    case "not_holding":
+      return "not_taken";
+    case "pending":
+      if (silent) return "valve_silent";
+      return budgetWaiting ? "waiting_for_budget" : "waiting_for_valve";
+  }
 }
 
 function worstSync(valves: readonly ValveStatus[]): SyncState {

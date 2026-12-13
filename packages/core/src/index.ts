@@ -397,6 +397,7 @@ export {
   roomStatus,
   roomTarget,
   valveSync,
+  valveSyncReason,
 } from "./status.ts";
 export { EMPTY_NOTICES, NOTICE_RETRY_MS, noticeId, planNotices } from "./notices.ts";
 export type { NoticeEffect, NoticeEntry, NoticeOutcome, NoticeState } from "./notices.ts";
@@ -410,6 +411,7 @@ export type {
   Severity,
   Subject,
   SubjectKind,
+  SyncReason,
   SyncState,
   ValveStatus,
   WindowNote,

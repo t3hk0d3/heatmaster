@@ -2101,6 +2101,9 @@ describe("control", () => {
       it("the room's heating is true", () => {
         expect(tick(world).rooms.get(BUILDER_ROOM)?.heating).toBe(true);
       });
+      it("its syncReason is undefined", () => {
+        expect(statusOf(tick(world)).syncReason).toBeUndefined();
+      });
     });
     describe("With a managed valve that has no DeviceView", () => {
       it('its ValveStatus has the valve id as its name, liveness "unknown" and no readings', () => {
@@ -2126,6 +2129,9 @@ describe("control", () => {
       });
       it("no valve_silent problem", () => {
         expect(problemsOf(tick(world), "valve_silent")).toEqual([]);
+      });
+      it("its syncReason is frozen", () => {
+        expect(statusOf(tick(world)).syncReason).toBe("frozen");
       });
     });
     describe("With a releasing valve", () => {

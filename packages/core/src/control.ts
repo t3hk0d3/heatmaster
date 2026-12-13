@@ -86,6 +86,7 @@ import {
   chargeAsk,
   chargeUncounted,
   dropDesired,
+  budgetWaiting,
   mayAsk,
   maySpend,
   mayWrite,
@@ -162,6 +163,7 @@ import {
   roomStatus,
   roomTarget,
   valveSync,
+  valveSyncReason,
 } from "./status.ts";
 import type {
   HeatNetworkStatus,
@@ -2725,18 +2727,22 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     if (kind === undefined) continue;
     const view = world.devices.get(valveId);
     const transport = transportOf(valveId);
-    const status = (fields: Partial<ValveStatus>): void => {
-      statuses.set(valveId, {
+    const status = (fields: Partial<ValveStatus>, budgetIsWaiting = false): void => {
+      const built = {
         valveId,
         name: view?.name ?? valveId,
         membership: kind,
-        liveness: "unknown",
+        liveness: "unknown" as Liveness,
         ...readingsOf(view?.state),
         target: undefined,
         sync: valveSync(kind, held, false, false, false),
         heatNetwork: undefined,
         heatNetworkSource: undefined,
         ...fields,
+      };
+      statuses.set(valveId, {
+        ...built,
+        syncReason: valveSyncReason(built.sync, built.liveness === "silent", budgetIsWaiting),
       });
     };
 
@@ -2812,12 +2818,15 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     for (const group of notHoldingGroups) {
       valveProblems.push(problemSettingNotHolding(valveId, group));
     }
-    status({
-      liveness: run.live,
-      target: kind === "managed" ? run.target : undefined,
-      sync: valveSync(kind, held, run.verified, run.pending, notHoldingGroups.length > 0),
-      ...network,
-    });
+    status(
+      {
+        liveness: run.live,
+        target: kind === "managed" ? run.target : undefined,
+        sync: valveSync(kind, held, run.verified, run.pending, notHoldingGroups.length > 0),
+        ...network,
+      },
+      budgetWaiting(run.vm, nowMs),
+    );
   }
 
   const saves: Effect[] = [];

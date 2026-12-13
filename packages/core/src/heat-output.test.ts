@@ -425,6 +425,28 @@ describe("heat-output", () => {
     });
   });
 
+  describe("heatOutputCommand (after a Home Assistant restart)", () => {
+    describe("Guard (passes before): with the link back, an armed network decided on and the entity reading off", () => {
+      // After a restart the memory holds no command and the saved network `on` is what is compared.
+      const saved = output(true, 2 * MINUTE_MS);
+      const decided = step(saved, house({ counted: 1 }), WANTING);
+      const result = command({ memory: undefined, reading: reading("off") });
+      it("commands on at the first tick with the reading", () => {
+        expect(result.command).toEqual({ entity: ENTITY, on: decided.state.on });
+        expect(result.command?.on).toBe(true);
+      });
+      it("leaves the network's since and min_on unchanged", () => {
+        expect(decided.state).toBe(saved);
+      });
+    });
+    describe("Guard (passes before): with the network not armed", () => {
+      it("commands nothing", () => {
+        expect(command({ armed: false, memory: undefined, reading: reading("off") }).command).toBe(
+          undefined,
+        );
+      });
+    });
+  });
   describe("heatOutputCommand", () => {
     describe("With an output, not armed, the entity off and the network on", () => {
       it("gives no command", () => {

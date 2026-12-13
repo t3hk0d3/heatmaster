@@ -58,6 +58,7 @@ function valveStatus(id: string, over: Partial<ValveStatus> = {}): ValveStatus {
     target: 21,
     running: true,
     sync: "in_sync",
+    syncReason: undefined,
     battery: 88,
     childLock: undefined,
     heatNetwork: undefined,

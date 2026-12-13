@@ -13,6 +13,7 @@ import {
   exportBucket,
   importBucket,
   importFreeAsk,
+  budgetWaiting,
   mayAsk,
   maySpend,
   mayWrite,
@@ -638,6 +639,28 @@ describe("pacing", () => {
       it("no mark is created", () => {
         const vm = chargeAsk(mark(unmarked(), ["schedule"], T0), TRV_ZBT, T0 + MINUTE_MS);
         expect(vm.groups.sensor_source?.mark).toBeUndefined();
+      });
+    });
+  });
+
+  describe("budgetWaiting", () => {
+    describe("With a new memory", () => {
+      it("is false", () => {
+        expect(budgetWaiting(newValveMemory(TRV_ZBT, T0), T0)).toBe(false);
+      });
+    });
+    describe("With every token spent", () => {
+      it("is true", () => {
+        let vm = newValveMemory(TRV_ZBT, T0);
+        for (let i = 0; i < START_TOKENS; i++) vm = spend(vm, T0);
+        expect(budgetWaiting(vm, T0)).toBe(true);
+      });
+    });
+    describe("With a write 1 min ago to a group, so backoff holds the next", () => {
+      it("is true, and false once the backoff has passed", () => {
+        const vm = charge(newValveMemory(TRV_ZBT, T0), "sensor_source", T0, false);
+        expect(budgetWaiting(vm, T0 + MINUTE_MS)).toBe(true);
+        expect(budgetWaiting(vm, T0 + 2 * MINUTE_MS)).toBe(false);
       });
     });
   });

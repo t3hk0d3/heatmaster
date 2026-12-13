@@ -56,6 +56,7 @@ import {
   problemWindowOpenTooLong,
   roomStatus,
   valveSync,
+  valveSyncReason,
   type Problem,
   type ProblemKind,
   type Severity,
@@ -117,6 +118,7 @@ function valve(over: Partial<ValveStatus> = {}): ValveStatus {
     target: undefined,
     running: undefined,
     sync: "in_sync",
+    syncReason: undefined,
     battery: undefined,
     childLock: undefined,
     heatNetwork: undefined,
@@ -179,6 +181,43 @@ describe("status", () => {
     describe("With verified, notHolding and pending", () => {
       it("returns not_holding", () => {
         expect(valveSync("managed", false, true, true, true)).toBe("not_holding");
+      });
+    });
+  });
+
+  describe("valveSyncReason", () => {
+    describe("With in_sync", () => {
+      it("gives undefined", () => {
+        expect(valveSyncReason("in_sync", false, false)).toBeUndefined();
+      });
+    });
+    describe("With frozen, held, unverified, not_holding", () => {
+      it("gives frozen, writes_held, not_heard, not_taken", () => {
+        expect(
+          (["frozen", "held", "unverified", "not_holding"] as const).map((sync) =>
+            valveSyncReason(sync, false, false),
+          ),
+        ).toEqual(["frozen", "writes_held", "not_heard", "not_taken"]);
+      });
+    });
+    describe("With pending and a silent valve", () => {
+      it("gives valve_silent", () => {
+        expect(valveSyncReason("pending", true, true)).toBe("valve_silent");
+      });
+    });
+    describe("With pending, no token", () => {
+      it("gives waiting_for_budget", () => {
+        expect(valveSyncReason("pending", false, true)).toBe("waiting_for_budget");
+      });
+    });
+    describe("With pending, in backoff", () => {
+      it("gives waiting_for_budget", () => {
+        expect(valveSyncReason("pending", false, true)).toBe("waiting_for_budget");
+      });
+    });
+    describe("With pending and budget available", () => {
+      it("gives waiting_for_valve", () => {
+        expect(valveSyncReason("pending", false, false)).toBe("waiting_for_valve");
       });
     });
   });
