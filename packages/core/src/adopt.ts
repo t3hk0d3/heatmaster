@@ -12,6 +12,7 @@ import {
   sameThermostat,
 } from "./thermostat-rules.ts";
 import type { HeatOutputState } from "./heat-output.ts";
+import type { NoticeEntry, NoticeState } from "./notices.ts";
 import type { HouseState } from "./house-mode.ts";
 import type {
   RoomLimits,
@@ -430,17 +431,41 @@ export function clampThermostatState(state: ThermostatState, nowMs: number): The
   const houseHolds = clampHolds(state.houseHolds, nowMs);
   const house = clampHouse(state.house, nowMs);
   const heatOutputs = clampHeatOutputs(state.heatOutputs, nowMs);
+  const notices = clampNotices(state.notices, nowMs);
   if (
     holds !== state.holds ||
     houseHolds !== state.houseHolds ||
     house !== state.house ||
-    heatOutputs !== state.heatOutputs
+    heatOutputs !== state.heatOutputs ||
+    notices !== state.notices
   ) {
     changed = true;
   }
   return changed
-    ? { ...state, rooms, valves, windows, season, holds, house, houseHolds, heatOutputs }
+    ? { ...state, rooms, valves, windows, season, holds, house, houseHolds, heatOutputs, notices }
     : state;
+}
+
+/** The notice entries with every instant later than `nowMs` set to `nowMs`; `notices` itself if none is. */
+function clampNotices(notices: NoticeState, nowMs: number): NoticeState {
+  const clamp = (at: number | undefined): number | undefined =>
+    at === undefined ? undefined : Math.min(at, nowMs);
+  let clamped: Map<string, NoticeEntry> | undefined;
+  for (const [problemId, entry] of notices) {
+    const later = [entry.since, entry.shownAt, entry.pushedAt, entry.triedAt].some(
+      (at) => at !== undefined && at > nowMs,
+    );
+    if (!later) continue;
+    clamped ??= new Map(notices);
+    clamped.set(problemId, {
+      severity: entry.severity,
+      since: Math.min(entry.since, nowMs),
+      shownAt: clamp(entry.shownAt),
+      pushedAt: clamp(entry.pushedAt),
+      triedAt: clamp(entry.triedAt),
+    });
+  }
+  return clamped ?? notices;
 }
 
 /** The heat outputs with each `since` after `nowMs` set to `nowMs`; `outputs` itself if none is. */

@@ -1317,7 +1317,7 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
 /**
  * Any state `state.json` can hold: room thermostats, valve expectations, openings, the season's
  * force and gate, the rooms' season holds, the house's mode, the rooms' house holds and the
- * networks' heat outputs.
+ * networks' heat outputs and the problems' notice entries.
  */
 export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   rooms: mapOf(roomId, arbHeld),
@@ -1330,6 +1330,16 @@ export const arbThermostatState: fc.Arbitrary<ThermostatState> = fc.record({
   heatOutputs: mapOf(
     fc.stringMatching(/^[a-z0-9_]{1,32}$/),
     fc.record({ on: fc.boolean(), since: instant, pulse: fc.boolean() }),
+  ),
+  notices: mapOf(
+    fc.stringMatching(/^[a-z_]{1,12}:[a-z]{1,8}:[a-z0-9_]{1,16}$/),
+    fc.record({
+      severity: fc.constantFrom("warning" as const, "error" as const, "critical" as const),
+      since: instant,
+      shownAt: maybe(instant),
+      pushedAt: maybe(instant),
+      triedAt: maybe(instant),
+    }),
   ),
 });
 

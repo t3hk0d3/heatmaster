@@ -1,0 +1,358 @@
+import { describe, expect, it } from "vitest";
+import { DEFAULT_NOTIFICATIONS } from "./model.ts";
+import type { NotificationSettings } from "./model.ts";
+import { EMPTY_NOTICES, NOTICE_RETRY_MS, noticeId, planNotices } from "./notices.ts";
+import type { NoticeEffect, NoticeOutcome, NoticeState } from "./notices.ts";
+import { problemFrostFloor, problemId, problemSensorStale, problemValveSilent } from "./status.ts";
+import type { Problem } from "./status.ts";
+
+const MINUTE_MS = 60 * 1000;
+const T0 = 1_700_000_000_000;
+
+const SILENT: Problem = problemValveSilent("v1");
+const SILENT_ID = problemId(SILENT);
+const FROST: Problem = problemFrostFloor("kitchen");
+const FROST_ID = problemId(FROST);
+const STALE: Problem = problemSensorStale("s1");
+
+const SETTINGS: NotificationSettings = { ...DEFAULT_NOTIFICATIONS, delayMs: 5 * MINUTE_MS };
+const PUSH: NotificationSettings = { ...SETTINGS, push: ["notify.a", "notify.b"] };
+
+type Step = Readonly<{
+  state: NoticeState;
+  effects: readonly NoticeEffect[];
+  problems: readonly Problem[];
+}>;
+
+/** One complete tick at `T0 + minutes`. */
+function plan(
+  state: NoticeState,
+  problems: readonly Problem[],
+  minutes: number,
+  over: {
+    settings?: NotificationSettings;
+    outcomes?: readonly NoticeOutcome[];
+    complete?: boolean;
+    services?: ReadonlySet<string> | undefined;
+  } = {},
+): Step {
+  return planNotices(
+    problems,
+    over.complete ?? true,
+    state,
+    over.outcomes ?? [],
+    over.settings ?? SETTINGS,
+    "services" in over ? over.services : undefined,
+    T0 + minutes * MINUTE_MS,
+  );
+}
+
+function ok(id: string, channel: "show" | "push", minutes: number): NoticeOutcome {
+  return { id, channel, ok: true, at: T0 + minutes * MINUTE_MS };
+}
+
+/** Runs one tick per minute from `from` to `to` (inclusive) with `problems`, applying `outcomes`. */
+function run(
+  state: NoticeState,
+  problems: readonly Problem[],
+  from: number,
+  to: number,
+  settings: NotificationSettings = SETTINGS,
+): Readonly<{ state: NoticeState; effects: readonly NoticeEffect[] }> {
+  let current = state;
+  const effects: NoticeEffect[] = [];
+  for (let minute = from; minute <= to; minute += 1) {
+    const step = plan(current, problems, minute, { settings });
+    current = step.state;
+    effects.push(...step.effects);
+  }
+  return { state: current, effects };
+}
+
+/** The state after `problems` has been present, shown (and pushed) and confirmed. */
+function confirmed(problems: readonly Problem[], settings: NotificationSettings = SETTINGS) {
+  const first = plan(EMPTY_NOTICES, problems, 0, { settings });
+  const due = plan(first.state, problems, 5, { settings });
+  const outcomes = due.effects.map((effect): NoticeOutcome => ({
+    id: effect.id,
+    channel: effect.kind === "noticePush" ? "push" : "show",
+    ok: true,
+    at: T0 + 5 * MINUTE_MS,
+  }));
+  return plan(due.state, problems, 6, { settings, outcomes }).state;
+}
+
+describe("notices", () => {
+  describe("planNotices", () => {
+    describe("With an error problem present for 4 min, delay 5 min", () => {
+      it("emits nothing", () => {
+        const { effects } = run(EMPTY_NOTICES, [SILENT], 0, 4);
+        expect(effects).toEqual([]);
+      });
+    });
+
+    describe("With it present for 5 min", () => {
+      const { effects } = run(EMPTY_NOTICES, [SILENT], 0, 5);
+      it("emits noticeShow once with noticeId(problemId)", () => {
+        expect(effects).toEqual([{ kind: "noticeShow", id: noticeId(SILENT_ID), problem: SILENT }]);
+      });
+      it("emits no noticePush", () => {
+        expect(effects.some((effect) => effect.kind === "noticePush")).toBe(false);
+      });
+    });
+
+    describe("With a critical problem due and push services set", () => {
+      it("emits noticeShow and noticePush with the services", () => {
+        const { effects } = run(EMPTY_NOTICES, [FROST], 0, 5, PUSH);
+        expect(effects).toEqual([
+          { kind: "noticeShow", id: noticeId(FROST_ID), problem: FROST },
+          {
+            kind: "noticePush",
+            id: noticeId(FROST_ID),
+            problem: FROST,
+            services: ["notify.a", "notify.b"],
+          },
+        ]);
+      });
+    });
+
+    describe("With a critical problem due and no push services", () => {
+      it("emits only noticeShow", () => {
+        const { effects } = run(EMPTY_NOTICES, [FROST], 0, 5);
+        expect(effects).toEqual([{ kind: "noticeShow", id: noticeId(FROST_ID), problem: FROST }]);
+      });
+    });
+
+    describe("With a warning problem present for an hour", () => {
+      it("emits nothing", () => {
+        const { effects } = run(EMPTY_NOTICES, [STALE], 0, 60);
+        expect(effects).toEqual([]);
+      });
+    });
+
+    describe("With a shown problem still present on the next tick", () => {
+      it("emits nothing more", () => {
+        const state = confirmed([SILENT]);
+        const { effects } = run(state, [SILENT], 7, 60);
+        expect(effects).toEqual([]);
+      });
+    });
+
+    describe("With a problem present 3 min, absent 1 min, present 3 min again (Review Focus 1)", () => {
+      it("emits nothing", () => {
+        let state = EMPTY_NOTICES;
+        const effects: NoticeEffect[] = [];
+        for (let round = 0; round < 6; round += 1) {
+          const start = round * 4;
+          for (let minute = start; minute < start + 3; minute += 1) {
+            const step = plan(state, [SILENT], minute);
+            state = step.state;
+            effects.push(...step.effects);
+          }
+          const gone = plan(state, [], start + 3);
+          state = gone.state;
+          effects.push(...gone.effects);
+        }
+        expect(effects).toEqual([]);
+      });
+    });
+
+    describe("With a shown and pushed problem that clears", () => {
+      const state = confirmed([FROST], PUSH);
+      const step = plan(state, [], 10, { settings: PUSH });
+      it("emits noticeDismiss and noticeClearPush", () => {
+        expect(step.effects).toEqual([
+          { kind: "noticeDismiss", id: noticeId(FROST_ID) },
+          { kind: "noticeClearPush", id: noticeId(FROST_ID), services: ["notify.a", "notify.b"] },
+        ]);
+      });
+      it("drops its entry", () => {
+        expect(step.state.has(FROST_ID)).toBe(false);
+      });
+    });
+
+    describe("With a problem that clears before its show was confirmed", () => {
+      const shown = run(EMPTY_NOTICES, [SILENT], 0, 5);
+      const cleared = plan(shown.state, [], 6);
+      it("emits nothing for it, and nothing later", () => {
+        expect(cleared.effects).toEqual([]);
+        expect(run(cleared.state, [], 7, 30).effects).toEqual([]);
+        expect(cleared.state.size).toBe(0);
+      });
+    });
+
+    describe("With an error shown, rising to critical", () => {
+      const shown = confirmed([frostAt("error")], PUSH);
+      const rise = plan(shown, [frostAt("critical")], 10, { settings: PUSH });
+      it("emits noticePush delay after the rise, not before", () => {
+        const critical = [frostAt("critical")];
+        const early = run(rise.state, critical, 11, 14, PUSH);
+        const late = plan(early.state, critical, 15, { settings: PUSH });
+        expect([...rise.effects, ...early.effects]).toEqual([]);
+        expect(late.effects.map((effect) => effect.kind)).toEqual(["noticePush"]);
+      });
+      it("emits no second noticeShow", () => {
+        const critical = [frostAt("critical")];
+        const all = run(rise.state, critical, 11, 40, PUSH);
+        expect(all.effects.some((effect) => effect.kind === "noticeShow")).toBe(false);
+      });
+    });
+
+    describe("With a critical shown and pushed, falling to warning", () => {
+      const state = confirmed([FROST], PUSH);
+      const lower: Problem = { ...FROST, severity: "warning" };
+      const fall = plan(state, [lower], 10, { settings: PUSH });
+      it("emits noticeDismiss", () => {
+        expect(fall.effects).toEqual([{ kind: "noticeDismiss", id: noticeId(FROST_ID) }]);
+        expect(fall.state.get(FROST_ID)?.shownAt).toBeUndefined();
+        expect(fall.state.get(FROST_ID)?.pushedAt).toBeDefined();
+      });
+      it("and rising again later notifies again after delay", () => {
+        const waiting = run(fall.state, [FROST], 11, 15, PUSH);
+        expect(waiting.effects).toEqual([]);
+        const due = plan(waiting.state, [FROST], 16, { settings: PUSH });
+        expect(due.effects).toEqual([
+          { kind: "noticeShow", id: noticeId(FROST_ID), problem: FROST },
+        ]);
+      });
+    });
+
+    describe("With a show emitted and a failed outcome (Review Focus 3)", () => {
+      const first = run(EMPTY_NOTICES, [SILENT], 0, 5);
+      const failed: NoticeOutcome = {
+        id: noticeId(SILENT_ID),
+        channel: "show",
+        ok: false,
+        at: T0 + 5 * MINUTE_MS,
+      };
+      it("emits it again no sooner than NOTICE_RETRY_MS after the try", () => {
+        const early = plan(first.state, [SILENT], 6, { outcomes: [failed] });
+        const justBefore = plan(early.state, [SILENT], 5 + NOTICE_RETRY_MS / MINUTE_MS - 1);
+        const again = plan(justBefore.state, [SILENT], 5 + NOTICE_RETRY_MS / MINUTE_MS);
+        expect(early.effects).toEqual([]);
+        expect(justBefore.effects).toEqual([]);
+        expect(again.effects).toEqual([
+          { kind: "noticeShow", id: noticeId(SILENT_ID), problem: SILENT },
+        ]);
+      });
+      it("stops once an ok outcome arrives", () => {
+        const retry = 5 + NOTICE_RETRY_MS / MINUTE_MS;
+        const again = run(first.state, [SILENT], 6, retry);
+        const done = plan(again.state, [SILENT], retry + 1, {
+          outcomes: [ok(noticeId(SILENT_ID), "show", retry)],
+        });
+        expect(run(done.state, [SILENT], retry + 2, retry + 60).effects).toEqual([]);
+        expect(done.state.get(SILENT_ID)?.shownAt).toBe(T0 + retry * MINUTE_MS);
+      });
+    });
+
+    describe("With complete false and a shown problem missing from the list", () => {
+      it("emits nothing and keeps the entry", () => {
+        const state = confirmed([SILENT]);
+        const step = plan(state, [], 10, { complete: false });
+        expect(step.effects).toEqual([]);
+        expect(step.state.get(SILENT_ID)).toEqual(state.get(SILENT_ID));
+      });
+    });
+
+    describe("With a stored entry (restart) whose problem is still present (Review Focus 2)", () => {
+      it("emits nothing", () => {
+        const stored: NoticeState = new Map([
+          [
+            SILENT_ID,
+            {
+              severity: "error",
+              since: T0 - 60 * MINUTE_MS,
+              shownAt: T0 - 55 * MINUTE_MS,
+              pushedAt: undefined,
+              triedAt: T0 - 55 * MINUTE_MS,
+            },
+          ],
+        ]);
+        expect(run(stored, [SILENT], 0, 30).effects).toEqual([]);
+      });
+    });
+
+    describe("With a stored shown entry whose problem is absent at the first complete tick", () => {
+      it("emits noticeDismiss", () => {
+        const stored: NoticeState = new Map([
+          [
+            SILENT_ID,
+            {
+              severity: "error",
+              since: T0 - 60 * MINUTE_MS,
+              shownAt: T0 - 55 * MINUTE_MS,
+              pushedAt: undefined,
+              triedAt: T0 - 55 * MINUTE_MS,
+            },
+          ],
+        ]);
+        expect(plan(stored, [], 0).effects).toEqual([
+          { kind: "noticeDismiss", id: noticeId(SILENT_ID) },
+        ]);
+      });
+    });
+
+    describe("With enabled false and shown entries", () => {
+      const settings: NotificationSettings = { ...PUSH, enabled: false };
+      const state = confirmed([SILENT, FROST], PUSH);
+      const step = plan(state, [SILENT, FROST], 10, { settings });
+      it("emits noticeDismiss for each and keeps no entries", () => {
+        const dismissed = step.effects.filter((effect) => effect.kind === "noticeDismiss");
+        expect(dismissed.map((effect) => effect.id).sort()).toEqual(
+          [noticeId(SILENT_ID), noticeId(FROST_ID)].sort(),
+        );
+        expect(step.state.size).toBe(0);
+      });
+    });
+
+    describe('With push ["notify.a", "notify.b"] and services {notify.a}', () => {
+      const services = new Set(["notify.a"]);
+      const step = run2(services);
+      function run2(known: ReadonlySet<string>): Step {
+        const first = plan(EMPTY_NOTICES, [FROST], 0, { settings: PUSH, services: known });
+        return plan(first.state, [FROST], 5, { settings: PUSH, services: known });
+      }
+      it("pushes to notify.a only", () => {
+        const push = step.effects.find((effect) => effect.kind === "noticePush");
+        expect(push).toMatchObject({ services: ["notify.a"] });
+      });
+      it("returns notify_service_missing for notify.b", () => {
+        expect(step.problems).toEqual([
+          {
+            kind: "notify_service_missing",
+            subject: { kind: "entity", id: "notify.b" },
+            severity: "warning",
+            data: {},
+          },
+        ]);
+      });
+    });
+
+    describe("With services undefined", () => {
+      const first = plan(EMPTY_NOTICES, [FROST], 0, { settings: PUSH, services: undefined });
+      const step = plan(first.state, [FROST], 5, { settings: PUSH, services: undefined });
+      it("returns no notify_service_missing and pushes to every configured service", () => {
+        expect(step.problems).toEqual([]);
+        expect(step.effects.find((effect) => effect.kind === "noticePush")).toMatchObject({
+          services: ["notify.a", "notify.b"],
+        });
+      });
+    });
+  });
+
+  describe("noticeId", () => {
+    describe('With "setting_not_holding:valve:heating/kitchen:frost"', () => {
+      it("gives heatmaster_problem_setting_not_holding_valve_heating_kitchen_frost", () => {
+        expect(noticeId("setting_not_holding:valve:heating/kitchen:frost")).toBe(
+          "heatmaster_problem_setting_not_holding_valve_heating_kitchen_frost",
+        );
+      });
+    });
+  });
+});
+
+/** The frost problem of the kitchen at `severity`, so one id spans a rise. */
+function frostAt(severity: Problem["severity"]): Problem {
+  return { ...FROST, severity };
+}

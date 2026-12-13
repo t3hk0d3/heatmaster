@@ -88,6 +88,7 @@ const RAW_EMPTY = {
   house: RAW_HOUSE,
   house_holds: {},
   heat_outputs: {},
+  notices: {},
 };
 
 /** `raw` without `key`. */
@@ -1349,6 +1350,7 @@ describe("thermostat", () => {
           house: INITIAL_HOUSE_STATE,
           houseHolds: new Map(),
           heatOutputs: new Map(),
+          notices: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_ROOM);
@@ -1373,6 +1375,7 @@ describe("thermostat", () => {
           house: INITIAL_HOUSE_STATE,
           houseHolds: new Map(),
           heatOutputs: new Map(),
+          notices: new Map(),
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow(BUILDER_VALVE);
@@ -1423,6 +1426,7 @@ describe("thermostat", () => {
           house: INITIAL_HOUSE_STATE,
           houseHolds: new Map(),
           heatOutputs: new Map(),
+          notices: new Map(),
         };
         const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
         expect(thermostatStateFromRaw(raw)).toEqual(state);
@@ -1475,6 +1479,7 @@ describe("thermostat", () => {
           house: RAW_HOUSE,
           house_holds: {},
           heat_outputs: {},
+          notices: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -1496,6 +1501,7 @@ describe("thermostat", () => {
           house: RAW_HOUSE,
           house_holds: {},
           heat_outputs: {},
+          notices: {},
         };
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
@@ -1515,6 +1521,7 @@ describe("thermostat", () => {
             house: RAW_HOUSE,
             house_holds: {},
             heat_outputs: {},
+            notices: {},
           }),
         ).toEqual(EMPTY_THERMOSTAT_STATE);
       });
@@ -1758,8 +1765,87 @@ describe("thermostat", () => {
       });
     });
     describe("With EMPTY_THERMOSTAT_STATE", () => {
-      it("writes heat_outputs {}", () => {
+      it("writes heat_outputs {} and notices {}", () => {
         expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).heat_outputs).toEqual({});
+        expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).notices).toEqual({});
+      });
+    });
+    describe("With a notice entry with only severity and since, and one with every instant", () => {
+      const state: ThermostatState = {
+        ...EMPTY_THERMOSTAT_STATE,
+        notices: new Map([
+          [
+            "valve_silent:valve:v1",
+            {
+              severity: "error",
+              since: 1000,
+              shownAt: undefined,
+              pushedAt: undefined,
+              triedAt: undefined,
+            },
+          ],
+          [
+            "frost_floor:room:kitchen",
+            { severity: "critical", since: 1000, shownAt: 2000, pushedAt: 3000, triedAt: 4000 },
+          ],
+        ]),
+      };
+      it("writes shown_at, pushed_at and tried_at only when set", () => {
+        expect(thermostatStateToRaw(state).notices).toEqual({
+          "valve_silent:valve:v1": { severity: "error", since: 1000 },
+          "frost_floor:room:kitchen": {
+            severity: "critical",
+            since: 1000,
+            shown_at: 2000,
+            pushed_at: 3000,
+            tried_at: 4000,
+          },
+        });
+      });
+      it("reads them back equal", () => {
+        const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
+        expect(thermostatStateFromRaw(raw)).toEqual(state);
+      });
+    });
+    describe("With no notices key", () => {
+      it("returns undefined", () => {
+        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "notices"))).toBeUndefined();
+      });
+    });
+    describe('With a notice of severity "fatal", since -1, shown_at -1, or an unknown key', () => {
+      it("returns undefined", () => {
+        const entries = [
+          { severity: "fatal", since: 1000 },
+          { severity: "error", since: -1 },
+          { severity: "error", since: 1000, shown_at: -1 },
+          { severity: "error", since: 1000, extra: 1 },
+          { severity: "error" },
+        ];
+        for (const entry of entries) {
+          const raw = { ...RAW_EMPTY, notices: { a: entry } };
+          expect(thermostatStateFromRaw(raw), JSON.stringify(entry)).toBeUndefined();
+        }
+      });
+    });
+    describe("With a notice shown_at -1", () => {
+      it("thermostatStateToRaw throws a RangeError naming the problem", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          notices: new Map([
+            [
+              "valve_silent:valve:v1",
+              {
+                severity: "error",
+                since: 1000,
+                shownAt: -1,
+                pushedAt: undefined,
+                triedAt: undefined,
+              },
+            ],
+          ]),
+        };
+        expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
+        expect(() => thermostatStateToRaw(state)).toThrow("valve_silent:valve:v1");
       });
     });
   });

@@ -1548,6 +1548,32 @@ describe("adopt", () => {
         });
       });
     });
+    describe("With a notice whose instants are later than now", () => {
+      it("each of them becomes now, an earlier one and an undefined one are kept", () => {
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          notices: new Map([
+            [
+              "valve_silent:valve:v1",
+              {
+                severity: "error",
+                since: nowMs - MINUTE_MS,
+                shownAt: nowMs + DAY_MS,
+                pushedAt: undefined,
+                triedAt: nowMs + DAY_MS,
+              },
+            ],
+          ]),
+        };
+        expect(clampThermostatState(state, nowMs).notices.get("valve_silent:valve:v1")).toEqual({
+          severity: "error",
+          since: nowMs - MINUTE_MS,
+          shownAt: nowMs,
+          pushedAt: undefined,
+          triedAt: nowMs,
+        });
+      });
+    });
     describe("With a force, a gate and a hold whose instants are later than now", () => {
       it("each of them becomes now, and the force's end is kept", () => {
         const until = nowMs + 2 * DAY_MS;

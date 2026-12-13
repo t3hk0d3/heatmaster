@@ -350,6 +350,7 @@ export {
   problemLedgerUnreadable,
   problemLinkDown,
   problemNoSchedule,
+  problemNotifyServiceMissing,
   problemReleaseStalled,
   problemRoomsFrozen,
   problemRoomNoTemperature,
@@ -387,6 +388,8 @@ export {
   roomTarget,
   valveSync,
 } from "./status.ts";
+export { EMPTY_NOTICES, NOTICE_RETRY_MS, noticeId, planNotices } from "./notices.ts";
+export type { NoticeEffect, NoticeEntry, NoticeOutcome, NoticeState } from "./notices.ts";
 export type {
   HeatNetworkStatus,
   HouseStatus,

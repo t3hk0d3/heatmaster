@@ -554,6 +554,8 @@ export const en = {
     "Valve {name} belongs to no heat network, so its room's calls for heat reach no heat source",
   "problem.valve_temperature_implausible":
     "Valve {name} reads more than 8 °C below its room's sensor, so its reading and its heating report are ignored",
+  "problem.notify_service_missing":
+    "The notification service {name} is listed in the settings but Home Assistant does not offer it, so nothing is sent to it",
 
   "error.config_unreadable":
     "The configuration cannot be read, so it cannot be changed. See the notice at the top of the page.",

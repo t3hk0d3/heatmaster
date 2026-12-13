@@ -209,6 +209,7 @@ export function overrideState(): ThermostatState {
     house: INITIAL_HOUSE_STATE,
     houseHolds: new Map(),
     heatOutputs: new Map(),
+    notices: new Map(),
   };
 }
 
@@ -310,6 +311,28 @@ export function sampleThermostats(): ThermostatState {
     heatOutputs: new Map([
       ["east", { on: true, since: 1_700_000_700_000, pulse: false }],
       ["west", { on: false, since: 1_700_000_800_000, pulse: true }],
+    ]),
+    notices: new Map([
+      [
+        "valve_silent:valve:z2m/valve_1",
+        {
+          severity: "error",
+          since: 1_700_000_900_000,
+          shownAt: 1_700_001_200_000,
+          pushedAt: undefined,
+          triedAt: 1_700_001_200_000,
+        },
+      ],
+      [
+        "frost_floor:room:living_room",
+        {
+          severity: "critical",
+          since: 1_700_000_950_000,
+          shownAt: undefined,
+          pushedAt: undefined,
+          triedAt: undefined,
+        },
+      ],
     ]),
   };
 }

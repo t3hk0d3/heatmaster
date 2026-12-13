@@ -85,7 +85,8 @@ export type ProblemKind =
   | "heat_output_missing"
   | "heat_output_not_following"
   | "valve_no_heat_network"
-  | "valve_temperature_implausible";
+  | "valve_temperature_implausible"
+  | "notify_service_missing";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -652,4 +653,12 @@ export function problemValveNoHeatNetwork(valveId: string): Problem {
  */
 export function problemValveTemperatureImplausible(valveId: string): Problem {
   return problem("valve_temperature_implausible", "valve", valveId, "warning");
+}
+
+/**
+ * A push service in `settings.notifications.push` is not among the services Home Assistant offers;
+ * `service` is its `notify.<name>`. Raised by the notice planner, never by `tick`.
+ */
+export function problemNotifyServiceMissing(service: string): Problem {
+  return problem("notify_service_missing", "entity", service, "warning");
 }

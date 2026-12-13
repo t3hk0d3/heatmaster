@@ -6,6 +6,8 @@ import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.
 import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
 import type { HaChangeItem, Membership, StoredConfig } from "./ledger.ts";
+import { EMPTY_NOTICES } from "./notices.ts";
+import type { NoticeEntry, NoticeState } from "./notices.ts";
 import {
   BOOST_DURATION_MS,
   END_RULES,
@@ -149,7 +151,8 @@ export type SeasonState = Readonly<{
 /**
  * Everything `state.json` holds; `valves` is by valve id, `windows`, `holds` and `houseHolds` (the
  * Away and Vacation holds, H12) by room id; `house` is the house's mode (H5); `heatOutputs` is
- * each heat network's output state by network id (D14; a missing one is `INITIAL_HEAT_OUTPUT`).
+ * each heat network's output state by network id (D14; a missing one is `INITIAL_HEAT_OUTPUT`);
+ * `notices` is what each problem's notice has done, by problem id (plan 4b).
  */
 export type ThermostatState = Readonly<{
   rooms: Thermostats;
@@ -160,6 +163,7 @@ export type ThermostatState = Readonly<{
   house: HouseState;
   houseHolds: ReadonlyMap<string, SeasonHold>;
   heatOutputs: ReadonlyMap<string, HeatOutputState>;
+  notices: NoticeState;
 }>;
 
 /**
@@ -175,6 +179,7 @@ export const EMPTY_THERMOSTAT_STATE: ThermostatState = {
   house: INITIAL_HOUSE_STATE,
   houseHolds: new Map(),
   heatOutputs: new Map(),
+  notices: EMPTY_NOTICES,
 };
 
 /** How a change ends; `durationMs` undefined: the room's duration. */
@@ -793,11 +798,11 @@ function finiteRaw(raw: Record<string, unknown>, what: string): Record<string, u
 }
 
 /**
- * `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs }` of `state.json`
- * (S2, H2, D14); the store adds `version`. Keys left undefined are left out. Throws a RangeError
+ * `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs, notices }` of
+ * `state.json` (S2, H2, D14); the store adds `version`. Keys left undefined are left out. Throws a RangeError
  * for a state holding a number that is not finite (JSON would write `null`, and the file could not
- * be read back), an opening, a forced season, the gate, a season or house hold, the house or a
- * heat output holding a negative instant, or a planned vacation that does not end after it starts.
+ * be read back), an opening, a forced season, the gate, a season or house hold, the house, a heat
+ * output or a notice holding a negative instant, or a planned vacation that does not end after it starts.
  */
 export function thermostatStateToRaw(state: ThermostatState): Record<string, unknown> {
   const rooms: Record<string, unknown> = {};
@@ -838,7 +843,32 @@ export function thermostatStateToRaw(state: ThermostatState): Record<string, unk
     house: houseToRaw(state.house),
     house_holds: houseHolds,
     heat_outputs: heatOutputs,
+    notices: noticesToRaw(state.notices),
   };
+}
+
+/** The notice entries by problem id; an entry's undefined instants are left out. */
+function noticesToRaw(notices: NoticeState): Record<string, unknown> {
+  return Object.fromEntries(
+    [...notices].map(([problemId, entry]) => {
+      const raw = {
+        severity: entry.severity,
+        since: entry.since,
+        ...optional("shown_at", entry.shownAt),
+        ...optional("pushed_at", entry.pushedAt),
+        ...optional("tried_at", entry.triedAt),
+      };
+      return [
+        problemId,
+        instantsRaw(raw, `the notice of problem ${problemId}`, [
+          "since",
+          "shown_at",
+          "pushed_at",
+          "tried_at",
+        ]),
+      ];
+    }),
+  );
 }
 
 /** Thrown inside the reader on anything not well formed; never leaves this module. */
@@ -1068,6 +1098,17 @@ function heatOutputFromRaw(value: unknown): HeatOutputState {
   return { on: flag(obj.on), since: instant(obj.since), pulse: flag(obj.pulse) };
 }
 
+function noticeFromRaw(value: unknown): NoticeEntry {
+  const obj = objectOf(value, ["severity", "since"], ["shown_at", "pushed_at", "tried_at"]);
+  return {
+    severity: oneOf(obj.severity, ["warning", "error", "critical"]),
+    since: instant(obj.since),
+    shownAt: maybe(obj.shown_at, instant),
+    pushedAt: maybe(obj.pushed_at, instant),
+    triedAt: maybe(obj.tried_at, instant),
+  };
+}
+
 /** An object keyed by id, each item read; a missing one is an empty map. */
 function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap<string, T> {
   if (value === undefined) return new Map();
@@ -1076,7 +1117,7 @@ function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap
 }
 
 /**
- * Reads `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs }` of
+ * Reads `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs, notices }` of
  * `state.json` (S2, H2, D14); undefined for anything not well formed, including a missing
  * `windows`, `season`, `holds`, `house`, `house_holds` or `heat_outputs` key, a heat output
  * missing `on`, `since` or `pulse`, an unknown season, gate state, house mode, reason or force
@@ -1088,7 +1129,7 @@ export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefine
   try {
     const doc = objectOf(
       raw,
-      ["windows", "season", "holds", "house", "house_holds", "heat_outputs"],
+      ["windows", "season", "holds", "house", "house_holds", "heat_outputs", "notices"],
       ["rooms", "valves"],
     );
     return {
@@ -1100,6 +1141,7 @@ export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefine
       house: houseFromRaw(doc.house),
       houseHolds: mapFromRaw(doc.house_holds, holdFromRaw),
       heatOutputs: mapFromRaw(doc.heat_outputs, heatOutputFromRaw),
+      notices: mapFromRaw(doc.notices, noticeFromRaw),
     };
   } catch (error) {
     if (error === MALFORMED) return undefined;

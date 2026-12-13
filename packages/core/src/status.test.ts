@@ -25,6 +25,7 @@ import {
   problemPacingUnreadable,
   problemLinkDown,
   problemNoSchedule,
+  problemNotifyServiceMissing,
   problemReleaseStalled,
   problemRoomsFrozen,
   problemRoomNoTemperature,
@@ -554,8 +555,15 @@ describe("status", () => {
             "warning",
             [],
           ],
+          [
+            problemNotifyServiceMissing("notify.phone"),
+            "notify_service_missing",
+            "entity",
+            "warning",
+            [],
+          ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(44);
+        expect(new Set(table.map((row) => row[1])).size).toBe(45);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);
