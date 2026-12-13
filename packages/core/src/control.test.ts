@@ -66,7 +66,7 @@ import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "./ledger.ts
 import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
 import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "./memory.ts";
 import type { ValveMemory } from "./memory.ts";
-import type { Warming } from "./health.ts";
+import type { ScheduleCheck, Warming } from "./health.ts";
 import {
   DEFAULT_HOUSE_MODES,
   DEFAULT_PRESETS,
@@ -102,6 +102,7 @@ import type { NoticeEntry } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, newState } from "./observation.ts";
 import type { Decoded, DeviceState } from "./observation.ts";
 import { Z2M_DAY_PAYLOAD, encodeDay } from "./profiles/sonoff-codec.ts";
+import { TRVZB_SPEC } from "./profiles/sonoff-trvzb.ts";
 import { TRV_ZBT_BINDING, TRV_ZBT_SPEC } from "./profiles/sonoff-trv-zbt.ts";
 import { BUCKET, NOT_HOLDING_AFTER, REFILL_MS, charge, chargeAsk, noteDesired } from "./pacing.ts";
 import { activePoint, resolveWeek } from "./schedule.ts";
@@ -122,6 +123,7 @@ import type {
 import {
   problemFrostFloor,
   problemRoomNotWarming,
+  problemValveOffSchedule,
   problemHeatFailSafe,
   problemHeatOutputMaxOn,
   problemHeatOutputNotArmed,
@@ -9646,6 +9648,230 @@ describe("control", () => {
         expect(save?.kind === "saveThermostats" && save.state.notices.get(LINK_KEY)?.shownAt).toBe(
           NOW - 500,
         );
+      });
+    });
+  });
+
+  describe("tick (schedule check)", () => {
+    const at = (day: "mon" | "tue", time: string): number =>
+      Temporal.ZonedDateTime.from(
+        `2026-11-${day === "mon" ? "16" : "17"}T${time}+01:00[Europe/Amsterdam]`,
+      ).epochMilliseconds;
+    const MON_22 = at("mon", "22:00:00");
+    const TUE_0630 = at("tue", "06:30:00");
+
+    /** One tick of `world` at `nowMs` with the valve showing `setpoint` in `auto`, heard at `heardMs`. */
+    function step(
+      world: World,
+      nowMs: number,
+      setpoint: number,
+      heardMs: number = nowMs,
+    ): Readonly<{ world: World; result: TickResult }> {
+      const state = makeState({
+        values: { ...EQUAL, setpoint },
+        heardAgoMs: nowMs - heardMs,
+        messageAgoMs: nowMs - heardMs,
+        nowMs,
+      });
+      const view = world.devices.get(V);
+      const devices = new Map(world.devices);
+      if (view !== undefined) devices.set(V, { ...view, state });
+      const timed = { ...world, now: atTime(nowMs), devices };
+      const result = tick(timed);
+      return {
+        world: { ...timed, memory: result.memory, thermostats: result.thermostats },
+        result,
+      };
+    }
+    const offSchedule = (result: TickResult): readonly Problem[] =>
+      problemsOf(result, "valve_off_schedule");
+    const checkOf = (result: TickResult): ScheduleCheck | undefined =>
+      result.memory.health.schedule.get(V);
+
+    /** The valve missing the 22:00 point (it keeps 20 where the week has 17), judged by 22:05. */
+    function missMonday(base: World): World {
+      const before = step(base, at("mon", "21:59:00"), 20);
+      const seen = step(before.world, at("mon", "22:00:45"), 20, at("mon", "22:00:40"));
+      return step(seen.world, at("mon", "22:05:30"), 20, at("mon", "22:04:50")).world;
+    }
+    /** The valve missing the 06:30 point as well. */
+    function missTuesday(world: World): Readonly<{ world: World; result: TickResult }> {
+      const before = step(world, at("tue", "06:29:00"), 17);
+      const seen = step(before.world, at("tue", "06:30:45"), 17, at("tue", "06:30:40"));
+      return step(seen.world, at("tue", "06:35:30"), 17, at("tue", "06:34:50"));
+    }
+
+    describe("With a TRVZB on its week missing two points in a day", () => {
+      const first = missMonday(equalWorld());
+      const second = missTuesday(first);
+      it("records the miss of each point", () => {
+        expect(checkOf(second.result)?.misses).toEqual([MON_22, TUE_0630]);
+      });
+      it("raises valve_off_schedule with expected and shown", () => {
+        expect(offSchedule(second.result)).toEqual([problemValveOffSchedule(V, 20, 17)]);
+      });
+    });
+    describe("With a TRVZB missing one point", () => {
+      const world = missMonday(equalWorld());
+      const result = tick(world);
+      it("raises nothing", () => {
+        expect(offSchedule(result)).toEqual([]);
+      });
+    });
+    describe("With a TRVZB that takes both points by itself", () => {
+      const before = step(equalWorld(), at("mon", "21:59:00"), 20);
+      const taken = step(before.world, at("mon", "22:00:45"), 17, at("mon", "22:00:40"));
+      const later = step(taken.world, at("mon", "22:05:30"), 17, at("mon", "22:05:00"));
+      it("records no miss and keeps no point due", () => {
+        expect(checkOf(later.result)).toMatchObject({ due: undefined, misses: [] });
+        expect(offSchedule(later.result)).toEqual([]);
+      });
+    });
+    describe("With nothing heard from a TRVZB since the point", () => {
+      const before = step(equalWorld(), at("mon", "21:59:00"), 20);
+      const seen = step(before.world, at("mon", "22:00:45"), 20, at("mon", "21:59:00"));
+      const judged = step(seen.world, at("mon", "22:05:30"), 20, at("mon", "21:59:00"));
+      it("makes the point due and then records a miss", () => {
+        expect(checkOf(seen.result)?.due).toEqual({ at: MON_22, value: 17 });
+        expect(checkOf(judged.result)?.misses).toEqual([MON_22]);
+      });
+    });
+    describe("With a point to the same value (Review Focus 4)", () => {
+      // The week has 17 at 22:00 and 00:00: nothing changes at midnight.
+      const before = step(equalWorld(), at("mon", "23:59:00"), 17);
+      const after = step(before.world, at("tue", "00:05:30"), 17, at("mon", "23:59:00"));
+      it("makes nothing due and records no miss", () => {
+        expect(checkOf(after.result)).toMatchObject({ due: undefined, misses: [] });
+      });
+    });
+    describe("With the week rewritten just before a point (Review Focus 4)", () => {
+      const before = step(equalWorld(), at("mon", "21:59:00"), 20);
+      const written: World = {
+        ...before.world,
+        memory: {
+          ...before.world.memory,
+          valves: new Map(
+            [...before.world.memory.valves].map(([id, vm]) => [
+              id,
+              {
+                ...vm,
+                groups: {
+                  ...vm.groups,
+                  schedule: {
+                    ...vm.groups.schedule,
+                    desiredKey: vm.groups.schedule?.desiredKey,
+                    mark: vm.groups.schedule?.mark,
+                    assertedAt: vm.groups.schedule?.assertedAt ?? 0,
+                    writes: [{ at: at("mon", "21:59:30"), marked: false }],
+                  },
+                },
+              },
+            ]),
+          ),
+        },
+      };
+      const seen = step(written, at("mon", "22:00:45"), 20, at("mon", "22:00:40"));
+      const judged = step(seen.world, at("mon", "22:05:30"), 20, at("mon", "22:05:00"));
+      it("records nothing for a point heard inside the schedule-write grace", () => {
+        expect(checkOf(seen.result)).toMatchObject({ due: undefined, misses: [] });
+        expect(checkOf(judged.result)?.misses).toEqual([]);
+      });
+    });
+    describe("With writes held", () => {
+      const open = equalWorld();
+      const stored = open.stored;
+      if (stored === undefined) throw new Error("no stored config");
+      const base: World = {
+        ...open,
+        stored: {
+          ...stored,
+          config: { ...stored.config, settings: { ...stored.config.settings, holdWrites: true } },
+        },
+      };
+      const missed = missTuesday(missMonday(base));
+      it("records nothing and raises nothing", () => {
+        expect(checkOf(missed.result)).toMatchObject({ due: undefined, misses: [] });
+        expect(offSchedule(missed.result)).toEqual([]);
+      });
+    });
+    describe("With an override on the room", () => {
+      const base = equalWorld();
+      const overridden: World = {
+        ...base,
+        thermostats: {
+          ...(base.thermostats ?? BUILDER_THERMOSTATS),
+          rooms: new Map([
+            [
+              BUILDER_ROOM,
+              makeThermostat({
+                target: 22,
+                endsAt: at("tue", "23:00:00"),
+                since: at("mon", "20:00:00"),
+              }),
+            ],
+          ]),
+        },
+      };
+      const before = step(overridden, at("mon", "21:59:00"), 22);
+      const seen = step(before.world, at("mon", "22:00:45"), 22, at("mon", "22:00:40"));
+      const judged = step(seen.world, at("mon", "22:05:30"), 22, at("mon", "22:05:00"));
+      it("records nothing", () => {
+        expect(checkOf(judged.result)).toMatchObject({ due: undefined, misses: [] });
+      });
+    });
+    describe("With a TRV-ZBT on its week", () => {
+      const base = settled(
+        makeManaged({ model: "trv_zbt", state: makeState({ values: EQUAL_ZBT }) }),
+      );
+      const first = missMonday(base);
+      const second = missTuesday(first);
+      it("never raises it", () => {
+        expect(offSchedule(second.result)).toEqual([]);
+        expect(checkOf(second.result)).toMatchObject({ due: undefined, misses: [] });
+      });
+    });
+    describe("With a TRVZB spec that does not follow points", () => {
+      const base = settled(
+        makeManaged({
+          spec: { ...makeSpec("trvzb"), followsPoints: false },
+          state: makeState({ values: EQUAL }),
+        }),
+      );
+      const second = missTuesday(missMonday(base));
+      it("never raises it", () => {
+        expect(offSchedule(second.result)).toEqual([]);
+        expect(checkOf(second.result)).toMatchObject({ due: undefined, misses: [] });
+      });
+    });
+    describe("With the shipped profiles", () => {
+      it("follows points on the TRVZB and not on the TRV-ZBT", () => {
+        expect([TRVZB_SPEC.followsPoints, TRV_ZBT_SPEC.followsPoints]).toEqual([true, false]);
+      });
+    });
+    describe("With a restart", () => {
+      const missed = missTuesday(missMonday(equalWorld()));
+      const restarted = step({ ...missed.world, memory: EMPTY_MEMORY }, at("tue", "06:36:00"), 17);
+      it("starts with no misses (memory only)", () => {
+        expect(offSchedule(restarted.result)).toEqual([]);
+        expect(checkOf(restarted.result)).toMatchObject({ due: undefined, misses: [] });
+      });
+    });
+    describe("With a check for a valve that is no longer managed", () => {
+      const base = equalWorld();
+      const kept: ScheduleCheck = { due: undefined, misses: [NOW_MS], checkedAt: NOW_MS };
+      const world: World = {
+        ...base,
+        memory: {
+          ...base.memory,
+          health: { ...base.memory.health, schedule: new Map([["z2m:gone", kept]]) },
+        },
+      };
+      const result = tick(world);
+      it("drops it", () => {
+        expect(result.memory.health.schedule.has("z2m:gone")).toBe(false);
+      });
+      it("starts a check for the managed valve", () => {
+        expect(result.memory.health.schedule.has(V)).toBe(true);
       });
     });
   });

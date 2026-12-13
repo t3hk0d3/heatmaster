@@ -558,6 +558,8 @@ export const en = {
   "problem.valve_battery_low": "Valve {name} has a low battery: {battery} %",
   "problem.room_not_warming":
     "{name} has not warmed up in an hour although its valves are heating: it rose {rise} °C",
+  "problem.valve_off_schedule":
+    "Valve {name} keeps missing its own schedule: it shows {shown} °C where its week has {expected} °C",
   "problem.notify_service_missing":
     "The notification service {name} is listed in the settings but Home Assistant does not offer it, so nothing is sent to it",
 

@@ -48,6 +48,7 @@ function valveSpec(groups: readonly GroupSpec[]): ValveSpec {
     activation: "none",
     externalSensor: true,
     feedWhenOff: false,
+    followsPoints: false,
     thermostat: TRV_ZBT_THERMOSTAT,
   };
 }

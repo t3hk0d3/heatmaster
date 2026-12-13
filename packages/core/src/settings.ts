@@ -197,6 +197,11 @@ export type ValveSpec = Readonly<{
   activation: Activation;
   externalSensor: boolean;
   feedWhenOff: boolean;
+  /**
+   * The valve moves its own setpoint at its schedule's points, so a miss of one can be seen from
+   * what it shows (the schedule check, plan 4b). False where the setpoint does not follow them.
+   */
+  followsPoints: boolean;
   thermostat: ThermostatAdapter;
 }>;
 

@@ -10,6 +10,7 @@ import {
   problemContactUnavailable,
   problemFeedLost,
   problemRoomNotWarming,
+  problemValveOffSchedule,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHeatFailSafe,
@@ -624,8 +625,15 @@ describe("status", () => {
             ["battery"],
           ],
           [problemRoomNotWarming("living", 0.1), "room_not_warming", "room", "warning", ["rise"]],
+          [
+            problemValveOffSchedule(V1, 20, 17),
+            "valve_off_schedule",
+            "valve",
+            "warning",
+            ["expected", "shown"],
+          ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(47);
+        expect(new Set(table.map((row) => row[1])).size).toBe(48);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);

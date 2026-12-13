@@ -88,7 +88,8 @@ export type ProblemKind =
   | "valve_temperature_implausible"
   | "notify_service_missing"
   | "valve_battery_low"
-  | "room_not_warming";
+  | "room_not_warming"
+  | "valve_off_schedule";
 
 export type Problem = Readonly<{
   kind: ProblemKind;
@@ -513,6 +514,17 @@ export function problemValveBatteryLow(
   battery: number,
 ): Problem {
   return problem("valve_battery_low", "valve", valveId, level, { battery: String(battery) });
+}
+
+/**
+ * A valve that missed its own schedule points twice in a day (plan 4b): it shows `shown` °C where
+ * its week has `expected` °C.
+ */
+export function problemValveOffSchedule(valveId: string, expected: number, shown: number): Problem {
+  return problem("valve_off_schedule", "valve", valveId, "warning", {
+    expected: String(expected),
+    shown: String(shown),
+  });
 }
 
 /**

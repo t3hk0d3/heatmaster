@@ -6,12 +6,22 @@ import {
   BATTERY_WARNING_CLEARS_AT,
   EMPTY_HEALTH_MEMORY,
   WARMING_RISE_C,
+  SCHEDULE_JUDGE_AFTER_MS,
   WARMING_WINDOW_MS,
   batteryStep,
   clampHealthToNow,
+  pointChangeBetween,
+  scheduleStep,
   warmingStep,
 } from "./health.ts";
-import { problemRoomNotWarming, problemValveBatteryLow } from "./status.ts";
+import type { ScheduleCheck, ScheduleInput } from "./health.ts";
+import { points } from "../test/builders.ts";
+import {
+  problemRoomNotWarming,
+  problemValveBatteryLow,
+  problemValveOffSchedule,
+} from "./status.ts";
+import type { ResolvedWeek } from "./schedule.ts";
 
 const MINUTE_MS = 60 * 1000;
 const T0 = 1_000_000_000;
@@ -218,6 +228,271 @@ describe("health", () => {
       });
       it("leaves a past window alone", () => {
         expect(out.warming.get("b")).toEqual({ since: T0 - 5 * MINUTE_MS, startC: 18 });
+      });
+    });
+  });
+
+  describe("pointChangeBetween", () => {
+    const day = points("00:00/18 07:00/22 22:00/18");
+    const week: ResolvedWeek = {
+      mon: day,
+      tue: day,
+      wed: day,
+      thu: day,
+      fri: day,
+      sat: day,
+      sun: day,
+    };
+    const flat = points("00:00/18 07:00/18 22:00/18");
+    const flatWeek: ResolvedWeek = {
+      mon: flat,
+      tue: flat,
+      wed: flat,
+      thu: flat,
+      fri: flat,
+      sat: flat,
+      sun: flat,
+    };
+    const at = (time: string): Temporal.ZonedDateTime =>
+      Temporal.ZonedDateTime.from(`2026-11-16T${time}+01:00[Europe/Amsterdam]`);
+
+    describe("With a point at 07:00 from 18 to 22 inside the span", () => {
+      const change = pointChangeBetween(week, at("06:59:00"), at("07:00:30"));
+      it("gives 07:00 and 22", () => {
+        expect(change).toEqual({ at: at("07:00:00").epochMilliseconds, value: 22 });
+      });
+    });
+    describe("With the point exactly at the start of the span", () => {
+      it("gives undefined, as the span is open at its start", () => {
+        expect(pointChangeBetween(week, at("07:00:00"), at("07:01:00"))).toBeUndefined();
+      });
+    });
+    describe("With the point exactly at the end of the span", () => {
+      it("gives it, as the span is closed at its end", () => {
+        expect(pointChangeBetween(week, at("06:59:00"), at("07:00:00"))?.value).toBe(22);
+      });
+    });
+    describe("With a span holding two points", () => {
+      it("gives the latest", () => {
+        expect(pointChangeBetween(week, at("06:00:00"), at("23:00:00"))).toEqual({
+          at: at("22:00:00").epochMilliseconds,
+          value: 18,
+        });
+      });
+    });
+    describe("With a point whose value equals the previous one (Review Focus 4)", () => {
+      it("gives undefined", () => {
+        expect(pointChangeBetween(flatWeek, at("06:59:00"), at("07:00:30"))).toBeUndefined();
+      });
+    });
+    describe("With no point in the span", () => {
+      it("gives undefined", () => {
+        expect(pointChangeBetween(week, at("08:00:00"), at("09:00:00"))).toBeUndefined();
+      });
+    });
+  });
+
+  describe("scheduleStep", () => {
+    const POINT = { at: T0, value: 22 };
+    const JUDGE_AT = T0 + SCHEDULE_JUDGE_AFTER_MS;
+    const input = (over: Partial<ScheduleInput> = {}): ScheduleInput => ({
+      change: undefined,
+      heardAt: undefined,
+      setpoint: undefined,
+      mode: "auto",
+      judged: true,
+      ...over,
+    });
+    const due: ScheduleCheck = { due: POINT, misses: [], checkedAt: T0 };
+    const DAY_MS = 24 * 60 * MINUTE_MS;
+
+    describe("With a new point and nothing else yet", () => {
+      const out = scheduleStep(undefined, input({ change: POINT }), T0 + 5 * 1000);
+      it("makes the point due and records nothing", () => {
+        expect(out.check).toEqual({ due: POINT, misses: [], checkedAt: T0 + 5 * 1000 });
+        expect(out.problem).toBe(false);
+      });
+    });
+    describe("With a point due and the valve showing the new value 40 s later", () => {
+      const out = scheduleStep(
+        due,
+        input({ heardAt: T0 + 40 * 1000, setpoint: 22 }),
+        T0 + 41 * 1000,
+      );
+      it("records no miss", () => {
+        expect(out.check.misses).toEqual([]);
+        expect(out.problem).toBe(false);
+      });
+      it("is done with the point", () => {
+        expect(out.check.due).toBeUndefined();
+      });
+    });
+    describe("With the valve showing the old value before point + 5 min", () => {
+      const out = scheduleStep(
+        due,
+        input({ heardAt: T0 + 40 * 1000, setpoint: 18 }),
+        JUDGE_AT - 1000,
+      );
+      it("records no miss yet and keeps the point due", () => {
+        expect(out.check.misses).toEqual([]);
+        expect(out.check.due).toEqual(POINT);
+      });
+    });
+    describe("With a report heard 3 min after the point showing the old value", () => {
+      const out = scheduleStep(
+        due,
+        input({ heardAt: T0 + 3 * MINUTE_MS, setpoint: 18 }),
+        T0 + 3 * MINUTE_MS + 1000,
+      );
+      it("records a miss at once, as the adapter would correct it from here", () => {
+        expect(out.check.misses).toEqual([T0]);
+        expect(out.check.due).toBeUndefined();
+      });
+    });
+    describe("With the valve showing the old value at point + 5 min", () => {
+      const out = scheduleStep(due, input({ heardAt: T0 + 40 * 1000, setpoint: 18 }), JUDGE_AT);
+      it("records a miss", () => {
+        expect(out.check.misses).toEqual([T0]);
+        expect(out.check.due).toBeUndefined();
+      });
+    });
+    describe("With the valve showing the new value at point + 5 min but another mode", () => {
+      const out = scheduleStep(
+        due,
+        input({ heardAt: T0 + 40 * 1000, setpoint: 22, mode: "heat" }),
+        JUDGE_AT,
+      );
+      it("records a miss", () => {
+        expect(out.check.misses).toEqual([T0]);
+      });
+    });
+    describe("With nothing heard since the point", () => {
+      const out = scheduleStep(due, input({ heardAt: T0 - 1000, setpoint: 22 }), JUDGE_AT);
+      it("records a miss", () => {
+        expect(out.check.misses).toEqual([T0]);
+      });
+    });
+    describe("With the valve never heard", () => {
+      const out = scheduleStep(due, input({ heardAt: undefined, setpoint: undefined }), JUDGE_AT);
+      it("records a miss", () => {
+        expect(out.check.misses).toEqual([T0]);
+      });
+    });
+    describe("With the point inside the schedule-write grace (Review Focus 4)", () => {
+      // The caller leaves judged false inside a grace; the point the tick found is not kept.
+      const out = scheduleStep(
+        undefined,
+        input({ change: POINT, judged: false, heardAt: T0 + 1000, setpoint: 18 }),
+        JUDGE_AT + MINUTE_MS,
+      );
+      it("records nothing", () => {
+        expect(out.check).toEqual({ due: undefined, misses: [], checkedAt: JUDGE_AT + MINUTE_MS });
+        expect(out.problem).toBe(false);
+      });
+    });
+    describe("With judged false", () => {
+      const out = scheduleStep(due, input({ judged: false, setpoint: 18 }), JUDGE_AT);
+      it("drops the due point and records nothing", () => {
+        expect(out.check.due).toBeUndefined();
+        expect(out.check.misses).toEqual([]);
+      });
+    });
+    describe("With judged false and an old miss", () => {
+      const out = scheduleStep(
+        { due: undefined, misses: [T0 - MINUTE_MS], checkedAt: T0 },
+        input({ judged: false }),
+        T0 + MINUTE_MS,
+      );
+      it("keeps the miss", () => {
+        expect(out.check.misses).toEqual([T0 - MINUTE_MS]);
+      });
+    });
+    describe("With two misses within 24 h", () => {
+      const out = scheduleStep(
+        { due: POINT, misses: [T0 - 3 * 60 * MINUTE_MS], checkedAt: T0 },
+        input({ heardAt: T0 + 1000, setpoint: 18 }),
+        JUDGE_AT,
+      );
+      it("problem is true", () => {
+        expect(out.check.misses).toEqual([T0 - 3 * 60 * MINUTE_MS, T0]);
+        expect(out.problem).toBe(true);
+      });
+    });
+    describe("With one miss", () => {
+      it("problem is false", () => {
+        const out = scheduleStep(due, input({ heardAt: T0 + 1000, setpoint: 18 }), JUDGE_AT);
+        expect(out.problem).toBe(false);
+      });
+    });
+    describe("With the last miss 24 h old", () => {
+      const nowMs = T0 + DAY_MS;
+      const out = scheduleStep(
+        { due: undefined, misses: [T0 - 60 * MINUTE_MS, T0], checkedAt: nowMs - 1000 },
+        input({ judged: true }),
+        nowMs,
+      );
+      it("drops it and problem is false", () => {
+        expect(out.check.misses).toEqual([]);
+        expect(out.problem).toBe(false);
+      });
+    });
+    describe("With the last miss just under 24 h old", () => {
+      const nowMs = T0 + DAY_MS - 1;
+      const out = scheduleStep(
+        { due: undefined, misses: [T0, T0 + MINUTE_MS], checkedAt: nowMs - 1000 },
+        input({ judged: true }),
+        nowMs,
+      );
+      it("keeps the problem", () => {
+        expect(out.problem).toBe(true);
+      });
+    });
+  });
+
+  describe("problemValveOffSchedule", () => {
+    describe("With a valve showing 17 where its week has 20", () => {
+      const problem = problemValveOffSchedule("z2m:a", 20, 17);
+      it("is valve_off_schedule on the valve, a warning with data expected and shown", () => {
+        expect(problem.kind).toBe("valve_off_schedule");
+        expect(problem.subject).toEqual({ kind: "valve", id: "z2m:a" });
+        expect(problem.severity).toBe("warning");
+        expect(problem.data).toEqual({ expected: "20", shown: "17" });
+      });
+    });
+  });
+
+  describe("clampHealthToNow (schedule)", () => {
+    describe("With a check whose instants lie in the future", () => {
+      const health = {
+        ...EMPTY_HEALTH_MEMORY,
+        schedule: new Map([
+          [
+            "a",
+            {
+              due: { at: T0 + 5 * MINUTE_MS, value: 22 },
+              misses: [T0 - MINUTE_MS, T0 + 2 * MINUTE_MS],
+              checkedAt: T0 + MINUTE_MS,
+            },
+          ],
+        ]),
+      };
+      const out = clampHealthToNow(health, T0).schedule.get("a");
+      it("brings the due point, each miss and the last tick back to now", () => {
+        expect(out).toEqual({
+          due: { at: T0, value: 22 },
+          misses: [T0 - MINUTE_MS, T0],
+          checkedAt: T0,
+        });
+      });
+    });
+    describe("With a check wholly in the past", () => {
+      it("leaves it alone", () => {
+        const check = { due: { at: T0 - 1, value: 20 }, misses: [T0 - 5], checkedAt: T0 - 1 };
+        const out = clampHealthToNow(
+          { ...EMPTY_HEALTH_MEMORY, schedule: new Map([["a", check]]) },
+          T0,
+        );
+        expect(out.schedule.get("a")).toEqual(check);
       });
     });
   });

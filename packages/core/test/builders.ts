@@ -628,6 +628,7 @@ export function makeSpec(model: "trvzb" | "trv_zbt"): ValveSpec {
     activation: "none",
     externalSensor: true,
     feedWhenOff: false,
+    followsPoints: model === "trvzb",
   } as const;
   if (model === "trvzb") {
     return {

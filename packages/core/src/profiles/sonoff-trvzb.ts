@@ -94,6 +94,7 @@ export const TRVZB_SPEC: ValveSpec = {
   activation: "none",
   externalSensor: true,
   feedWhenOff: false,
+  followsPoints: true,
   thermostat: TRVZB_THERMOSTAT,
 };
 

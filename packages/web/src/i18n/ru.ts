@@ -452,6 +452,8 @@ export const ru: Dictionary = {
   "problem.valve_battery_low": "У клапана {name} низкий заряд батареи: {battery} %",
   "problem.room_not_warming":
     "В комнате «{name}» не теплеет уже час, хотя клапаны греют: рост {rise} °C",
+  "problem.valve_off_schedule":
+    "Клапан {name} не выполняет своё расписание: показывает {shown} °C, а по его неделе должно быть {expected} °C",
   "problem.notify_service_missing":
     "Служба уведомлений {name} указана в настройках, но Home Assistant её не предоставляет, поэтому ничего в неё не отправляется",
   "problem.sensor_unlabellable":

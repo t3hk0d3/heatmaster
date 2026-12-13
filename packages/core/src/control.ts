@@ -10,6 +10,7 @@ import {
   managedDesired,
   openWindowDesired,
   releaseDesired,
+  SCHEDULE_SKEW_MS,
   savedPointValues,
   thermostatContext,
   thermostatDesired,
@@ -18,8 +19,8 @@ import {
   windowWanted,
 } from "./desired.ts";
 import type { Desired } from "./desired.ts";
-import { stepBattery, warmingStep } from "./health.ts";
-import type { Warming } from "./health.ts";
+import { pointChangeBetween, scheduleStep, stepBattery, warmingStep } from "./health.ts";
+import type { ScheduleCheck, Warming } from "./health.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
 import { EMPTY_ROOM_HEAT, roomHeatRequest } from "./heat-demand.ts";
 import type {
@@ -52,6 +53,7 @@ import { houseStep, vacationSpans } from "./house-mode.ts";
 import type { HouseState, VacationSpan } from "./house-mode.ts";
 import { reconcile } from "./join.ts";
 import type { Pending } from "./join.ts";
+import { AUTO_SETTLE_MS } from "./profiles/sonoff-trvzb.ts";
 import { memberships, withoutRecord } from "./ledger.ts";
 import type { ConfigState, Ledger, Membership, StoredConfig, ValveRecord } from "./ledger.ts";
 import { mark, markByAge, markedReady, needsAsk, newValveMemory, since } from "./memory.ts";
@@ -132,6 +134,7 @@ import {
   problemConfigUnreadable,
   problemFeedLost,
   problemRoomNotWarming,
+  problemValveOffSchedule,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
@@ -1388,7 +1391,22 @@ type ValveRun = Readonly<{
   /** This tick wanted to write the valve and pacing refused it (no token, backoff or spacing). */
   budgetRefused: boolean;
   target: number | undefined;
+  /** What the schedule check needs of the valve; undefined while it is not observed (plan 4b). */
+  schedule: ScheduleSight | undefined;
   problems: readonly Problem[];
+}>;
+
+/**
+ * A managed valve of a planned room as the schedule check sees it: the week it holds (the fitted
+ * one), what it shows and when it was heard, the value its week has now, and whether the check
+ * may judge it at all (`judged`, see `scheduleSightOf`).
+ */
+type ScheduleSight = Readonly<{
+  days: ResolvedWeek;
+  heardAt: number | undefined;
+  seen: ThermostatSeen;
+  expected: number;
+  judged: boolean;
 }>;
 
 /** The desired value keys of one group, joined in member order. */
@@ -1971,6 +1989,7 @@ function runValve(
       pending: false,
       budgetRefused: false,
       target: managedPlan === undefined ? undefined : valveTarget(part?.wanted, scheduled),
+      schedule: undefined,
       problems,
     };
   }
@@ -2187,8 +2206,59 @@ function runValve(
     pending: cands.length > 0 || markedDesired,
     budgetRefused,
     target: managedPlan === undefined ? undefined : valveTarget(wanted, scheduled),
+    schedule:
+      managedPlan === undefined || week === undefined || scheduled === undefined
+        ? undefined
+        : scheduleSightOf(
+            thermostat,
+            state,
+            week.days,
+            scheduled,
+            wanted,
+            spec,
+            live === "live" && !held,
+          ),
     problems,
   };
+}
+
+/**
+ * The schedule check's view of a managed valve (plan 4b). It is judged only while it is wanted on
+ * its week in `auto` and shows `auto`, its week is confirmed, its model follows points, it is live
+ * and its writes are not held, and no grace is running: its newest report is the valve's own, and
+ * was not heard within `AUTO_SETTLE_MS` of (or before) the newest thermostat write or within
+ * `SCHEDULE_SKEW_MS` of (or before) the newest schedule write. The graces are those the adapter
+ * was told before this tick (`ctx`): a correction this tick writes is the answer to a miss, not a
+ * reason to excuse it. A valve with an override, an open window, a hold or no state to follow is
+ * wanted otherwise, so is never judged.
+ */
+function scheduleSightOf(
+  thermostat: ValveThermostat | undefined,
+  state: DeviceState,
+  days: ResolvedWeek,
+  expected: number,
+  wanted: ThermostatWanted | undefined,
+  spec: ValveSpec,
+  reporting: boolean,
+): ScheduleSight {
+  const seen = seenOf(state);
+  const ctx = thermostat?.judged.ctx;
+  const echo = ctx?.afterThermostatWriteMs;
+  const week = ctx?.afterScheduleWriteMs;
+  const graced =
+    ctx === undefined ||
+    !ctx.newestHeard ||
+    (echo !== undefined && echo < AUTO_SETTLE_MS) ||
+    (week !== undefined && week < SCHEDULE_SKEW_MS);
+  const judged =
+    reporting &&
+    spec.followsPoints &&
+    thermostat?.judged.week !== undefined &&
+    wanted?.mode === "auto" &&
+    wanted.scheduled &&
+    seen.mode === "auto" &&
+    !graced;
+  return { days, heardAt: state.heardAt, seen, expected, judged };
 }
 
 // Heat demand -----------------------------------------------------------------------------------
@@ -2296,6 +2366,53 @@ function stepWarming(
     if (step.warming !== undefined) memory.set(roomId, step.warming);
     if (step.problem && step.warming !== undefined && temperature !== undefined) {
       problems.push(problemRoomNotWarming(roomId, temperature - step.warming.startC));
+    }
+  }
+  return { memory, problems };
+}
+
+/** The schedule check looks back no further than this over a gap between two ticks. */
+const SCHEDULE_LOOKBACK_MS = 60 * 60 * 1000;
+
+/**
+ * The schedule check for every managed valve of a planned room that is observed (plan 4b, check
+ * 2): each valve's check stepped by the point its week changed at since the last tick and what it
+ * shows. A valve without a check starts one with no point due and no misses (a restart starts
+ * afresh). Valves that are no longer managed, planned or observed lose their check. The problem
+ * names the value the week has now and what the valve shows.
+ */
+function stepSchedule(
+  world: World,
+  sights: ReadonlyMap<string, ScheduleSight>,
+): Readonly<{ memory: ReadonlyMap<string, ScheduleCheck>; problems: readonly Problem[] }> {
+  const nowMs = world.now.epochMilliseconds;
+  const memory = new Map<string, ScheduleCheck>();
+  const problems: Problem[] = [];
+  for (const [valveId, sight] of sights) {
+    const old = world.memory.health.schedule.get(valveId);
+    const from = Math.max(old?.checkedAt ?? nowMs, nowMs - SCHEDULE_LOOKBACK_MS);
+    const change =
+      old === undefined || !sight.judged
+        ? undefined
+        : pointChangeBetween(
+            sight.days,
+            Temporal.Instant.fromEpochMilliseconds(from).toZonedDateTimeISO(world.now.timeZoneId),
+            world.now,
+          );
+    const step = scheduleStep(
+      old,
+      {
+        change,
+        heardAt: sight.heardAt,
+        setpoint: sight.seen.setpoint,
+        mode: sight.seen.mode,
+        judged: sight.judged,
+      },
+      nowMs,
+    );
+    memory.set(valveId, step.check);
+    if (step.problem && sight.seen.setpoint !== undefined) {
+      problems.push(problemValveOffSchedule(valveId, sight.expected, sight.seen.setpoint));
     }
   }
   return { memory, problems };
@@ -2725,6 +2842,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   const statuses = new Map<string, ValveStatus>();
   const valveEffects: Effect[] = [];
   const valveProblems: Problem[] = [];
+  const sights = new Map<string, ScheduleSight>();
   const finished: string[] = [];
   const strays: string[] = [];
 
@@ -2819,6 +2937,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     if (run.push !== undefined) valveEffects.push(run.push);
     if (run.action !== undefined) valveEffects.push(run.action);
     if (run.finished) finished.push(valveId);
+    if (kind === "managed" && run.schedule !== undefined) sights.set(valveId, run.schedule);
     valveProblems.push(...run.problems);
     const notHoldingGroups = notHolding(run.vm, nowMs);
     for (const group of notHoldingGroups) {
@@ -2936,6 +3055,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       batteryProblems.push(problemValveBatteryLow(valveId, level, reading));
   }
   const warmingStepped = stepWarming(world, plans, kinds, statuses, heat.networks);
+  const scheduleStepped = stepSchedule(world, sights);
   const problemList = unique([
     ...systemProblems(world, kinds),
     ...roomProblemList,
@@ -2944,6 +3064,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     ...valveProblems,
     ...batteryProblems,
     ...warmingStepped.problems,
+    ...scheduleStepped.problems,
   ]);
   // Notices are planned last, from the final problem list (plan 4b). They need the state file to
   // keep what was tried; the config and the state must both be readable for the list to be whole.
@@ -2986,7 +3107,12 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       rooms: roomMemory,
       trails,
       heat: heat.memory,
-      health: { ...world.memory.health, battery, warming: warmingStepped.memory },
+      health: {
+        ...world.memory.health,
+        battery,
+        schedule: scheduleStepped.memory,
+        warming: warmingStepped.memory,
+      },
     },
     effects: [
       ...saves,
