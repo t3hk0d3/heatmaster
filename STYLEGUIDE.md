@@ -97,7 +97,7 @@ Signatures are written in TypeScript, for example
 No module stores or passes command ids, write results or in-flight records. What a valve shows is
 compared with what is wanted, every tick.
 
-Two exceptions:
+Three exceptions:
 
 - The room thermostat's valve expectations (plan 3a, `ValveExpectation.sent`) keep the mode and
   setpoint writes Heatmaster sent, with their instants and what the valve showed then, only to
@@ -106,6 +106,10 @@ Two exceptions:
   and the count of commands the entity did not follow, in memory only, never on disk: only to
   repeat a command at most once a minute and to raise `heat_output_not_following`. Whether to
   command is still decided by comparing the entity's state with the wanted one, every tick.
+- The notice state (plan 4b, `NoticeEntry`, in `state.json`) keeps, per problem, when it began and
+  when its notice was shown and pushed (and last tried), and a delivery's result comes back in
+  `World.noticeOutcomes`: only so a problem notifies once and a restart does not send it again.
+  Whether a problem is notified is still decided from the problems the tick found.
 
 No other module stores write records.
 
