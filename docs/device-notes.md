@@ -431,3 +431,19 @@ Tools: `lockseq.mjs` (timed writes and a `get` on both valves, every message log
 - **Periodic messages:** all 60 messages (30 per valve) carried `child_lock`. Zigbee2MQTT sends its whole cached state in every message, so this does not show that the valve reported it.
 - **`get`** of `{"child_lock": ""}` at 21:55:22.7 and 22:14:19.8: answered by the TRVZB after 1.3 s and 2.7 s, by the TRV-ZBT after 2.3 s and 0.5 s, with a fresh `last_seen`.
 - **Result (C7):** `maxAgeMs` is `undefined`; `child_lock` joins `THERMOSTAT_REFRESH`; a lock write changes no other key.
+
+## Health checks (plan 4b, Task 1, 2026-12-13, local time CET)
+
+Tools: `recmany.mjs` (`zigbee2mqtt/<valve>`, `/set` and `/get` for several valves, every message logged); Home Assistant through its MCP (history; read only). Nothing was written to any valve.
+
+### M30: a schedule point taken without a write (TRVZB)
+- Recorded `heating/attic`, `heating/kitchen`, `heating/living-room/vertical` and `heating/bathroom` from 22:57 to 23:08, across their Sunday `23:00/16` point. No `/set` or `/get` was published to any of them in that span.
+- **Bathroom** (21 → 16): `auto 16` reported at 23:00:16. **Kitchen** (19 → 16): 23:00:36. **Vertical** (19 → 16): 23:00:52. **Attic** already showed 16 at 23:00:00.
+- **Result:** a TRVZB reports the new point by itself within a minute (as M25, 27 s, with a write), so the schedule check judges at point + 5 min from the valve's own reports; no `get` is needed.
+
+### M31: `remote_source_offline` in history
+- HA history of every valve's `temperature_sensor_select`, 2026-12-03 to 12-13 (the recorder keeps 10 days): no valve ever showed `remote_source_offline`. Only `local_temperature` blips on `heating/mancave` (12-04 twice, 12-12), each under 20 s, and `unavailable` while Zigbee2MQTT or the valve restarted.
+- **Result:** the 10 min `feed_lost` rule has no live case to measure against; it rests on the codec's mapping.
+
+### Seen in passing
+- `heating/mancave` went `offline` in Zigbee2MQTT at 19:09 (battery last read 100 %); `heating/entrance` has been offline throughout.
