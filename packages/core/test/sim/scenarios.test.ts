@@ -21,6 +21,7 @@ import {
   HOUR_MS,
   MINUTE_MS,
   SIM_START_MS,
+  SIM_PUSH_SERVICE,
   STEP_MS,
   createSimDriver,
   desiredTexts,
@@ -98,11 +99,40 @@ function build(
     /** Sensors no room names yet. */
     extraSensors?: readonly string[];
     /** Options every valve is built with. */
-    valve?: Readonly<{ keyLagMs?: number; clockOffsetMs?: number }>;
+    valve?: Readonly<{
+      keyLagMs?: number;
+      clockOffsetMs?: number;
+      selfReports?: boolean;
+      pointLagMs?: number;
+    }>;
+    /** The config names the simulated push service, so that critical problems are pushed. */
+    notify?: boolean;
+    /** The config's schedule, by its days' points; the builders' week by default. */
+    week?: readonly SetPoint[];
   }>,
 ): Built {
   const rooms = options.rooms.map(roomOf);
-  const config = makeConfig({ rooms, holdWrites: options.hold ?? false });
+  const plain = makeConfig({ rooms, holdWrites: options.hold ?? false });
+  const weekly =
+    options.week === undefined
+      ? plain
+      : {
+          ...plain,
+          schedules: plain.schedules.map((schedule) => ({
+            ...schedule,
+            defaultWeek: weekOf(options.week ?? []),
+          })),
+        };
+  const config =
+    options.notify === true
+      ? {
+          ...weekly,
+          settings: {
+            ...weekly.settings,
+            notifications: { ...weekly.settings.notifications, push: [SIM_PUSH_SERVICE] },
+          },
+        }
+      : weekly;
   const placed = options.rooms.flatMap((plan) =>
     plan.valves.map(([n, model]) => ({ plan, id: valveIdOf(n), model })),
   );
@@ -3008,6 +3038,139 @@ describe("simulator", () => {
       it("b keeps switching its entity", () => {
         const { seen, droppedAt } = plan();
         expect(flips(seen, "b", droppedAt).map((c) => c.state)).toEqual(["off", "on"]);
+      });
+    });
+  });
+});
+
+describe("simulator", () => {
+  describe("scenarios", () => {
+    /** The kinds of the problems the last tick reported. */
+    const kinds = (sim: SimDriver): ProblemKind[] => problemKinds(sim);
+
+    /** Steps `sim` until the elapsed time reaches `untilMs`; the first elapsed time `seen` held at. */
+    function stepUntil(
+      sim: SimDriver,
+      untilMs: number,
+      seen: () => boolean = () => false,
+    ): number | undefined {
+      let first: number | undefined;
+      while (sim.elapsed() + STEP_MS <= untilMs) {
+        sim.step(STEP_MS);
+        if (first === undefined && seen()) first = sim.elapsed();
+      }
+      return first;
+    }
+
+    /** `once(build)` builds the plan the first time a test asks for it. */
+    function once<T>(make: () => T): () => T {
+      let built: T | undefined;
+      return () => (built ??= make());
+    }
+
+    describe("With a valve that ignores one point a day for two days", () => {
+      /**
+       * The week has points at 06:30 (20 °C) and 22:00 (16 °C) and the start is noon, so the valve
+       * ignores Monday's 22:00 point (10 h) and, from 13 h on, Tuesday's 06:30 point (18.5 h). It
+       * reports by itself half a minute after each point it takes, as real valves do (M30). The
+       * room has no sensor, so Heatmaster pushes no feed and its echoes never excuse a point.
+       */
+      const plan = once(() => {
+        const { sim } = build({
+          rooms: [{ id: "r1", valves: [[A, "trvzb"]], sensor: false }],
+          notify: true,
+          week: [at("00:00", 16), at("06:30", 20), at("22:00", 16)],
+          valve: { selfReports: true, pointLagMs: 30 * 1000 },
+        });
+        const valve = sim.valve(valveIdOf(A));
+        valve.setLocalTemperature(25, sim.now());
+        valve.ignorePoints(1);
+        const seen = (): boolean => kinds(sim).includes("valve_off_schedule");
+        const raisedAfterFirst = stepUntil(sim, 13 * HOUR_MS, seen) !== undefined;
+        valve.ignorePoints(1);
+        const raisedAt = stepUntil(sim, 20 * HOUR_MS, seen);
+        return { sim, raisedAfterFirst, raisedAt };
+      });
+
+      it("does not raise valve_off_schedule after the first ignored point", () => {
+        expect(plan().raisedAfterFirst).toBe(false);
+      });
+
+      it("raises valve_off_schedule on the second day", () => {
+        const { sim, raisedAt } = plan();
+        // Tuesday's point is at 18.5 h; the miss is judged within 5 min of it.
+        expect(raisedAt).toBeGreaterThanOrEqual(18.5 * HOUR_MS);
+        expect(raisedAt).toBeLessThanOrEqual(18.5 * HOUR_MS + 5 * MINUTE_MS + STEP_MS);
+        expect(kinds(sim)).toContain("valve_off_schedule");
+      });
+    });
+
+    describe("With a room whose valves run and whose temperature stays flat", () => {
+      /** The valve's own sensor reads 19.5 against its setpoint 20, so it runs; the room sits at 20. */
+      const plan = once(() => {
+        const { sim } = build({
+          rooms: [{ id: "r1", valves: [[A, "trvzb"]] }],
+          valve: { selfReports: true, pointLagMs: 30 * 1000 },
+        });
+        const seen = (): boolean => kinds(sim).includes("room_not_warming");
+        const first = stepUntil(sim, 3 * HOUR_MS, seen);
+        return { sim, first };
+      });
+
+      it("raises room_not_warming after 60 min", () => {
+        const { first } = plan();
+        expect(first).toBeGreaterThanOrEqual(60 * MINUTE_MS);
+        expect(first).toBeLessThanOrEqual(60 * MINUTE_MS + 2 * STEP_MS);
+      });
+
+      it("holds it while the room stays flat", () => {
+        expect(kinds(plan().sim)).toContain("room_not_warming");
+      });
+    });
+
+    describe("With notice delivery failing for 12 min, then working", () => {
+      /** The z2m link goes down at the start: a critical problem, shown and pushed after 5 min. */
+      const plan = once(() => {
+        const { sim } = build({
+          rooms: [{ id: "r1", valves: [[A, "trvzb"]] }],
+          notify: true,
+        });
+        sim.step(STEP_MS);
+        const downAt = sim.elapsed();
+        sim.linkDown("z2m");
+        sim.failNotices(true);
+        const seenAt = stepUntil(sim, downAt + 12 * MINUTE_MS, () =>
+          kinds(sim).includes("link_down"),
+        );
+        sim.failNotices(false);
+        stepUntil(sim, downAt + 40 * MINUTE_MS);
+        // Minutes since the problem first showed in a tick's list.
+        const minutes = (at: number): number =>
+          Math.round((at - SIM_START_MS - (seenAt ?? downAt)) / MINUTE_MS);
+        const shows = sim.deliveries().filter((d) => d.channel === "show");
+        const pushes = sim.deliveries().filter((d) => d.channel === "push");
+        return {
+          sim,
+          shows: shows.map((d) => [minutes(d.at), d.ok] as const),
+          pushes: pushes.map((d) => [minutes(d.at), d.ok] as const),
+        };
+      });
+
+      it("shows the notice at the first retry after recovery", () => {
+        // Tried at 5 and 10 min while failing, retried at 15 min, delivered, and not again.
+        expect(plan().shows).toEqual([
+          [5, false],
+          [10, false],
+          [15, true],
+        ]);
+      });
+
+      it("pushes the critical problem at the same retry", () => {
+        expect(plan().pushes).toEqual([
+          [5, false],
+          [10, false],
+          [15, true],
+        ]);
       });
     });
   });

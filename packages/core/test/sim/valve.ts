@@ -99,6 +99,11 @@ export type SimValveOptions = Readonly<{
   keyLagMs?: number;
   selfReports?: boolean;
   selfReportMs?: number;
+  /**
+   * A TRVZB in auto takes a point of its week this long after the point (and reports it by
+   * itself); M30 measured 16 to 52 s. Zero by default: at the first look after the point.
+   */
+  pointLagMs?: number;
   onSpeak: (speech: Speech, nowMs: number) => void;
 }>;
 
@@ -139,6 +144,11 @@ export type SimValve = Readonly<{
   /** The valve's own temperature changes (a cold or warm room); an awake valve reports. */
   setLocalTemperature: (celsius: number, nowMs: number) => void;
   setSelfReports: (on: boolean, intervalMs?: number) => void;
+  /**
+   * The valve ignores the next `count` points of its week it passes: it keeps its setpoint and
+   * says nothing, as a valve that misses its own schedule does.
+   */
+  ignorePoints: (count: number) => void;
   /** Decides the fate of each request handed to the valve; `undefined` means "land". */
   setPolicy: (
     policy: ((request: ValveRequest, nth: number) => Fate | undefined) | undefined,
@@ -252,6 +262,8 @@ export function createSimValve(options: SimValveOptions): SimValve {
   let pointsSeenAt = options.nowMs + offsetMs;
   /** A TRVZB's pending take of its schedule's value. */
   let takeAt: number | undefined;
+  /** How many of the week's points the valve still lets pass unseen. */
+  let ignoring = 0;
   /** Parts of a write the valve shows later, in order: applied and reported at `at`. */
   let phases: { at: number; apply: () => void }[] = [];
 
@@ -562,7 +574,14 @@ export function createSimValve(options: SimValveOptions): SimValve {
       // In auto the valve follows its own week: a pending take, or each point it passes.
       const due = takeAt !== undefined && nowMs >= takeAt;
       if (due) takeAt = undefined;
-      const passed = pointPassed(nowMs);
+      let passed = pointPassed(nowMs);
+      if (passed && ignoring > 0) {
+        ignoring--;
+        passed = false;
+      } else if (passed && (options.pointLagMs ?? 0) > 0) {
+        takeAt = nowMs + (options.pointLagMs ?? 0);
+        passed = false;
+      }
       if ((due || passed) && takeSchedule(nowMs)) {
         speak({ cause: "self", keys: undefined, wroteDays: false }, nowMs);
         return;
@@ -634,6 +653,9 @@ export function createSimValve(options: SimValveOptions): SimValve {
     setSelfReports(on, intervalMs) {
       selfReports = on;
       if (intervalMs !== undefined) selfReportMs = intervalMs;
+    },
+    ignorePoints(count) {
+      ignoring = count;
     },
     setPolicy(next) {
       policy = next;

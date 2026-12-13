@@ -5,6 +5,7 @@ import { makeConfig, membershipOf, weekOf } from "../builders.ts";
 import {
   HOUR_MS,
   MINUTE_MS,
+  SIM_PUSH_SERVICE,
   STEP_MS,
   createSimDriver,
   simHeatEntity,
@@ -887,7 +888,8 @@ export function modelConfig(
     ...made.settings.houseModes,
     presence: { ...made.settings.houseModes.presence, trackers: TRACKER_REFS },
   };
-  const seasoned = { ...made, settings: { ...made.settings, seasons, houseModes } };
+  const notifications = { ...made.settings.notifications, push: [SIM_PUSH_SERVICE] };
+  const seasoned = { ...made, settings: { ...made.settings, seasons, houseModes, notifications } };
   const config =
     options.heatNetworks === undefined
       ? seasoned

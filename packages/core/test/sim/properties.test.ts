@@ -25,6 +25,8 @@ import {
   houseModeSetting,
   INITIAL_HEAT_OUTPUT,
   networkTiming,
+  noticeId,
+  problemId,
   reconcile,
   resolveRooms,
   resolveWeek,
@@ -36,6 +38,8 @@ import {
   vacationWeek,
   weekKey,
 } from "../../src/index.ts";
+import { SELF_REPORTING_KINDS } from "../../src/notices.ts";
+import { DEFAULT_NOTIFICATIONS } from "../../src/model.ts";
 import { Z2M_DAY_PAYLOAD, Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
 import {
   HEAT_NETS,
@@ -143,6 +147,10 @@ const IDS = [
   "season.writes.dateChange",
   "house.writes.held",
   "house.writes.arrival",
+  "notices.dismissed",
+  "notices.delay",
+  "notices.restart",
+  "notices.push",
 ] as const;
 type Id = (typeof IDS)[number];
 
@@ -150,6 +158,18 @@ type Report = ReadonlyMap<Id, readonly string[]>;
 
 /** The properties of plan 3a's room thermostat (Task 6); the crash-safety property leaves them out. */
 const THERMOSTAT_IDS: readonly Id[] = ["own.schedule", "one.matches", "keep.value"];
+
+/**
+ * The properties of the notices (plan 4b). The crash-safety property leaves them out: the state
+ * that holds a retired entry is saved before the notice effects, so a crash between the two loses
+ * the dismissal by design.
+ */
+const NOTICE_IDS: readonly Id[] = [
+  "notices.dismissed",
+  "notices.delay",
+  "notices.restart",
+  "notices.push",
+];
 
 /** The brief's waits between refreshes of a valve that is not heard: 2 min, 10 min, 1 h, 6 h. */
 const REFRESH_BACKOFF_MIN = [2, 10, 60, 360];
@@ -1539,6 +1559,106 @@ function runHeat(plan: FaultPlan): ReadonlyMap<HeatId, readonly string[]> {
   return found;
 }
 
+// Notices (plan 4b) --------------------------------------------------------------------------------
+
+const SEVERITY_RANK = { warning: 0, error: 1, critical: 2 } as const;
+
+/**
+ * Watches the notices a run plans, from the tick's problems and effects only:
+ * - notices.dismissed: a noticeShow is followed by a noticeDismiss once its problem is absent at a
+ *   complete tick, also when the delivery failed (a tried notice is taken back too);
+ * - notices.delay: no noticeShow for a problem present less than the delay, counted from its first
+ *   appearance or its last rise in severity (a flapping problem never notifies, Review Focus 1);
+ * - notices.restart: no noticeShow for a problem whose show was delivered (the outcome reached a
+ *   tick) and not dismissed since, a restart in between included (the state file keeps the entry);
+ * - notices.push: no noticePush below critical.
+ * A tick is complete when it reports none of the conditions that make its list incomplete. A show
+ * whose outcome a restart lost is not "already shown": Heatmaster never learnt it was delivered.
+ */
+function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
+  const { sim } = rig;
+  const present = new Map<string, { severity: keyof typeof SEVERITY_RANK; since: number }>();
+  const shown = new Set<string>();
+  const delivered = new Map<string, number>();
+
+  rig.onStep(({ result, world, effects }) => {
+    const nowMs = world.now.epochMilliseconds;
+    const delayMs =
+      world.stored?.config.settings.notifications.delayMs ?? DEFAULT_NOTIFICATIONS.delayMs;
+    const complete = !result.problems.some((p) => SELF_REPORTING_KINDS.includes(p.kind));
+    const tag = (id: string): string => `${id} at ${String(Math.round(sim.elapsed() / 1000))}s`;
+
+    // The problems now, by id, the most severe winning.
+    const now = new Map<string, keyof typeof SEVERITY_RANK>();
+    for (const problem of result.problems) {
+      const id = problemId(problem);
+      const earlier = now.get(id);
+      if (earlier === undefined || SEVERITY_RANK[problem.severity] > SEVERITY_RANK[earlier]) {
+        now.set(id, problem.severity);
+      }
+    }
+    // An incomplete tick plans only the problems that report why it is incomplete, and retires none.
+    const planned = new Map(
+      [...now].filter(
+        ([id]) =>
+          complete ||
+          result.problems.some((p) => problemId(p) === id && SELF_REPORTING_KINDS.includes(p.kind)),
+      ),
+    );
+    for (const [id, severity] of planned) {
+      const before = present.get(id);
+      const risen =
+        before === undefined || SEVERITY_RANK[severity] > SEVERITY_RANK[before.severity];
+      present.set(id, { severity, since: risen ? nowMs : before.since });
+    }
+    if (complete) {
+      for (const id of [...present.keys()]) if (!now.has(id)) present.delete(id);
+    }
+
+    // Deliveries reported to this tick: a show that was delivered is shown.
+    for (const outcome of world.noticeOutcomes) {
+      if (outcome.ok && outcome.channel === "show") delivered.set(outcome.id, outcome.at);
+    }
+
+    for (const { effect } of effects) {
+      switch (effect.kind) {
+        case "noticeShow": {
+          const key = problemId(effect.problem);
+          const entry = present.get(key);
+          if (entry === undefined || nowMs - entry.since < delayMs) {
+            const age = entry === undefined ? "absent" : `${String((nowMs - entry.since) / 1000)}s`;
+            found("notices.delay", `${tag(effect.id)}: shown after ${age}`);
+          }
+          if (delivered.has(effect.id)) {
+            found("notices.restart", `${tag(effect.id)}: shown again after its delivery`);
+          }
+          shown.add(effect.id);
+          break;
+        }
+        case "noticePush":
+          if (effect.problem.severity !== "critical") {
+            found("notices.push", `${tag(effect.id)}: pushed at ${effect.problem.severity}`);
+          }
+          break;
+        case "noticeDismiss":
+          shown.delete(effect.id);
+          delivered.delete(effect.id);
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (!complete) return;
+    for (const id of shown) {
+      if (![...now.keys()].some((key) => noticeId(key) === id)) {
+        found("notices.dismissed", `${tag(id)}: shown, its problem gone, not dismissed`);
+        shown.delete(id);
+      }
+    }
+  });
+}
+
 // Running a plan ---------------------------------------------------------------------------------
 
 /** What a run found, by property: at most five texts each. */
@@ -1584,6 +1704,7 @@ function execute(
     watchSeasonWrites(rig, heldIds(plan), add);
     watchArrivals(rig, add);
   }
+  watchNotices(rig, add);
   watch(rig, add);
   // season.slots: at quiesce, and at every step of the idle hours before P-one's turn.
   let quiesced = false;
@@ -1830,7 +1951,9 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
     describe("With a crash after any effect and with a restart at any step", () => {
       propertyTest(
         "the four properties above still hold",
-        IDS.filter((id) => id !== "mode.managed" && !THERMOSTAT_IDS.includes(id)),
+        IDS.filter(
+          (id) => id !== "mode.managed" && !THERMOSTAT_IDS.includes(id) && !NOTICE_IDS.includes(id),
+        ),
         { crashy: true },
       );
     });
@@ -1842,6 +1965,23 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         "holds over the fault plans: system_mode and occupied_heating_setpoint are written only to valves that are managed or releasing, a setpoint only after the mode, to a releasing valve only where its record captured them, and after quiesce every managed valve is in auto",
         ["mode.managed"],
       );
+    });
+  });
+
+  describe("notices", () => {
+    describe("With any run", () => {
+      propertyTest(
+        "every noticeShow is followed by a noticeDismiss once its problem is absent at a complete tick",
+        ["notices.dismissed"],
+      );
+      propertyTest(
+        "no problem present for less than delay ever gets a noticeShow (Review Focus 1)",
+        ["notices.delay"],
+      );
+      propertyTest("a restart mid-run never re-emits noticeShow for a problem already shown", [
+        "notices.restart",
+      ]);
+      propertyTest("no noticePush for a problem below critical", ["notices.push"]);
     });
   });
 

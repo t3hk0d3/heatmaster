@@ -55,6 +55,7 @@ import type {
   Ledger,
   Membership,
   Memory,
+  NoticeOutcome,
   Origin,
   PlannedVacation,
   PresenceInput,
@@ -123,6 +124,19 @@ export type LedgerFile =
 
 export type LoggedEffect = Readonly<{ at: number; effect: Effect }>;
 
+/** The `notify.` services Home Assistant holds in every simulated world. */
+export const SIM_NOTIFY_SERVICES: ReadonlySet<string> = new Set(["notify.sim_phone"]);
+/** The push service a simulated config names, so that critical problems are pushed. */
+export const SIM_PUSH_SERVICE = "notify.sim_phone";
+
+/** A notice delivery the simulated Home Assistant took (or refused) and when. */
+export type SimDelivery = Readonly<{
+  at: number;
+  id: string;
+  channel: "show" | "push";
+  ok: boolean;
+}>;
+
 /** The simulated heat networks' names: each has one output entity in Home Assistant. */
 export type HeatNet = "a" | "b";
 export const HEAT_NETS: readonly HeatNet[] = ["a", "b"];
@@ -189,6 +203,13 @@ export type SimDriver = Readonly<{
    * the saved membership while the `ha` link is down).
    */
   setMembership: (next: AreaMembership) => void;
+  /**
+   * While on, every notice delivery fails (as one made while Home Assistant is unreachable does);
+   * deliveries also fail while the `ha` link is down.
+   */
+  failNotices: (on: boolean) => void;
+  /** Every notice show and push delivery tried, oldest first. */
+  deliveries: () => readonly SimDelivery[];
   /** Runs `fn` with the world each later tick reads, just before that tick. */
   beforeTick: (fn: (world: World) => void) => void;
   ledger: () => Ledger | undefined;
@@ -341,6 +362,10 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   let faults: (() => void)[] = [];
   let restartingBridge = false;
   let crashAfter: number | undefined;
+  let noticesFail = false;
+  const deliveries: SimDelivery[] = [];
+  /** What the carried-out notices reported, for the next tick; lost when the application stops. */
+  let pendingOutcomes: NoticeOutcome[] = [];
   const outputs: Record<HeatNet, { on: boolean; fault: OutputFault }> = {
     a: { on: false, fault: "ok" },
     b: { on: false, fault: "ok" },
@@ -375,6 +400,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   };
 
   const startApplication = (): void => {
+    pendingOutcomes = [];
     configState = disk.config.state;
     stored = disk.config.state === "ok" ? disk.config.stored : undefined;
     ledger = loadLedger();
@@ -426,7 +452,10 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     return readings;
   };
 
-  const buildWorld = (linkOverride?: Record<string, boolean>): World => {
+  const buildWorld = (
+    linkOverride?: Record<string, boolean>,
+    noticeOutcomes: readonly NoticeOutcome[] = [],
+  ): World => {
     const devices = new Map<string, DeviceView>();
     for (const id of valves.keys()) {
       devices.set(id, {
@@ -465,8 +494,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       outdoor: undefined,
       presence,
       heatOutputs: heatOutputReadings(haUp),
-      noticeOutcomes: [],
-      notifyServices: undefined,
+      noticeOutcomes,
+      notifyServices: SIM_NOTIFY_SERVICES,
     };
   };
 
@@ -568,6 +597,18 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       case "dismissAway":
         // Home Assistant notices: the simulator has no Home Assistant; the log keeps them.
         return;
+      case "noticeShow":
+      case "noticePush": {
+        const ok = !noticesFail && links.ha !== false;
+        const channel = effect.kind === "noticeShow" ? "show" : "push";
+        deliveries.push({ at: nowMs, id: effect.id, channel, ok });
+        pendingOutcomes.push({ id: effect.id, channel, ok, at: nowMs });
+        return;
+      }
+      case "noticeDismiss":
+      case "noticeClearPush":
+        // Taking a notice back needs no answer; the log keeps it.
+        return;
       case "setHeatOutput": {
         const net = HEAT_NETS.find((candidate) => simHeatEntity(candidate) === effect.entity);
         if (net === undefined) throw new Error(`no simulated output ${effect.entity}`);
@@ -599,7 +640,9 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     bridge.advance(nowMs);
     deliver();
 
-    const tickedWorld = buildWorld(restartingBridge ? { [TRANSPORT]: false } : undefined);
+    const outcomes = pendingOutcomes;
+    pendingOutcomes = [];
+    const tickedWorld = buildWorld(restartingBridge ? { [TRANSPORT]: false } : undefined, outcomes);
     for (const hook of tickHooks) hook(tickedWorld);
     const result = tick(tickedWorld);
     lastWorld = tickedWorld;
@@ -682,6 +725,10 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     setMembership(next) {
       membership = next;
     },
+    failNotices(on) {
+      noticesFail = on;
+    },
+    deliveries: () => deliveries,
     beforeTick(fn) {
       tickHooks.push(fn);
     },
