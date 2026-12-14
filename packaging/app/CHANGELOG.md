@@ -5,13 +5,17 @@
 - Notifications. A problem that lasts `settings.notifications.delay_min` (default 5) is shown as a Home
   Assistant notification when it is an error or critical; critical ones are also pushed to the phones in
   `settings.notifications.push`. When the problem clears the notification is dismissed and the push taken
-  back. A failed send is retried after 5 minutes. For 10 minutes after a start only the self-reporting
+  back. A failed show or push is retried after 5 minutes. A problem that falls to warning loses its bell;
+  a later rise notifies again after the delay. For 10 minutes after a start only the self-reporting
   problems can notify and nothing is dismissed, so a restart does not send notices again. While the Home
-  Assistant link is down nothing can be sent.
+  Assistant link is down nothing can be sent; while any link is down nothing is dismissed, and when the
+  Home Assistant link comes back its bell notifications are shown again (phones are not pushed again).
+  Problems Heatmaster raises about itself, such as a file it cannot save, notify too. A push service
+  listed twice is refused.
 - New problems: `valve_battery_low` (below 20 % warning, below 10 % error), `valve_off_schedule`,
   `room_not_warming` (60 minutes of heating, under 0.3 C rise) and `notify_service_missing`.
 - `feed_lost` is an error after 10 minutes (it was a warning after 60), and Heatmaster pushes the room
-  temperature to a valve at once when its feed is newly lost. `link_down` is critical for every link but the
+  temperature to a valve as soon as it may when its feed is newly lost. `link_down` is critical for every link but the
   Home Assistant link. `heat_output_missing` and `heat_output_not_following` are critical while armed.
 - A valve that is not in sync shows why: `frozen`, `writes_held`, `not_heard`, `not_taken`,
   `waiting_for_budget`, `waiting_for_valve` or `valve_silent`.

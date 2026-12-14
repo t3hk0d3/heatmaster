@@ -197,6 +197,23 @@ Known follow-ups left after 0.8.0.
   asserted; the failed-disarm and `heat_network_armed` page paths are untested; a shadowed test variable,
   import order, and a broad `eslint-disable` in the discovery tests; `Date.now()` as a render default.
 
+## Health checks and notifications (plan 4b)
+
+Known follow-ups left after 0.9.0.
+
+- **Retiring tombstones.** A retired notice's entry is dropped when its dismiss and clear are emitted, and
+  those calls are tried once. Keep the entry as a tombstone until the dismiss and clear outcomes are ok, and
+  retry them: this also closes the window where a crash between the save and the calls leaves a bell or a
+  push behind, and lets a clear go to the push services that were current when it was pushed.
+- **Dev-profile property failure, seed 57452243** ("an arrival reaches every valve's mode and setpoint").
+  It fails on `main` (b9da2be) too, so it predates 4b: the counterexample is
+  `z2m:0x00124b0000000001 in a: heat 20 at 2026-11-16T15:03:00, 3360s after the arrival`, a sleeping TRVZB
+  while the trackers flip. A house-mode or pacing defect; reproduce with that seed under the dev profile.
+- **HA restart while Heatmaster is down.** The bell is shown again only when the link comes back after a
+  drop that Heatmaster saw; if Home Assistant restarted while Heatmaster was down, its lost bells are not
+  shown again until their problem clears and comes back. Listing Home Assistant's persistent notifications
+  on load would close this.
+
 ## Docs
 
 - `README.md`: the "While the config cannot be saved" paragraph swallowed the next one; several lines are not wrapped.

@@ -1269,17 +1269,26 @@ problem entities show all of them. Home Assistant's notifications carry the seri
   One that clears sooner sends nothing. A problem notifies once; it notifies again only after it
   cleared, came back and lasted the delay again. A problem whose severity rises is judged afresh at
   the new severity, and the delay counts from the rise.
+- **Severity changes.** A problem that falls to `warning` loses its bell notification at once; a push
+  already on the phone stays until the problem clears. If it rises again later, that is a new
+  occurrence: the bell, and for a critical one the push, come again after the delay. A critical
+  problem that falls only to `error` keeps what was sent, and rising back to critical sends no second
+  push.
 - **Phones.** `settings.notifications.push` lists `notify.<name>` services (for example
   `notify.mobile_app_my_phone`). A critical problem is pushed to each of them after the delay. With
   none listed, there is only the bell. `enabled: false` sends nothing and takes back what was sent.
   A listed service Home Assistant does not offer is left out and raises the warning
-  `notify_service_missing`.
+  `notify_service_missing`. A service listed twice is refused (`notify_service_duplicate`).
 - **Clearing.** When the problem clears, its notification is dismissed and a push is taken back with
-  `clear_notification` on the same tag, so nothing is left on the phone. A problem that falls to
-  `warning` loses its bell notification. Clearing a push is built after the companion app's documentation
-  and is expected to work; it is verified on a real phone at install.
-- **Failures.** A notification Home Assistant rejects is tried again after 5 minutes, for as long as
-  the problem lasts. The problem stays on the page either way.
+  `clear_notification` on the same tag, so nothing is left on the phone. Clearing a push is built after
+  the companion app's documentation and is expected to work; it is verified on a real phone at install.
+- **Failures.** A notification or push Home Assistant rejects is tried again after 5 minutes, for as
+  long as the problem lasts. Dismissing a notification and taking a push back are tried once: if that
+  call fails, the notification or push stays until you clear it by hand. The problem stays on the page
+  either way.
+- **Which problems.** Every `error` and `critical` problem on the page can notify, including the ones
+  Heatmaster raises about itself: a file it cannot save (`store_write_failed`), `pacing_unreadable`
+  and the label write problems.
 - **Text.** Title "Heatmaster: <problem>", in `settings.language`. A notification's id and push tag
   are `heatmaster_problem_<problem key>`; the window and Away notices are separate and unchanged.
 
@@ -1298,8 +1307,20 @@ dismissed normally once the state can be read again). Other notices wait until i
 #### While the Home Assistant link is down
 
 Heatmaster sends notices through Home Assistant, so while that link is down nothing can be shown or
-pushed. A notice that is due is sent once the link is back, if its problem still lasts. The link's own
-`link_down` is an `error`; `link_down` for every other link (Zigbee2MQTT, the broker) is `critical`.
+pushed. A notice that is due is sent within about 5 minutes of the link being back, if its problem still
+lasts. The link's own `link_down` is an `error`; `link_down` for every other link (Zigbee2MQTT, the broker)
+is `critical`.
+
+While any link is down, a transport is unusable or the ledger cannot be read, Heatmaster cannot see every
+problem (a valve's problems, for example, need its link). So it takes nothing back then: a notice whose
+problem it no longer sees stays, and is dismissed (and its push taken back) once the links are back and the
+problem is really gone. Problems it does see still notify as usual, so a Zigbee2MQTT `link_down` is still
+shown and pushed.
+
+When the Home Assistant link comes back after a drop, Home Assistant may have restarted, and it does not
+keep its notifications across a restart. So Heatmaster shows each notice whose problem still lasts in the
+bell again, under the same id (when Home Assistant kept it, the same notification is just updated). Phones
+are not pushed again. A restart of Heatmaster itself shows nothing again.
 
 ### The checks
 
@@ -1312,11 +1333,12 @@ pushed. A notice that is due is sent once the link is back, if its problem still
   lasts until a day after the last miss.
 - **`room_not_warming`** (`warning`). Heating has run in a room for 60 minutes and its temperature rose
   by less than 0.3 C. It is not judged while the room cannot be expected to warm (an open window, off, a
-  season hold, no temperature).
+  season hold, no temperature, or a heat network of its valves with outputs that is decided off). As for
+  heat demand, only a valve that reports and whose own reading is plausible counts as running.
 - **`notify_service_missing`** (`warning`). A phone service in `push` that Home Assistant does not offer.
 - **`feed_lost`** is now an `error`, after 10 minutes (it was a warning after 60). The valve has gone
   back to its own sensor. As soon as a valve's feed is newly lost, Heatmaster pushes the room
-  temperature to it at once, within the feed's minimum spacing.
+  temperature to it at once, or as soon as the feed's minimum spacing allows.
 - **An output Home Assistant restarted under.** The next tick compares each output with the wanted
   state and commands it again if it differs, so a Home Assistant restart while an output was on is
   caught on the first tick.
