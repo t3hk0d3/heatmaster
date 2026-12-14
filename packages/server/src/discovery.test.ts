@@ -3098,4 +3098,45 @@ describe("discovery (heat networks)", () => {
     });
   });
 });
+
+describe("discovery (check 7)", () => {
+  describe("configs", () => {
+    describe("With every entity Heatmaster publishes retained", () => {
+      const state = view({ heatNetworks: [HOUSE, network("a")] });
+      const configs = [...configMessages(state, OPTIONS)].map(
+        ([topic, text]) => [topic, parse(text)] as const,
+      );
+
+      it("covers the system device, every room and every network", () => {
+        expect(configs.map(([topic]) => topic)).toEqual([
+          systemConfigTopic("homeassistant"),
+          roomConfigTopic("homeassistant", "a"),
+          roomConfigTopic("homeassistant", "b"),
+          networkConfigTopic("homeassistant", "house"),
+          networkConfigTopic("homeassistant", "a"),
+        ]);
+      });
+
+      it("each carries availability_topic heatmaster's status topic", () => {
+        for (const [topic, config] of configs) {
+          expect(config, topic).toMatchObject({
+            availability_topic: "heatmaster/status",
+            payload_available: "online",
+            payload_not_available: "offline",
+          });
+        }
+      });
+
+      it("no entity overrides its device's availability", () => {
+        for (const [topic, config] of configs) {
+          const components = config.components as Readonly<Record<string, object>>;
+          for (const [name, component] of Object.entries(components)) {
+            expect(Object.keys(component), `${topic} ${name}`).not.toContain("availability");
+            expect(Object.keys(component), `${topic} ${name}`).not.toContain("availability_topic");
+          }
+        }
+      });
+    });
+  });
+});
 /* eslint-enable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
