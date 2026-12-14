@@ -3073,11 +3073,12 @@ describe("simulator", () => {
        * The week has points at 06:30 (20 °C) and 22:00 (16 °C) and the start is noon, so the valve
        * ignores Monday's 22:00 point (10 h) and, from 13 h on, Tuesday's 06:30 point (18.5 h). It
        * reports by itself half a minute after each point it takes, as real valves do (M30). The
-       * room has no sensor, so Heatmaster pushes no feed and its echoes never excuse a point.
+       * room has a sensor, as every real room does: Heatmaster pushes the feed and the valve
+       * echoes it, which must not stop the check from judging a point.
        */
       const plan = once(() => {
         const { sim } = build({
-          rooms: [{ id: "r1", valves: [[A, "trvzb"]], sensor: false }],
+          rooms: [{ id: "r1", valves: [[A, "trvzb"]] }],
           notify: true,
           week: [at("00:00", 16), at("06:30", 20), at("22:00", 16)],
           valve: { selfReports: true, pointLagMs: 30 * 1000 },

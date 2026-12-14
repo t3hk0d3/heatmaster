@@ -301,6 +301,8 @@ describe("health", () => {
       setpoint: undefined,
       mode: "auto",
       judged: true,
+      deferred: false,
+      echo: false,
       ...over,
     });
     const base = { raised: false, lastMiss: undefined } as const;
@@ -394,6 +396,56 @@ describe("health", () => {
           checkedAt: JUDGE_AT + MINUTE_MS,
         });
         expect(out.problem).toBe(false);
+      });
+    });
+    describe("With a point due and a write grace running (deferred)", () => {
+      const out = scheduleStep(
+        due,
+        input({ deferred: true, heardAt: T0 + 3 * MINUTE_MS, setpoint: 18 }),
+        JUDGE_AT + MINUTE_MS,
+      );
+      it("keeps the due point and records no miss", () => {
+        expect(out.check.due).toEqual(POINT);
+        expect(out.check.misses).toEqual([]);
+      });
+    });
+    describe("With an echo before the point is old enough to be judged", () => {
+      const out = scheduleStep(
+        due,
+        input({ echo: true, heardAt: T0 + 40 * 1000, setpoint: 22 }),
+        T0 + MINUTE_MS,
+      );
+      it("keeps the point and decides nothing", () => {
+        expect(out.check.due).toEqual(POINT);
+        expect(out.check.misses).toEqual([]);
+      });
+    });
+    describe("With an echo at point + 5 min and the valve having reported the old value", () => {
+      const out = scheduleStep(
+        due,
+        input({ echo: true, heardAt: T0 + 30 * 1000, setpoint: 18 }),
+        JUDGE_AT,
+      );
+      it("records a miss", () => {
+        expect(out.check.misses).toEqual([T0]);
+      });
+    });
+    describe("With an echo at point + 5 min and the valve having reported the new value", () => {
+      const out = scheduleStep(
+        due,
+        input({ echo: true, heardAt: T0 + 30 * 1000, setpoint: 22 }),
+        JUDGE_AT,
+      );
+      it("records no miss", () => {
+        expect(out.check.misses).toEqual([]);
+        expect(out.check.due).toBeUndefined();
+      });
+    });
+    describe("With a new point found while deferred", () => {
+      const out = scheduleStep(undefined, input({ deferred: true, change: POINT }), T0 + 1000);
+      it("makes it due without judging", () => {
+        expect(out.check.due).toEqual(POINT);
+        expect(out.check.misses).toEqual([]);
       });
     });
     describe("With judged false", () => {

@@ -9666,17 +9666,23 @@ describe("control", () => {
       nowMs: number,
       setpoint: number,
       heardMs: number = nowMs,
+      echo = false,
     ): Readonly<{ world: World; result: TickResult }> {
       const state = makeState({
         values: { ...EQUAL, setpoint },
         heardAgoMs: nowMs - heardMs,
-        messageAgoMs: nowMs - heardMs,
+        // An echo is a message that arrived just now without the valve having spoken.
+        messageAgoMs: echo ? 0 : nowMs - heardMs,
         nowMs,
       });
       const view = world.devices.get(V);
       const devices = new Map(world.devices);
       if (view !== undefined) devices.set(V, { ...view, state });
-      const timed = { ...world, now: atTime(nowMs), devices };
+      // The room's sensor, if any, keeps reading: the feed pushes it and the valve echoes.
+      const sensors = new Map(
+        [...world.sensors].map(([id, value]) => [id, { ...value, seenAt: nowMs }]),
+      );
+      const timed = { ...world, now: atTime(nowMs), devices, sensors };
       const result = tick(timed);
       return {
         world: { ...timed, memory: result.memory, thermostats: result.thermostats },
@@ -9840,6 +9846,79 @@ describe("control", () => {
           misses: [MON_22, TUE_0630],
           raised: true,
         });
+      });
+    });
+    describe("With a TRVZB in a room with a sensor whose feed is echoed", () => {
+      const fed = (): World =>
+        settled(
+          withSensor(
+            makeManaged({ sensors: [SENSOR], state: makeState({ values: EQUAL }) }),
+            reading(20),
+          ),
+        );
+      /** Each own report is followed by echoes, as after the temperature pushes. */
+      function day(world: World, taken: boolean): Readonly<{ world: World; result: TickResult }> {
+        const point = taken ? 17 : 20;
+        const a = step(world, at("mon", "21:59:00"), 20);
+        const b = step(a.world, at("mon", "22:00:45"), point, at("mon", "22:00:40"));
+        const c = step(b.world, at("mon", "22:01:30"), point, at("mon", "22:00:40"), true);
+        return step(c.world, at("mon", "22:05:30"), point, at("mon", "22:00:40"), true);
+      }
+      describe("that ignores two points in a day", () => {
+        const first = day(fed(), false);
+        const a = step(first.world, at("tue", "06:29:00"), 17);
+        const b = step(a.world, at("tue", "06:30:45"), 17, at("tue", "06:30:40"));
+        const c = step(b.world, at("tue", "06:31:30"), 17, at("tue", "06:30:40"), true);
+        const last = step(c.world, at("tue", "06:35:30"), 17, at("tue", "06:30:40"), true);
+        it("raises valve_off_schedule", () => {
+          expect(checkOf(last.result)?.misses).toEqual([MON_22, TUE_0630]);
+          expect(offSchedule(last.result)).toEqual([problemValveOffSchedule(V, 20, 17)]);
+        });
+      });
+      describe("that takes its points", () => {
+        const first = day(fed(), true);
+        const a = step(first.world, at("tue", "06:29:00"), 17);
+        const b = step(a.world, at("tue", "06:30:45"), 20, at("tue", "06:30:40"));
+        const c = step(b.world, at("tue", "06:31:30"), 20, at("tue", "06:30:40"), true);
+        const last = step(c.world, at("tue", "06:35:30"), 20, at("tue", "06:30:40"), true);
+        it("raises nothing", () => {
+          expect(checkOf(last.result)).toMatchObject({ due: undefined, misses: [] });
+          expect(offSchedule(last.result)).toEqual([]);
+        });
+      });
+    });
+    describe("With a thermostat write 30 s after the point", () => {
+      const before = step(equalWorld(), at("mon", "21:59:00"), 20);
+      const written: World = {
+        ...before.world,
+        memory: {
+          ...before.world.memory,
+          valves: new Map(
+            [...before.world.memory.valves].map(([id, valve]) => [
+              id,
+              {
+                ...valve,
+                groups: {
+                  ...valve.groups,
+                  thermostat: {
+                    desiredKey: valve.groups.thermostat?.desiredKey,
+                    mark: valve.groups.thermostat?.mark,
+                    assertedAt: valve.groups.thermostat?.assertedAt ?? 0,
+                    writes: [{ at: at("mon", "22:00:30"), marked: false }],
+                  },
+                },
+              },
+            ]),
+          ),
+        },
+      };
+      const settling = step(written, at("mon", "22:00:35"), 20, at("mon", "22:00:33"));
+      const taken = step(settling.world, at("mon", "22:03:00"), 17, at("mon", "22:02:58"));
+      it("keeps the point due while the write settles", () => {
+        expect(checkOf(settling.result)?.due).toEqual({ at: MON_22, value: 17 });
+      });
+      it("records no miss when the valve shows the new value at +3 min", () => {
+        expect(checkOf(taken.result)).toMatchObject({ due: undefined, misses: [] });
       });
     });
     describe("With writes held", () => {

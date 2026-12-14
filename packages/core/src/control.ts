@@ -1413,6 +1413,10 @@ type ScheduleSight = Readonly<{
   seen: ThermostatSeen;
   expected: number;
   judged: boolean;
+  /** A write grace runs: the report may be an echo, so the point waits for a later tick. */
+  deferred: boolean;
+  /** The newest message was not the valve's own (an echo): its values are not trusted. */
+  echo: boolean;
   /** The newest schedule write to the valve: the points it carries are excused for a while. */
   scheduleWrittenAt: number | undefined;
 }>;
@@ -2007,6 +2011,8 @@ function runValve(
               seen: state === undefined ? NOTHING_SEEN : seenOf(state),
               expected: scheduled,
               judged: false,
+              deferred: false,
+              echo: false,
               scheduleWrittenAt: undefined,
             },
       problems,
@@ -2243,14 +2249,17 @@ function runValve(
 }
 
 /**
- * The schedule check's view of a managed valve (plan 4b). It is judged only while it is wanted on
- * its week in `auto` and shows `auto`, its week is confirmed, its model follows points, it is live
- * and its writes are not held, and no grace is running: its newest report is the valve's own, and
- * was not heard within `AUTO_SETTLE_MS` of (or before) the newest thermostat write or within
- * `SCHEDULE_SKEW_MS` of (or before) the newest schedule write. The graces are those the adapter
- * was told before this tick (`ctx`): a correction this tick writes is the answer to a miss, not a
- * reason to excuse it. A valve with an override, an open window, a hold or no state to follow is
- * wanted otherwise, so is never judged.
+ * The schedule check's view of a managed valve (plan 4b). It is `judged` only while it is wanted
+ * on its week in `auto` and shows `auto`, its week is confirmed, its model follows points, it is
+ * live and its writes are not held; an override, an open window, a hold or no state to follow is
+ * wanted otherwise, so never judged, and a point it had due is dropped. It is `echo` while its
+ * newest message was not the valve's own (the echo of a temperature feed push or another write):
+ * its values are not trusted, but a missing report still is a miss. It is `deferred` while a write
+ * grace runs: its report was heard within `AUTO_SETTLE_MS` of (or before) the
+ * newest thermostat write or within `SCHEDULE_SKEW_MS` of (or before) the newest schedule write.
+ * A deferred tick keeps the due point and judges nothing. Feed pushes are no writes of a group, so
+ * only their echoes count, and those do not defer. The graces are those the adapter was told before this tick (`ctx`): a
+ * correction this tick writes is the answer to a miss, not a reason to excuse it.
  */
 function scheduleSightOf(
   thermostat: ValveThermostat | undefined,
@@ -2268,7 +2277,6 @@ function scheduleSightOf(
   const week = ctx?.afterScheduleWriteMs;
   const graced =
     ctx === undefined ||
-    !ctx.newestHeard ||
     (echo !== undefined && echo < AUTO_SETTLE_MS) ||
     (week !== undefined && week < SCHEDULE_SKEW_MS);
   const judged =
@@ -2277,14 +2285,15 @@ function scheduleSightOf(
     thermostat?.judged.week !== undefined &&
     wanted?.mode === "auto" &&
     wanted.scheduled &&
-    seen.mode === "auto" &&
-    !graced;
+    seen.mode === "auto";
   return {
     days,
     heardAt: state.heardAt,
     seen,
     expected,
     judged,
+    deferred: graced,
+    echo: ctx?.newestHeard === false,
     scheduleWrittenAt: newestWrite(vm, "schedule", undefined),
   };
 }
@@ -2442,6 +2451,8 @@ function stepSchedule(
         setpoint: sight.seen.setpoint,
         mode: sight.seen.mode,
         judged,
+        deferred: sight.deferred,
+        echo: sight.echo,
       },
       nowMs,
     );

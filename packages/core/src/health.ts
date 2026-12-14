@@ -174,11 +174,24 @@ export type ScheduleInput = Readonly<{
    * is not silent, held, frozen, overridden or inside a grace after a write.
    */
   judged: boolean;
+  /**
+   * A write grace is running: the report may be the echo of a write (a feed push, a thermostat
+   * write) or come before a week just written takes effect. The point is kept for a later tick.
+   */
+  deferred: boolean;
+  /** The newest message was not the valve's own: an echo of a feed push or another write. */
+  echo: boolean;
 }>;
+
+/** A report at or after the point, allowing the valve's clock to run a little ahead (M25, M30). */
+function heardNear(heardAt: number | undefined, due: SchedulePoint): boolean {
+  return heardAt !== undefined && heardAt >= due.at - SCHEDULE_SKEW_MS;
+}
 
 /**
  * A valve's schedule check after a tick. A point it is not judged at is dropped, with nothing
- * recorded. A judged valve is due at each new point; it is let off as soon as it is heard from
+ * recorded; a valve only `deferred` keeps its due point and is not judged this tick. A judged
+ * valve is due at each new point; it is let off as soon as it is heard from
  * after the point and shows its value. Otherwise it misses the point when a report heard
  * `SCHEDULE_SKEW_MS` or more after it shows another value (from then on the adapter calls it a
  * mismatch and corrects it, so a later judgment would never see it), or, at the latest,
@@ -201,14 +214,18 @@ export function scheduleStep(
     lastMiss !== undefined &&
     nowMs - lastMiss.at < SCHEDULE_MISS_WINDOW_MS;
   let due = input.judged ? (input.change ?? check?.due) : undefined;
-  if (due !== undefined) {
+  // What an echo shows may be Zigbee2MQTT's cache, not the valve: until the point is old enough
+  // to be judged, an echo decides nothing (the valve's own next message will).
+  const late = due !== undefined && nowMs - due.at >= SCHEDULE_JUDGE_AFTER_MS;
+  const unsure = input.echo && !late;
+  if (due !== undefined && !input.deferred && !unsure) {
     // The valve's clock may run a few seconds ahead (M25, M30): a report just before the point
     // that already shows its value has taken it.
-    const early = input.heardAt !== undefined && input.heardAt >= due.at - SCHEDULE_SKEW_MS;
-    const taken = early && input.mode === "auto" && input.setpoint === due.value;
+    const taken =
+      heardNear(input.heardAt, due) && input.mode === "auto" && input.setpoint === due.value;
     const wrong = input.heardAt !== undefined && input.heardAt >= due.at + SCHEDULE_SKEW_MS;
     if (taken) due = undefined;
-    else if (wrong || nowMs - due.at >= SCHEDULE_JUDGE_AFTER_MS) {
+    else if (wrong || late) {
       misses.push(due.at);
       lastMiss = { at: due.at, expected: due.value, shown: input.setpoint };
       if (misses.length >= SCHEDULE_MISSES_FOR_PROBLEM) raised = true;
