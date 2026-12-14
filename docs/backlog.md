@@ -148,14 +148,9 @@ Known follow-ups left after 0.7.0.
 
 Known follow-ups left after 0.8.0.
 
-- **Plan 4b: the health checks.** The rest of the problem table, sync reasons, the valve clock check,
-  notifications, and availability for retained topics (a stale retained demand message is
-  shown as it was, as `heatmaster/system/house` is).
 - **Repairs mirror (after 4b, user 2026-12-13).** Problems as HA Repairs issues (severity, auto-clear, fix
   flows such as "resync now"). An app cannot create Repairs issues and MQTT has no such platform, so it needs a
-  companion custom integration (Python, HACS, released in step with the app). Plan 4b ships notifications only.
-- **"Home Assistant restarted while the output was on".** Not detected; the saved state and the entity's
-  state are only compared at the next command.
+  companion custom integration (Python, HACS, released in step with the app). Plan 4b (0.9.0) ships notifications only.
 - **Modulating outputs.** Outputs are on/off entities only.
 - **`min_rooms` above the room count** only lets the frost floor turn a network on, with no warning.
 - **A network added at runtime with stale inputs** gets a start hold, which a network added at the start

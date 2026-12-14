@@ -1252,6 +1252,97 @@ takes its default. Here the valve above goes to `b` although its room may be in 
 other valves go to `b`; every other valve goes to `a`. Armed networks are not stored in an apply,
 so arm each one on the page.
 
+## Health checks and notifications
+
+Every problem Heatmaster detects has a severity: `warning`, `error` or `critical`. The page and the
+problem entities show all of them. Home Assistant's notifications carry the serious ones.
+
+| Severity   | Notification in Home Assistant (the bell) | Push to phones |
+| ---------- | ----------------------------------------- | -------------- |
+| `critical` | yes                                       | yes            |
+| `error`    | yes                                       | no             |
+| `warning`  | no                                        | no             |
+
+### Notifications
+
+- **Delay.** A problem is shown once it has lasted `delay_min` minutes (default 5) without a break.
+  One that clears sooner sends nothing. A problem notifies once; it notifies again only after it
+  cleared, came back and lasted the delay again. A problem whose severity rises is judged afresh at
+  the new severity, and the delay counts from the rise.
+- **Phones.** `settings.notifications.push` lists `notify.<name>` services (for example
+  `notify.mobile_app_my_phone`). A critical problem is pushed to each of them after the delay. With
+  none listed, there is only the bell. `enabled: false` sends nothing and takes back what was sent.
+  A listed service Home Assistant does not offer is left out and raises the warning
+  `notify_service_missing`.
+- **Clearing.** When the problem clears, its notification is dismissed and a push is taken back with
+  `clear_notification` on the same tag, so nothing is left on the phone. A problem that falls to
+  `warning` loses its bell notification. Clearing a push is built after the companion app's documentation
+  and is expected to work; it is verified on a real phone at install.
+- **Failures.** A notification Home Assistant rejects is tried again after 5 minutes, for as long as
+  the problem lasts. The problem stays on the page either way.
+- **Text.** Title "Heatmaster: <problem>", in `settings.language`. A notification's id and push tag
+  are `heatmaster_problem_<problem key>`; the window and Away notices are separate and unchanged.
+
+#### Restarts and the start grace
+
+What was shown and pushed is kept in `state.json`, so a restart does not send again what you already got.
+For 10 minutes after a start, and until the Home Assistant link has loaded, the problem list is not whole
+(readings and reports are still arriving). In that time only the problems that report their own failure
+(`config_unreadable`, `state_unreadable`, `tick_failed`) can notify, and nothing is dismissed. So a
+problem that is present at the start notifies about the grace plus its delay after the start, and one that
+cleared while Heatmaster was down is dismissed up to 10 minutes late.
+
+While `state.json` cannot be read, the three self-reporting problems still notify (from memory, and
+dismissed normally once the state can be read again). Other notices wait until it can be read.
+
+#### While the Home Assistant link is down
+
+Heatmaster sends notices through Home Assistant, so while that link is down nothing can be shown or
+pushed. A notice that is due is sent once the link is back, if its problem still lasts. The link's own
+`link_down` is an `error`; `link_down` for every other link (Zigbee2MQTT, the broker) is `critical`.
+
+### The checks
+
+- **`valve_battery_low`.** A managed valve's battery below 20 % is a `warning`, below 10 % an `error`. The
+  warning clears at 22 %, an error falls to the warning at 12 %, so a reading near the edge does not flap.
+  No reading, no problem.
+- **`valve_off_schedule`** (`warning`). A TRVZB on its schedule does not show the point that came in
+  force, within 5 minutes, at least twice within a day. It tells you the valve's own week or clock is not
+  reliable; Heatmaster's correction (see "A TRVZB in `auto` off its week") already moves the valve. It
+  lasts until a day after the last miss.
+- **`room_not_warming`** (`warning`). Heating has run in a room for 60 minutes and its temperature rose
+  by less than 0.3 C. It is not judged while the room cannot be expected to warm (an open window, off, a
+  season hold, no temperature).
+- **`notify_service_missing`** (`warning`). A phone service in `push` that Home Assistant does not offer.
+- **`feed_lost`** is now an `error`, after 10 minutes (it was a warning after 60). The valve has gone
+  back to its own sensor. As soon as a valve's feed is newly lost, Heatmaster pushes the room
+  temperature to it at once, within the feed's minimum spacing.
+- **An output Home Assistant restarted under.** The next tick compares each output with the wanted
+  state and commands it again if it differs, so a Home Assistant restart while an output was on is
+  caught on the first tick.
+- `heat_output_missing` and `heat_output_not_following` are `critical` while their network is armed
+  (`error` while not).
+
+### Why a valve is not in sync
+
+A valve that is not in sync shows a reason, on the page and in the API as `syncReason`:
+
+| `syncReason`         | Meaning                                |
+| -------------------- | -------------------------------------- |
+| `frozen`             | the room is frozen                     |
+| `writes_held`        | writes to valves are stopped           |
+| `not_heard`          | not heard from the valve yet           |
+| `not_taken`          | the valve did not take the setting     |
+| `waiting_for_budget` | waiting for the write budget           |
+| `waiting_for_valve`  | sent, waiting for the valve to confirm |
+| `valve_silent`       | the valve is not responding            |
+
+### Config and state
+
+`settings.notifications` is optional: `enabled` (default `true`), `delay_min` (0 to 60, default 5) and
+`push` (a list of `notify.<name>`, default none). The config stays at version 3. `state.json` moves to
+**version 6**, which adds the notice memory; a version 5 file is migrated with none.
+
 ## Example config
 
 ```yaml
@@ -1259,6 +1350,10 @@ version: 3
 settings:
   timezone: Europe/Amsterdam
   hold_writes: true
+  notifications:
+    delay_min: 5
+    push:
+      - notify.mobile_app_my_phone
 schedules:
   - id: main
     name: Main
@@ -1532,6 +1627,16 @@ leave` to keep it as it is.
   `heat_output_max_on`, `heat_output_not_armed`, `heat_output_missing`,
   `heat_output_not_following` and `valve_no_heat_network`.
 - Nothing is switched until you configure an output **and** arm its network on the page.
+
+## Upgrading to 0.9.0
+
+- Notices are on by default: errors and criticals appear as Home Assistant notifications after 5 minutes.
+  Add phones under `settings.notifications.push` to get critical problems pushed.
+- The config stays at version 3 and `settings.notifications` is optional. `state.json` moves to **version 6**.
+- **A downgrade to 0.8.x** is refused by 0.8.x for a config that holds `settings.notifications` (remove the
+  section first) and for `state.json` version 6 (restore the app's backup). Take a backup before upgrading.
+- New problems: `valve_battery_low`, `valve_off_schedule`, `room_not_warming` and
+  `notify_service_missing`. `feed_lost` is an error after 10 minutes. Rooms show why a valve is not in sync.
 
 ## Pending valves
 

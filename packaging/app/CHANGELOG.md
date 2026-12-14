@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0
+
+- Notifications. A problem that lasts `settings.notifications.delay_min` (default 5) is shown as a Home
+  Assistant notification when it is an error or critical; critical ones are also pushed to the phones in
+  `settings.notifications.push`. When the problem clears the notification is dismissed and the push taken
+  back. A failed send is retried after 5 minutes. For 10 minutes after a start only the self-reporting
+  problems can notify and nothing is dismissed, so a restart does not send notices again. While the Home
+  Assistant link is down nothing can be sent.
+- New problems: `valve_battery_low` (below 20 % warning, below 10 % error), `valve_off_schedule`,
+  `room_not_warming` (60 minutes of heating, under 0.3 C rise) and `notify_service_missing`.
+- `feed_lost` is an error after 10 minutes (it was a warning after 60), and Heatmaster pushes the room
+  temperature to a valve at once when its feed is newly lost. `link_down` is critical for every link but the
+  Home Assistant link. `heat_output_missing` and `heat_output_not_following` are critical while armed.
+- A valve that is not in sync shows why: `frozen`, `writes_held`, `not_heard`, `not_taken`,
+  `waiting_for_budget`, `waiting_for_valve` or `valve_silent`.
+- `state.json` is version 6. A downgrade to 0.8.x needs the backup, and 0.8.x refuses a config with
+  `settings.notifications`.
+
 ## 0.8.2
 
 - Fixed: `heat_output.stale_after_min` now defaults to 120 and accepts 15 to 240 (it was 15, range 15 to 60).
