@@ -10,8 +10,8 @@
   problems can notify and nothing is dismissed, so a restart does not send notices again. While the Home
   Assistant link is down nothing can be sent; while any link is down nothing is dismissed, and when the
   Home Assistant link comes back its bell notifications are shown again (phones are not pushed again).
-  Problems Heatmaster raises about itself, such as a file it cannot save, notify too. A push service
-  listed twice is refused.
+  Problems Heatmaster raises about itself (pacing, label writes) notify too; a failed save of the config,
+  ledger or state shows on the page only. A push service listed twice is refused.
 - New problems: `valve_battery_low` (below 20 % warning, below 10 % error), `valve_off_schedule`,
   `room_not_warming` (60 minutes of heating, under 0.3 C rise) and `notify_service_missing`.
 - `feed_lost` is an error after 10 minutes (it was a warning after 60), and Heatmaster pushes the room

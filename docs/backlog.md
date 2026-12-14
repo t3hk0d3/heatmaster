@@ -213,6 +213,12 @@ Known follow-ups left after 0.9.0.
   drop that Heatmaster saw; if Home Assistant restarted while Heatmaster was down, its lost bells are not
   shown again until their problem clears and comes back. Listing Home Assistant's persistent notifications
   on load would close this.
+- **Store save failures don't notify.** `store_write_failed` for `config.json`, the ledger, `state.json` or
+  the originals copy never reaches the bell: notice effects run only after the tick's saves succeed, and the
+  failing save is retried every tick. Send notices that report a failed save outside the save guard (or plan
+  them on the `noticeOutsideCore` route). While any save keeps failing, no notices go out at all.
+- **Settling after a reconnect.** The start grace covers only a start; after a Zigbee2MQTT or HA reconnect a
+  problem that needs fresh reports could be missing on the first whole tick, retire, and notify again.
 
 ## Docs
 

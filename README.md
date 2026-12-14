@@ -1287,8 +1287,13 @@ problem entities show all of them. Home Assistant's notifications carry the seri
   call fails, the notification or push stays until you clear it by hand. The problem stays on the page
   either way.
 - **Which problems.** Every `error` and `critical` problem on the page can notify, including the ones
-  Heatmaster raises about itself: a file it cannot save (`store_write_failed`), `pacing_unreadable`
-  and the label write problems.
+  Heatmaster raises about itself: `pacing_unreadable`, a pacing file it cannot save and the label write
+  problems. A failed save of `config.json`, the ledger, `state.json` or the originals copy shows on the
+  page but does not notify: notices go out only after the tick's own saves succeed, and that save keeps
+  failing.
+- **Long outages.** While any link is down, a transport is unusable or the ledger cannot be read, nothing
+  is dismissed. A link that stays down (a second transport left offline, say) keeps every notice up until
+  it is back or removed from the config.
 - **Text.** Title "Heatmaster: <problem>", in `settings.language`. A notification's id and push tag
   are `heatmaster_problem_<problem key>`; the window and Away notices are separate and unchanged.
 
