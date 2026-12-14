@@ -207,7 +207,7 @@ export type SimDriver = Readonly<{
    * While on, every notice delivery fails (as one made while Home Assistant is unreachable does);
    * deliveries also fail while the `ha` link is down.
    */
-  failNotices: (on: boolean) => void;
+  failNotices: (on: boolean) => void; // used by scenarios only; the properties fail by the ha link
   /** Every notice show and push delivery tried, oldest first. */
   deliveries: () => readonly SimDelivery[];
   /** Runs `fn` with the world each later tick reads, just before that tick. */

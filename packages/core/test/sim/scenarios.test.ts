@@ -3068,13 +3068,25 @@ describe("simulator", () => {
       return () => (built ??= make());
     }
 
+    /** The ids of the subjects of the last tick's problems of `kind`. */
+    const subjectsOf = (sim: SimDriver, kind: ProblemKind): string[] =>
+      (sim.lastResult()?.problems ?? []).filter((p) => p.kind === kind).map((p) => p.subject.id);
+
+    /** The notice effects of one kind in the log. */
+    const noticesOf = (
+      sim: SimDriver,
+      kind: "noticeShow" | "noticePush" | "noticeDismiss" | "noticeClearPush",
+    ): LoggedEffect[] => sim.log().filter((entry) => entry.effect.kind === kind);
+
     describe("With a valve that ignores one point a day for two days", () => {
       /**
        * The week has points at 06:30 (20 °C) and 22:00 (16 °C) and the start is noon, so the valve
        * ignores Monday's 22:00 point (10 h) and, from 13 h on, Tuesday's 06:30 point (18.5 h). It
        * reports by itself half a minute after each point it takes, as real valves do (M30). The
        * room has a sensor, as every real room does: Heatmaster pushes the feed and the valve
-       * echoes it, which must not stop the check from judging a point.
+       * echoes it, which must not stop the check from judging a point. An ignored point is judged
+       * by the missing report: the valve says nothing by itself after it, so the miss is recorded
+       * when the 5 min of grace run out, not by a wrong report.
        */
       const plan = once(() => {
         const { sim } = build({
@@ -3103,6 +3115,7 @@ describe("simulator", () => {
         expect(raisedAt).toBeGreaterThanOrEqual(18.5 * HOUR_MS);
         expect(raisedAt).toBeLessThanOrEqual(18.5 * HOUR_MS + 5 * MINUTE_MS + STEP_MS);
         expect(kinds(sim)).toContain("valve_off_schedule");
+        expect(subjectsOf(sim, "valve_off_schedule")).toEqual([valveIdOf(A)]);
       });
     });
 
@@ -3126,6 +3139,81 @@ describe("simulator", () => {
 
       it("holds it while the room stays flat", () => {
         expect(kinds(plan().sim)).toContain("room_not_warming");
+      });
+
+      it("names the flat room", () => {
+        expect(subjectsOf(plan().sim, "room_not_warming")).toEqual(["r1"]);
+      });
+    });
+
+    describe("With the z2m link down 3 min and up 1 min, repeated for 40 min", () => {
+      const plan = once(() => {
+        const { sim } = build({ rooms: [{ id: "r1", valves: [[A, "trvzb"]] }], notify: true });
+        sim.step(STEP_MS);
+        let downTicks = 0;
+        const counting = (): boolean => {
+          if (kinds(sim).includes("link_down")) downTicks++;
+          return false;
+        };
+        for (let round = 0; round < 10; round++) {
+          sim.linkDown("z2m");
+          stepUntil(sim, sim.elapsed() + 3 * MINUTE_MS, counting);
+          sim.linkUp("z2m");
+          stepUntil(sim, sim.elapsed() + 1 * MINUTE_MS, counting);
+        }
+        return { sim, downTicks };
+      });
+
+      it("the problem comes and goes", () => {
+        expect(plan().downTicks).toBeGreaterThan(10);
+      });
+
+      it("no noticeShow is emitted", () => {
+        expect(noticesOf(plan().sim, "noticeShow")).toEqual([]);
+      });
+
+      it("no noticePush is emitted", () => {
+        expect(noticesOf(plan().sim, "noticePush")).toEqual([]);
+      });
+
+      it("no delivery is tried", () => {
+        expect(plan().sim.deliveries()).toEqual([]);
+      });
+    });
+
+    describe("With a shown notice, a restart while its problem lasts, then the problem clearing", () => {
+      const plan = once(() => {
+        const { sim } = build({ rooms: [{ id: "r1", valves: [[A, "trvzb"]] }], notify: true });
+        sim.step(STEP_MS);
+        sim.linkDown("z2m");
+        stepUntil(sim, sim.elapsed() + 8 * MINUTE_MS);
+        const shownBefore = noticesOf(sim, "noticeShow").length;
+        sim.restart();
+        stepUntil(sim, sim.elapsed() + 20 * MINUTE_MS);
+        const shownAfter = noticesOf(sim, "noticeShow").length;
+        const dismissedBefore = noticesOf(sim, "noticeDismiss").length;
+        sim.linkUp("z2m");
+        stepUntil(sim, sim.elapsed() + 5 * MINUTE_MS);
+        return { sim, shownBefore, shownAfter, dismissedBefore };
+      });
+
+      it("the show was delivered before the restart", () => {
+        const { sim, shownBefore } = plan();
+        expect(shownBefore).toBe(1);
+        expect(sim.deliveries().filter((d) => d.channel === "show" && d.ok)).toHaveLength(1);
+      });
+
+      it("no second noticeShow is emitted", () => {
+        const { shownBefore, shownAfter } = plan();
+        expect(shownAfter).toBe(shownBefore);
+      });
+
+      it("no noticeDismiss is emitted while the problem lasts", () => {
+        expect(plan().dismissedBefore).toBe(0);
+      });
+
+      it("a noticeDismiss is emitted once the problem clears", () => {
+        expect(noticesOf(plan().sim, "noticeDismiss")).toHaveLength(1);
       });
     });
 

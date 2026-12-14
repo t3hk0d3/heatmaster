@@ -1561,6 +1561,9 @@ function runHeat(plan: FaultPlan): ReadonlyMap<HeatId, readonly string[]> {
 
 // Notices (plan 4b) --------------------------------------------------------------------------------
 
+/** What the notice watch saw over every run of this file, so that the properties cannot pass idle. */
+const noticeActivity = { shows: 0, pushes: 0 };
+
 const SEVERITY_RANK = { warning: 0, error: 1, critical: 2 } as const;
 
 /**
@@ -1632,10 +1635,12 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
           if (delivered.has(effect.id)) {
             found("notices.restart", `${tag(effect.id)}: shown again after its delivery`);
           }
+          noticeActivity.shows++;
           shown.add(effect.id);
           break;
         }
         case "noticePush":
+          noticeActivity.pushes++;
           if (effect.problem.severity !== "critical") {
             found("notices.push", `${tag(effect.id)}: pushed at ${effect.problem.severity}`);
           }
@@ -1982,6 +1987,16 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
         "notices.restart",
       ]);
       propertyTest("no noticePush for a problem below critical", ["notices.push"]);
+      it(
+        "the runs emitted at least one noticeShow and one noticePush",
+        () => {
+          // The same plans as the properties above: the memo answers when they ran already.
+          holds(faultPlan(), [], reportOf);
+          expect(noticeActivity.shows).toBeGreaterThan(0);
+          expect(noticeActivity.pushes).toBeGreaterThan(0);
+        },
+        SLOW_MS,
+      );
     });
   });
 

@@ -171,12 +171,12 @@ export type ScheduleInput = Readonly<{
   mode: ValveMode | undefined;
   /**
    * The valve is on its week in `auto`, the week is confirmed, the model follows points, and it
-   * is not silent, held, frozen, overridden or inside a grace after a write.
+   * is not silent, held, frozen or overridden.
    */
   judged: boolean;
   /**
-   * A write grace is running: the report may be the echo of a write (a feed push, a thermostat
-   * write) or come before a week just written takes effect. The point is kept for a later tick.
+   * A write grace is running: the report may be the echo of a thermostat write or come before a
+   * week just written takes effect (a feed push does not defer). The point is kept for a later tick.
    */
   deferred: boolean;
   /** The newest message was not the valve's own: an echo of a feed push or another write. */

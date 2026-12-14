@@ -2258,8 +2258,9 @@ function runValve(
  * grace runs: its report was heard within `AUTO_SETTLE_MS` of (or before) the
  * newest thermostat write or within `SCHEDULE_SKEW_MS` of (or before) the newest schedule write.
  * A deferred tick keeps the due point and judges nothing. Feed pushes are no writes of a group, so
- * only their echoes count, and those do not defer. The graces are those the adapter was told before this tick (`ctx`): a
- * correction this tick writes is the answer to a miss, not a reason to excuse it.
+ * only their echoes count, and those do not defer. The graces are those the adapter was told
+ * before this tick (`ctx`): a correction this tick writes is the answer to a miss, not a reason
+ * to excuse it.
  */
 function scheduleSightOf(
   thermostat: ValveThermostat | undefined,
