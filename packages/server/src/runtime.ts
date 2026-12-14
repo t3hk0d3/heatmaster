@@ -881,8 +881,16 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
    * core plans from until a save holds them, so they retire as any other.
    */
   let unsavedNotices: NoticeState | undefined;
-  /** When the runtime started: the core's notice start grace counts from it (T10-4). */
-  let runtimeStartedAt = clock.nowMs();
+  /**
+   * When the runtime started, on the monotonic clock: the core's notice start grace counts from it
+   * (T10-4), so a wall clock set forward at boot does not end it (F7).
+   */
+  let runtimeStartedMono = clock.monoMs();
+  /**
+   * When the Home Assistant link last loaded again after a drop during this run (F2): Home
+   * Assistant may have restarted and lost its notifications. Undefined until a drop.
+   */
+  let haReloadedAt: number | undefined;
   /** The failure code last logged per notice call, until a call of that kind works again. */
   const noticeFailures = new Map<string, string>();
   const directAsks = new Map<string, number[]>();
@@ -1253,6 +1261,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     if (!started || stopping || at !== connection || ha?.up() !== true) return;
     if (!accept(accepted?.membership ?? stored?.membership)) return;
     acceptedLive = true;
+    if (at > 0) haReloadedAt = clock.nowMs();
     const membership = accepted?.membership;
     try {
       if (membership !== undefined) {
@@ -1415,10 +1424,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       [...roomSensors(readable?.config), ...extraSensors],
       nowMs,
     );
+    const house = houseInput();
     return {
       configState,
       stored: worldStored(),
-      house: houseInput(),
+      house,
       ledger,
       devices,
       links: linkStates(),
@@ -1439,7 +1449,9 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       heatOutputs: ha?.heatOutputs() ?? new Map(),
       noticeOutcomes: [...noticeOutcomes],
       notifyServices: ha?.notifyServices(),
-      startedAt: runtimeStartedAt,
+      startedAt: nowMs - (clock.monoMs() - runtimeStartedMono),
+      haReloadedAt,
+      runtimeProblems: ownProblems(house, readable),
     };
   }
 
@@ -1651,11 +1663,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const before = foldedNotices(saved?.notices);
     const plan = planNotices(
       runtimeProblems(houseInput(), readableStored()),
-      false,
+      "partial",
       before,
       given,
       stored?.config.settings.notifications ?? DEFAULT_NOTIFICATIONS,
-      ha?.notifyServices(),
+      { services: ha?.notifyServices(), reloadedAt: haReloadedAt },
       nowMs,
     );
     if (saved === undefined) {
@@ -2083,7 +2095,14 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     };
     if (outcome.stores.config === true || outcome.stores.ledger === true) refollow();
     tickError = undefined;
-    if (world.thermostats === undefined) await noticeOutsideCore();
+    if (world.thermostats === undefined) {
+      // As after a failed tick: a failure here is logged and does not fail the tick (T10).
+      try {
+        await noticeOutsideCore();
+      } catch (failure) {
+        log.error("the notices outside the core could not be planned", { error: String(failure) });
+      }
+    }
     notify();
   }
 
@@ -2244,15 +2263,40 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     return [
       ...(lastTick?.problems ?? []),
       ...storeProblems(),
-      ...(pacingUnreadableUntil !== undefined && clock.nowMs() < pacingUnreadableUntil
-        ? [problemPacingUnreadable()]
-        : []),
+      ...pacingProblems(),
       ...(tickError === undefined ? [] : [problemTickFailed()]),
-      // Label write problems belong to the live house: while the link is down or the config is
-      // unreadable no mirror runs that could clear them.
-      ...(house.kind === "live" && readable !== undefined ? (labelSync?.problems() ?? []) : []),
+      ...labelWriteProblems(house, readable),
       ...haLabelProblems(house, readable),
     ];
+  }
+
+  /**
+   * The problems the runtime raises itself that a tick plans notices for (I2): all but the last
+   * tick's and `tick_failed`, which a tick that runs has put right.
+   */
+  function ownProblems(house: HouseInput, readable: StoredConfig | undefined): Problem[] {
+    return [
+      ...storeProblems(),
+      ...pacingProblems(),
+      ...labelWriteProblems(house, readable),
+      ...haLabelProblems(house, readable),
+    ];
+  }
+
+  function pacingProblems(): Problem[] {
+    return pacingUnreadableUntil !== undefined && clock.nowMs() < pacingUnreadableUntil
+      ? [problemPacingUnreadable()]
+      : [];
+  }
+
+  /**
+   * Label write problems belong to the live house: while the link is down or the config is
+   * unreadable no mirror runs that could clear them.
+   */
+  function labelWriteProblems(house: HouseInput, readable: StoredConfig | undefined): Problem[] {
+    return house.kind === "live" && readable !== undefined
+      ? [...(labelSync?.problems() ?? [])]
+      : [];
   }
 
   function makeSnapshot(): Snapshot {
@@ -2516,7 +2560,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   return {
     async start() {
       if (started) return;
-      runtimeStartedAt = clock.nowMs();
+      runtimeStartedMono = clock.monoMs();
+      haReloadedAt = undefined;
       const loaded = await deps.configStore.load();
       configState = loaded.state;
       stored = loaded.stored;

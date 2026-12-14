@@ -83,7 +83,7 @@ import type {
   SeasonOffSettings,
   Weekday,
 } from "./model.ts";
-import { noticesComplete, planNotices } from "./notices.ts";
+import { noticeScope, planNotices } from "./notices.ts";
 import type { NoticeEffect, NoticeOutcome } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
@@ -272,7 +272,11 @@ export type BucketStart = Readonly<{
  * `ha:`); empty while the Home Assistant link is down (D26). `noticeOutcomes` are the deliveries
  * the server carried out since the last tick (plan 4b); `notifyServices` are the `notify.` services
  * Home Assistant offers (undefined: not known). `startedAt` is when the server started (epoch ms):
- * notices retire nothing in the first `NOTICE_START_GRACE_MS` (T10-4).
+ * notices retire nothing in the first `NOTICE_START_GRACE_MS` (T10-4). `haReloadedAt` is when the
+ * Home Assistant link last loaded again after a drop during this run (undefined: not since the
+ * start): a bell shown before it is shown again (F2). `runtimeProblems` are the problems the
+ * runtime raises itself (failed store writes, the pacing file, label writes): notices are planned
+ * for them as for the tick's own (I2), and they are not returned among the tick's problems.
  */
 export type World = Readonly<{
   configState: ConfigState;
@@ -296,6 +300,8 @@ export type World = Readonly<{
   noticeOutcomes: readonly NoticeOutcome[];
   notifyServices: ReadonlySet<string> | undefined;
   startedAt: number;
+  haReloadedAt: number | undefined;
+  runtimeProblems: readonly Problem[];
 }>;
 
 export type Effect =
@@ -3116,23 +3122,20 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     ...warmingStepped.problems,
     ...scheduleStepped.problems,
   ]);
-  // Notices are planned last, from the final problem list (plan 4b). They need the state file to
-  // keep what was tried; the config and the state must both be readable for the list to be whole.
+  // Notices are planned last, from the final problem list and the runtime's own (plan 4b, I2).
+  // They need the state file to keep what was tried; how much of the list they may act on is
+  // `noticeScope`'s (T10-4, F1).
+  const noticeProblems = [...problemList, ...world.runtimeProblems];
   const noticePlan =
     commit === undefined
       ? undefined
       : planNotices(
-          problemList,
-          noticesComplete(
-            !problemList.some((p) => p.kind === "config_unreadable"),
-            world.house,
-            world.startedAt,
-            nowMs,
-          ),
+          noticeProblems,
+          noticeScope(noticeProblems, world.house, world.startedAt, nowMs),
           commit.state.notices,
           world.noticeOutcomes,
           config?.settings.notifications ?? DEFAULT_NOTIFICATIONS,
-          world.notifyServices,
+          { services: world.notifyServices, reloadedAt: world.haReloadedAt },
           nowMs,
         );
   const thermostats =

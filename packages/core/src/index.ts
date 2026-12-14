@@ -404,10 +404,17 @@ export {
   NOTICE_RETRY_MS,
   NOTICE_START_GRACE_MS,
   noticeId,
-  noticesComplete,
+  noticeScope,
   planNotices,
 } from "./notices.ts";
-export type { NoticeEffect, NoticeEntry, NoticeOutcome, NoticeState } from "./notices.ts";
+export type {
+  NoticeEffect,
+  NoticeEntry,
+  NoticeLink,
+  NoticeOutcome,
+  NoticeScope,
+  NoticeState,
+} from "./notices.ts";
 export type {
   HeatNetworkStatus,
   HouseStatus,

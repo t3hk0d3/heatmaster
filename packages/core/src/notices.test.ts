@@ -6,13 +6,16 @@ import {
   NOTICE_RETRY_MS,
   NOTICE_START_GRACE_MS,
   noticeId,
-  noticesComplete,
+  noticeScope,
   planNotices,
 } from "./notices.ts";
-import type { NoticeEffect, NoticeOutcome, NoticeState } from "./notices.ts";
+import type { NoticeEffect, NoticeOutcome, NoticeScope, NoticeState } from "./notices.ts";
 import {
   problemConfigUnreadable,
   problemFrostFloor,
+  problemLedgerUnreadable,
+  problemLinkDown,
+  problemTransportUnusable,
   problemId,
   problemSensorStale,
   problemValveSilent,
@@ -37,7 +40,7 @@ type Step = Readonly<{
   problems: readonly Problem[];
 }>;
 
-/** One complete tick at `T0 + minutes`. */
+/** One tick at `T0 + minutes`, of scope whole unless given. */
 function plan(
   state: NoticeState,
   problems: readonly Problem[],
@@ -45,17 +48,21 @@ function plan(
   over: {
     settings?: NotificationSettings;
     outcomes?: readonly NoticeOutcome[];
-    complete?: boolean;
+    scope?: NoticeScope;
     services?: ReadonlySet<string> | undefined;
+    reloadedAt?: number;
   } = {},
 ): Step {
   return planNotices(
     problems,
-    over.complete ?? true,
+    over.scope ?? "whole",
     state,
     over.outcomes ?? [],
     over.settings ?? SETTINGS,
-    "services" in over ? over.services : undefined,
+    {
+      services: "services" in over ? over.services : undefined,
+      reloadedAt: over.reloadedAt,
+    },
     T0 + minutes * MINUTE_MS,
   );
 }
@@ -226,14 +233,14 @@ describe("notices", () => {
       });
     });
 
-    describe("With complete false and config_unreadable present past the delay", () => {
+    describe("With scope partial and config_unreadable present past the delay", () => {
       const CONFIG = problemConfigUnreadable();
       const CONFIG_ID = problemId(CONFIG);
       it("emits noticeShow for it", () => {
         let state = EMPTY_NOTICES;
         const effects: NoticeEffect[] = [];
         for (let minute = 0; minute <= 5; minute += 1) {
-          const step = plan(state, [CONFIG], minute, { complete: false });
+          const step = plan(state, [CONFIG], minute, { scope: "partial" });
           state = step.state;
           effects.push(...step.effects);
         }
@@ -241,14 +248,14 @@ describe("notices", () => {
       });
       it("dismisses no other shown problem that is missing, and keeps its entry", () => {
         const state = confirmed([SILENT]);
-        const step = plan(state, [CONFIG], 10, { complete: false });
+        const step = plan(state, [CONFIG], 10, { scope: "partial" });
         expect(step.effects).toEqual([]);
         expect(step.state.get(SILENT_ID)).toEqual(state.get(SILENT_ID));
       });
-      it("dismisses it once complete is true and it is absent", () => {
+      it("dismisses it once the scope is whole and it is absent", () => {
         let state = EMPTY_NOTICES;
         for (let minute = 0; minute <= 5; minute += 1) {
-          state = plan(state, [CONFIG], minute, { complete: false }).state;
+          state = plan(state, [CONFIG], minute, { scope: "partial" }).state;
         }
         const step = plan(state, [], 6);
         expect(step.effects).toEqual([{ kind: "noticeDismiss", id: noticeId(CONFIG_ID) }]);
@@ -275,7 +282,7 @@ describe("notices", () => {
       it("is applied", () => {
         const shown = run(EMPTY_NOTICES, [SILENT], 0, 5);
         const step = plan(shown.state, [], 6, {
-          complete: false,
+          scope: "partial",
           outcomes: [ok(noticeId(SILENT_ID), "show", 5)],
         });
         expect(step.effects).toEqual([]);
@@ -309,13 +316,117 @@ describe("notices", () => {
         expect(fall.state.get(FROST_ID)?.shownAt).toBeUndefined();
         expect(fall.state.get(FROST_ID)?.pushedAt).toBeDefined();
       });
-      it("and rising again later notifies again after delay", () => {
+      it("and rising again later shows and pushes again after delay, as a new occurrence", () => {
         const waiting = run(fall.state, [FROST], 11, 15, PUSH);
         expect(waiting.effects).toEqual([]);
         const due = plan(waiting.state, [FROST], 16, { settings: PUSH });
         expect(due.effects).toEqual([
           { kind: "noticeShow", id: noticeId(FROST_ID), problem: FROST },
+          {
+            kind: "noticePush",
+            id: noticeId(FROST_ID),
+            problem: FROST,
+            services: ["notify.a", "notify.b"],
+          },
         ]);
+      });
+      it("and clearing while at warning emits noticeClearPush for the push still out", () => {
+        const cleared = plan(fall.state, [], 11, { settings: PUSH });
+        expect(cleared.effects).toContainEqual({
+          kind: "noticeClearPush",
+          id: noticeId(FROST_ID),
+          services: ["notify.a", "notify.b"],
+        });
+      });
+    });
+
+    describe("With a critical shown and pushed, falling to error and rising to critical again", () => {
+      it("emits no second noticeShow and no second noticePush", () => {
+        const state = confirmed([FROST], PUSH);
+        const fall = plan(state, [frostAt("error")], 10, { settings: PUSH });
+        const rise = run(fall.state, [FROST], 11, 40, PUSH);
+        expect([...fall.effects, ...rise.effects]).toEqual([]);
+      });
+    });
+
+    describe("With scope present (a link down)", () => {
+      describe("With a shown and pushed problem missing from the list", () => {
+        const state = confirmed([FROST], PUSH);
+        const step = plan(state, [], 10, { settings: PUSH, scope: "present" });
+        it("emits nothing", () => {
+          expect(step.effects).toEqual([]);
+        });
+        it("keeps its entry", () => {
+          expect(step.state.get(FROST_ID)).toEqual(state.get(FROST_ID));
+        });
+      });
+      describe("With a critical problem present past the delay", () => {
+        it("emits noticeShow and noticePush", () => {
+          let state = EMPTY_NOTICES;
+          const effects: NoticeEffect[] = [];
+          for (let minute = 0; minute <= 5; minute += 1) {
+            const step = plan(state, [FROST], minute, { settings: PUSH, scope: "present" });
+            state = step.state;
+            effects.push(...step.effects);
+          }
+          expect(effects.map((effect) => effect.kind)).toEqual(["noticeShow", "noticePush"]);
+        });
+      });
+      describe("With the problem gone at the next whole tick", () => {
+        it("emits noticeDismiss and noticeClearPush", () => {
+          const state = confirmed([FROST], PUSH);
+          const blind = plan(state, [], 10, { settings: PUSH, scope: "present" });
+          const whole = plan(blind.state, [], 11, { settings: PUSH });
+          expect(whole.effects.map((effect) => effect.kind)).toEqual([
+            "noticeDismiss",
+            "noticeClearPush",
+          ]);
+        });
+      });
+      describe("With enabled false", () => {
+        it("emits nothing and keeps the entries", () => {
+          const state = confirmed([FROST], PUSH);
+          const step = plan(state, [FROST], 10, {
+            settings: { ...PUSH, enabled: false },
+            scope: "present",
+          });
+          expect(step.effects).toEqual([]);
+          expect(step.state).toBe(state);
+        });
+      });
+    });
+
+    describe("With a shown and pushed entry and Home Assistant reloaded after the show (F2)", () => {
+      const state = confirmed([FROST], PUSH);
+      const reloadedAt = T0 + 20 * MINUTE_MS;
+      const step = plan(state, [FROST], 21, { settings: PUSH, reloadedAt });
+      it("emits noticeShow again, and no noticePush", () => {
+        expect(step.effects).toEqual([
+          { kind: "noticeShow", id: noticeId(FROST_ID), problem: FROST },
+        ]);
+      });
+      it("emits nothing more once the show is confirmed", () => {
+        const done = plan(step.state, [FROST], 22, {
+          settings: PUSH,
+          reloadedAt,
+          outcomes: [ok(noticeId(FROST_ID), "show", 21)],
+        });
+        let current = done.state;
+        const effects: NoticeEffect[] = [...done.effects];
+        for (let minute = 23; minute <= 60; minute += 1) {
+          const next = plan(current, [FROST], minute, { settings: PUSH, reloadedAt });
+          current = next.state;
+          effects.push(...next.effects);
+        }
+        expect(effects).toEqual([]);
+      });
+    });
+
+    describe("With Home Assistant reloaded before the show", () => {
+      it("emits nothing", () => {
+        const state = confirmed([FROST], PUSH);
+        const step = plan(state, [FROST], 21, { settings: PUSH, reloadedAt: T0 + MINUTE_MS });
+        expect(step.effects).toEqual([]);
       });
     });
 
@@ -348,10 +459,10 @@ describe("notices", () => {
       });
     });
 
-    describe("With complete false and a shown problem missing from the list", () => {
+    describe("With scope partial and a shown problem missing from the list", () => {
       it("emits nothing and keeps the entry", () => {
         const state = confirmed([SILENT]);
-        const step = plan(state, [], 10, { complete: false });
+        const step = plan(state, [], 10, { scope: "partial" });
         expect(step.effects).toEqual([]);
         expect(step.state.get(SILENT_ID)).toEqual(state.get(SILENT_ID));
       });
@@ -459,32 +570,59 @@ function frostAt(severity: Problem["severity"]): Problem {
   return { ...FROST, severity };
 }
 
-describe("notices (start grace)", () => {
-  describe("noticesComplete", () => {
+describe("notices (scope)", () => {
+  describe("noticeScope", () => {
     const UNLINKED = { kind: "unlinked" } as const;
+    const LIVE = {
+      kind: "live",
+      membership: { rooms: new Map(), ignored: [] },
+      notInHa: [],
+    } as const;
     const NOT_LOADED = { kind: "frozen", membership: undefined, reason: "not_loaded" } as const;
     const DOWN = { kind: "frozen", membership: undefined, reason: "link_down" } as const;
     const T0 = 1_000_000_000;
+    const AFTER = T0 + NOTICE_START_GRACE_MS;
 
-    describe("With a whole list, loaded, the grace over", () => {
-      it("is true", () => {
-        expect(noticesComplete(true, UNLINKED, T0, T0 + NOTICE_START_GRACE_MS)).toBe(true);
-        expect(noticesComplete(true, DOWN, T0, T0 + NOTICE_START_GRACE_MS)).toBe(true);
+    describe("With no problem, loaded, the grace over", () => {
+      it("is whole", () => {
+        expect(noticeScope([], UNLINKED, T0, AFTER)).toBe("whole");
+        expect(noticeScope([STALE], LIVE, T0, AFTER)).toBe("whole");
       });
     });
     describe("Within the grace", () => {
-      it("is false", () => {
-        expect(noticesComplete(true, UNLINKED, T0, T0 + NOTICE_START_GRACE_MS - 1)).toBe(false);
+      it("is partial", () => {
+        expect(noticeScope([], UNLINKED, T0, AFTER - 1)).toBe("partial");
       });
     });
     describe("With the Home Assistant link not loaded since the start", () => {
-      it("is false", () => {
-        expect(noticesComplete(true, NOT_LOADED, T0, T0 + 2 * NOTICE_START_GRACE_MS)).toBe(false);
+      it("is partial", () => {
+        expect(noticeScope([], NOT_LOADED, T0, AFTER + NOTICE_START_GRACE_MS)).toBe("partial");
       });
     });
-    describe("With an incomplete list", () => {
-      it("is false", () => {
-        expect(noticesComplete(false, UNLINKED, T0, T0 + 2 * NOTICE_START_GRACE_MS)).toBe(false);
+    describe("With config_unreadable", () => {
+      it("is partial", () => {
+        expect(noticeScope([problemConfigUnreadable()], UNLINKED, T0, AFTER)).toBe("partial");
+      });
+    });
+    describe("With the house frozen as the Home Assistant link is down", () => {
+      it("is present", () => {
+        expect(noticeScope([], DOWN, T0, AFTER)).toBe("present");
+      });
+    });
+    describe("With a link_down problem", () => {
+      it("is present", () => {
+        expect(noticeScope([problemLinkDown("z2m")], LIVE, T0, AFTER)).toBe("present");
+      });
+    });
+    describe("With a transport_unusable problem", () => {
+      it("is present", () => {
+        const problem = problemTransportUnusable("z2m", "another_instance");
+        expect(noticeScope([problem], LIVE, T0, AFTER)).toBe("present");
+      });
+    });
+    describe("With ledger_unreadable", () => {
+      it("is present", () => {
+        expect(noticeScope([problemLedgerUnreadable()], LIVE, T0, AFTER)).toBe("present");
       });
     });
   });

@@ -974,10 +974,15 @@ const LIVING_SENSOR = "sensor.living";
 /**
  * Valve A managed in the living room, read by its room sensor. Network `a` is the house default,
  * with the output HEAT_OUTPUT and no on-delay, armed unless `armed` is false; network `n` has no
- * output; with `b`, network `b` has the output HEAT_OUTPUT_B.
+ * output; with `b`, network `b` has the output HEAT_OUTPUT_B. `push` lists the notify services.
  */
-function heatSeed(options: Readonly<{ armed?: boolean; b?: boolean }> = {}): Seed {
-  const config = raw({ rooms: [{ valves: [A], sensors: [ROOM_SENSOR] }] });
+function heatSeed(
+  options: Readonly<{ armed?: boolean; b?: boolean; push?: readonly string[] }> = {},
+): Seed {
+  const config = raw({
+    rooms: [{ valves: [A], sensors: [ROOM_SENSOR] }],
+    ...(options.push === undefined ? {} : { notifications: { push: [...options.push] } }),
+  });
   const document = {
     ...config,
     settings: { ...config.settings, heat_network: "a" },
@@ -5065,6 +5070,135 @@ describe("runtime", () => {
           expect(ha.notices()).toContainEqual({ service: "dismiss", id: LINK });
           expect(ha.pushes()).toContainEqual({ call: "clear", service: "notify.phone", tag: LINK });
         });
+      });
+    });
+
+    describe("a Home Assistant link drop (I1, F2)", () => {
+      const MISSING = "heatmaster_problem_heat_output_missing_entity_input_boolean_test_heat";
+      const pushesOf = (ha: StubHaLink, call: "push" | "clear") =>
+        ha.pushes().filter((p) => p.call === call && p.tag === MISSING);
+
+      /** Armed network a's output unavailable long enough to be shown, pushed and saved. */
+      async function notifiedOutput(): Promise<Rig & { stub: StubHaLink }> {
+        const stub = pushLink();
+        stub.setHeatOutput(HEAT_OUTPUT, "unavailable");
+        haSensor(stub, LIVING_SENSOR, 21, T);
+        const rig = await boot({ seed: heatSeed({ push: ["notify.phone"] }), ha: stub });
+        await inSync(rig, [A]);
+        await rig.advance(SHOWN_AFTER);
+        expect(creates(stub, MISSING)).toHaveLength(1);
+        expect(pushesOf(stub, "push")).toHaveLength(1);
+        await rig.advance(TICK_INTERVAL_MS);
+        return Object.assign(rig, { stub });
+      }
+
+      /** The link down for 30 min, its calls failing, `during` run, then back for 30 min. */
+      async function dropped(
+        rig: Rig & { stub: StubHaLink },
+        during?: () => void,
+      ): Promise<number> {
+        // As the real link: loaded once, it stays ready while down.
+        rig.stub.setReady(true);
+        rig.stub.setState("down");
+        rig.stub.failNotices("link_down");
+        rig.stub.failPushes("link_down");
+        rig.stub.emit({ kind: "link_down" });
+        await rig.advance(30 * MINUTE);
+        during?.();
+        const back = rig.stub.notices().length;
+        rig.stub.failNotices(undefined);
+        rig.stub.failPushes(undefined);
+        rig.stub.setState("up");
+        rig.stub.emit({ kind: "link_up" });
+        await rig.advance(30 * MINUTE);
+        return back;
+      }
+
+      describe("With the fault still present when the link is back", () => {
+        it("pushes no second time, shows the bell again once and dismisses nothing", async () => {
+          const rig = await notifiedOutput();
+          const back = await dropped(rig);
+          expect(pushesOf(rig.stub, "push")).toHaveLength(1);
+          expect(pushesOf(rig.stub, "clear")).toEqual([]);
+          const after = rig.stub
+            .notices()
+            .slice(back)
+            .filter((n) => n.id === MISSING);
+          expect(after.map((n) => n.service)).toEqual(["create"]);
+          expect(
+            rig.stub.notices().filter((n) => n.id === MISSING && n.service === "dismiss"),
+          ).toEqual([]);
+        });
+      });
+
+      describe("With the fault cleared during the outage", () => {
+        it("dismisses and clears the push once the link is back", async () => {
+          const rig = await notifiedOutput();
+          const back = await dropped(rig, () => {
+            rig.stub.setHeatOutput(HEAT_OUTPUT, "off");
+          });
+          const after = rig.stub.notices().slice(back);
+          expect(after).toContainEqual({ service: "dismiss", id: MISSING });
+          expect(pushesOf(rig.stub, "clear")).toEqual([
+            { call: "clear", service: "notify.phone", tag: MISSING },
+          ]);
+          expect(pushesOf(rig.stub, "push")).toHaveLength(1);
+        });
+      });
+    });
+
+    describe("a runtime problem (I2)", () => {
+      const FAILED = "heatmaster_problem_store_write_failed_system_heatmaster_pacing";
+
+      describe("With the pacing save failing for longer than the start grace and the delay", () => {
+        it("shows store_write_failed, and dismisses it once a save works", async () => {
+          const ha = createStubHaLink();
+          const rig = await boot({ ha, seed: managedSeed([A]), start: false });
+          rig.stores.fail.pacing = 1_000_000;
+          await rig.rt.start();
+          await rig.rt.settled();
+          await rig.advance(SHOWN_AFTER);
+          expect(creates(ha, FAILED)).toHaveLength(1);
+          rig.stores.fail.pacing = 0;
+          await rig.advance(2 * TICK_INTERVAL_MS);
+          expect(ha.notices()).toContainEqual({ service: "dismiss", id: FAILED });
+        });
+      });
+    });
+
+    describe("With the state file unreadable and its notices failing to plan (T10)", () => {
+      it("logs the failure, and the tick neither fails nor skips its listeners", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ ha, seed: { ...managedSeed([A]), state: "unreadable" } });
+        // The tick's World reads the services first; the notices planned after it read them next.
+        let calls = 0;
+        const services = ha.notifyServices;
+        Object.assign(ha, {
+          notifyServices: () => {
+            calls += 1;
+            if (calls === 2) throw new Error("services broke");
+            return services();
+          },
+        });
+        const heard = rig.snapshots.length;
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(calls).toBeGreaterThanOrEqual(2);
+        expect(rig.logs).toContain("error the notices outside the core could not be planned");
+        expect(rig.logs.some((line) => line.startsWith("error a tick failed"))).toBe(false);
+        expect(rig.snapshots.length).toBeGreaterThan(heard);
+      });
+    });
+
+    describe("a clock set forward after the start (F7)", () => {
+      it("does not end the start grace: the World's startedAt counts on the monotonic clock", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await rig.advance(TICK_INTERVAL_MS);
+        rig.clock.jump(3 * HOUR);
+        await rig.advance(TICK_INTERVAL_MS);
+        const world = tickWorlds.at(-1);
+        expect(world).toBeDefined();
+        if (world === undefined) return;
+        expect(world.now.epochMilliseconds - world.startedAt).toBeLessThan(NOTICE_START_GRACE_MS);
       });
     });
 

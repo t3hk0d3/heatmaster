@@ -333,6 +333,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   }
   /** When the `ha` link went down; read only while it is down. */
   let haLostAt: number | undefined;
+  /** When the `ha` link came back after a drop since the application started (F2). */
+  let haReloadedAt: number | undefined;
 
   let nowMs = startMs;
   let membership: AreaMembership = setup.membership ?? { rooms: new Map(), ignored: [] };
@@ -403,6 +405,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
 
   const startApplication = (): void => {
     startedAt = nowMs;
+    haReloadedAt = undefined;
     pendingOutcomes = [];
     configState = disk.config.state;
     stored = disk.config.state === "ok" ? disk.config.stored : undefined;
@@ -500,6 +503,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       noticeOutcomes,
       notifyServices: SIM_NOTIFY_SERVICES,
       startedAt,
+      haReloadedAt,
+      runtimeProblems: [],
     };
   };
 
@@ -777,6 +782,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       links[name] = false;
     },
     linkUp(name) {
+      if (name === "ha" && links.ha === false) haReloadedAt = nowMs;
       links[name] = true;
       pendingEvents.push({ kind: "link_up", transport: name });
     },

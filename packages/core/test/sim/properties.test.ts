@@ -38,7 +38,7 @@ import {
   vacationWeek,
   weekKey,
 } from "../../src/index.ts";
-import { SELF_REPORTING_KINDS, noticesComplete } from "../../src/notices.ts";
+import { SELF_REPORTING_KINDS, noticeScope } from "../../src/notices.ts";
 import { DEFAULT_NOTIFICATIONS } from "../../src/model.ts";
 import { Z2M_DAY_PAYLOAD, Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
 import {
@@ -1573,10 +1573,11 @@ const SEVERITY_RANK = { warning: 0, error: 1, critical: 2 } as const;
  * - notices.delay: no noticeShow for a problem present less than the delay, counted from its first
  *   appearance or its last rise in severity (a flapping problem never notifies, Review Focus 1);
  * - notices.restart: no noticeShow for a problem whose show was delivered (the outcome reached a
- *   tick) and not dismissed since, a restart in between included (the state file keeps the entry);
+ *   tick) and not dismissed since, a restart in between included (the state file keeps the entry),
+ *   unless Home Assistant loaded again after the delivery (F2: its bell is shown again);
  * - notices.push: no noticePush below critical.
- * A tick is complete when it reports none of the conditions that make its list incomplete and the
- * start grace is over (`noticesComplete`, T10-4). A show
+ * A tick's scope is `noticeScope`'s (T10-4, F1): a partial tick plans only the problems that report
+ * why it is partial, a present one every problem, and only a whole one retires. A show
  * whose outcome a restart lost is not "already shown": Heatmaster never learnt it was delivered.
  */
 function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
@@ -1589,12 +1590,9 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
     const nowMs = world.now.epochMilliseconds;
     const delayMs =
       world.stored?.config.settings.notifications.delayMs ?? DEFAULT_NOTIFICATIONS.delayMs;
-    const complete = noticesComplete(
-      !result.problems.some((p) => SELF_REPORTING_KINDS.includes(p.kind)),
-      world.house,
-      world.startedAt,
-      nowMs,
-    );
+    const scope = result.problems.some((p) => p.kind === "state_unreadable")
+      ? "partial"
+      : noticeScope(result.problems, world.house, world.startedAt, nowMs);
     const tag = (id: string): string => `${id} at ${String(Math.round(sim.elapsed() / 1000))}s`;
 
     // The problems now, by id, the most severe winning.
@@ -1606,11 +1604,12 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
         now.set(id, problem.severity);
       }
     }
-    // An incomplete tick plans only the problems that report why it is incomplete, and retires none.
+    // A partial tick plans only the problems that report why it is partial; only a whole one
+    // retires.
     const planned = new Map(
       [...now].filter(
         ([id]) =>
-          complete ||
+          scope !== "partial" ||
           result.problems.some((p) => problemId(p) === id && SELF_REPORTING_KINDS.includes(p.kind)),
       ),
     );
@@ -1620,7 +1619,7 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
         before === undefined || SEVERITY_RANK[severity] > SEVERITY_RANK[before.severity];
       present.set(id, { severity, since: risen ? nowMs : before.since });
     }
-    if (complete) {
+    if (scope === "whole") {
       for (const id of [...present.keys()]) if (!now.has(id)) present.delete(id);
     }
 
@@ -1634,11 +1633,16 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
         case "noticeShow": {
           const key = problemId(effect.problem);
           const entry = present.get(key);
-          if (entry === undefined || nowMs - entry.since < delayMs) {
+          const deliveredAt = delivered.get(effect.id);
+          const reshown =
+            deliveredAt !== undefined &&
+            world.haReloadedAt !== undefined &&
+            deliveredAt < world.haReloadedAt;
+          if (!reshown && (entry === undefined || nowMs - entry.since < delayMs)) {
             const age = entry === undefined ? "absent" : `${String((nowMs - entry.since) / 1000)}s`;
             found("notices.delay", `${tag(effect.id)}: shown after ${age}`);
           }
-          if (delivered.has(effect.id)) {
+          if (deliveredAt !== undefined && !reshown) {
             found("notices.restart", `${tag(effect.id)}: shown again after its delivery`);
           }
           noticeActivity.shows++;
@@ -1660,7 +1664,7 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
       }
     }
 
-    if (!complete) return;
+    if (scope !== "whole") return;
     for (const id of shown) {
       if (![...now.keys()].some((key) => noticeId(key) === id)) {
         found("notices.dismissed", `${tag(id)}: shown, its problem gone, not dismissed`);

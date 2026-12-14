@@ -4,8 +4,8 @@ import { problemId, problemNotifyServiceMissing } from "./status.ts";
 import type { Problem, ProblemKind, Severity } from "./status.ts";
 
 /**
- * What a problem's notice has done (plan 4b). `since` is when the problem reached its present
- * severity (a rise starts it anew); `shownAt` and `pushedAt` are when the bell notice and the push
+ * What a problem's notice has done (plan 4b). `since` is when the problem's present occurrence
+ * began (see `occurrenceSince`); `shownAt` and `pushedAt` are when the bell notice and the push
  * were confirmed delivered; `triedAt` is when a delivery was last emitted, so an undelivered one is
  * retried at most every `NOTICE_RETRY_MS`.
  */
@@ -47,19 +47,54 @@ export const NOTICE_RETRY_MS = 5 * 60 * 1000;
 export const NOTICE_START_GRACE_MS = 10 * 60 * 1000;
 
 /**
- * Whether a tick's problem list is whole enough to retire notices (T10-4): the list itself is
- * (`listComplete`), the Home Assistant link has loaded since the start (or none is configured),
- * and `NOTICE_START_GRACE_MS` has passed since `startedAt`.
+ * How much of a tick's problem list notices may act on (I1, F1):
+ * - `partial`: the list is not whole (the config cannot be read, the Home Assistant link has not
+ *   loaded since the start, or `NOTICE_START_GRACE_MS` has not passed since `startedAt`); only the
+ *   `SELF_REPORTING_KINDS` are planned and nothing is retired;
+ * - `present`: the list is whole, but blind to problems a link or the ledger would show (a link is
+ *   down, a transport unusable, the house frozen, or the ledger unreadable); every present problem
+ *   is planned, and nothing is retired, since an absent one may only be unseen;
+ * - `whole`: every present problem is planned, and every absent one retired.
  */
-export function noticesComplete(
-  listComplete: boolean,
+export type NoticeScope = "partial" | "present" | "whole";
+
+/** The kinds whose presence makes a whole list blind to other problems (`present`). */
+const BLINDING_KINDS: readonly ProblemKind[] = [
+  "link_down",
+  "transport_unusable",
+  "ledger_unreadable",
+];
+
+/** The scope of a tick's `problems` (see `NoticeScope`). */
+export function noticeScope(
+  problems: readonly Problem[],
   house: HouseInput,
   startedAt: number,
   nowMs: number,
-): boolean {
-  const haLoaded = house.kind !== "frozen" || house.reason !== "not_loaded";
-  return listComplete && haLoaded && nowMs - startedAt >= NOTICE_START_GRACE_MS;
+): NoticeScope {
+  const notLoaded = house.kind === "frozen" && house.reason === "not_loaded";
+  if (
+    notLoaded ||
+    nowMs - startedAt < NOTICE_START_GRACE_MS ||
+    problems.some((problem) => problem.kind === "config_unreadable")
+  ) {
+    return "partial";
+  }
+  const blind =
+    house.kind === "frozen" || problems.some((problem) => BLINDING_KINDS.includes(problem.kind));
+  return blind ? "present" : "whole";
 }
+
+/**
+ * What `planNotices` knows of the Home Assistant link: `services` are the `notify.` services it
+ * offers (undefined while unknown); `reloadedAt` is when it last loaded again after a drop during
+ * this run (undefined: not since the start). Home Assistant does not keep its notifications across
+ * its own restart, so a bell shown before `reloadedAt` is shown again (F2).
+ */
+export type NoticeLink = Readonly<{
+  services: ReadonlySet<string> | undefined;
+  reloadedAt: number | undefined;
+}>;
 
 /**
  * The kinds that report the conditions that make a problem list incomplete: they are planned even
@@ -139,26 +174,28 @@ function settled(state: NoticeState, next: Map<string, NoticeEntry>): NoticeStat
 /**
  * Turns a tick's problems into notice effects (plan 4b). An error or critical problem that lasts
  * `settings.delayMs` is shown, a critical one is also pushed to `settings.push`, and each is
- * dismissed or cleared when the problem goes (also when its delivery was only tried). An incomplete
- * tick plans only the `SELF_REPORTING_KINDS` problems and retires nothing. A
- * delivery is emitted again at most every `NOTICE_RETRY_MS` until an ok outcome arrives. The
- * returned `problems` list each configured push service `services` (the services Home Assistant
- * has, undefined while unknown) does not hold; those services are left out of the pushes.
- * Returns `state` itself when it did not change.
+ * dismissed or cleared when the problem goes (also when its delivery was only tried). What is
+ * planned and retired follows `scope` (`NoticeScope`). A problem falling to `warning` has its bell
+ * dismissed, and a later rise is a new occurrence: bell and push are due again after the delay
+ * (F4). A bell shown before `link.reloadedAt` is shown again, never pushed again (F2). A delivery
+ * is emitted again at most every `NOTICE_RETRY_MS` until an ok outcome arrives. The returned
+ * `problems` list each configured push service `link.services` does not hold; those services are
+ * left out of the pushes. Returns `state` itself when it did not change.
  */
 export function planNotices(
   problems: readonly Problem[],
-  complete: boolean,
+  scope: NoticeScope,
   state: NoticeState,
   outcomes: readonly NoticeOutcome[],
   settings: NotificationSettings,
-  services: ReadonlySet<string> | undefined,
+  link: NoticeLink,
   nowMs: number,
 ): Readonly<{
   state: NoticeState;
   effects: readonly NoticeEffect[];
   problems: readonly Problem[];
 }> {
+  const { services, reloadedAt } = link;
   const known =
     services === undefined ? settings.push : settings.push.filter((s) => services.has(s));
   const missing =
@@ -172,11 +209,10 @@ export function planNotices(
 
   const planProblem = (key: string, problem: Problem): void => {
     const before = entries.get(key);
-    const risen =
-      before === undefined || SEVERITY_RANK[problem.severity] > SEVERITY_RANK[before.severity];
+    const since = occurrenceSince(before, problem.severity, nowMs);
     let entry: NoticeEntry = {
       severity: problem.severity,
-      since: risen ? nowMs : before.since,
+      since,
       shownAt: before?.shownAt,
       pushedAt: before?.pushedAt,
       triedAt: before?.triedAt,
@@ -187,9 +223,12 @@ export function planNotices(
       entry = { ...entry, shownAt: undefined };
     }
     const due = nowMs - entry.since >= settings.delayMs;
-    const wantShow = due && problem.severity !== "warning" && entry.shownAt === undefined;
-    const wantPush =
-      due && problem.severity === "critical" && entry.pushedAt === undefined && known.length > 0;
+    const bellLost =
+      entry.shownAt === undefined || (reloadedAt !== undefined && entry.shownAt < reloadedAt);
+    const wantShow = due && problem.severity !== "warning" && bellLost;
+    // A push confirmed before this occurrence began belongs to an earlier one (F4).
+    const pushedNow = entry.pushedAt !== undefined && entry.pushedAt >= entry.since;
+    const wantPush = due && problem.severity === "critical" && !pushedNow && known.length > 0;
     const mayTry = entry.triedAt === undefined || nowMs - entry.triedAt >= NOTICE_RETRY_MS;
     if ((wantShow || wantPush) && mayTry) {
       if (wantShow) effects.push({ kind: "noticeShow", id, problem });
@@ -201,7 +240,7 @@ export function planNotices(
 
   // An incomplete list cannot say a problem is gone, but the problems that report the very
   // conditions that make it incomplete are still planned, and nothing is retired.
-  if (!complete) {
+  if (scope === "partial") {
     if (settings.enabled) {
       for (const [key, problem] of byId(problems)) {
         if (SELF_REPORTING_KINDS.includes(problem.kind)) planProblem(key, problem);
@@ -222,16 +261,38 @@ export function planNotices(
   };
 
   if (!settings.enabled) {
+    if (scope !== "whole") return { state: settled(state, entries), effects, problems: missing };
     for (const [key, entry] of entries) retire(key, entry);
     return { state: settled(state, new Map()), effects, problems: missing };
   }
 
   const present = byId(problems);
-  for (const [key, entry] of entries) {
-    if (present.has(key)) continue;
-    retire(key, entry);
-    entries.delete(key);
+  if (scope === "whole") {
+    for (const [key, entry] of entries) {
+      if (present.has(key)) continue;
+      retire(key, entry);
+      entries.delete(key);
+    }
   }
   for (const [key, problem] of present) planProblem(key, problem);
   return { state: settled(state, entries), effects, problems: missing };
+}
+
+/**
+ * When the occurrence of a problem now at `severity` began (F4). A new problem, a rise and a fall
+ * to `warning` begin one now; a fall above `warning` keeps it. A rise from `error` to `critical`
+ * keeps it too while the push of that occurrence is out (it rose, fell to `error` and rose again).
+ */
+function occurrenceSince(
+  before: NoticeEntry | undefined,
+  severity: Severity,
+  nowMs: number,
+): number {
+  if (before === undefined) return nowMs;
+  const rank = SEVERITY_RANK[severity];
+  const earlier = SEVERITY_RANK[before.severity];
+  if (rank < earlier) return severity === "warning" ? nowMs : before.since;
+  if (rank === earlier) return before.since;
+  const pushOut = before.pushedAt !== undefined && before.pushedAt >= before.since;
+  return before.severity === "error" && pushOut ? before.since : nowMs;
 }

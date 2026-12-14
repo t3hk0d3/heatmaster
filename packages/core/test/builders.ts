@@ -883,6 +883,8 @@ export function makeWorld(
     notifyServices: undefined,
     // Started long ago: the notice start grace is over.
     startedAt: 0,
+    haReloadedAt: undefined,
+    runtimeProblems: [],
     ...rest,
   };
 }

@@ -122,6 +122,7 @@ import type {
 } from "./settings.ts";
 import {
   problemFrostFloor,
+  problemStoreWriteFailed,
   problemRoomNotWarming,
   problemValveOffSchedule,
   problemHeatFailSafe,
@@ -790,6 +791,8 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           noticeOutcomes: [],
           notifyServices: undefined,
           startedAt: 0,
+          haReloadedAt: undefined,
+          runtimeProblems: [],
         };
         return { world, steps: r.steps };
       });
@@ -9672,6 +9675,83 @@ describe("control", () => {
         it("emits noticeDismiss", () => {
           expect(noticeKinds(result)).toEqual(["noticeDismiss"]);
         });
+      });
+    });
+
+    describe("With the Home Assistant link down and a shown entry whose problem is absent (I1)", () => {
+      const shown: NoticeEntry = {
+        ...sixMinutes,
+        shownAt: NOW - 2 * MINUTE_MS,
+        pushedAt: NOW - 2 * MINUTE_MS,
+        triedAt: NOW - 2 * MINUTE_MS,
+      };
+      const result = tick(
+        downWorld(shown, {
+          links: { z2m: true },
+          house: { kind: "frozen", membership: undefined, reason: "link_down" },
+        }),
+      );
+      it("emits no dismiss and no clear", () => {
+        expect(kindsOf(result.effects).filter((k) => k.startsWith("notice"))).toEqual([]);
+      });
+      it("keeps its entry", () => {
+        expect(result.thermostats?.notices.get(LINK_KEY)).toEqual(shown);
+      });
+    });
+
+    describe("With a runtime problem lasting past the delay (I2)", () => {
+      const FAILED = problemStoreWriteFailed("ledger");
+      const FAILED_KEY = "store_write_failed:system:heatmaster:ledger";
+      const waiting: NoticeEntry = { ...sixMinutes, severity: "error" };
+      const world = makeWorld({
+        runtimeProblems: [FAILED],
+        thermostats: { ...BUILDER_THERMOSTATS, notices: new Map([[FAILED_KEY, waiting]]) },
+      });
+      const result = tick(world);
+      it("emits noticeShow for it", () => {
+        expect(result.effects.filter((e) => e.kind === "noticeShow")).toEqual([
+          {
+            kind: "noticeShow",
+            id: "heatmaster_problem_store_write_failed_system_heatmaster_ledger",
+            problem: FAILED,
+          },
+        ]);
+      });
+      it("does not return it among the tick's problems", () => {
+        expect(problemsOf(result, "store_write_failed")).toEqual([]);
+      });
+      it("dismisses it once the runtime no longer raises it", () => {
+        const shown: NoticeEntry = {
+          ...waiting,
+          shownAt: NOW - MINUTE_MS,
+          triedAt: NOW - MINUTE_MS,
+        };
+        const gone = tick(
+          makeWorld({
+            thermostats: { ...BUILDER_THERMOSTATS, notices: new Map([[FAILED_KEY, shown]]) },
+          }),
+        );
+        expect(gone.effects.filter((e) => e.kind.startsWith("notice"))).toEqual([
+          {
+            kind: "noticeDismiss",
+            id: "heatmaster_problem_store_write_failed_system_heatmaster_ledger",
+          },
+        ]);
+      });
+    });
+
+    describe("With a shown entry and haReloadedAt after its show (F2)", () => {
+      const shown: NoticeEntry = {
+        ...sixMinutes,
+        shownAt: NOW - 3 * MINUTE_MS,
+        pushedAt: NOW - 3 * MINUTE_MS,
+        triedAt: NOW - 6 * MINUTE_MS,
+      };
+      const result = tick(downWorld(shown, { haReloadedAt: NOW - MINUTE_MS }));
+      it("emits noticeShow and no noticePush", () => {
+        expect(kindsOf(result.effects).filter((k) => k.startsWith("notice"))).toEqual([
+          "noticeShow",
+        ]);
       });
     });
 
