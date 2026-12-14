@@ -366,6 +366,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   const deliveries: SimDelivery[] = [];
   /** What the carried-out notices reported, for the next tick; lost when the application stops. */
   let pendingOutcomes: NoticeOutcome[] = [];
+  /** When the application last started: the notice start grace counts from it (T10-4). */
+  let startedAt = nowMs;
   const outputs: Record<HeatNet, { on: boolean; fault: OutputFault }> = {
     a: { on: false, fault: "ok" },
     b: { on: false, fault: "ok" },
@@ -400,6 +402,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
   };
 
   const startApplication = (): void => {
+    startedAt = nowMs;
     pendingOutcomes = [];
     configState = disk.config.state;
     stored = disk.config.state === "ok" ? disk.config.stored : undefined;
@@ -496,6 +499,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       heatOutputs: heatOutputReadings(haUp),
       noticeOutcomes,
       notifyServices: SIM_NOTIFY_SERVICES,
+      startedAt,
     };
   };
 

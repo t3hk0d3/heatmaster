@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_NOTIFICATIONS } from "./model.ts";
 import type { NotificationSettings } from "./model.ts";
-import { EMPTY_NOTICES, NOTICE_RETRY_MS, noticeId, planNotices } from "./notices.ts";
+import {
+  EMPTY_NOTICES,
+  NOTICE_RETRY_MS,
+  NOTICE_START_GRACE_MS,
+  noticeId,
+  noticesComplete,
+  planNotices,
+} from "./notices.ts";
 import type { NoticeEffect, NoticeOutcome, NoticeState } from "./notices.ts";
 import {
   problemConfigUnreadable,
@@ -451,3 +458,34 @@ describe("notices", () => {
 function frostAt(severity: Problem["severity"]): Problem {
   return { ...FROST, severity };
 }
+
+describe("notices (start grace)", () => {
+  describe("noticesComplete", () => {
+    const UNLINKED = { kind: "unlinked" } as const;
+    const NOT_LOADED = { kind: "frozen", membership: undefined, reason: "not_loaded" } as const;
+    const DOWN = { kind: "frozen", membership: undefined, reason: "link_down" } as const;
+    const T0 = 1_000_000_000;
+
+    describe("With a whole list, loaded, the grace over", () => {
+      it("is true", () => {
+        expect(noticesComplete(true, UNLINKED, T0, T0 + NOTICE_START_GRACE_MS)).toBe(true);
+        expect(noticesComplete(true, DOWN, T0, T0 + NOTICE_START_GRACE_MS)).toBe(true);
+      });
+    });
+    describe("Within the grace", () => {
+      it("is false", () => {
+        expect(noticesComplete(true, UNLINKED, T0, T0 + NOTICE_START_GRACE_MS - 1)).toBe(false);
+      });
+    });
+    describe("With the Home Assistant link not loaded since the start", () => {
+      it("is false", () => {
+        expect(noticesComplete(true, NOT_LOADED, T0, T0 + 2 * NOTICE_START_GRACE_MS)).toBe(false);
+      });
+    });
+    describe("With an incomplete list", () => {
+      it("is false", () => {
+        expect(noticesComplete(false, UNLINKED, T0, T0 + 2 * NOTICE_START_GRACE_MS)).toBe(false);
+      });
+    });
+  });
+});

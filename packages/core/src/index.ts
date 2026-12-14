@@ -399,7 +399,14 @@ export {
   valveSync,
   valveSyncReason,
 } from "./status.ts";
-export { EMPTY_NOTICES, NOTICE_RETRY_MS, noticeId, planNotices } from "./notices.ts";
+export {
+  EMPTY_NOTICES,
+  NOTICE_RETRY_MS,
+  NOTICE_START_GRACE_MS,
+  noticeId,
+  noticesComplete,
+  planNotices,
+} from "./notices.ts";
 export type { NoticeEffect, NoticeEntry, NoticeOutcome, NoticeState } from "./notices.ts";
 export type {
   HeatNetworkStatus,

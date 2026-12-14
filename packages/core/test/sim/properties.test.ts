@@ -38,7 +38,7 @@ import {
   vacationWeek,
   weekKey,
 } from "../../src/index.ts";
-import { SELF_REPORTING_KINDS } from "../../src/notices.ts";
+import { SELF_REPORTING_KINDS, noticesComplete } from "../../src/notices.ts";
 import { DEFAULT_NOTIFICATIONS } from "../../src/model.ts";
 import { Z2M_DAY_PAYLOAD, Z2M_KEYS } from "../../src/profiles/sonoff-codec.ts";
 import {
@@ -1575,7 +1575,8 @@ const SEVERITY_RANK = { warning: 0, error: 1, critical: 2 } as const;
  * - notices.restart: no noticeShow for a problem whose show was delivered (the outcome reached a
  *   tick) and not dismissed since, a restart in between included (the state file keeps the entry);
  * - notices.push: no noticePush below critical.
- * A tick is complete when it reports none of the conditions that make its list incomplete. A show
+ * A tick is complete when it reports none of the conditions that make its list incomplete and the
+ * start grace is over (`noticesComplete`, T10-4). A show
  * whose outcome a restart lost is not "already shown": Heatmaster never learnt it was delivered.
  */
 function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
@@ -1588,7 +1589,12 @@ function watchNotices(rig: Rig, found: (id: Id, text: string) => void): void {
     const nowMs = world.now.epochMilliseconds;
     const delayMs =
       world.stored?.config.settings.notifications.delayMs ?? DEFAULT_NOTIFICATIONS.delayMs;
-    const complete = !result.problems.some((p) => SELF_REPORTING_KINDS.includes(p.kind));
+    const complete = noticesComplete(
+      !result.problems.some((p) => SELF_REPORTING_KINDS.includes(p.kind)),
+      world.house,
+      world.startedAt,
+      nowMs,
+    );
     const tag = (id: string): string => `${id} at ${String(Math.round(sim.elapsed() / 1000))}s`;
 
     // The problems now, by id, the most severe winning.

@@ -97,7 +97,7 @@ import type {
   Weekday,
   WindowSettings,
 } from "./model.ts";
-import { EMPTY_NOTICES } from "./notices.ts";
+import { EMPTY_NOTICES, NOTICE_START_GRACE_MS } from "./notices.ts";
 import type { NoticeEntry } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, newState } from "./observation.ts";
 import type { Decoded, DeviceState } from "./observation.ts";
@@ -789,6 +789,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           heatOutputs: new Map(),
           noticeOutcomes: [],
           notifyServices: undefined,
+          startedAt: 0,
         };
         return { world, steps: r.steps };
       });
@@ -9618,6 +9619,59 @@ describe("control", () => {
       const result = tick(downWorld(undefined, { thermostats: undefined }));
       it("emits no notice effect", () => {
         expect(kindsOf(result.effects).filter((k) => k.startsWith("notice"))).toEqual([]);
+      });
+    });
+
+    describe("In the start grace (T10-4)", () => {
+      const shown: NoticeEntry = {
+        ...sixMinutes,
+        shownAt: NOW - 2 * MINUTE_MS,
+        pushedAt: NOW - 2 * MINUTE_MS,
+        triedAt: NOW - 2 * MINUTE_MS,
+      };
+      const savedOf = (result: ReturnType<typeof tick>): NoticeEntry | undefined =>
+        result.thermostats?.notices.get(LINK_KEY);
+      const noticeKinds = (result: ReturnType<typeof tick>): string[] =>
+        kindsOf(result.effects).filter((k) => k.startsWith("notice"));
+      const justStarted = { startedAt: NOW - NOTICE_START_GRACE_MS + MINUTE_MS };
+
+      describe("With a saved shown entry whose problem is present", () => {
+        const result = tick(downWorld(shown, justStarted));
+        it("emits nothing for it", () => {
+          expect(noticeKinds(result)).toEqual([]);
+        });
+        it("keeps its entry", () => {
+          expect(savedOf(result)).toEqual(shown);
+        });
+      });
+
+      describe("With a saved shown entry whose problem is gone", () => {
+        const result = tick(downWorld(shown, { ...justStarted, links: { z2m: true } }));
+        it("emits no dismiss and no clear", () => {
+          expect(noticeKinds(result)).toEqual([]);
+        });
+        it("keeps its entry", () => {
+          expect(savedOf(result)).toEqual(shown);
+        });
+      });
+
+      describe("With the Home Assistant link not loaded since the start, after the grace", () => {
+        const result = tick(
+          downWorld(shown, {
+            links: { z2m: true },
+            house: { kind: "frozen", membership: undefined, reason: "not_loaded" },
+          }),
+        );
+        it("emits no dismiss", () => {
+          expect(noticeKinds(result)).toEqual([]);
+        });
+      });
+
+      describe("With the grace over and the problem gone", () => {
+        const result = tick(downWorld(shown, { links: { z2m: true } }));
+        it("emits noticeDismiss", () => {
+          expect(noticeKinds(result)).toEqual(["noticeDismiss"]);
+        });
       });
     });
 

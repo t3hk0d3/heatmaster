@@ -881,6 +881,8 @@ export function makeWorld(
     heatOutputs: new Map(),
     noticeOutcomes: [],
     notifyServices: undefined,
+    // Started long ago: the notice start grace is over.
+    startedAt: 0,
     ...rest,
   };
 }

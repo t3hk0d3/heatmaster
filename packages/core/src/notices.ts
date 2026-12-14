@@ -1,3 +1,4 @@
+import type { HouseInput } from "./house.ts";
 import type { NotificationSettings } from "./model.ts";
 import { problemId, problemNotifyServiceMissing } from "./status.ts";
 import type { Problem, ProblemKind, Severity } from "./status.ts";
@@ -38,6 +39,27 @@ export type NoticeEffect =
 
 /** An undelivered notice is emitted again after this long. */
 export const NOTICE_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * After a start the problem list is not whole until this long has passed: the problems that need
+ * Home Assistant's states, the sensors or the valves' reports come in over the first minutes.
+ */
+export const NOTICE_START_GRACE_MS = 10 * 60 * 1000;
+
+/**
+ * Whether a tick's problem list is whole enough to retire notices (T10-4): the list itself is
+ * (`listComplete`), the Home Assistant link has loaded since the start (or none is configured),
+ * and `NOTICE_START_GRACE_MS` has passed since `startedAt`.
+ */
+export function noticesComplete(
+  listComplete: boolean,
+  house: HouseInput,
+  startedAt: number,
+  nowMs: number,
+): boolean {
+  const haLoaded = house.kind !== "frozen" || house.reason !== "not_loaded";
+  return listComplete && haLoaded && nowMs - startedAt >= NOTICE_START_GRACE_MS;
+}
 
 /**
  * The kinds that report the conditions that make a problem list incomplete: they are planned even

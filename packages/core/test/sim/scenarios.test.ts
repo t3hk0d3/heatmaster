@@ -4,6 +4,7 @@ import {
   BUCKET,
   DEFAULT_HEAT_OUTPUT,
   HEAT_OUTPUT_REPEAT_MS,
+  NOTICE_START_GRACE_MS,
   NOT_HOLDING_AFTER,
   REFILL_MS,
   SCHEDULE,
@@ -3184,7 +3185,8 @@ describe("simulator", () => {
     describe("With a shown notice, a restart while its problem lasts, then the problem clearing", () => {
       const plan = once(() => {
         const { sim } = build({ rooms: [{ id: "r1", valves: [[A, "trvzb"]] }], notify: true });
-        sim.step(STEP_MS);
+        // Past the start grace: notices retire nothing before it (T10-4).
+        stepUntil(sim, sim.elapsed() + NOTICE_START_GRACE_MS);
         sim.linkDown("z2m");
         stepUntil(sim, sim.elapsed() + 8 * MINUTE_MS);
         const shownBefore = noticesOf(sim, "noticeShow").length;
@@ -3224,7 +3226,8 @@ describe("simulator", () => {
           rooms: [{ id: "r1", valves: [[A, "trvzb"]] }],
           notify: true,
         });
-        sim.step(STEP_MS);
+        // Past the start grace: notices retire nothing before it (T10-4).
+        stepUntil(sim, sim.elapsed() + NOTICE_START_GRACE_MS);
         const downAt = sim.elapsed();
         sim.linkDown("z2m");
         sim.failNotices(true);

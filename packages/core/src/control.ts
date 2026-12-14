@@ -83,7 +83,7 @@ import type {
   SeasonOffSettings,
   Weekday,
 } from "./model.ts";
-import { planNotices } from "./notices.ts";
+import { noticesComplete, planNotices } from "./notices.ts";
 import type { NoticeEffect, NoticeOutcome } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
@@ -271,7 +271,8 @@ export type BucketStart = Readonly<{
  * configured). `heatOutputs` holds the heat output entities' states, keyed by entity id (without
  * `ha:`); empty while the Home Assistant link is down (D26). `noticeOutcomes` are the deliveries
  * the server carried out since the last tick (plan 4b); `notifyServices` are the `notify.` services
- * Home Assistant offers (undefined: not known).
+ * Home Assistant offers (undefined: not known). `startedAt` is when the server started (epoch ms):
+ * notices retire nothing in the first `NOTICE_START_GRACE_MS` (T10-4).
  */
 export type World = Readonly<{
   configState: ConfigState;
@@ -294,6 +295,7 @@ export type World = Readonly<{
   heatOutputs: ReadonlyMap<string, HeatOutputReading>;
   noticeOutcomes: readonly NoticeOutcome[];
   notifyServices: ReadonlySet<string> | undefined;
+  startedAt: number;
 }>;
 
 export type Effect =
@@ -3121,7 +3123,12 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       ? undefined
       : planNotices(
           problemList,
-          !problemList.some((p) => p.kind === "config_unreadable"),
+          noticesComplete(
+            !problemList.some((p) => p.kind === "config_unreadable"),
+            world.house,
+            world.startedAt,
+            nowMs,
+          ),
           commit.state.notices,
           world.noticeOutcomes,
           config?.settings.notifications ?? DEFAULT_NOTIFICATIONS,
