@@ -140,8 +140,7 @@ export function roomHeatRequest(
   }
 
   const runningSince = new Map<string, number>();
-  for (const valve of live) {
-    if (valve.running !== true || implausible.includes(valve.valveId)) continue;
+  for (const valve of runningValves(input.temperature, input.valves)) {
     const since = memory.runningSince.get(valve.valveId) ?? nowMs;
     runningSince.set(valve.valveId, since);
     const heating = heldOff === undefined && nowMs - since >= settings.runningDebounceMs;
@@ -166,6 +165,19 @@ function judgedTemperature(
   if (readings.length === 0) return undefined;
   const sum = readings.reduce((total, reading) => total + reading, 0);
   return roundHalfUp(sum / readings.length, JUDGED_STEP_C);
+}
+
+/**
+ * The valves of `valves` whose running state counts (Amendment 0.8.1): live, running, and not
+ * implausible against the room's fresh temperature `room` (undefined: none).
+ */
+export function runningValves(
+  room: number | undefined,
+  valves: readonly HeatValveInput[],
+): readonly HeatValveInput[] {
+  const live = valves.filter((valve) => valve.liveness === "live");
+  const implausible = implausibleValves(room, live);
+  return live.filter((valve) => valve.running === true && !implausible.includes(valve.valveId));
 }
 
 /**

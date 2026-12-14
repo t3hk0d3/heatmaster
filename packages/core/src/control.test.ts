@@ -1901,6 +1901,16 @@ describe("control", () => {
         const recent = withVm(lost, { ...vmOf(lost), feedAt: pushedAt, lastPushAt: pushedAt });
         expect(kindsOf(valveEffects(tick(recent)))).not.toContain("pushTemperature");
       });
+      it("pushes once the spacing allows when the spacing blocked the first tick (F5)", () => {
+        const lost = lostAfter(base, MINUTE_MS);
+        const pushedAt = nowOf(lost) - MINUTE_MS;
+        const recent = withVm(lost, { ...vmOf(lost), feedAt: pushedAt, lastPushAt: pushedAt });
+        const blocked = tick(recent);
+        expect(kindsOf(valveEffects(blocked))).not.toContain("pushTemperature");
+        const spaced = lostAfter(next(recent, blocked, gap), 0);
+        expect(gap + MINUTE_MS).toBeLessThan(HEARTBEAT_MS);
+        expect(kindsOf(valveEffects(tick(spaced)))).toContain("pushTemperature");
+      });
       it("pushes once, not on every tick while it stays lost", () => {
         const first = tick(lostAfter(base, gap));
         const world = lostAfter(next(base, first, gap), 0);
@@ -10168,7 +10178,7 @@ describe("control", () => {
     /** A room at 19.1 °C whose valves run, with a window of `since` kept in memory. */
     function warmingWorld(
       options: {
-        valves?: readonly { id: string; running?: boolean }[];
+        valves?: readonly HeatValve[];
         networks?: readonly HeatNetwork[];
         houseNetwork?: string;
         outputs?: Readonly<Record<string, HeatOutputReading["state"]>>;
@@ -10236,6 +10246,21 @@ describe("control", () => {
           since: NOW_MS,
           startC: 19.1,
         });
+      });
+    });
+    describe("With a silent valve whose last report says running (F8)", () => {
+      const result = tick(
+        warmingWorld({ valves: [{ id: HV1, running: true, heardAgoMs: 3 * HOUR }] }),
+      );
+      it("raises no room_not_warming and drops the window", () => {
+        expect(notWarming(result)).toEqual([]);
+        expect(result.memory.health.warming.size).toBe(0);
+      });
+    });
+    describe("With a running valve whose own reading is implausible (F8)", () => {
+      const result = tick(warmingWorld({ valves: [{ id: HV1, running: true, local: 5 }] }));
+      it("raises no room_not_warming", () => {
+        expect(notWarming(result)).toEqual([]);
       });
     });
     describe("With no valve running", () => {

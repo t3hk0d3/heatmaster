@@ -1879,7 +1879,7 @@ describe("render", () => {
   });
 
   describe("renderRooms valve sync reason", () => {
-    const rowOf = (valve: Partial<ValveView>): string =>
+    const rowElement = (valve: Partial<ValveView>): Element | null =>
       renderRooms(
         stateView({
           rooms: [roomView({ valveIds: [ID] })],
@@ -1887,7 +1887,8 @@ describe("render", () => {
         }),
         "en",
         t,
-      ).querySelector(".valve")?.textContent ?? "";
+      ).querySelector(".valve");
+    const rowOf = (valve: Partial<ValveView>): string => rowElement(valve)?.textContent ?? "";
     describe("With a valve pending for budget", () => {
       it("shows its sync and the waiting_for_budget phrase", () => {
         const out = rowOf({ sync: "pending", syncReason: "waiting_for_budget" });
@@ -1897,9 +1898,9 @@ describe("render", () => {
     });
     describe("With an in_sync valve", () => {
       it("shows no reason", () => {
-        const out = rowOf({ sync: "in_sync" });
-        expect(out).not.toContain(en["sync_reason.waiting_for_budget"]);
-        expect(out.includes("sync_reason")).toBe(false);
+        const row = rowElement({ sync: "in_sync" });
+        expect(row).not.toBeNull();
+        expect(row?.querySelector(".valve-sync-reason")).toBeNull();
       });
     });
   });

@@ -2025,6 +2025,15 @@ describe("validation", () => {
         }
       });
     });
+    describe('With push ["notify.a", "notify.a"] (F6)', () => {
+      it("reports notify_service_duplicate at settings.notifications.push[1]", () => {
+        expectIssue(
+          withNotifications({ push: ["notify.a", "notify.a"] }),
+          "notify_service_duplicate",
+          "settings.notifications.push[1]",
+        );
+      });
+    });
     describe("With an unknown key under notifications", () => {
       it("reports key_unknown, as other sections do", () => {
         expectIssue(

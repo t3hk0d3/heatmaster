@@ -3135,7 +3135,8 @@ describe("simulator", () => {
       it("raises room_not_warming after 60 min", () => {
         const { first } = plan();
         expect(first).toBeGreaterThanOrEqual(60 * MINUTE_MS);
-        expect(first).toBeLessThanOrEqual(60 * MINUTE_MS + 2 * STEP_MS);
+        // The window opens once the valve is heard: an unheard valve's running does not count (F8).
+        expect(first).toBeLessThanOrEqual(60 * MINUTE_MS + 3 * STEP_MS);
       });
 
       it("holds it while the room stays flat", () => {

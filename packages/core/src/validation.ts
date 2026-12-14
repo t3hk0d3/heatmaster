@@ -1234,6 +1234,8 @@ function parseNotifications(report: Report, path: string, value: unknown): Notif
           "type_invalid",
           "expected a notify service such as notify.mobile_app_phone",
         );
+      } else if (push.includes(item)) {
+        report(itemPath, "notify_service_duplicate", `"${item}" is listed twice`);
       } else push.push(item);
     });
   } else if (rawPush !== undefined) typeInvalid(report, at(path, "push"), "a list");

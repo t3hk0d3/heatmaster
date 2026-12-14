@@ -28,7 +28,7 @@ import {
 } from "./health.ts";
 import type { ScheduleCheck, Warming } from "./health.ts";
 import { FEED_LOST_AFTER_MS, pushDue, pushed, stopped, trackRoom, wantedSource } from "./feed.ts";
-import { EMPTY_ROOM_HEAT, roomHeatRequest } from "./heat-demand.ts";
+import { EMPTY_ROOM_HEAT, roomHeatRequest, runningValves } from "./heat-demand.ts";
 import type {
   HeatHeldOff,
   HeatRequest,
@@ -1901,6 +1901,18 @@ function withFeedLost(vm: ValveMemory, state: DeviceState | undefined, nowMs: nu
   return { ...vm, feedLostSince: lost ? (vm.feedLostSince ?? nowMs) : undefined };
 }
 
+/**
+ * Whether a push went out since the valve's feed was lost (F5): until one has, a lost feed pushes
+ * as soon as the feed's spacing allows.
+ */
+function pushedSinceLost(vm: ValveMemory): boolean {
+  return (
+    vm.feedLostSince !== undefined &&
+    vm.lastPushAt !== undefined &&
+    vm.lastPushAt >= vm.feedLostSince
+  );
+}
+
 function valveLiveness(
   world: World,
   valveId: string,
@@ -2076,7 +2088,7 @@ function runValve(
       roomTemperature,
       ctx.config.settings.externalWriteIntervalMs,
       nowMs,
-      state.readings.feedLost === true && vm.feedLostSince === undefined,
+      state.readings.feedLost === true && !pushedSinceLost(vm),
     )
   ) {
     push = { kind: "pushTemperature", valveId, celsius: roomTemperature };
@@ -2371,10 +2383,11 @@ function heatValves(
 }
 
 /**
- * The warming check for every planned room (plan 4b, check 3): each room's window stepped by its
- * valves' `running` readings. A room is judged unless it has a window opening, is off, is held by
- * its season, has no temperature, or a network of its valves has outputs and is decided off.
- * Rooms that are no longer planned lose their window.
+ * The warming check for every planned room (plan 4b, check 3): each room's window stepped by the
+ * `running` readings of its live valves whose own reading is plausible (`runningValves`, F8). A
+ * room is judged unless it has a window opening, is off, is held by its season, has no
+ * temperature, or a network of its valves has outputs and is decided off. Rooms that are no longer
+ * planned lose their window.
  */
 function stepWarming(
   world: World,
@@ -2390,9 +2403,9 @@ function stepWarming(
   const problems: Problem[] = [];
   for (const [roomId, plan] of plans) {
     const managed = plan.room.valves.filter(({ valveId }) => kinds.get(valveId) === "managed");
-    const running = managed.some(
-      ({ valveId }) => world.devices.get(valveId)?.state?.readings.running === true,
-    );
+    // As the heat request reads them: a silent or implausible valve's running state does not count.
+    const running =
+      runningValves(plan.temperature.value, heatValves(world, plan, kinds, statuses)).length > 0;
     const offBoiler = managed.some(({ valveId }) => {
       const network = statuses.get(valveId)?.heatNetwork;
       return network !== undefined && decidedOff.has(network);
