@@ -12,9 +12,9 @@ import {
   makeState,
   makeWorld,
 } from "../test/builders.ts";
-import { ChangeRefused } from "./change.ts";
-import type { ChangeRefusedCode } from "./change.ts";
-import type { DeviceView, Effect, World } from "./control.ts";
+import { ChangeRefused } from "./refusal.ts";
+import type { ChangeRefusedCode } from "./refusal.ts";
+import type { DeviceView, Effect, World } from "./control/world.ts";
 import { membershipFrom } from "./house.ts";
 import type { AreaMembership, HouseInput } from "./house.ts";
 import { acceptUnknownOriginals, reconcile } from "./join.ts";

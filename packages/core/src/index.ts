@@ -477,26 +477,28 @@ export {
   THERMOSTAT_SETTLE_MS,
   candidates,
   confirmedWeek,
-  isObservable,
-  isThermostatWrite,
   preview,
   roomVacation,
   roomWeek,
   tick,
+} from "./control.ts";
+export type { RoomVacation } from "./control.ts";
+export {
+  isObservable,
+  isThermostatWrite,
   transportFaulted,
   transportOf,
   transportUsable,
-} from "./control.ts";
+} from "./control/world.ts";
 export type {
   BucketStart,
   DeviceView,
   Effect,
   PlannedWrite,
-  RoomVacation,
   Selection,
   TickResult,
   World,
-} from "./control.ts";
+} from "./control/world.ts";
 export {
   EMPTY_THERMOSTAT_STATE,
   SCHEDULE,
@@ -547,9 +549,9 @@ export {
   scheduledAuto,
 } from "./adopt.ts";
 export type { Adoption, AdoptInput, JudgedValve, PersonChange } from "./adopt.ts";
+export { ChangeRefused } from "./refusal.ts";
+export type { ChangeRefusedCode } from "./refusal.ts";
 export {
-  ChangeRefused,
-  capture,
   forgetValve,
   planChange,
   restoreValve,
@@ -558,16 +560,9 @@ export {
   withHeatNetworkArmed,
   withHold,
 } from "./change.ts";
-export type {
-  Capture,
-  ChangeOptions,
-  ChangePlan,
-  ChangeRefusedCode,
-  ContactInfo,
-  SensorInfo,
-} from "./change.ts";
-export { acceptUnknownOriginals, reconcile } from "./join.ts";
-export type { Pending, PendingReason, Reconciliation } from "./join.ts";
+export type { ChangeOptions, ChangePlan, ContactInfo, SensorInfo } from "./change.ts";
+export { acceptUnknownOriginals, capture, reconcile } from "./join.ts";
+export type { Capture, Pending, PendingReason, Reconciliation } from "./join.ts";
 export { PROFILES, findProfile, validateProfile } from "./profiles/index.ts";
 export type { Binding, Profile } from "./profiles/index.ts";
 export { TRVZB_SPEC, TRVZB_THERMOSTAT } from "./profiles/sonoff-trvzb.ts";

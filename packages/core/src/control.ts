@@ -45,25 +45,35 @@ import {
   heatOutputStep,
   inputsStale,
 } from "./heat-output.ts";
-import type {
-  HeatNetworkMemory,
-  HeatOutputReading,
-  HeatOutputState,
-  OutputMemory,
-} from "./heat-output.ts";
+import type { HeatNetworkMemory, HeatOutputState, OutputMemory } from "./heat-output.ts";
 import { roomOfValves, roomsOf } from "./house.ts";
-import type { HouseInput } from "./house.ts";
 import { houseHoldStep, roomMode } from "./house-hold.ts";
 import type { HouseHoldStatus } from "./house-hold.ts";
 import { houseStep, vacationSpans } from "./house-mode.ts";
 import type { HouseState, VacationSpan } from "./house-mode.ts";
+import {
+  hasFault,
+  isObservable,
+  isThermostatWrite,
+  linkUp,
+  transportOf,
+  transportUsable,
+} from "./control/world.ts";
+import type {
+  DeviceView,
+  Effect,
+  PlannedWrite,
+  Selection,
+  TickResult,
+  World,
+} from "./control/world.ts";
 import { reconcile } from "./join.ts";
 import type { Pending } from "./join.ts";
 import { AUTO_SETTLE_MS } from "./profiles/sonoff-trvzb.ts";
 import { memberships, withoutRecord } from "./ledger.ts";
-import type { ConfigState, Ledger, Membership, StoredConfig, ValveRecord } from "./ledger.ts";
+import type { Ledger, Membership, StoredConfig, ValveRecord } from "./ledger.ts";
 import { mark, markByAge, markedReady, needsAsk, newValveMemory, since } from "./memory.ts";
-import type { HeatMemory, Mark, Memory, RoomMemory, ValveMemory } from "./memory.ts";
+import type { HeatMemory, Mark, RoomMemory, ValveMemory } from "./memory.ts";
 import {
   DEFAULT_NOTIFICATIONS,
   WEEKDAYS,
@@ -84,11 +94,10 @@ import type {
   Weekday,
 } from "./model.ts";
 import { noticeScope, planNotices } from "./notices.ts";
-import type { NoticeEffect, NoticeOutcome } from "./notices.ts";
 import { EDIT_GROUP_SETTLE_MS, VALVE_SILENT_AFTER_MS, liveness, newState } from "./observation.ts";
 import type { DeviceState, Liveness } from "./observation.ts";
 import { aggregateOutdoor, gateStep, heatingVerdict, outdoorProblems } from "./outdoor.ts";
-import type { GateReason, OutdoorReading } from "./outdoor.ts";
+import type { GateReason } from "./outdoor.ts";
 import {
   charge,
   chargeAsk,
@@ -104,7 +113,6 @@ import {
   spend,
 } from "./pacing.ts";
 import { presenceProblems, presenceStep } from "./presence.ts";
-import type { PresenceInput } from "./presence.ts";
 import { activePoint, resolveWeek } from "./schedule.ts";
 import type { FittedWeek, ResolvedWeek } from "./schedule.ts";
 import {
@@ -124,7 +132,7 @@ import {
   seasonHoldStep,
 } from "./season-hold.ts";
 import type { HoldReason, SeasonHoldStatus } from "./season-hold.ts";
-import { DAY_KEYS, groupOf, isLockState, members, valueKey, valuesEqual } from "./settings.ts";
+import { DAY_KEYS, isLockState, members, valueKey, valuesEqual } from "./settings.ts";
 import type {
   Group,
   LockState,
@@ -143,6 +151,7 @@ import {
   problemValveOffSchedule,
   problemValveBatteryLow,
   problemFrostFloor,
+  HA_LINK_KEY,
   problemHaLinkRequired,
   problemHeatFailSafe,
   problemHeatOutputMaxOn,
@@ -182,7 +191,7 @@ import type {
   ValveStatus,
 } from "./status.ts";
 import { aggregate, freshness } from "./temperature.ts";
-import type { Freshness, RoomTemperature, SensorReading } from "./temperature.ts";
+import type { Freshness, RoomTemperature } from "./temperature.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
 import {
   SCHEDULE,
@@ -206,7 +215,7 @@ import type {
 } from "./thermostat.ts";
 import { vacationWeek } from "./vacation.ts";
 import { noteTrails, windowHolds, windowStep } from "./window.ts";
-import type { ContactReading, Trails, WindowOpening } from "./window.ts";
+import type { Trails, WindowOpening } from "./window.ts";
 import {
   pruneOpenings,
   trailKeepMs,
@@ -230,167 +239,6 @@ export const RELEASE_STALLED_AFTER_MS = 6 * HOUR_MS;
 
 /** Rounds of `preview` per valve. */
 const PREVIEW_ROUNDS = 10;
-
-/**
- * - `spec` undefined: not a supported valve.
- * - `usable` false: its transport cannot be used right now.
- * - `state` undefined: no message has arrived from the device since the start.
- */
-export type DeviceView = Readonly<{
-  name: string;
-  spec: ValveSpec | undefined;
-  usable: boolean;
-  state: DeviceState | undefined;
-}>;
-
-/**
- * The buckets a valve starts with when the tick finds no memory for it: `stamps` holds a valve's
- * `bucketFullAt` (see `importBucket`), `fallback` is the stamp of a valve with none. `freeAsks`
- * holds the time of a valve's last free ask (see `importFreeAsk`), `freeAskFallback` that of a
- * valve with none (undefined: none was made).
- */
-export type BucketStart = Readonly<{
-  stamps: ReadonlyMap<string, number>;
-  fallback: number;
-  freeAsks?: ReadonlyMap<string, number>;
-  freeAskFallback?: number;
-}>;
-
-/**
- * Everything one tick reads. `house` says where the rooms come from (`roomsOf`). `ledger`
- * undefined: the ledger could not be read. `links` holds one
- * entry per transport (and `ha` when configured); a transport with no entry counts as down.
- * `transportFaults` maps a transport key to why it is unusable. `deviceLists` holds, per
- * transport, the ids of every device it lists (followed or not), once it has delivered its device
- * list since the start; a transport with no entry has not, and its list vouches for nothing.
- * `sensors` and `unobservableSensors` are keyed by sensor id. `now` is in the house's time zone.
- * `thermostats` undefined: the state file could not be read. `contacts` holds the window contacts'
- * readings, keyed by contact id (`ha:<entity id>`). `outdoor` is the outdoor source's reading
- * (undefined: no source is configured, or no Home Assistant link is). `presence` is what the link
- * read of the trackers, keep-home entities and home zones (undefined: no Home Assistant link is
- * configured). `heatOutputs` holds the heat output entities' states, keyed by entity id (without
- * `ha:`); empty while the Home Assistant link is down (D26). `noticeOutcomes` are the deliveries
- * the server carried out since the last tick (plan 4b); `notifyServices` are the `notify.` services
- * Home Assistant offers (undefined: not known). `startedAt` is when the server started (epoch ms):
- * notices retire nothing in the first `NOTICE_START_GRACE_MS` (T10-4). `haReloadedAt` is when the
- * Home Assistant link last loaded again after a drop during this run (undefined: not since the
- * start): a bell shown before it is shown again (F2). `runtimeProblems` are the problems the
- * runtime raises itself (failed store writes, the pacing file, label writes): notices are planned
- * for them as for the tick's own (I2), and they are not returned among the tick's problems.
- */
-export type World = Readonly<{
-  configState: ConfigState;
-  stored: StoredConfig | undefined;
-  house: HouseInput;
-  ledger: Ledger | undefined;
-  devices: ReadonlyMap<string, DeviceView>;
-  links: Readonly<Record<string, boolean>>;
-  transportFaults: Readonly<Record<string, string>>;
-  deviceLists: Readonly<Record<string, ReadonlySet<string>>>;
-  sensors: ReadonlyMap<string, SensorReading>;
-  unobservableSensors: ReadonlySet<string>;
-  contacts: ReadonlyMap<string, ContactReading>;
-  memory: Memory;
-  buckets: BucketStart | undefined;
-  now: Temporal.ZonedDateTime;
-  thermostats: ThermostatState | undefined;
-  outdoor: OutdoorReading | undefined;
-  presence: PresenceInput | undefined;
-  heatOutputs: ReadonlyMap<string, HeatOutputReading>;
-  noticeOutcomes: readonly NoticeOutcome[];
-  notifyServices: ReadonlySet<string> | undefined;
-  startedAt: number;
-  haReloadedAt: number | undefined;
-  runtimeProblems: readonly Problem[];
-}>;
-
-export type Effect =
-  | Readonly<{ kind: "saveLedger"; ledger: Ledger }>
-  | Readonly<{ kind: "writeOriginalsCopy"; ledger: Ledger }>
-  | Readonly<{ kind: "saveConfig"; stored: StoredConfig }>
-  | Readonly<{ kind: "publish"; valveId: string; values: SettingValues }>
-  | Readonly<{ kind: "publishSetpoint"; valveId: string; celsius: number }>
-  | Readonly<{ kind: "pushTemperature"; valveId: string; celsius: number }>
-  | Readonly<{ kind: "refresh"; valveId: string; days: boolean }>
-  | Readonly<{ kind: "saveThermostats"; state: ThermostatState }>
-  | Readonly<{ kind: "notifyWindowOpen"; roomId: string }>
-  | Readonly<{ kind: "dismissWindowOpen"; roomId: string }>
-  | Readonly<{ kind: "notifyAway" }>
-  | Readonly<{ kind: "dismissAway" }>
-  /** `on` is the entity's value (after `invert`); `heat` the network's decided state it serves. */
-  | Readonly<{
-      kind: "setHeatOutput";
-      networkId: string;
-      entity: string;
-      on: boolean;
-      heat: boolean;
-    }>
-  | NoticeEffect;
-
-/**
- * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
- * `thermostats` is the thermostat state after this tick (undefined: the state file is unreadable).
- * `season` is the house's season (undefined while the config is unreadable); while the state file
- * is unreadable it has no gate, and heating follows the season alone. `house` is the house's mode
- * after the tick (undefined while the config or the state file is unreadable). `heat` holds each
- * heat network after the tick, in `heatNetworksOf` order (undefined while the config or the state
- * file is unreadable).
- */
-export type TickResult = Readonly<{
-  memory: Memory;
-  effects: readonly Effect[];
-  rooms: ReadonlyMap<string, RoomStatus>;
-  problems: readonly Problem[];
-  pending: readonly Pending[];
-  thermostats: ThermostatState | undefined;
-  season: SeasonStatus | undefined;
-  house: HouseStatus | undefined;
-  heat: readonly HeatNetworkStatus[] | undefined;
-}>;
-
-/** One group to write: every desired key when `marked`, otherwise the differing ones. */
-export type Selection = Readonly<{
-  group: Group;
-  values: SettingValues;
-  differed: boolean;
-  marked: boolean;
-}>;
-
-/** Keys missing from `current` are unknown. */
-export type PlannedWrite = Readonly<{
-  valveId: string;
-  values: SettingValues;
-  current: SettingValues;
-}>;
-
-/** The transport key of a valve id: the part before the colon. */
-export function transportOf(valveId: string): string {
-  const colon = valveId.indexOf(":");
-  return colon < 0 ? valveId : valveId.slice(0, colon);
-}
-
-function linkUp(world: World, transport: string): boolean {
-  return Object.hasOwn(world.links, transport) && world.links[transport] === true;
-}
-
-function hasFault(world: World, transport: string): boolean {
-  return Object.hasOwn(world.transportFaults, transport);
-}
-
-/** A view with a spec and a state that has had at least one message since the start. */
-export function isObservable(view: DeviceView | undefined): boolean {
-  return view?.spec !== undefined && view.state?.messageAt !== undefined;
-}
-
-/** The view is not usable, or the valve's transport has an entry in `transportFaults`. */
-export function transportFaulted(world: World, view: DeviceView, valveId: string): boolean {
-  return !view.usable || hasFault(world, transportOf(valveId));
-}
-
-/** The valve's link is up, its view usable and its transport without a fault. */
-export function transportUsable(world: World, view: DeviceView, valveId: string): boolean {
-  return linkUp(world, transportOf(valveId)) && !transportFaulted(world, view, valveId);
-}
 
 /** No write is recorded for the group's current desired value (`noteDesired` empties them). */
 function unwritten(vm: ValveMemory, group: Group): boolean {
@@ -1885,17 +1733,6 @@ function valveTarget(
   return wanted.setpoint ?? (wanted.mode === "auto" ? scheduled : undefined);
 }
 
-/**
- * A publish of the `thermostat` group: one that carries a mode or a setpoint. The runtime holds
- * these, not unsends them, when a save before them failed (R20).
- */
-export function isThermostatWrite(effect: Effect): boolean {
-  return (
-    effect.kind === "publish" &&
-    Object.keys(effect.values).some((key) => groupOf(key as SettingKey) === "thermostat")
-  );
-}
-
 function withFeedLost(vm: ValveMemory, state: DeviceState | undefined, nowMs: number): ValveMemory {
   const lost = vm.feedAt !== undefined && state?.readings.feedLost === true;
   return { ...vm, feedLostSince: lost ? (vm.feedLostSince ?? nowMs) : undefined };
@@ -2322,7 +2159,6 @@ function scheduleSightOf(
 // Heat demand -----------------------------------------------------------------------------------
 
 /** The Home Assistant link's key in `World.links`. */
-const HA_LINK = "ha";
 
 /** A network's memory outside its hold, wanting nothing. */
 const NO_HOLD: HeatNetworkMemory = { holdSince: undefined, wantSince: undefined };
@@ -2631,7 +2467,7 @@ function stepHeat(
   const outputMemory = new Map<string, OutputMemory>();
   const effects: Effect[] = [];
   const statusList: HeatNetworkStatus[] = [];
-  const gates = { held, linkUp: linkUp(world, HA_LINK) };
+  const gates = { held, linkUp: linkUp(world, HA_LINK_KEY) };
   for (const network of networks) {
     const id = network.id;
     const hold = holds.get(id) ?? { holding: false, memory: NO_HOLD };

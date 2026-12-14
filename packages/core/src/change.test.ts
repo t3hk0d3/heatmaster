@@ -13,8 +13,6 @@ import {
   membershipOf,
 } from "../test/builders.ts";
 import {
-  ChangeRefused,
-  capture,
   forgetValve,
   planChange,
   restoreValve,
@@ -22,14 +20,11 @@ import {
   withHeatNetworkArmed,
   withHold,
 } from "./change.ts";
-import type {
-  ChangeOptions,
-  ChangePlan,
-  ChangeRefusedCode,
-  ContactInfo,
-  SensorInfo,
-} from "./change.ts";
-import type { DeviceView, Effect, World } from "./control.ts";
+import type { ChangeOptions, ChangePlan, ContactInfo, SensorInfo } from "./change.ts";
+import type { DeviceView, Effect, World } from "./control/world.ts";
+import { capture } from "./join.ts";
+import { ChangeRefused } from "./refusal.ts";
+import type { ChangeRefusedCode } from "./refusal.ts";
 import { EMPTY_LEDGER, FRESH_STORED, withRecord } from "./ledger.ts";
 import type { HaChangeItem, Ledger, StoredConfig, ValveRecord } from "./ledger.ts";
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, ConfigError } from "./model.ts";

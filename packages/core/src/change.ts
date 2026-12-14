@@ -1,16 +1,15 @@
-import { preview, transportOf } from "./control.ts";
-import type { Effect, PlannedWrite, World } from "./control.ts";
+import { preview } from "./control.ts";
+import { transportOf } from "./control/world.ts";
+import type { Effect, PlannedWrite, World } from "./control/world.ts";
 import { ascending, roomsOf } from "./house.ts";
 import type { HouseInput } from "./house.ts";
 import { reconcile } from "./join.ts";
-import type { Pending } from "./join.ts";
+import type { Capture, Pending } from "./join.ts";
 import { FRESH_STORED, memberships, withoutRecord } from "./ledger.ts";
 import type { Ledger, Membership, StoredConfig } from "./ledger.ts";
 import { contactId, sensorId } from "./model.ts";
 import type { Config, ContactRef, HeatNetwork, SensorRef } from "./model.ts";
-import type { DeviceState } from "./observation.ts";
-import { members } from "./settings.ts";
-import type { SettingKey, SettingValue, ValveSpec } from "./settings.ts";
+import { ChangeRefused } from "./refusal.ts";
 import { validateConfig } from "./validation.ts";
 
 /** `haLinked`: a Home Assistant link is configured and has loaded its data at least once. */
@@ -29,51 +28,6 @@ export type SensorInfo = Readonly<{ exists: boolean; isTemperature: boolean; onV
 /** What the server knows about one contact entity. */
 export type ContactInfo = Readonly<{ exists: boolean; isBinary: boolean }>;
 
-export type ChangeRefusedCode =
-  | "config_unreadable"
-  | "revision_conflict"
-  | "timezone_missing"
-  | "ha_link_missing"
-  | "sensor_unknown"
-  | "sensor_not_temperature"
-  | "sensor_on_valve"
-  | "contact_unknown"
-  | "contact_not_binary"
-  | "valve_unknown"
-  | "valve_unsupported"
-  | "ledger_unreadable"
-  | "valve_not_orphan"
-  | "valve_managed"
-  | "valve_not_pending"
-  | "schedule_in_use"
-  | "room_unknown"
-  | "state_unreadable"
-  | "schedule_unknown"
-  | "vacation_range_invalid"
-  | "heat_network_unknown"
-  | "heat_network_no_outputs"
-  | "heat_network_armed";
-
-/** A config change, restore or forget that cannot be done. */
-export class ChangeRefused extends Error {
-  readonly code: ChangeRefusedCode;
-  readonly data: Readonly<Record<string, string>>;
-
-  constructor(code: ChangeRefusedCode, data: Readonly<Record<string, string>> = {}) {
-    super(code);
-    this.name = "ChangeRefused";
-    this.code = code;
-    this.data = data;
-  }
-}
-
-/** The originals of a joining valve, as the transport's cache held them at capture. */
-export type Capture = Readonly<{
-  valveId: string;
-  originals: Readonly<Partial<Record<SettingKey, SettingValue | null>>>;
-  unreadable: readonly SettingKey[];
-}>;
-
 /**
  * `stored` is what the change saves. `joining` and `pending` are what the next tick's `reconcile`
  * would join and keep waiting over it, in valve-id order; `writes` is the preview over the world
@@ -86,21 +40,6 @@ export type ChangePlan = Readonly<{
   pending: readonly Pending[];
   writes: readonly PlannedWrite[];
 }>;
-
-/** Each key of a captured group takes its observed value, or null and a place in `unreadable`. */
-export function capture(valveId: string, spec: ValveSpec, state: DeviceState | undefined): Capture {
-  const originals: Partial<Record<SettingKey, SettingValue | null>> = {};
-  const unreadable: SettingKey[] = [];
-  for (const group of spec.groups) {
-    if (!group.capture) continue;
-    for (const key of members(group.group)) {
-      const value = state?.values[key];
-      originals[key] = value ?? null;
-      if (value === undefined) unreadable.push(key);
-    }
-  }
-  return { valveId, originals, unreadable };
-}
 
 /** The stored config when the config is readable, otherwise undefined. */
 function readable(world: World): StoredConfig | undefined {

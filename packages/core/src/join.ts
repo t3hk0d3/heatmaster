@@ -1,11 +1,34 @@
-import { ChangeRefused, capture } from "./change.ts";
-import type { Capture } from "./change.ts";
-import { isObservable, transportFaulted } from "./control.ts";
-import type { Effect, World } from "./control.ts";
+import type { Effect, World } from "./control/world.ts";
+import { isObservable, transportFaulted } from "./control/world.ts";
 import { byCodeUnit, roomOfValves, roomsOf, sameMembership } from "./house.ts";
 import { withRecord } from "./ledger.ts";
 import type { Ledger, StoredConfig } from "./ledger.ts";
-import type { SettingKey } from "./settings.ts";
+import type { DeviceState } from "./observation.ts";
+import { ChangeRefused } from "./refusal.ts";
+import { members } from "./settings.ts";
+import type { SettingKey, SettingValue, ValveSpec } from "./settings.ts";
+
+/** The originals of a joining valve, as the transport's cache held them at capture. */
+export type Capture = Readonly<{
+  valveId: string;
+  originals: Readonly<Partial<Record<SettingKey, SettingValue | null>>>;
+  unreadable: readonly SettingKey[];
+}>;
+
+/** Each key of a captured group takes its observed value, or null and a place in `unreadable`. */
+export function capture(valveId: string, spec: ValveSpec, state: DeviceState | undefined): Capture {
+  const originals: Partial<Record<SettingKey, SettingValue | null>> = {};
+  const unreadable: SettingKey[] = [];
+  for (const group of spec.groups) {
+    if (!group.capture) continue;
+    for (const key of members(group.group)) {
+      const value = state?.values[key];
+      originals[key] = value ?? null;
+      if (value === undefined) unreadable.push(key);
+    }
+  }
+  return { valveId, originals, unreadable };
+}
 
 /** Why a valve that is in a room and has no ledger record has not joined. */
 export type PendingReason =

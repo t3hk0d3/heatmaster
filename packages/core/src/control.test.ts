@@ -42,15 +42,13 @@ import {
   THERMOSTAT_SETTLE_MS,
   candidates,
   confirmedWeek,
-  isObservable,
-  isThermostatWrite,
   preview,
   roomVacation,
   roomWeek,
   tick,
-  transportUsable,
 } from "./control.ts";
-import type { DeviceView, Effect, TickResult, World } from "./control.ts";
+import { isObservable, isThermostatWrite, transportUsable } from "./control/world.ts";
+import type { DeviceView, Effect, TickResult, World } from "./control/world.ts";
 import { fitted, weekKey } from "./desired.ts";
 import type { Desired } from "./desired.ts";
 import { applyEvent } from "./events.ts";

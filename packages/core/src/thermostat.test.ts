@@ -18,8 +18,8 @@ import {
   weekOf,
   windowPatchOf,
 } from "../test/builders.ts";
-import { ChangeRefused } from "./change.ts";
-import type { Effect, World } from "./control.ts";
+import { ChangeRefused } from "./refusal.ts";
+import type { Effect, World } from "./control/world.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH } from "./house.ts";
 import { INITIAL_HOUSE_STATE, houseStep } from "./house-mode.ts";
 import type { HouseState } from "./house-mode.ts";
