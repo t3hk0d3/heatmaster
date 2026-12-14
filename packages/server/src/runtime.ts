@@ -404,6 +404,9 @@ export type EffectContext = Readonly<{
 
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
 
+/** The kinds of notice call, each logging its failures on its own. */
+type NoticeCall = "show" | "push" | "dismiss" | "clear";
+
 /**
  * `unsent` and `unpushed` list the valves whose sends did not go out; `held` the valves whose
  * mode and setpoint publish was dropped behind a failed save (R20): held, not unsent.
@@ -867,13 +870,19 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   let pacingUnreadableUntil: number | undefined;
   /** The error of the last timed or event tick, while it keeps failing; undefined once one runs. */
   let tickError: string | undefined;
-  /** The outcomes of the shows and pushes since the last tick took them (plan 4b). */
+  /**
+   * The outcomes of the shows and pushes not yet taken: a tick takes those it was given only once
+   * its state is saved (T10-2), so a confirmation is never lost to a save that did not happen.
+   */
   const noticeOutcomes: NoticeOutcome[] = [];
   /**
-   * The notice state a failed tick planned while `state.json` could not be read, so had nowhere
-   * to be saved (T3-2); with a readable state it is saved there.
+   * The notice state planned while `state.json` could not be read, so had nowhere to be saved
+   * (T3-2, T10-3). Once the state is readable again its entries are folded into the state the
+   * core plans from until a save holds them, so they retire as any other.
    */
   let unsavedNotices: NoticeState | undefined;
+  /** When the runtime started: the core's notice start grace counts from it (T10-4). */
+  let runtimeStartedAt = clock.nowMs();
   /** The failure code last logged per notice call, until a call of that kind works again. */
   const noticeFailures = new Map<string, string>();
   const directAsks = new Map<string, number[]>();
@@ -1421,13 +1430,29 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       memory: inbox.memory,
       buckets,
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),
-      thermostats: thermostats === undefined ? undefined : clampThermostatState(thermostats, nowMs),
+      thermostats:
+        thermostats === undefined
+          ? undefined
+          : withUnsavedNotices(clampThermostatState(thermostats, nowMs)),
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
       heatOutputs: ha?.heatOutputs() ?? new Map(),
       noticeOutcomes: [...noticeOutcomes],
       notifyServices: ha?.notifyServices(),
+      startedAt: runtimeStartedAt,
     };
+  }
+
+  /** The notices with the unsaved entries they do not hold added (T10-3). */
+  function foldedNotices(notices: NoticeState | undefined): NoticeState {
+    if (notices === undefined) return unsavedNotices ?? EMPTY_NOTICES;
+    const extra = [...(unsavedNotices ?? [])].filter(([id]) => !notices.has(id));
+    return extra.length === 0 ? notices : new Map([...notices, ...extra]);
+  }
+
+  function withUnsavedNotices(state: ThermostatState): ThermostatState {
+    const notices = foldedNotices(state.notices);
+    return notices === state.notices ? state : { ...state, notices };
   }
 
   // ---- following ------------------------------------------------------------------------------
@@ -1593,14 +1618,14 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
   /**
    * A tick that threw: logged once while the same error repeats, shown as a problem, noticed
-   * (`noticeFailedTick`), and the listeners still hear of it. The next tick runs as usual.
+   * (`noticeOutsideCore`), and the listeners still hear of it. The next tick runs as usual.
    */
   async function tickFailed(error: unknown): Promise<void> {
     const message = String(error);
     if (message !== tickError) log.error("a tick failed", { error: message });
     tickError = message;
     try {
-      await noticeFailedTick();
+      await noticeOutsideCore();
     } catch (failure) {
       log.error("a failed tick's notices could not be planned", { error: String(failure) });
     }
@@ -1612,16 +1637,18 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   }
 
   /**
-   * T3-2: a tick that threw planned no notice, so `tick_failed` is planned here, as the core
-   * plans an incomplete tick's notices: from the runtime's problems, the last known notice state
-   * and outcomes, and the last good config's settings. The state is saved through the thermostat
-   * save, the notices behind it; while `state.json` cannot be read it is kept in memory.
+   * The notices the core could not plan: after a tick that threw (T3-2), and after every tick while
+   * `state.json` cannot be read (T10-3). Planned as the core plans an incomplete tick's notices
+   * (only the self-reporting kinds, nothing retired): from the runtime's problems, the last known
+   * notice state and outcomes, and the last good config's settings. With a readable state the
+   * result is saved through the thermostat save, the notices behind it, and the outcomes are taken
+   * only once it is saved; otherwise it is kept in memory.
    */
-  async function noticeFailedTick(): Promise<void> {
+  async function noticeOutsideCore(): Promise<void> {
     const nowMs = clock.nowMs();
     const given = [...noticeOutcomes];
     const saved = thermostats;
-    const before = saved?.notices ?? unsavedNotices ?? EMPTY_NOTICES;
+    const before = foldedNotices(saved?.notices);
     const plan = planNotices(
       runtimeProblems(houseInput(), readableStored()),
       false,
@@ -1631,17 +1658,21 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ha?.notifyServices(),
       nowMs,
     );
-    noticeOutcomes.splice(0, given.length);
     if (saved === undefined) {
       unsavedNotices = plan.state;
+      noticeOutcomes.splice(0, given.length);
       await execute(plan.effects, false);
       return;
     }
     const save: Effect[] =
-      plan.state === before
+      plan.state === saved.notices
         ? []
         : [{ kind: "saveThermostats", state: { ...saved, notices: plan.state } }];
-    await execute([...save, ...plan.effects], false);
+    const outcome = await execute([...save, ...plan.effects], false);
+    if (save.length === 0 || outcome.stores.state === true) {
+      noticeOutcomes.splice(0, given.length);
+      unsavedNotices = undefined;
+    }
   }
 
   /** The clock-jump rule: a wall clock that moved unlike the monotonic one was set. */
@@ -1692,30 +1723,39 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
   /**
    * One problem notice (plan 4b). A show and a push each record one outcome for the next tick: a
-   * push is ok only when every service took it. Dismissing and clearing record none.
+   * push is ok only when every service took it. Dismissing and clearing record none. The texts
+   * are in the last good config's language.
    */
   async function carryOutNotice(effect: NoticeEffect): Promise<void> {
-    const text = (problem: Problem): Readonly<{ title: string; message: string }> =>
-      noticeText(problem, makeSnapshot());
     switch (effect.kind) {
-      case "noticeShow": {
-        const { title, message } = text(effect.problem);
-        const ok = await noticeCall(effect.id, "show", (link) =>
-          link.notify(effect.id, title, message),
-        );
-        noticeOutcomes.push({ id: effect.id, channel: "show", ok, at: clock.nowMs() });
-        break;
-      }
+      case "noticeShow":
       case "noticePush": {
-        const { title, message } = text(effect.problem);
-        let ok = true;
-        for (const service of effect.services) {
-          const pushed = await noticeCall(effect.id, "push", (link) =>
-            link.push(service, title, message, effect.id),
-          );
-          ok &&= pushed;
+        const channel = effect.kind === "noticeShow" ? "show" : "push";
+        let text: Readonly<{ title: string; message: string }>;
+        try {
+          const snapshot = makeSnapshot();
+          const language = stored?.config.settings.language ?? snapshot.language;
+          text = noticeText(effect.problem, { ...snapshot, language });
+        } catch (error) {
+          noticeFailed(effect.id, channel, error);
+          noticeOutcomes.push({ id: effect.id, channel, ok: false, at: clock.nowMs() });
+          return;
         }
-        noticeOutcomes.push({ id: effect.id, channel: "push", ok, at: clock.nowMs() });
+        const { title, message } = text;
+        let ok = true;
+        if (effect.kind === "noticeShow") {
+          ok = await noticeCall(effect.id, "show", (link) =>
+            link.notify(effect.id, title, message),
+          );
+        } else {
+          for (const service of effect.services) {
+            const pushed = await noticeCall(effect.id, "push", (link) =>
+              link.push(service, title, message, effect.id),
+            );
+            ok &&= pushed;
+          }
+        }
+        noticeOutcomes.push({ id: effect.id, channel, ok, at: clock.nowMs() });
         break;
       }
       case "noticeDismiss":
@@ -1729,14 +1769,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     }
   }
 
-  /**
-   * Makes one notice call; resolves whether it went through. A failure is logged at warn once per
-   * kind of call and failure code, until a call of that kind goes through again: an undelivered
-   * notice is tried again every few minutes while its problem lasts.
-   */
+  /** Makes one notice call; resolves whether it went through (`noticeFailed` logs a failure). */
   async function noticeCall(
     id: string,
-    call: "show" | "push" | "dismiss" | "clear",
+    call: NoticeCall,
     send: (link: HaLink) => Promise<void>,
   ): Promise<boolean> {
     try {
@@ -1745,13 +1781,20 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       noticeFailures.delete(call);
       return true;
     } catch (error) {
-      const code = codeOf(error) ?? errorText(error);
-      if (noticeFailures.get(call) !== code) {
-        log.warn("a problem notice failed", { id, call, error: errorText(error) });
-        noticeFailures.set(call, code);
-      }
+      noticeFailed(id, call, error);
       return false;
     }
+  }
+
+  /**
+   * Logs a failed notice at warn once per kind of call and failure code, until a call of that kind
+   * goes through again: an undelivered notice is tried again every few minutes while it lasts.
+   */
+  function noticeFailed(id: string, call: NoticeCall, error: unknown): void {
+    const code = codeOf(error) ?? errorText(error);
+    if (noticeFailures.get(call) === code) return;
+    log.warn("a problem notice failed", { id, call, error: errorText(error) });
+    noticeFailures.set(call, code);
   }
 
   /** Switches a heat output (D12, D18); a failure is logged and not retried here. */
@@ -2007,9 +2050,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const nowMs = clock.nowMs();
     checkJump(nowMs);
     const world = buildWorld(nowMs);
+    const folding = unsavedNotices !== undefined && world.thermostats !== undefined;
     const given = tick(world);
-    // Taken by this tick; those that arrive from now on go to the next one.
-    noticeOutcomes.splice(0, world.noticeOutcomes.length);
     const result = withoutForced(given, world.stored?.config);
     keepClamped(nowMs);
     inbox = { ...inbox, memory: result.memory };
@@ -2023,6 +2065,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     // save that failed or was skipped keeps those of the previous tick.
     const uncommitted =
       outcome.stores.state !== true && result.effects.some((e) => e.kind === "saveThermostats");
+    // T10-2: the outcomes are taken with the state that holds them; those that arrived meanwhile
+    // stay behind them. Without a readable state `noticeOutsideCore` takes them.
+    if (!uncommitted && world.thermostats !== undefined) {
+      noticeOutcomes.splice(0, world.noticeOutcomes.length);
+    }
+    if (folding && outcome.stores.state === true) unsavedNotices = undefined;
     lastTick = {
       rooms: uncommitted ? (previous?.rooms ?? new Map()) : result.rooms,
       season: uncommitted ? previous?.season : result.season,
@@ -2035,6 +2083,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     };
     if (outcome.stores.config === true || outcome.stores.ledger === true) refollow();
     tickError = undefined;
+    if (world.thermostats === undefined) await noticeOutsideCore();
     notify();
   }
 
@@ -2467,6 +2516,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   return {
     async start() {
       if (started) return;
+      runtimeStartedAt = clock.nowMs();
       const loaded = await deps.configStore.load();
       configState = loaded.state;
       stored = loaded.stored;

@@ -9,6 +9,7 @@ import {
   EMPTY_LEDGER,
   EMPTY_THERMOSTAT_STATE,
   FRESH_STORED,
+  NOTICE_START_GRACE_MS,
   REFILL_MS,
   configToRaw,
   findProfile,
@@ -4942,28 +4943,82 @@ describe("runtime", () => {
       });
     });
 
-    describe("With a problem that lasts longer than the delay", () => {
-      const LINK = "heatmaster_problem_link_down_system_z2m";
+    const LINK = "heatmaster_problem_link_down_system_z2m";
+    /** The start grace, then the delay, then a tick for the show. */
+    const SHOWN_AFTER = NOTICE_START_GRACE_MS + 6 * MINUTE;
+    const creates = (ha: StubHaLink, id: string): ReturnType<StubHaLink["notices"]> =>
+      ha.notices().filter((n) => n.service === "create" && n.id === id);
+    /** Managed A with pushes to notify.phone, which Home Assistant offers. */
+    const pushSeed = (): Seed => ({
+      config: raw({ notifications: { push: ["notify.phone"] } }),
+      ledger: [record(A)],
+    });
+    const pushLink = (): StubHaLink => {
+      const ha = createStubHaLink();
+      ha.setNotifyServices(new Set(["notify.phone"]));
+      return ha;
+    };
 
+    describe("With a problem that lasts longer than the delay", () => {
       it("shows it once", async () => {
         const ha = createStubHaLink();
         const rig = await boot({ ha, seed: managedSeed([A]) });
         rig.z2m.setLink(false);
-        await rig.advance(10 * MINUTE);
-        expect(ha.notices().filter((n) => n.service === "create" && n.id === LINK)).toHaveLength(1);
+        await rig.advance(SHOWN_AFTER + 10 * MINUTE);
+        expect(creates(ha, LINK)).toHaveLength(1);
       });
     });
 
-    describe("restart (Review Focus 2)", () => {
-      const LINK = "heatmaster_problem_link_down_system_z2m";
-
-      /** The Zigbee2MQTT link down long enough for its notice to be shown and saved. */
-      async function notified(): Promise<Rig> {
+    describe("With a shown notice whose next state save fails (T10-2)", () => {
+      it("is not shown again", async () => {
         const ha = createStubHaLink();
         const rig = await boot({ ha, seed: managedSeed([A]) });
         rig.z2m.setLink(false);
-        await rig.advance(6 * MINUTE);
-        expect(ha.notices().filter((n) => n.service === "create" && n.id === LINK)).toHaveLength(1);
+        for (let i = 0; i < 100 && creates(ha, LINK).length === 0; i += 1) {
+          await rig.advance(TICK_INTERVAL_MS);
+        }
+        expect(creates(ha, LINK)).toHaveLength(1);
+        // The tick that takes the show's outcome cannot save it.
+        rig.stores.fail.state = 1;
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.stores.fail.state).toBe(0);
+        await rig.advance(15 * MINUTE);
+        expect(creates(ha, LINK)).toHaveLength(1);
+      });
+    });
+
+    describe("With the state file unreadable and ticks running (T10-3)", () => {
+      const UNREADABLE = "heatmaster_problem_state_unreadable_system_heatmaster";
+
+      it("shows state_unreadable once after the delay", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ ha, seed: { ...managedSeed([A]), state: "unreadable" } });
+        await rig.advance(4 * MINUTE);
+        expect(creates(ha, UNREADABLE)).toEqual([]);
+        await rig.advance(10 * MINUTE);
+        expect(creates(ha, UNREADABLE)).toHaveLength(1);
+      });
+
+      it("dismisses it once the state is readable again and the problem has gone", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ ha, seed: { ...managedSeed([A]), state: "unreadable" } });
+        await rig.advance(NOTICE_START_GRACE_MS);
+        expect(creates(ha, UNREADABLE)).toHaveLength(1);
+        await rig.rt.resetThermostats();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(ha.notices()).toContainEqual({ service: "dismiss", id: UNREADABLE });
+      });
+    });
+
+    describe("restart (Review Focus 2, T10-4)", () => {
+      /** The Zigbee2MQTT link down long enough for its notice to be shown, pushed and saved. */
+      async function notified(): Promise<Rig> {
+        const ha = pushLink();
+        const rig = await boot({ ha, seed: pushSeed() });
+        rig.z2m.setLink(false);
+        await rig.advance(SHOWN_AFTER);
+        expect(creates(ha, LINK)).toHaveLength(1);
+        expect(ha.pushes().filter((p) => p.call === "push" && p.tag === LINK)).toHaveLength(1);
         await rig.advance(TICK_INTERVAL_MS);
         expect(stateText(rig)).toContain("link_down:system:z2m");
         return rig;
@@ -4972,22 +5027,43 @@ describe("runtime", () => {
       describe("With a saved notice whose problem is present after the start", () => {
         it("calls notify no more", async () => {
           const first = await notified();
-          const ha = createStubHaLink();
+          const ha = pushLink();
           const rig = await boot({ after: first, ha, start: false });
           rig.z2m.setLink(false);
           await rig.rt.start();
           await rig.rt.settled();
-          await rig.advance(10 * MINUTE);
+          await rig.advance(20 * MINUTE);
           expect(ha.notices().filter((n) => n.id === LINK)).toEqual([]);
         });
       });
 
-      describe("With a saved notice whose problem is gone after the start", () => {
-        it("dismisses it", async () => {
+      describe("With Home Assistant loading after the first tick and the problem back then", () => {
+        it("sends no second show or push and no dismiss", async () => {
           const first = await notified();
-          const ha = createStubHaLink();
-          await boot({ after: first, ha });
+          const ha = pushLink();
+          ha.setReady(false);
+          // The problem is not seen yet at the first tick, as a frost floor before the sensors.
+          const rig = await boot({ after: first, ha });
+          await rig.advance(MINUTE);
+          rig.z2m.setLink(false);
+          ha.setReady(true);
+          ha.emit({ kind: "link_up" });
+          await rig.advance(20 * MINUTE);
+          expect(ha.notices().filter((n) => n.id === LINK)).toEqual([]);
+          expect(ha.pushes().filter((p) => p.tag === LINK)).toEqual([]);
+        });
+      });
+
+      describe("With a saved notice whose problem was gone during the downtime", () => {
+        it("dismisses it only after the start grace", async () => {
+          const first = await notified();
+          const ha = pushLink();
+          const rig = await boot({ after: first, ha });
+          await rig.advance(NOTICE_START_GRACE_MS - MINUTE);
+          expect(ha.notices().filter((n) => n.id === LINK)).toEqual([]);
+          await rig.advance(2 * MINUTE);
           expect(ha.notices()).toContainEqual({ service: "dismiss", id: LINK });
+          expect(ha.pushes()).toContainEqual({ call: "clear", service: "notify.phone", tag: LINK });
         });
       });
     });
@@ -5064,7 +5140,7 @@ describe("runtime", () => {
           },
         });
         rig.z2m.setLink(false);
-        await rig.advance(10 * MINUTE);
+        await rig.advance(NOTICE_START_GRACE_MS + MINUTE);
         const result = rig.rt.diagnostics();
         expect(JSON.stringify(result)).not.toMatch(/mobile_app/);
         expect(result.notices).toMatchObject({ "link_down:system:z2m": { severity: "critical" } });
