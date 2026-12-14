@@ -313,6 +313,14 @@ export const ru: Dictionary = {
   "sync.held": "запись остановлена",
   "sync.frozen": "заморожено",
 
+  "sync_reason.frozen": "комната заморожена",
+  "sync_reason.writes_held": "запись в клапаны остановлена",
+  "sync_reason.not_heard": "клапан ещё не ответил",
+  "sync_reason.not_taken": "клапан не принял настройку",
+  "sync_reason.waiting_for_budget": "ждём лимит записей",
+  "sync_reason.waiting_for_valve": "отправлено, ждём подтверждения клапана",
+  "sync_reason.valve_silent": "клапан не отвечает",
+
   "membership.managed": "управляется",
   "membership.pending": "ожидает подключения к комнате",
   "membership.releasing": "возвращается",

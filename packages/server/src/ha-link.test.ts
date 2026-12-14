@@ -34,6 +34,7 @@ const LOAD_COMMANDS = [
   "config/device_registry/list",
   "config/area_registry/list",
   "config/label_registry/list",
+  "get_services",
   "get_states",
 ];
 
@@ -346,6 +347,8 @@ describe("ha-link", () => {
             "device_registry_updated",
             "entity_registry_updated",
             "label_registry_updated",
+            "service_registered",
+            "service_removed",
             "state_changed",
           ]);
         },
@@ -1244,6 +1247,125 @@ describe("ha-link", () => {
       it("rejects", async () => {
         const w = await world({ start: false });
         await expect(w.link.dismiss("a")).rejects.toThrow();
+      });
+    });
+  });
+
+  describe("push", () => {
+    describe("With the link up", () => {
+      it("calls notify/<name> with title, message and data.tag", async () => {
+        const w = await world();
+        await w.link.push(
+          "notify.mobile_app_phone",
+          "Heatmaster: x",
+          "Bath: y",
+          "heatmaster_problem_a",
+        );
+        expect(w.ha.services()).toEqual([
+          {
+            type: "call_service",
+            domain: "notify",
+            service: "mobile_app_phone",
+            service_data: {
+              title: "Heatmaster: x",
+              message: "Bath: y",
+              data: { tag: "heatmaster_problem_a" },
+            },
+          },
+        ]);
+      });
+    });
+
+    describe("With the link down", () => {
+      it("rejects with link_down", async () => {
+        const w = await world({ start: false });
+        const error = await rejectionOf(w.link.push("notify.phone", "t", "m", "tag"));
+        expect(error).toMatchObject({ code: "link_down" });
+      });
+    });
+
+    describe("With a service outside the notify domain", () => {
+      it("rejects with service_invalid and sends nothing", async () => {
+        const w = await world();
+        const error = await rejectionOf(w.link.push("script.phone", "t", "m", "tag"));
+        expect(error).toMatchObject({ code: "service_invalid" });
+        expect(w.ha.services()).toEqual([]);
+      });
+    });
+  });
+
+  describe("clearPush", () => {
+    describe("With the link up", () => {
+      it("calls notify/<name> with message clear_notification and data.tag", async () => {
+        const w = await world();
+        await w.link.clearPush("notify.mobile_app_phone", "heatmaster_problem_a");
+        expect(w.ha.services()).toEqual([
+          {
+            type: "call_service",
+            domain: "notify",
+            service: "mobile_app_phone",
+            service_data: {
+              message: "clear_notification",
+              data: { tag: "heatmaster_problem_a" },
+            },
+          },
+        ]);
+      });
+    });
+  });
+
+  describe("notifyServices", () => {
+    describe("With the services loaded", () => {
+      it("lists notify.<name> for each notify service", async () => {
+        const w = await world({
+          seed: (ha) => {
+            seed(ha);
+            ha.setNotifyServices(["mobile_app_phone", "persistent_notification"]);
+          },
+        });
+        expect(w.link.notifyServices()).toEqual(
+          new Set(["notify.mobile_app_phone", "notify.persistent_notification"]),
+        );
+      });
+    });
+
+    describe("Before the first load", () => {
+      it("is undefined", async () => {
+        const w = await world({ start: false });
+        expect(w.link.notifyServices()).toBeUndefined();
+      });
+    });
+
+    describe("When Home Assistant registers a notify service", () => {
+      it("lists it and sends changed", async () => {
+        const w = await world({
+          seed: (ha) => {
+            seed(ha);
+            ha.setNotifyServices([]);
+          },
+        });
+        w.ha.setNotifyServices(["mobile_app_phone"]);
+        await until(() => {
+          expect(w.link.notifyServices()).toEqual(new Set(["notify.mobile_app_phone"]));
+        });
+        expect(w.changedCount()).toBe(1);
+      });
+    });
+
+    describe("When the link is lost", () => {
+      it("keeps the last list", async () => {
+        const w = await world({
+          seed: (ha) => {
+            seed(ha);
+            ha.setNotifyServices(["mobile_app_phone"]);
+          },
+        });
+        w.ha.refuseConnections(true);
+        w.ha.dropConnections();
+        await until(() => {
+          expect(w.link.state()).toBe("down");
+        });
+        expect(w.link.notifyServices()).toEqual(new Set(["notify.mobile_app_phone"]));
       });
     });
   });
@@ -3147,6 +3269,7 @@ describe("ha-link", () => {
           "config/device_registry/list",
           "config/area_registry/list",
           "config/label_registry/list",
+          "get_services",
         ]);
         expect(w.ha.commands().filter((type) => !allowed.has(type))).toEqual([]);
       });
@@ -3178,6 +3301,7 @@ describe("ha-link", () => {
         "config/device_registry/list",
         "config/area_registry/list",
         "config/label_registry/list",
+        "get_services",
       ]);
 
       async function written(): Promise<World> {

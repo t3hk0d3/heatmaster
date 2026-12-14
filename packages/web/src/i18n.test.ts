@@ -170,6 +170,25 @@ describe("i18n", () => {
         }
       });
     });
+    describe("The sync reason texts", () => {
+      it("exist in both languages for each SyncReason", () => {
+        const reasons = [
+          "frozen",
+          "writes_held",
+          "not_heard",
+          "not_taken",
+          "waiting_for_budget",
+          "waiting_for_valve",
+          "valve_silent",
+        ];
+        for (const language of ["en", "ru"] as const) {
+          for (const reason of reasons) {
+            const key = `sync_reason.${reason}`;
+            expect(Object.hasOwn(DICTIONARIES[language], key), `${language} ${key}`).toBe(true);
+          }
+        }
+      });
+    });
     describe("The child lock setting texts", () => {
       it("exist in both languages", () => {
         for (const language of ["en", "ru"] as const) {

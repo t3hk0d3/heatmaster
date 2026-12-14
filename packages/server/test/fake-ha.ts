@@ -54,6 +54,12 @@ export type FakeHa = Readonly<{
   setLabel(entry: FakeLabelEntry): void;
   /** Removes a label and sends `label_registry_updated`. */
   removeLabel(labelId: string): void;
+  /**
+   * Sets the services of the `notify` domain `get_services` lists (at first only
+   * `persistent_notification`), sending `service_registered` for each added one and
+   * `service_removed` for each removed one, as Home Assistant does.
+   */
+  setNotifyServices(names: readonly string[]): void;
   /** The type of every message received after the handshake began, in order (`auth` included). */
   commands(): readonly string[];
   /** The method and path of every REST request, as "GET /api/states/x". */
@@ -164,6 +170,7 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   const devices = new Map<string, FakeDeviceEntry>();
   const areas = new Map<string, FakeAreaEntry>();
   const labels = new Map<string, FakeLabelEntry>();
+  let notifyServices: readonly string[] = ["persistent_notification"];
   const subscriptions: Subscription[] = [];
   const received: string[] = [];
   const requested: string[] = [];
@@ -399,6 +406,13 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       result(socket, id, { ...config });
       return;
     }
+    if (type === "get_services") {
+      result(socket, id, {
+        persistent_notification: { create: {}, dismiss: {} },
+        notify: Object.fromEntries(notifyServices.map((name) => [name, {}])),
+      });
+      return;
+    }
     if (type === "get_states") {
       result(socket, id, [...states.values()]);
       return;
@@ -583,6 +597,16 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     removeLabel(labelId) {
       labels.delete(labelId);
       emit("label_registry_updated", { action: "remove", label_id: labelId });
+    },
+    setNotifyServices(names) {
+      const before = notifyServices;
+      notifyServices = [...names];
+      for (const name of names) {
+        if (!before.includes(name)) emit("service_registered", { domain: "notify", service: name });
+      }
+      for (const name of before) {
+        if (!names.includes(name)) emit("service_removed", { domain: "notify", service: name });
+      }
     },
     commands: () => received,
     services: () => serviceCalls,

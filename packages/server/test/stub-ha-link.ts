@@ -33,6 +33,18 @@ export type StubHaLink = HaLink &
     setContact(entityId: string, reading: ContactReading | undefined): void;
     /** From now on `notify` and `dismiss` reject with this message; undefined: they succeed. */
     failNotices(message: string | undefined): void;
+    /** From now on `push` and `clearPush` reject with this code; undefined: they succeed. */
+    failPushes(code: string | undefined): void;
+    /** Every `push` and `clearPush` call, in order. */
+    pushes(): readonly Readonly<{
+      call: "push" | "clear";
+      service: string;
+      tag: string;
+      title?: string;
+      message?: string;
+    }>[];
+    /** What `notifyServices()` answers from now on (undefined at first). */
+    setNotifyServices(services: ReadonlySet<string> | undefined): void;
     /** Every `notify` (`create`) and `dismiss` call, in order. */
     notices(): readonly Readonly<{
       service: "create" | "dismiss";
@@ -155,6 +167,9 @@ function reliesOn(op: LabelOp): readonly string[] {
  * `heatOutputs()` answers the states `setHeatOutput` gave for the entities last given to
  * `watchHeatOutputs`, and nothing while the stub is not up. A `switchHeatOutput` that succeeds
  * turns an entity shown `on` or `off` to the state it asked for, as Home Assistant would.
+ *
+ * `notifyServices()` answers what `setNotifyServices` gave (undefined at first); `push` and
+ * `clearPush` are recorded and succeed until `failPushes` gives a code.
  */
 export function createStubHaLink(): StubHaLink {
   let state: HaLinkState = "up";
@@ -174,6 +189,15 @@ export function createStubHaLink(): StubHaLink {
     message?: string;
   }[] = [];
   let noticeFailure: string | undefined;
+  const pushCalls: {
+    call: "push" | "clear";
+    service: string;
+    tag: string;
+    title?: string;
+    message?: string;
+  }[] = [];
+  let pushFailure: string | undefined;
+  let notifyServices: ReadonlySet<string> | undefined;
   const names = new Map<string, string>();
   const areas = new Map<string, string>();
   const watched: ReadonlySet<string>[] = [];
@@ -322,6 +346,26 @@ export function createStubHaLink(): StubHaLink {
       return noticeFailure === undefined
         ? Promise.resolve()
         : Promise.reject(new Error(noticeFailure));
+    },
+    push(service, title, message, tag) {
+      pushCalls.push({ call: "push", service, tag, title, message });
+      return pushFailure === undefined
+        ? Promise.resolve()
+        : Promise.reject(new HeatmasterError(pushFailure));
+    },
+    clearPush(service, tag) {
+      pushCalls.push({ call: "clear", service, tag });
+      return pushFailure === undefined
+        ? Promise.resolve()
+        : Promise.reject(new HeatmasterError(pushFailure));
+    },
+    notifyServices: () => notifyServices,
+    failPushes(code) {
+      pushFailure = code;
+    },
+    pushes: () => [...pushCalls],
+    setNotifyServices(next) {
+      notifyServices = next === undefined ? undefined : new Set(next);
     },
     setContact(entityId, reading) {
       if (reading === undefined) contacts.delete(entityId);

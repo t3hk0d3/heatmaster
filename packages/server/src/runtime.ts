@@ -7,8 +7,10 @@
 import {
   BUCKET,
   ChangeRefused,
+  DEFAULT_NOTIFICATIONS,
   EMPTY_CONFIG,
   EMPTY_MEMORY,
+  EMPTY_NOTICES,
   EMPTY_READINGS,
   EMPTY_THERMOSTAT_STATE,
   FRESH_STORED,
@@ -36,6 +38,7 @@ import {
   memberships,
   newState,
   planChange,
+  planNotices,
   preview as previewWrites,
   problemPacingUnreadable,
   problemStoreWriteFailed,
@@ -93,6 +96,9 @@ import type {
   Memory,
   Membership,
   MembershipView,
+  NoticeEffect,
+  NoticeOutcome,
+  NoticeState,
   Origin,
   Pending,
   PlannedVacation,
@@ -136,6 +142,7 @@ import type {
   ThermostatStore,
 } from "./stores.ts";
 import type { DeviceInfo, RawEvent, Transport } from "./transport.ts";
+import { noticeText } from "./views.ts";
 
 const SECOND_MS = 1000;
 const MINUTE_MS = 60 * SECOND_MS;
@@ -388,6 +395,11 @@ export type EffectContext = Readonly<{
    * debug and a failure at warn by the callee (D18).
    */
   switchHeatOutput: (entity: string, on: boolean) => Promise<void>;
+  /**
+   * Carries a problem notice out (plan 4b) and records the outcome of a show or a push for the
+   * next tick. Never rejects: a failure is logged by the callee.
+   */
+  notice: (effect: NoticeEffect) => Promise<void>;
 }>;
 
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
@@ -554,8 +566,10 @@ export async function executeEffects(
         case "noticePush":
         case "noticeDismiss":
         case "noticeClearPush": {
-          // Stub: Task 10 (plan 4b) carries the notices out and reports each delivery back as
-          // `World.noticeOutcomes`.
+          // As the window notices: never behind a failed save (the notice state that planned
+          // them was not saved), and never awaited; each delivery comes back to the next tick.
+          if (dropped) continue;
+          void context.notice(effect).catch(() => undefined);
           break;
         }
         case "saveThermostats": {
@@ -735,11 +749,33 @@ function entitiesOf(refs: readonly string[]): string[] {
 
 const REDACTED = "<redacted>";
 
-/** A tracker or keep-home ref as `ha:<domain>.<redacted>`. */
+/**
+ * A tracker or keep-home ref as `ha:<domain>.<redacted>`, a push service (`notify.<name>`, no
+ * `ha:`) as `notify.<redacted>`.
+ */
 function redactedRef(ref: string): string {
-  const entity = entityOf(ref) ?? ref;
-  const dot = entity.indexOf(".");
-  return `${HA_PREFIX}${dot < 0 ? entity : entity.slice(0, dot)}.${REDACTED}`;
+  const entity = entityOf(ref);
+  const prefix = entity === undefined ? "" : HA_PREFIX;
+  const name = entity ?? ref;
+  const dot = name.indexOf(".");
+  return `${prefix}${dot < 0 ? name : name.slice(0, dot)}.${REDACTED}`;
+}
+
+/**
+ * The notice state by problem id; a ref inside an id (the subject of a `tracker_missing` or a
+ * `notify_service_missing`) is redacted as `redactRefs` redacts a whole one.
+ */
+function noticeDiagnostics(
+  notices: NoticeState | undefined,
+  refs: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  if (notices === undefined) return undefined;
+  const longestFirst = [...refs].sort((a, b) => b.length - a.length);
+  const redacted = (id: string): string =>
+    longestFirst.reduce((text, ref) => text.replaceAll(ref, redactedRef(ref)), id);
+  return Object.fromEntries(
+    sorted(notices, ([id]) => id).map(([id, entry]) => [redacted(id), { ...entry }]),
+  );
 }
 
 /** A JSON value with every string (value or key) that is one of `refs` redacted. */
@@ -831,6 +867,15 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   let pacingUnreadableUntil: number | undefined;
   /** The error of the last timed or event tick, while it keeps failing; undefined once one runs. */
   let tickError: string | undefined;
+  /** The outcomes of the shows and pushes since the last tick took them (plan 4b). */
+  const noticeOutcomes: NoticeOutcome[] = [];
+  /**
+   * The notice state a failed tick planned while `state.json` could not be read, so had nowhere
+   * to be saved (T3-2); with a readable state it is saved there.
+   */
+  let unsavedNotices: NoticeState | undefined;
+  /** The failure code last logged per notice call, until a call of that kind works again. */
+  const noticeFailures = new Map<string, string>();
   const directAsks = new Map<string, number[]>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
   /** Keeps Home Assistant's labels and the config in step; see label-sync.ts. */
@@ -1380,9 +1425,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
       heatOutputs: ha?.heatOutputs() ?? new Map(),
-      // Task 10 (plan 4b) supplies the outcomes and the services Home Assistant offers.
-      noticeOutcomes: [],
-      notifyServices: undefined,
+      noticeOutcomes: [...noticeOutcomes],
+      notifyServices: ha?.notifyServices(),
     };
   }
 
@@ -1542,24 +1586,62 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       try {
         await runTick();
       } catch (error) {
-        tickFailed(error);
+        await tickFailed(error);
       }
     });
   }
 
   /**
-   * A tick that threw: logged once while the same error repeats, shown as a problem, and the
-   * listeners still hear of it. The next tick runs as usual.
+   * A tick that threw: logged once while the same error repeats, shown as a problem, noticed
+   * (`noticeFailedTick`), and the listeners still hear of it. The next tick runs as usual.
    */
-  function tickFailed(error: unknown): void {
+  async function tickFailed(error: unknown): Promise<void> {
     const message = String(error);
     if (message !== tickError) log.error("a tick failed", { error: message });
     tickError = message;
+    try {
+      await noticeFailedTick();
+    } catch (failure) {
+      log.error("a failed tick's notices could not be planned", { error: String(failure) });
+    }
     try {
       notify();
     } catch (failure) {
       log.error("a snapshot could not be built", { error: String(failure) });
     }
+  }
+
+  /**
+   * T3-2: a tick that threw planned no notice, so `tick_failed` is planned here, as the core
+   * plans an incomplete tick's notices: from the runtime's problems, the last known notice state
+   * and outcomes, and the last good config's settings. The state is saved through the thermostat
+   * save, the notices behind it; while `state.json` cannot be read it is kept in memory.
+   */
+  async function noticeFailedTick(): Promise<void> {
+    const nowMs = clock.nowMs();
+    const given = [...noticeOutcomes];
+    const saved = thermostats;
+    const before = saved?.notices ?? unsavedNotices ?? EMPTY_NOTICES;
+    const plan = planNotices(
+      runtimeProblems(houseInput(), readableStored()),
+      false,
+      before,
+      given,
+      stored?.config.settings.notifications ?? DEFAULT_NOTIFICATIONS,
+      ha?.notifyServices(),
+      nowMs,
+    );
+    noticeOutcomes.splice(0, given.length);
+    if (saved === undefined) {
+      unsavedNotices = plan.state;
+      await execute(plan.effects, false);
+      return;
+    }
+    const save: Effect[] =
+      plan.state === before
+        ? []
+        : [{ kind: "saveThermostats", state: { ...saved, notices: plan.state } }];
+    await execute([...save, ...plan.effects], false);
   }
 
   /** The clock-jump rule: a wall clock that moved unlike the monotonic one was set. */
@@ -1604,7 +1686,72 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       notifyAway,
       dismissAway,
       switchHeatOutput,
+      notice: carryOutNotice,
     };
+  }
+
+  /**
+   * One problem notice (plan 4b). A show and a push each record one outcome for the next tick: a
+   * push is ok only when every service took it. Dismissing and clearing record none.
+   */
+  async function carryOutNotice(effect: NoticeEffect): Promise<void> {
+    const text = (problem: Problem): Readonly<{ title: string; message: string }> =>
+      noticeText(problem, makeSnapshot());
+    switch (effect.kind) {
+      case "noticeShow": {
+        const { title, message } = text(effect.problem);
+        const ok = await noticeCall(effect.id, "show", (link) =>
+          link.notify(effect.id, title, message),
+        );
+        noticeOutcomes.push({ id: effect.id, channel: "show", ok, at: clock.nowMs() });
+        break;
+      }
+      case "noticePush": {
+        const { title, message } = text(effect.problem);
+        let ok = true;
+        for (const service of effect.services) {
+          const pushed = await noticeCall(effect.id, "push", (link) =>
+            link.push(service, title, message, effect.id),
+          );
+          ok &&= pushed;
+        }
+        noticeOutcomes.push({ id: effect.id, channel: "push", ok, at: clock.nowMs() });
+        break;
+      }
+      case "noticeDismiss":
+        await noticeCall(effect.id, "dismiss", (link) => link.dismiss(effect.id));
+        break;
+      case "noticeClearPush":
+        for (const service of effect.services) {
+          await noticeCall(effect.id, "clear", (link) => link.clearPush(service, effect.id));
+        }
+        break;
+    }
+  }
+
+  /**
+   * Makes one notice call; resolves whether it went through. A failure is logged at warn once per
+   * kind of call and failure code, until a call of that kind goes through again: an undelivered
+   * notice is tried again every few minutes while its problem lasts.
+   */
+  async function noticeCall(
+    id: string,
+    call: "show" | "push" | "dismiss" | "clear",
+    send: (link: HaLink) => Promise<void>,
+  ): Promise<boolean> {
+    try {
+      if (ha === undefined) throw new HeatmasterError("ha_link_missing");
+      await send(ha);
+      noticeFailures.delete(call);
+      return true;
+    } catch (error) {
+      const code = codeOf(error) ?? errorText(error);
+      if (noticeFailures.get(call) !== code) {
+        log.warn("a problem notice failed", { id, call, error: errorText(error) });
+        noticeFailures.set(call, code);
+      }
+      return false;
+    }
   }
 
   /** Switches a heat output (D12, D18); a failure is logged and not retried here. */
@@ -1861,6 +2008,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     checkJump(nowMs);
     const world = buildWorld(nowMs);
     const given = tick(world);
+    // Taken by this tick; those that arrive from now on go to the next one.
+    noticeOutcomes.splice(0, world.noticeOutcomes.length);
     const result = withoutForced(given, world.stored?.config);
     keepClamped(nowMs);
     inbox = { ...inbox, memory: result.memory };
@@ -2041,6 +2190,22 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     return [...labelProblems(readable.config, house.membership, snapshot, infos, contacts)];
   }
 
+  /** The last tick's problems and those the runtime raises itself. */
+  function runtimeProblems(house: HouseInput, readable: StoredConfig | undefined): Problem[] {
+    return [
+      ...(lastTick?.problems ?? []),
+      ...storeProblems(),
+      ...(pacingUnreadableUntil !== undefined && clock.nowMs() < pacingUnreadableUntil
+        ? [problemPacingUnreadable()]
+        : []),
+      ...(tickError === undefined ? [] : [problemTickFailed()]),
+      // Label write problems belong to the live house: while the link is down or the config is
+      // unreadable no mirror runs that could clear them.
+      ...(house.kind === "live" && readable !== undefined ? (labelSync?.problems() ?? []) : []),
+      ...haLabelProblems(house, readable),
+    ];
+  }
+
   function makeSnapshot(): Snapshot {
     const nowMs = clock.nowMs();
     const readable = readableStored();
@@ -2139,18 +2304,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       };
     });
 
-    const problems: Problem[] = [
-      ...(lastTick?.problems ?? []),
-      ...storeProblems(),
-      ...(pacingUnreadableUntil !== undefined && clock.nowMs() < pacingUnreadableUntil
-        ? [problemPacingUnreadable()]
-        : []),
-      ...(tickError === undefined ? [] : [problemTickFailed()]),
-      // Label write problems belong to the live house: while the link is down or the config is
-      // unreadable no mirror runs that could clear them.
-      ...(house.kind === "live" && readable !== undefined ? (labelSync?.problems() ?? []) : []),
-      ...haLabelProblems(house, readable),
-    ];
+    const problems = runtimeProblems(house, readable);
     // After every problem is in: the label problems name areas.
     const areaNames: Record<string, string> = {};
     for (const { subject } of problems) {
@@ -2290,16 +2444,21 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       houseMode: houseDiagnostics(snapshot.houseMode),
     };
     // Who is tracked and who is home stays private (H17): in the config, the problems' subjects
-    // and the verdict alike.
+    // and the verdict alike; so do the phones notices are pushed to (plan 4b).
     // The last tick's verdict may still name a ref that a config apply has since removed.
     const presence = stored?.config.settings.houseModes.presence;
     const refs = new Set([
       ...(presence?.trackers ?? []),
       ...(presence?.keepHome ?? []),
       ...(snapshot.houseMode?.verdict.home ?? []),
+      ...(stored?.config.settings.notifications.push ?? []),
+      ...snapshot.problems
+        .filter((problem) => problem.kind === "notify_service_missing")
+        .map((problem) => problem.subject.id),
     ]);
+    const notices = noticeDiagnostics(thermostats?.notices ?? unsavedNotices, refs);
     // One plain JSON value: no undefined, no Map, nothing shared with the runtime's state.
-    const plain = JSON.parse(JSON.stringify(result)) as unknown;
+    const plain = JSON.parse(JSON.stringify({ ...result, notices })) as unknown;
     return redactRefs(plain, refs) as Readonly<Record<string, unknown>>;
   }
 

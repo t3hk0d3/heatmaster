@@ -29,6 +29,7 @@ import type {
   Ledger,
   Origin,
   PresenceInput,
+  Problem,
   RawConfig,
   StoredConfig,
   ThermostatCommand,
@@ -71,6 +72,7 @@ import {
   type ThermostatStore,
 } from "./stores.ts";
 import type { DeviceInfo } from "./transport.ts";
+import { noticeText } from "./views.ts";
 
 // ---- profile override ----------------------------------------------------------------------------
 
@@ -80,6 +82,8 @@ const bindingOverrides = new Map<string, Binding>();
 const tickFault: { message: string | undefined } = { message: undefined };
 /** Every world core's `tick` was given, oldest first. */
 const tickWorlds: World[] = [];
+/** The effects the next ticks add at the end of their own, one list per tick, oldest first. */
+const tickExtras: Effect[][] = [];
 
 vi.mock("@heatmaster/core", async (importOriginal) => {
   const core = await importOriginal<typeof import("@heatmaster/core")>();
@@ -93,7 +97,9 @@ vi.mock("@heatmaster/core", async (importOriginal) => {
     tick: (world: Parameters<typeof core.tick>[0]) => {
       tickWorlds.push(world);
       if (tickFault.message !== undefined) throw new Error(tickFault.message);
-      return core.tick(world);
+      const result = core.tick(world);
+      const extra = tickExtras.shift();
+      return extra === undefined ? result : { ...result, effects: [...result.effects, ...extra] };
     },
   };
 });
@@ -212,6 +218,7 @@ function raw(
     temperature?: number;
     /** False: a document without schedules. */
     schedules?: boolean;
+    notifications?: NonNullable<RawConfig["settings"]>["notifications"];
   }> = {},
 ): RawConfig {
   const timezone = options.timezone === undefined ? ZONE : options.timezone;
@@ -224,6 +231,7 @@ function raw(
     settings: {
       hold_writes: options.hold ?? false,
       ...(timezone === null ? {} : { timezone }),
+      ...(options.notifications === undefined ? {} : { notifications: options.notifications }),
     },
     ...(options.schedules === false
       ? {}
@@ -516,6 +524,7 @@ afterEach(async () => {
   bindingOverrides.clear();
   tickFault.message = undefined;
   tickWorlds.length = 0;
+  tickExtras.length = 0;
 });
 
 async function boot(
@@ -743,6 +752,14 @@ type ExecRig = Readonly<{
 
 const STORED: StoredConfig = { ...FRESH_STORED, config: EMPTY_CONFIG, revision: 1 };
 
+/** An error problem a tick's notice effects can carry. */
+const SILENT_A: Problem = {
+  kind: "valve_silent",
+  subject: { kind: "valve", id: A },
+  severity: "error",
+  data: {},
+};
+
 function execRig(
   options: Readonly<{
     fail?: Readonly<Record<string, string>>;
@@ -836,6 +853,10 @@ function execRig(
     },
     switchHeatOutput: (entity, on) => {
       order.push(`switchHeatOutput ${entity} ${on ? "on" : "off"}`);
+      return Promise.resolve();
+    },
+    notice: (effect) => {
+      order.push(`${effect.kind} ${effect.id}`);
       return Promise.resolve();
     },
   };
@@ -1272,6 +1293,53 @@ describe("runtime", () => {
         expect(
           rig.order.some((line) => line.startsWith("notify") || line.startsWith("dismiss")),
         ).toBe(false);
+      });
+    });
+
+    describe("With saveThermostats and the four notice effects", () => {
+      const effects: Effect[] = [
+        { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+        { kind: "noticeShow", id: "n1", problem: SILENT_A },
+        { kind: "noticePush", id: "n1", problem: SILENT_A, services: ["notify.phone"] },
+        { kind: "noticeDismiss", id: "n2" },
+        { kind: "noticeClearPush", id: "n2", services: ["notify.phone"] },
+      ];
+
+      it("each runs after the save, in order", async () => {
+        const rig = execRig();
+        await executeEffects(effects, rig.context);
+        expect(rig.order.filter((line) => !line.startsWith("on"))).toEqual([
+          "start saveThermostats",
+          "end saveThermostats",
+          "noticeShow n1",
+          "noticePush n1",
+          "noticeDismiss n2",
+          "noticeClearPush n2",
+        ]);
+      });
+
+      it("none goes out behind a failed save", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        await executeEffects(effects, rig.context);
+        expect(rig.order.some((line) => line.startsWith("notice"))).toBe(false);
+      });
+    });
+
+    describe("With a notice that never answers, before a thermostat publish", () => {
+      it("the publish goes out and the run finishes", async () => {
+        const rig = execRig();
+        const context: EffectContext = {
+          ...rig.context,
+          notice: () => new Promise(() => undefined),
+        };
+        await executeEffects(
+          [
+            { kind: "noticeShow", id: "n1", problem: SILENT_A },
+            { kind: "publishSetpoint", valveId: A, celsius: 7 },
+          ],
+          context,
+        );
+        expect(rig.publishes).toEqual([{ deviceId: A, payload: TRVZB_BINDING.encodeSetpoint(7) }]);
       });
     });
 
@@ -4652,6 +4720,7 @@ describe("runtime", () => {
         "transports",
         "ha",
         "timeZone",
+        "notices",
       ];
 
       async function diagnosed(): Promise<Readonly<Record<string, unknown>>> {
@@ -4718,6 +4787,293 @@ describe("runtime", () => {
           planned: "<redacted>",
           verdict: { occupied: true, home: ["ha:person.<redacted>"] },
         });
+      });
+    });
+  });
+
+  describe("notices", () => {
+    const ID = "heatmaster_problem_test";
+
+    /** Managed A, booted; the tick after the boot also returns `effects`. */
+    async function noticed(
+      effects: readonly Effect[],
+      ha: StubHaLink | null = createStubHaLink(),
+    ): Promise<Rig> {
+      const rig = await boot({ ha, seed: managedSeed([A]) });
+      tickExtras.push([...effects]);
+      await rig.advance(TICK_INTERVAL_MS);
+      return rig;
+    }
+
+    /** The outcomes the latest tick was given. */
+    function outcomes(): World["noticeOutcomes"] | undefined {
+      return tickWorlds.at(-1)?.noticeOutcomes;
+    }
+
+    describe("With noticeShow", () => {
+      it("calls notify with the notice id and the problem's title and message", async () => {
+        const ha = createStubHaLink();
+        const rig = await noticed([{ kind: "noticeShow", id: ID, problem: SILENT_A }], ha);
+        const text = noticeText(SILENT_A, rig.rt.snapshot());
+        expect(ha.notices()).toContainEqual({
+          service: "create",
+          id: ID,
+          title: text.title,
+          message: text.message,
+        });
+      });
+
+      it("passes an ok outcome in the next World", async () => {
+        const rig = await noticed([{ kind: "noticeShow", id: ID, problem: SILENT_A }]);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(outcomes()).toEqual([
+          { id: ID, channel: "show", ok: true, at: T + TICK_INTERVAL_MS },
+        ]);
+      });
+
+      it("passes it in that World only", async () => {
+        const rig = await noticed([{ kind: "noticeShow", id: ID, problem: SILENT_A }]);
+        await rig.advance(2 * TICK_INTERVAL_MS);
+        expect(outcomes()).toEqual([]);
+      });
+    });
+
+    describe("With noticeShow and no Home Assistant link", () => {
+      it("passes a failed outcome", async () => {
+        const rig = await noticed([{ kind: "noticeShow", id: ID, problem: SILENT_A }], null);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(outcomes()).toEqual([
+          { id: ID, channel: "show", ok: false, at: T + TICK_INTERVAL_MS },
+        ]);
+      });
+    });
+
+    describe("With noticePush", () => {
+      it("pushes the title and message to each service, tagged with the notice id", async () => {
+        const ha = createStubHaLink();
+        const rig = await noticed(
+          [{ kind: "noticePush", id: ID, problem: SILENT_A, services: ["notify.a", "notify.b"] }],
+          ha,
+        );
+        const { title, message } = noticeText(SILENT_A, rig.rt.snapshot());
+        expect(ha.pushes()).toEqual([
+          { call: "push", service: "notify.a", tag: ID, title, message },
+          { call: "push", service: "notify.b", tag: ID, title, message },
+        ]);
+      });
+
+      it("passes one ok outcome in the next World", async () => {
+        const rig = await noticed([
+          { kind: "noticePush", id: ID, problem: SILENT_A, services: ["notify.a", "notify.b"] },
+        ]);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(outcomes()).toEqual([
+          { id: ID, channel: "push", ok: true, at: T + TICK_INTERVAL_MS },
+        ]);
+      });
+    });
+
+    describe("With noticePush and a rejected call", () => {
+      const push: Effect = {
+        kind: "noticePush",
+        id: ID,
+        problem: SILENT_A,
+        services: ["notify.phone"],
+      };
+
+      it("logs one warn and passes a failed outcome", async () => {
+        const ha = createStubHaLink();
+        ha.failPushes("link_down");
+        const rig = await boot({ ha, seed: managedSeed([A]) });
+        tickExtras.push([push]);
+        await rig.advance(TICK_INTERVAL_MS);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.logged.filter((l) => l.level === "warn" && l.data?.id === ID)).toHaveLength(1);
+        expect(outcomes()).toEqual([
+          { id: ID, channel: "push", ok: false, at: T + TICK_INTERVAL_MS },
+        ]);
+      });
+
+      it("logs no further warn for the same failure again", async () => {
+        const ha = createStubHaLink();
+        ha.failPushes("link_down");
+        const rig = await boot({ ha, seed: managedSeed([A]) });
+        tickExtras.push([push], [push]);
+        await rig.advance(2 * TICK_INTERVAL_MS);
+        expect(ha.pushes()).toHaveLength(2);
+        expect(rig.logged.filter((l) => l.level === "warn" && l.data?.id === ID)).toHaveLength(1);
+      });
+    });
+
+    describe("With noticeDismiss and noticeClearPush", () => {
+      it("calls dismiss, and clearPush for each service", async () => {
+        const ha = createStubHaLink();
+        await noticed(
+          [
+            { kind: "noticeDismiss", id: ID },
+            { kind: "noticeClearPush", id: ID, services: ["notify.a", "notify.b"] },
+          ],
+          ha,
+        );
+        expect(ha.notices()).toEqual([{ service: "dismiss", id: ID }]);
+        expect(ha.pushes()).toEqual([
+          { call: "clear", service: "notify.a", tag: ID },
+          { call: "clear", service: "notify.b", tag: ID },
+        ]);
+      });
+
+      it("passes no outcome", async () => {
+        const rig = await noticed([
+          { kind: "noticeDismiss", id: ID },
+          { kind: "noticeClearPush", id: ID, services: ["notify.a"] },
+        ]);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(outcomes()).toEqual([]);
+      });
+    });
+
+    describe("With notify services known to Home Assistant", () => {
+      it("passes them in the World", async () => {
+        const ha = createStubHaLink();
+        ha.setNotifyServices(new Set(["notify.phone"]));
+        const rig = await boot({ ha, seed: managedSeed([A]) });
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(tickWorlds.at(-1)?.notifyServices).toEqual(new Set(["notify.phone"]));
+      });
+    });
+
+    describe("With a problem that lasts longer than the delay", () => {
+      const LINK = "heatmaster_problem_link_down_system_z2m";
+
+      it("shows it once", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ ha, seed: managedSeed([A]) });
+        rig.z2m.setLink(false);
+        await rig.advance(10 * MINUTE);
+        expect(ha.notices().filter((n) => n.service === "create" && n.id === LINK)).toHaveLength(1);
+      });
+    });
+
+    describe("restart (Review Focus 2)", () => {
+      const LINK = "heatmaster_problem_link_down_system_z2m";
+
+      /** The Zigbee2MQTT link down long enough for its notice to be shown and saved. */
+      async function notified(): Promise<Rig> {
+        const ha = createStubHaLink();
+        const rig = await boot({ ha, seed: managedSeed([A]) });
+        rig.z2m.setLink(false);
+        await rig.advance(6 * MINUTE);
+        expect(ha.notices().filter((n) => n.service === "create" && n.id === LINK)).toHaveLength(1);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(stateText(rig)).toContain("link_down:system:z2m");
+        return rig;
+      }
+
+      describe("With a saved notice whose problem is present after the start", () => {
+        it("calls notify no more", async () => {
+          const first = await notified();
+          const ha = createStubHaLink();
+          const rig = await boot({ after: first, ha, start: false });
+          rig.z2m.setLink(false);
+          await rig.rt.start();
+          await rig.rt.settled();
+          await rig.advance(10 * MINUTE);
+          expect(ha.notices().filter((n) => n.id === LINK)).toEqual([]);
+        });
+      });
+
+      describe("With a saved notice whose problem is gone after the start", () => {
+        it("dismisses it", async () => {
+          const first = await notified();
+          const ha = createStubHaLink();
+          await boot({ after: first, ha });
+          expect(ha.notices()).toContainEqual({ service: "dismiss", id: LINK });
+        });
+      });
+    });
+
+    describe("a failed tick (T3-2)", () => {
+      const FAILED = "heatmaster_problem_tick_failed_system_heatmaster";
+
+      /** Ticks failing from T + 30 s for `ms`. */
+      async function failing(ha: StubHaLink, ms: number): Promise<Rig> {
+        const rig = await boot({ ha, seed: managedSeed([A]) });
+        tickFault.message = "tick broke";
+        await rig.advance(ms);
+        return rig;
+      }
+
+      describe("With ticks failing for less than the delay", () => {
+        it("shows nothing", async () => {
+          const ha = createStubHaLink();
+          await failing(ha, 4 * MINUTE);
+          expect(ha.notices()).toEqual([]);
+        });
+      });
+
+      describe("With ticks failing for longer than the delay", () => {
+        it("shows tick_failed once", async () => {
+          const ha = createStubHaLink();
+          await failing(ha, 10 * MINUTE);
+          expect(ha.notices().filter((n) => n.service === "create")).toEqual([
+            expect.objectContaining({ id: FAILED }),
+          ]);
+        });
+
+        it("saves its notice state", async () => {
+          const ha = createStubHaLink();
+          const rig = await failing(ha, 10 * MINUTE);
+          expect(stateText(rig)).toContain("tick_failed:system:heatmaster");
+        });
+      });
+
+      describe("With a good tick after tick_failed was shown", () => {
+        it("dismisses it", async () => {
+          const ha = createStubHaLink();
+          const rig = await failing(ha, 10 * MINUTE);
+          tickFault.message = undefined;
+          await rig.advance(TICK_INTERVAL_MS);
+          expect(ha.notices()).toContainEqual({ service: "dismiss", id: FAILED });
+        });
+      });
+
+      describe("With the state file unreadable", () => {
+        it("still shows tick_failed once, keeping its notice state in memory", async () => {
+          const ha = createStubHaLink();
+          const rig = await boot({ ha, seed: { ...managedSeed([A]), state: "unreadable" } });
+          tickFault.message = "tick broke";
+          await rig.advance(15 * MINUTE);
+          expect(
+            ha.notices().filter((n) => n.service === "create" && n.id === FAILED),
+          ).toHaveLength(1);
+        });
+      });
+    });
+
+    describe("diagnostics", () => {
+      it("show the notice state with the push service names redacted", async () => {
+        const ha = createStubHaLink();
+        ha.setNotifyServices(new Set(["notify.mobile_app_phone"]));
+        const rig = await boot({
+          ha,
+          seed: {
+            config: raw({
+              notifications: { push: ["notify.mobile_app_phone", "notify.mobile_app_gone"] },
+            }),
+            ledger: [record(A)],
+          },
+        });
+        rig.z2m.setLink(false);
+        await rig.advance(10 * MINUTE);
+        const result = rig.rt.diagnostics();
+        expect(JSON.stringify(result)).not.toMatch(/mobile_app/);
+        expect(result.notices).toMatchObject({ "link_down:system:z2m": { severity: "critical" } });
+        expect(result.problems).toContainEqual(
+          expect.objectContaining({
+            kind: "notify_service_missing",
+            subject: { kind: "entity", id: "notify.<redacted>" },
+          }),
+        );
       });
     });
   });
@@ -5857,6 +6213,9 @@ describe("runtime", () => {
       return rig;
     }
     const roomName = areaName("living");
+    /** The window notices only: a valve that is not heard also raises problem notices. */
+    const windowNotices = (ha: StubHaLink): ReturnType<StubHaLink["notices"]> =>
+      ha.notices().filter((notice) => notice.id.startsWith("heatmaster_window_"));
 
     describe("With a contact open in Home Assistant for a minute", () => {
       it("publishes freeze protection to the room's valve", async () => {
@@ -5877,7 +6236,7 @@ describe("runtime", () => {
       it("calls notify with heatmaster_window_<room> and the English text", async () => {
         const ha = createStubHaLink();
         await openFor(2 * HOUR + 5 * MINUTE, ha);
-        expect(ha.notices()).toEqual([
+        expect(windowNotices(ha)).toEqual([
           {
             service: "create",
             id: "heatmaster_window_living",
@@ -5918,7 +6277,7 @@ describe("runtime", () => {
           lastAt: closedAt,
         });
         await rig.advance(3 * MINUTE);
-        expect(ha.notices().at(-1)).toEqual({
+        expect(windowNotices(ha).at(-1)).toEqual({
           service: "dismiss",
           id: "heatmaster_window_living",
         });
@@ -5942,7 +6301,7 @@ describe("runtime", () => {
         await inSync(rig, [A]);
         opened(ha, rig.clock.nowMs());
         await rig.advance(2 * HOUR + 5 * MINUTE);
-        const notice = ha.notices().at(0);
+        const notice = windowNotices(ha).at(0);
         expect(notice?.title).toBe(`Окно открыто: ${roomName}`);
         expect(notice?.message).toBe(
           `Окно открыто уже 2 ч: ${roomName}; отопление снова включено.`,

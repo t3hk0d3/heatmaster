@@ -5,9 +5,10 @@
  * source and of the trackers, the states of the heat outputs, over Home Assistant's websocket and,
  * for liveness, its REST API. Its only writes are the five label commands of `writeLabels`
  * (`LABEL_COMMANDS`) and the service calls `persistent_notification.create` and
- * `persistent_notification.dismiss` (`notify`, `dismiss`), and `switch.turn_on`/`turn_off` and
- * `input_boolean.turn_on`/`turn_off` on a heat output (`switchHeatOutput`). It is never used for
- * valves.
+ * `persistent_notification.dismiss` (`notify`, `dismiss`), `notify.<name>` (`push`, `clearPush`),
+ * and `switch.turn_on`/`turn_off` and `input_boolean.turn_on`/`turn_off` on a heat output
+ * (`switchHeatOutput`). It also reads the `notify` services Home Assistant offers
+ * (`get_services`). It is never used for valves.
  */
 
 import type {
@@ -108,6 +109,20 @@ export type HaLink = Readonly<{
   notify(id: string, title: string, message: string): Promise<void>;
   /** `persistent_notification.dismiss`; rejects as `notify` does. */
   dismiss(id: string): Promise<void>;
+  /**
+   * A phone push: `notify.<name>` (`service` is `notify.<name>`) with the title, the message and
+   * `data.tag`. Rejects with `service_invalid` for a service outside the `notify` domain, sending
+   * nothing; otherwise rejects as `notify` does.
+   */
+  push(service: string, title: string, message: string, tag: string): Promise<void>;
+  /** Takes the push of that tag back: `notify.<name>` with `message: clear_notification`. */
+  clearPush(service: string, tag: string): Promise<void>;
+  /**
+   * The `notify` services Home Assistant offers, as `notify.<name>`: read at each load and again
+   * when Home Assistant registers or removes one. Undefined before the first load; the last list
+   * while the link is down.
+   */
+  notifyServices(): ReadonlySet<string> | undefined;
   entityName(entityId: string): string | undefined;
   areaName(areaId: string): string | undefined;
   /**
@@ -203,7 +218,7 @@ type StateRecord = Readonly<{
   outdoorCelsius: number | null | undefined;
 }>;
 type Kept = Readonly<{ celsius: number | undefined; lastReportedAt: number | undefined }>;
-type RegistryKind = "config" | "entities" | "devices" | "areas" | "labels";
+type RegistryKind = "config" | "entities" | "devices" | "areas" | "labels" | "services";
 
 const EVENT_TYPES: readonly [string, RegistryKind | "state"][] = [
   ["state_changed", "state"],
@@ -212,7 +227,15 @@ const EVENT_TYPES: readonly [string, RegistryKind | "state"][] = [
   ["area_registry_updated", "areas"],
   ["label_registry_updated", "labels"],
   ["core_config_updated", "config"],
+  ["service_registered", "services"],
+  ["service_removed", "services"],
 ];
+
+/** The domain whose services `notifyServices` lists, and its prefix. */
+const NOTIFY_DOMAIN = "notify";
+const NOTIFY_PREFIX = `${NOTIFY_DOMAIN}.`;
+/** What `clearPush` sends as the message: the mobile app takes the tagged push back. */
+const CLEAR_NOTIFICATION = "clear_notification";
 
 /** The only writes the link ever sends, one per `LabelOp` kind. */
 const LABEL_COMMANDS: Readonly<Record<LabelOp["kind"], string>> = {
@@ -239,6 +262,13 @@ const NOT_FOUND = "not_found";
 const UNKNOWN_ERROR = "unknown_error";
 /** What a timed command rejects with when it gives up. */
 const TIMED_OUT = new Error("no answer within HA_LABEL_TIMEOUT_MS");
+
+/** The service name of `notify.<name>`; throws `service_invalid` for anything else. */
+function notifyName(service: string): string {
+  const name = service.startsWith(NOTIFY_PREFIX) ? service.slice(NOTIFY_PREFIX.length) : "";
+  if (name === "") throw new HeatmasterError("service_invalid", { service });
+  return name;
+}
 
 /** The code of a failed command: Home Assistant's own, `link_down` or `timeout`. */
 function errorCode(error: unknown): string {
@@ -282,6 +312,7 @@ const REGISTRY_COMMANDS: Readonly<Record<Exclude<RegistryKind, "config">, string
   devices: "config/device_registry/list",
   areas: "config/area_registry/list",
   labels: "config/label_registry/list",
+  services: "get_services",
 };
 
 function isRecord(value: unknown): value is Raw {
@@ -311,6 +342,19 @@ function parseConfig(raw: unknown): HaHouse {
     throw new Error("get_config has no time_zone or language");
   }
   return { timeZone, language };
+}
+
+/** The `notify` services of a `get_services` answer, as `notify.<name>`. */
+function parseNotifyServices(raw: unknown): ReadonlySet<string> {
+  if (!isRecord(raw)) throw new Error("get_services answered no object");
+  const notify = raw[NOTIFY_DOMAIN];
+  if (!isRecord(notify)) return new Set();
+  return new Set(Object.keys(notify).map((name) => `${NOTIFY_PREFIX}${name}`));
+}
+
+/** A `service_registered` or `service_removed` event of the `notify` domain. */
+function isNotifyEvent(event: unknown): boolean {
+  return isRecord(event) && isRecord(event.data) && event.data.domain === NOTIFY_DOMAIN;
 }
 
 function parseEntities(raw: unknown): ReadonlyMap<string, EntityEntry> {
@@ -593,6 +637,7 @@ export function createHaLink(
   let devices: ReadonlyMap<string, DeviceEntry> = new Map();
   let areas: ReadonlyMap<string, AreaEntry> = new Map();
   let labels: ReadonlyMap<string, string> = new Map();
+  let notifyServices: ReadonlySet<string> | undefined;
   let current: HaSnapshot | undefined;
   let loads = 0;
   let snapshotSeen = "";
@@ -1110,6 +1155,8 @@ export function createHaLink(
         return JSON.stringify([...areas]);
       case "labels":
         return JSON.stringify([...labels]);
+      case "services":
+        return JSON.stringify([...(notifyServices ?? [])].sort());
     }
   }
 
@@ -1164,6 +1211,12 @@ export function createHaLink(
         const value = parseLabels(await ask(REGISTRY_COMMANDS.labels));
         return () => {
           labels = value;
+        };
+      }
+      case "services": {
+        const value = parseNotifyServices(await ask(REGISTRY_COMMANDS.services));
+        return () => {
+          notifyServices = value;
         };
       }
     }
@@ -1401,8 +1454,9 @@ export function createHaLink(
         pending = conn.subscribeEvents(
           what === "state"
             ? onStateChanged
-            : () => {
-                onRegistryEvent(what);
+            : (event: unknown) => {
+                // Only the notify domain's services are read: the others' come and go unheard.
+                if (what !== "services" || isNotifyEvent(event)) onRegistryEvent(what);
               },
           type,
         );
@@ -1451,6 +1505,8 @@ export function createHaLink(
       if (stale(id)) return;
       const applyLabels = await fetchRegistry(conn, "labels");
       if (stale(id)) return;
+      const applyServices = await fetchRegistry(conn, "services");
+      if (stale(id)) return;
       const raw = list(
         await conn.sendMessagePromise<unknown>({ type: "get_states" }),
         "get_states",
@@ -1466,6 +1522,7 @@ export function createHaLink(
       applyDevices();
       applyAreas();
       applyLabels();
+      applyServices();
       current = buildSnapshot(entities, devices, areas, labels);
       snapshotSeen = snapshotKey(current);
       loads += 1;
@@ -1681,6 +1738,17 @@ export function createHaLink(
         service_data: { notification_id: id },
       });
     },
+    async push(service, title, message, tag) {
+      await callService(NOTIFY_DOMAIN, notifyName(service), {
+        service_data: { title, message, data: { tag } },
+      });
+    },
+    async clearPush(service, tag) {
+      await callService(NOTIFY_DOMAIN, notifyName(service), {
+        service_data: { message: CLEAR_NOTIFICATION, data: { tag } },
+      });
+    },
+    notifyServices: () => notifyServices,
     watchHeatOutputs(entityIds) {
       heatOutputIds = new Set(entityIds);
       refreshHeatOutputs();

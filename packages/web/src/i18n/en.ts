@@ -15,6 +15,7 @@ import type {
   SettingKey,
   Season,
   Severity,
+  SyncReason,
   SyncState,
   UnplacedReason,
   ValveMode,
@@ -59,6 +60,7 @@ type CodedKey =
   | `frozen_reason.${FrozenReason}`
   | `label_op.${LabelOpKind}`
   | `sync.${SyncState}`
+  | `sync_reason.${SyncReason}`
   | `membership.${Membership}`
   | `liveness.${Liveness}`
   | `mode.${ValveMode}`
@@ -416,6 +418,14 @@ export const en = {
   "sync.unverified": "not checked yet",
   "sync.held": "held",
   "sync.frozen": "frozen",
+
+  "sync_reason.frozen": "the room is frozen",
+  "sync_reason.writes_held": "writes to valves are stopped",
+  "sync_reason.not_heard": "not heard from the valve yet",
+  "sync_reason.not_taken": "the valve did not take the setting",
+  "sync_reason.waiting_for_budget": "waiting for the write budget",
+  "sync_reason.waiting_for_valve": "sent, waiting for the valve to confirm",
+  "sync_reason.valve_silent": "the valve is not responding",
 
   "membership.managed": "managed",
   "membership.pending": "waiting to join",

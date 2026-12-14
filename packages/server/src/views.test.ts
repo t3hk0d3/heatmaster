@@ -13,6 +13,7 @@ import type {
   PlannedWrite,
   HeatNetworkStatus,
   Problem,
+  ProblemKind,
   SeasonStatus,
   ValveStatus,
 } from "@heatmaster/core";
@@ -24,7 +25,7 @@ import type {
   SensorSnapshot,
   Snapshot,
 } from "./runtime.ts";
-import { planView, stateView } from "./views.ts";
+import { NOTICE_TEXTS, noticeText, planView, stateView } from "./views.ts";
 
 const A = "z2m:0xa1";
 const B = "z2m:0xb2";
@@ -1107,6 +1108,121 @@ describe("views", () => {
         expect(nameOf({}, { kind: "label", id: "heatmaster_schedule_day_2" })).toBe(
           "heatmaster_schedule_day_2",
         );
+      });
+    });
+  });
+
+  describe("noticeText", () => {
+    /** Every problem kind: the compiler refuses a missing or an unknown one. */
+    const KINDS = Object.keys({
+      config_unreadable: true,
+      ledger_unreadable: true,
+      pacing_unreadable: true,
+      link_down: true,
+      transport_unusable: true,
+      ha_link_required: true,
+      rooms_frozen: true,
+      no_schedule: true,
+      valve_pending: true,
+      valve_not_in_ha: true,
+      valve_orphan: true,
+      valve_unsupported: true,
+      valve_silent: true,
+      setting_not_holding: true,
+      release_stalled: true,
+      schedule_clamped: true,
+      room_no_temperature: true,
+      sensor_stale: true,
+      sensor_out_of_range: true,
+      sensor_liveness_unobservable: true,
+      feed_lost: true,
+      state_unreadable: true,
+      store_write_failed: true,
+      tick_failed: true,
+      sensor_label_unused: true,
+      legacy_label_present: true,
+      label_foreign: true,
+      entry_unavailable: true,
+      ha_label_failed: true,
+      sensor_unlabellable: true,
+      contact_label_unused: true,
+      contact_unavailable: true,
+      window_open_too_long: true,
+      outdoor_unavailable: true,
+      outdoor_source_missing: true,
+      tracker_missing: true,
+      zone_missing: true,
+      frost_floor: true,
+      heat_fail_safe: true,
+      heat_output_max_on: true,
+      heat_output_not_armed: true,
+      heat_output_missing: true,
+      heat_output_not_following: true,
+      valve_no_heat_network: true,
+      valve_temperature_implausible: true,
+      notify_service_missing: true,
+      valve_battery_low: true,
+      room_not_warming: true,
+      valve_off_schedule: true,
+    } satisfies Record<ProblemKind, true>) as ProblemKind[];
+    const places = (text: string): string[] =>
+      [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1] ?? "").sort();
+    const valveProblem = (data: Readonly<Record<string, string>> = {}): Problem => ({
+      kind: "valve_battery_low",
+      subject: { kind: "valve", id: A },
+      severity: "error",
+      data,
+    });
+    const named = (language: "en" | "ru"): Snapshot =>
+      snapshot({ language, devices: [device(A, { name: "Hall valve" })] });
+
+    describe("With each ProblemKind", () => {
+      it("has an en and a ru title and description", () => {
+        for (const language of ["en", "ru"] as const) {
+          for (const kind of KINDS) {
+            const words = NOTICE_TEXTS[language][kind];
+            expect(words.title, `${language} ${kind}`).not.toBe("");
+            expect(words.description, `${language} ${kind}`).not.toBe("");
+          }
+        }
+      });
+
+      it("has the same data places in en and ru", () => {
+        for (const kind of KINDS) {
+          expect(places(NOTICE_TEXTS.ru[kind].description), kind).toEqual(
+            places(NOTICE_TEXTS.en[kind].description),
+          );
+        }
+      });
+    });
+
+    describe("With a valve problem", () => {
+      it('the title is "Heatmaster: " and the kind\'s title', () => {
+        expect(noticeText(valveProblem({ battery: "8" }), named("en")).title).toBe(
+          `Heatmaster: ${NOTICE_TEXTS.en.valve_battery_low.title}`,
+        );
+      });
+
+      it("the message is the valve's name, a colon and the description", () => {
+        expect(noticeText(valveProblem(), named("en")).message).toBe(
+          `Hall valve: ${NOTICE_TEXTS.en.valve_battery_low.description}`,
+        );
+      });
+    });
+
+    describe("With a kind that carries data", () => {
+      it("the description holds its values", () => {
+        const message = noticeText(valveProblem({ battery: "8" }), named("en")).message;
+        expect(message).toContain("8");
+        expect(message).not.toContain("{battery}");
+      });
+    });
+
+    describe("With the language ru", () => {
+      it("uses the ru texts", () => {
+        const text = noticeText(valveProblem(), named("ru"));
+        expect(text.title).toBe(`Heatmaster: ${NOTICE_TEXTS.ru.valve_battery_low.title}`);
+        expect(text.message).toBe(`Hall valve: ${NOTICE_TEXTS.ru.valve_battery_low.description}`);
       });
     });
   });
