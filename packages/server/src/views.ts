@@ -723,6 +723,7 @@ export function stateView(snapshot: Snapshot): StateView {
       setpoint: status?.setpoint,
       target: status?.target,
       sync: status?.sync,
+      syncReason: status?.syncReason,
       battery: status?.battery,
       childLock: status?.childLock,
       heatNetwork: status?.heatNetwork,

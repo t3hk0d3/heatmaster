@@ -307,6 +307,13 @@ function renderValveRow(valve: ValveView, t: Translate, networkName?: string): H
     labelled(t("valve.sync"), codeOrUnknown(t, "sync", valve.sync)),
   );
   row.append(facts);
+  if (valve.syncReason !== undefined) {
+    row.append(
+      textElement("span", codeText(t, "sync_reason", valve.syncReason), {
+        class: "valve-sync-reason",
+      }),
+    );
+  }
   if (valve.battery !== undefined) {
     row.append(textElement("span", t("valve.battery", { percent: valve.battery })));
   }

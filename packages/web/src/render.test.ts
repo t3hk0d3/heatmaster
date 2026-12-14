@@ -2,6 +2,7 @@ import type {
   HouseHoldView,
   HouseView,
   PendingReason,
+  ProblemKind,
   RoomView,
   SeasonHoldView,
   SeasonView,
@@ -1873,6 +1874,67 @@ describe("render", () => {
     describe("With a valve whose lock is unknown", () => {
       it("its row shows no lock", () => {
         expect(lockOf({})).toBeUndefined();
+      });
+    });
+  });
+
+  describe("renderRooms valve sync reason", () => {
+    const rowOf = (valve: Partial<ValveView>): string =>
+      renderRooms(
+        stateView({
+          rooms: [roomView({ valveIds: [ID] })],
+          valves: [valveView({ valveId: ID, ...valve })],
+        }),
+        "en",
+        t,
+      ).querySelector(".valve")?.textContent ?? "";
+    describe("With a valve pending for budget", () => {
+      it("shows its sync and the waiting_for_budget phrase", () => {
+        const out = rowOf({ sync: "pending", syncReason: "waiting_for_budget" });
+        expect(out).toContain(en["sync.pending"]);
+        expect(out).toContain(en["sync_reason.waiting_for_budget"]);
+      });
+    });
+    describe("With an in_sync valve", () => {
+      it("shows no reason", () => {
+        const out = rowOf({ sync: "in_sync" });
+        expect(out).not.toContain(en["sync_reason.waiting_for_budget"]);
+        expect(out.includes("sync_reason")).toBe(false);
+      });
+    });
+  });
+
+  describe("renderProblems health problems", () => {
+    const out = (kind: ProblemKind, data: Record<string, string>): string =>
+      text(
+        renderProblems(
+          stateView({ problems: [problemView({ kind, name: "Hall valve", data })] }),
+          t,
+        ),
+      );
+    describe("With valve_battery_low", () => {
+      it("shows the valve name and the battery", () => {
+        const o = out("valve_battery_low", { battery: "12" });
+        expect(o).toContain("Hall valve");
+        expect(o).toContain("12 %");
+      });
+    });
+    describe("With valve_off_schedule", () => {
+      it("shows the expected and the shown setpoint", () => {
+        const o = out("valve_off_schedule", { expected: "21", shown: "17" });
+        expect(o).toContain("17 °C");
+        expect(o).toContain("21 °C");
+      });
+    });
+    describe("With room_not_warming", () => {
+      it("shows the rise", () => {
+        expect(out("room_not_warming", { rise: "0.3" })).toContain("0.3 °C");
+      });
+    });
+    describe("With notify_service_missing", () => {
+      it("shows the service", () => {
+        expect(out("notify_service_missing", {})).toContain("Hall valve");
+        expect(out("notify_service_missing", {})).toContain("does not offer it");
       });
     });
   });

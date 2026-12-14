@@ -534,6 +534,23 @@ describe("views", () => {
       });
     });
 
+    describe("With a pending valve with a sync reason", () => {
+      it("the valve view carries syncReason", () => {
+        const snap = snapshot({
+          rooms: [
+            room("living", {
+              valveIds: [A],
+              status: status("living", [
+                valveStatus(A, { sync: "pending", syncReason: "waiting_for_budget" }),
+              ]),
+            }),
+          ],
+          memberships: { [A]: "managed" },
+          devices: [device(A, { membership: "managed" })],
+        });
+        expect(stateView(snap).valves[0]?.syncReason).toBe("waiting_for_budget");
+      });
+    });
     describe("With an orphan valve", () => {
       it("it is listed with membership orphan and without liveness and sync", () => {
         const [valve] = viewOf({

@@ -31,7 +31,14 @@ import type {
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason } from "./outdoor.ts";
 import type { Evidence, LockState, SettingKey, ValveMode } from "./settings.ts";
-import type { ProblemKind, Severity, Subject, SyncState, WindowNote } from "./status.ts";
+import type {
+  ProblemKind,
+  Severity,
+  Subject,
+  SyncReason,
+  SyncState,
+  WindowNote,
+} from "./status.ts";
 
 /** `message` is English, for logs and `curl`. The web page shows its own text for the `code`. */
 export type ApiError = Readonly<{
@@ -284,6 +291,8 @@ export type ValveView = Readonly<{
   setpoint?: number;
   target?: number;
   sync?: SyncState;
+  /** Why the valve is out of sync; left out when it is in sync. */
+  syncReason?: SyncReason;
   battery?: number;
   /** The lock the valve shows. */
   childLock?: LockState;
