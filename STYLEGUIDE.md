@@ -11,6 +11,9 @@ commit first; do not mix conventions.
 - Tests sit beside the code as `<name>.test.ts`. Tests that belong to no single module live under
   the package's `test/` folder: the simulator (`packages/core/test/sim/`), the test builders
   (`packages/core/test/builders.ts`), fixtures, and the platform and import-boundary tests.
+- A module that outgrows one file becomes a folder named after it (`control/`, `config/`,
+  `profiles/`), one concern per file. Its main function lives in a file of the folder's name. There
+  is no folder `index.ts`; only `core/src/index.ts` is a public surface.
 - `packages/core/src/index.ts` is the public surface of core. Every task that adds a core module
   exports its public names from it.
 
@@ -24,6 +27,8 @@ commit first; do not mix conventions.
 - Test files and everything under a `test/` folder may also import `vitest`, `@fast-check/vitest`,
   `fast-check`, `eslint`, `vite`, Node modules, the package's own `src/` and `test/` files, and the
   root `vitest.setup.ts`.
+- No cycle of value imports among `core` sources; `import type` does not count
+  (`packages/core/test/import-boundary.test.ts`).
 - ESLint enforces all of this (`eslint.boundaries.js`). The core also may not use `Date.now()`,
   `Temporal.Now`, `setTimeout`, `setInterval`, `Math.random()`, `process` or `console`.
 
@@ -73,6 +78,22 @@ commit first; do not mix conventions.
 - A field that may be absent is always written and typed `| undefined`, never `?:`. Exceptions:
   raw JSON documents, because JSON has no `undefined`; the shapes of `wire.ts`, which are exchanged
   JSON documents too; and the option objects of test helpers and builders, which may use `?:`.
+
+## Stored data
+
+- A newer build reads everything an older build wrote and brings it up to date by itself, in
+  memory. The next save writes the current shape.
+- There are no version numbers in stored files or the config document. An old shape is recognised
+  by its content.
+- A new key or section is optional. Leaving it out means its default (or "none" or "inherit" where
+  that is its meaning). Readers stay strict about unknown keys, which now only appear when an older
+  build meets a newer file, and that is not supported.
+- A rename, a removal or a change of meaning ships with an upgrade step that recognises the old
+  shape. The step lives beside the reader of that section and has a test that loads a sample of
+  the old shape.
+- Defaults are always written. A key is left out only where absence carries its own meaning.
+- The same additive rule covers the MQTT problem feed and the HTTP API's JSON. Consumers ignore
+  fields they do not know.
 
 ## Time
 
