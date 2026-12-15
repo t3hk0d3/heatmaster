@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.10.0
+
+- Stored files carry no `version` any more: `config.json`, `state.json`, the ledger, `pacing.json` and the
+  originals copies are written without one, each on its first save. A file that has one still loads and the
+  key is ignored. **Going back to an older build is not supported**: it refuses the new files, so restore the
+  app's backup. Take a backup before upgrading.
+- The config document has no `version`. One that has it, from the API, an import or the stored file, is
+  accepted and the key ignored; the `version_unsupported` refusal is gone.
+- A config of version 1 or 2 (0.1 and 0.2) is no longer converted; it reads as unreadable. Upgrade through
+  0.9.x first. With the conversion gone, so are the "Configuration converted" box on the page,
+  `POST /api/upgrade/dismiss` (now 404), the `config.v3.json` copy beside `config.json` and the
+  `config converted` log line. A stored `upgrade` key is accepted and ignored.
+- The saved config writes every default: `settings.notifications`, each network's `armed`, each output's
+  `invert` and each room entry's `heat_request`. A key is left out only where absence means "none" or "inherit".
+- A malformed notice entry in `state.json`, or a `notices` section that is not an object, is dropped and the
+  rest loads (the log shows one warning, `state.json notices dropped`). Before, the whole file was unreadable.
+  If the dropped entry's problem had already cleared, its bell notification stays.
+- A missing `state.json` section reads as its default instead of making the file unreadable. Any other bad
+  section still does.
+- New retained MQTT topic `heatmaster/system/problems/all` with every problem as
+  `{ "problems": [ { id, kind, severity, subject, name, data, fix } ] }`, in the page's order and without a
+  limit. `id` is stable across restarts; `fix` is `resync`, `refresh_valve`, `restore_valve`, `forget_valve`,
+  `reset_state`, `pick_entity` or `null`. Consumers ignore fields, kinds and fix codes they do not know. The
+  `heatmaster/system/problems` attributes topic is unchanged.
+- Internal, no change for users: `control.ts` is split into `packages/core/src/control/`, `validation.ts` into
+  `packages/core/src/config/`, there is one `Language` type, the server's texts are in
+  `packages/server/src/texts/`, notice sending and pacing saves are out of `runtime.ts`, and no module imports
+  another in a cycle (a test enforces it).
+
 ## 0.9.0
 
 - Notifications. A problem that lasts `settings.notifications.delay_min` (default 5) is shown as a Home

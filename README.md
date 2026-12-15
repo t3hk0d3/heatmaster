@@ -1373,7 +1373,6 @@ A valve that is not in sync shows a reason, on the page and in the API as `syncR
 ## Example config
 
 ```yaml
-version: 3
 settings:
   timezone: Europe/Amsterdam
   hold_writes: true
@@ -1418,15 +1417,16 @@ no problem. A sensor's `weight` is above 0 and at most 10, and 1 when left out. 
 list anywhere. An entry for an area that is not a room (yet) is kept and shown as unused; an area
 may get a valve later. A schedule that a room uses cannot be deleted.
 
-Documents of version 2 are refused (`version_unsupported` at path `version`); a stored config of
-version 1 or 2 is converted when it is loaded, see [Upgrading from 0.1](#upgrading-from-01).
+The config has no version number. A `version` key in a document you apply or import, or in the stored file,
+is accepted and ignored; the next save leaves it out. A config in the shape of 0.1 is not converted any more,
+see [Upgrading from 0.1](#upgrading-from-01).
 
 A schedule's `week` is a list of blocks, applied in order; every weekday must be in at least one block. A
 later block replaces the whole day plan of each day it names, so `all` followed by `[fri]` gives
 friday its own plan; a block whose days are all overridden later is refused. `days` is a list
 of day names (`[mon, wed]`), or one of `all`, `weekdays` (mon to fri) and `weekend` (sat, sun).
 `temperature` maps each time, in quotes, to a temperature or a preset name, and holds `"00:00"`.
-Documents of version 1 (a `default_week` with a list per day) are refused too.
+A document in the 0.1 shape (a `default_week` with a list per day) is refused.
 
 Home Assistant gets, through MQTT discovery, one device per room (temperature, target
 temperature, problem and sync entities) and one "Heatmaster" device (problem, problem count,
@@ -1535,23 +1535,15 @@ Known limits:
 
 ## Upgrading from 0.1
 
-Version 0.2 reads a stored config of version 1 or 2 and converts it to version 3:
+Since 0.10.0 a config written in the shape of 0.1 or 0.2 (a stored `config.json` of version 1 or 2) is no
+longer converted: Heatmaster reads it as unreadable and manages no room. **Upgrade through 0.9.x first**; it
+converts the old config, and 0.10.0 then reads the result. The notes below describe what that conversion did.
 
-- Each old room's `area_id` becomes its key under `rooms`. An old room with no `area_id`, one whose
-  area another room already uses, or one with an invalid area id cannot be kept. The page shows
-  "Configuration converted" with each dropped room, its valves and the reason, until you dismiss it.
-- Before the first save, the old file is kept as `config.v<old>.json` (for example
-  `config.v2.json`) beside `config.json` in `/data`. It is never replaced.
-- Room ids become area ids. A room whose old id differed from its area's gets new Home Assistant
-  entity ids (`<platform>.heatmaster_<area id>_<kind>`); the old ones stay in Home Assistant until
-  deleted there.
-- **The first start after a conversion is held** (no valve is written; labels are still mirrored and
-  the sensor import still runs), like a fresh install, because it may adopt valves
-  you left out on purpose. Look at the rooms, then press "Release writes" once.
-- A valve managed under the old config that ends in no room is released: its original sensor
-  source and active group are written back.
-- If the converted config breaks a rule of the new format, Heatmaster manages no room, leaves every
-  valve alone, and the page says how to recover; `config.json` is not changed.
+- Each old room's `area_id` became its key under `rooms`. Room ids became area ids, so a room whose old id
+  differed from its area's got new Home Assistant entity ids (`<platform>.heatmaster_<area id>_<kind>`); the old
+  ones stay in Home Assistant until deleted there.
+- **The first start after a conversion is held** (no valve is written), like a fresh install, because it may
+  adopt valves you left out on purpose. Look at the rooms, then press "Release writes" once.
 
 **Sensors, once per room.** The first time a room exists while Home Assistant is loaded (on a
 fresh install, after a conversion, or when a room appears later, for example once Zigbee2MQTT lists
@@ -1665,6 +1657,32 @@ leave` to keep it as it is.
 - New problems: `valve_battery_low`, `valve_off_schedule`, `room_not_warming` and
   `notify_service_missing`. `feed_lost` is an error after 10 minutes. Rooms show why a valve is not in sync.
 
+## Upgrading to 0.10.0
+
+- **Stored files lose their `version` key.** `config.json`, `state.json`, the ledger, `pacing.json` and the
+  originals copies are written without one, each on its first save. A file that still has `version` loads, and
+  the key is ignored. A newer build reads what an older build wrote and brings it up to date in memory.
+- **Going back to an older build is not supported.** An older build refuses the new files. Take a backup
+  before upgrading, and restore the app's backup to go back.
+- **The upgrade report is gone.** The "Configuration converted" box on the page, `POST /api/upgrade/dismiss`
+  (now 404) and the `config.v3.json` copy beside `config.json` are removed. A config of version 1 or 2 is no
+  longer converted, see [Upgrading from 0.1](#upgrading-from-01).
+- **The saved config shows every default.** `settings.notifications`, each network's `armed`, each output's
+  `invert` and each room entry's `heat_request` now appear in it. A key is left out only where leaving it out
+  means "none" or "inherit". The meaning of the config does not change.
+- **`state.json` is more forgiving.** A section that is missing reads as its default. A malformed notice
+  entry, or a `notices` section that is not an object, is dropped and the rest loads; the log shows one
+  warning, `state.json notices dropped`, at the start. Any other bad section still makes `state.json`
+  unreadable. If a dropped entry's problem had already cleared, its bell notification stays until you dismiss it.
+- **New MQTT topic `heatmaster/system/problems/all`** (retained), with every problem, for a companion such as
+  the planned Repairs integration:
+  `{ "problems": [ { id, kind, severity, subject, name, data, fix } ] }`. The list is in the same order as on
+  the page, with no limit. `id` is stable across restarts. `fix` is one of `resync`, `refresh_valve`,
+  `restore_valve`, `forget_valve`, `reset_state` or `pick_entity`, or `null` when the problem has no fix.
+  The contract is additive: a consumer ignores fields, kinds and fix codes it does not know. The existing
+  `heatmaster/system/problems` attributes topic (50 entries and `more`) is unchanged. The MQTT command that
+  carries out a fix comes later, with that companion.
+
 ## Pending valves
 
 A valve that is in a room but fails a join check is listed under "Valves waiting to join a room"
@@ -1705,6 +1723,9 @@ Zigbee2MQTT's "group to edit" stays 3.
 
 ## Rollback
 
+Going back to an older build is not supported since 0.10.0: the older build refuses the files the newer one
+wrote (restore the app's backup if you must). This section is about leaving Heatmaster.
+
 Give the valves back by putting the label `heatmaster_ignore` on each of their areas in Home
 Assistant, with writes released. Wait until no valve is listed as releasing, and until the rooms
 are gone from the page. Then uninstall. (Applying a config with no rooms no longer does this: rooms
@@ -1712,7 +1733,7 @@ come from Home Assistant, not from the config.)
 
 ## What uninstall deletes and keeps
 
-- `/data` (the config, `config.v<old>.json` copies, the saved originals and `pacing.json`) is
+- `/data` (the config, the saved originals and `pacing.json`) is
   deleted.
 - The public folder (`/config`) with `originals.json` and its four older copies stays.
 - The devices in Home Assistant stay until they are deleted there.
@@ -1724,7 +1745,10 @@ come from Home Assistant, not from the config.)
 ## When a file cannot be read
 
 An unreadable config freezes every valve; apply a config with the overwrite switch, and the old
-file is kept beside the new one.
+file is kept beside the new one. A config in the shape of 0.1 or 0.2 is unreadable too, see
+[Upgrading from 0.1](#upgrading-from-01). A `state.json` with a bad notice entry still loads (the entry is
+dropped); with any other bad section it is unreadable, and "Start over" sets it aside. A file written by a
+newer build than the one that reads it is not supported.
 
 **While the config cannot be saved** (a full or read-only disk), every tick that must save a room
 change (a valve joins or leaves a room, a release is ordered or ends) stops after the failed save:

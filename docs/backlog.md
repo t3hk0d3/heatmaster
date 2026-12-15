@@ -97,7 +97,7 @@ Known follow-ups left after 0.6.0.
 - **`emptySince` survives removing every tracker**: listing them again while the house is empty gives an immediate
   after-Away Vacation.
 - **DST:** a planned span under 1 h inside the repeated hour can stay flat until the day's next normal point.
-- **Refactors:** split `control.ts` (~2450 lines), `thermostat.ts` and `discovery.ts`; `roomStatus` and
+- **Refactors:** split `thermostat.ts` and `discovery.ts` (the `control.ts` split is done, 0.10.0); `roomStatus` and
   `renderHeader` take positional parameters; duplicate weekday lookups, `sameDay`/`daysEqual`,
   `valueInForce`/`activePoint`.
 - **Tests to tighten:** a malformed-input table for `parsePresenceHistory`; a tick-level pin for presence → house
@@ -118,7 +118,7 @@ Known follow-ups left after 0.6.0.
   re-implements it. `executeEffects` drops the rest of the list after a failed reconciliation save (documented only).
 - Core: `Reconciliation.released` has no production consumer; the sensor-ref check in `failedSensorCheck` duplicates
   validation; a v2 room with `area_id: "__proto__"` vanishes without a report.
-- `control.ts` ↔ `join.ts` import cycle (accepted).
+- ~~`control.ts` ↔ `join.ts` import cycle (accepted).~~ Done in 0.10.0: no value-import cycles, enforced by a test.
 - Plan 1 leftovers: `main.ts` reports startup failures with `console.error` instead of the logger; `start(options,
   logger)` positional flag; move the `restorable` originals check into core `ledgerFromRaw`.
 
@@ -219,6 +219,20 @@ Known follow-ups left after 0.9.0.
   them on the `noticeOutsideCore` route). While any save keeps failing, no notices go out at all.
 - **Settling after a reconnect.** The start grace covers only a start; after a Zigbee2MQTT or HA reconnect a
   problem that needs fresh reports could be missing on the first whole tick, retire, and notify again.
+
+## Pre-panel hardening (plan 5, 0.10.0)
+
+- **Architecture review §5.1** (`docs/reviews/2026-12-14-architecture-review.md`, git-ignored). Ranks 3–7 are done
+  in 0.10.0. Ranks 1–2 remain for the panel plan: the web component model, and the wire gaps (typed
+  `ConfigView.config` / `ApplyRequest.config`, sensors and contacts in `StateView`, a problem `since`, the
+  build version). Rank 7's `carryOut` / `apply` outcome fix was NOT done; the "Code" entry about it stands.
+- **P3: a dropped notice entry whose problem has cleared leaves its bell behind.** A malformed notice entry in
+  `state.json` is dropped (and logged); if its problem is gone, nothing dismisses the notification. Accepted:
+  only a bug in notice state can produce such an entry.
+- **The MQTT command that carries out a fix** comes with the Repairs companion. The feed
+  (`heatmaster/system/problems/all`) names the fix code; nothing acts on it yet.
+- **Envelope-level unknown keys are still accepted** (for example `config.json` `{data, extra}`), as before 0.10.
+  Decide later whether "readers stay strict" covers the envelopes.
 
 ## Docs
 
