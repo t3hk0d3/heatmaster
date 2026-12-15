@@ -63,7 +63,6 @@ import {
   withHold,
   withHouseChildLock,
   withRoomChoice,
-  withoutUpgradeReport,
 } from "@heatmaster/core";
 import type {
   AreaMembership,
@@ -119,7 +118,6 @@ import type {
   ThermostatState,
   TickResult,
   UnplacedReason,
-  UpgradeReport,
   ValveSpec,
   WindowSettings,
   World,
@@ -269,7 +267,6 @@ export type Snapshot = Readonly<{
   /** The config's room entries, in its order, of areas that are no room. */
   unusedEntries: readonly string[];
   haChanges: readonly HaChange[];
-  upgrade: UpgradeReport | undefined;
   problems: readonly Problem[];
   memberships: Readonly<Record<string, Membership>>;
   /**
@@ -320,8 +317,6 @@ export type HeatmasterRuntime = Readonly<{
   importOriginals(acceptEmpty: boolean): Promise<void>;
   /** Joins a valve pending with `originals_unreadable`, its unknown originals null; then a tick. */
   acceptOriginals(valveId: string): Promise<void>;
-  /** Saves the stored config without its upgrade report; the revision is unchanged. */
-  dismissUpgrade(): Promise<void>;
   setHold(on: boolean): Promise<void>;
   /**
    * Arms or disarms a heat network (`withHeatNetworkArmed`) and saves it; then a tick. Refuses
@@ -2419,7 +2414,6 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       rooms,
       unusedEntries: resolved.unused,
       haChanges: readable?.haChanges ?? [],
-      upgrade: readable?.upgrade,
       problems,
       memberships: membershipRecord,
       stranded,
@@ -2567,11 +2561,6 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       stored = loaded.stored;
       if (loaded.state === "unreadable") {
         log.error("the config cannot be read", { reason: loaded.reason });
-      }
-      if (loaded.convertedFrom !== undefined && stored !== undefined) {
-        log.info("config converted", { fromVersion: loaded.convertedFrom });
-        // Saved once: the file holds version 3 from now on (the store keeps the original's copy).
-        await execute([{ kind: "saveConfig", stored }], false);
       }
       // A ledger file is expected when the stored state implies records.
       const expected =
@@ -2763,20 +2752,6 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         requireStarted();
         const effects = acceptUnknownOriginals(buildWorld(clock.nowMs()), valveId);
         await carryOut(effects, false);
-      });
-    },
-
-    dismissUpgrade() {
-      if (!started || stopping) return Promise.reject(notStarted());
-      return withLock(async () => {
-        requireStarted();
-        const current = readableStored();
-        if (current === undefined) return;
-        const next = withoutUpgradeReport(current);
-        if (next === current) return;
-        const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
-        notify();
-        raise(outcome);
       });
     },
 

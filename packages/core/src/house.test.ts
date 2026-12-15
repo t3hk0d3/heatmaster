@@ -55,7 +55,7 @@ const OFFICE_ENTRY: RoomEntry = {
   houseModeChange: undefined,
   childLock: undefined,
   heatNetwork: undefined,
-  heatRequest: undefined,
+  heatRequest: "count",
 };
 
 function storedWith(config: Config): StoredConfig {

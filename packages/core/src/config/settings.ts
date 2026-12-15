@@ -11,7 +11,7 @@ import { heatTimingToRaw, parseHeatDemand, parseHeatOutputDefaults } from "./hea
 import type { RawHeatDemand, RawHeatOutputDefaults } from "./heat.ts";
 import { houseModesToRaw, parseHouseModes } from "./house-modes.ts";
 import type { RawHouseModes } from "./house-modes.ts";
-import { notificationsAreDefault, parseNotifications } from "./notifications.ts";
+import { parseNotifications } from "./notifications.ts";
 import type { RawNotifications } from "./notifications.ts";
 import {
   asObject,
@@ -224,14 +224,10 @@ export function settingsToRaw(settings: Settings): RawSettings {
       ...heatTimingToRaw(settings.heatOutput),
       stale_after_min: settings.heatOutput.staleAfterMs / MS_PER_MINUTE,
     },
-    ...(notificationsAreDefault(settings.notifications)
-      ? {}
-      : {
-          notifications: {
-            enabled: settings.notifications.enabled,
-            delay_min: settings.notifications.delayMs / MS_PER_MINUTE,
-            push: settings.notifications.push,
-          },
-        }),
+    notifications: {
+      enabled: settings.notifications.enabled,
+      delay_min: settings.notifications.delayMs / MS_PER_MINUTE,
+      push: settings.notifications.push,
+    },
   };
 }

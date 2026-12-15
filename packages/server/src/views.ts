@@ -27,8 +27,6 @@ import type {
   Thermostat,
   ThermostatView,
   UnassignedValveView,
-  UpgradeReport,
-  UpgradeView,
   ValveStatus,
   ValveView,
   WindowSettings,
@@ -671,18 +669,6 @@ function haChangeView(change: HaChange): HaChangeView {
   };
 }
 
-function upgradeView(report: UpgradeReport): UpgradeView {
-  return {
-    fromVersion: report.fromVersion,
-    droppedRooms: report.droppedRooms.map((room) => ({
-      roomId: room.roomId,
-      name: room.name,
-      valveIds: room.valveIds,
-      reason: room.reason,
-    })),
-  };
-}
-
 function pendingView(waiting: Pending, devices: ReadonlyMap<string, DeviceSnapshot>): PendingView {
   return {
     valveId: waiting.valveId,
@@ -769,7 +755,6 @@ export function stateView(snapshot: Snapshot): StateView {
     pending: snapshot.pending.map((waiting) => pendingView(waiting, devices)),
     problems,
     haChanges: snapshot.haChanges.map(haChangeView),
-    upgrade: snapshot.upgrade === undefined ? undefined : upgradeView(snapshot.upgrade),
     schedules: snapshot.schedules,
     season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
     houseMode: snapshot.houseMode === undefined ? undefined : houseView(snapshot.houseMode),

@@ -110,13 +110,7 @@ export {
   MAX_PRESENCE_REFS,
   MAX_SEASON_STARTS,
 } from "./config/read.ts";
-export {
-  CONFIG_VERSION,
-  configToRaw,
-  migrateRaw,
-  upgradeRawV1,
-  validateConfig,
-} from "./config/config.ts";
+export { configToRaw, validateConfig } from "./config/config.ts";
 export type { RawConfig } from "./config/config.ts";
 export type {
   RawHeatDemand,
@@ -241,12 +235,9 @@ export {
   storedToRaw,
   withRecord,
   withoutRecord,
-  withoutUpgradeReport,
 } from "./ledger.ts";
 export type {
   ConfigState,
-  DroppedRoom,
-  DroppedRoomReason,
   HaChange,
   HaChangeItem,
   HaChangeKind,
@@ -254,10 +245,8 @@ export type {
   Membership,
   ReleasedRecord,
   StoredConfig,
-  UpgradeReport,
   ValveRecord,
 } from "./ledger.ts";
-export { upgradeStoredV2 } from "./upgrade.ts";
 export {
   EMPTY_HEAT_MEMORY,
   EMPTY_MEMORY,
@@ -617,7 +606,6 @@ export type {
   ApiError,
   ApplyRequest,
   ConfigView,
-  DroppedRoomView,
   EndRequest,
   EventMessage,
   HaChangeItemView,
@@ -641,7 +629,6 @@ export type {
   StateView,
   ThermostatView,
   UnassignedValveView,
-  UpgradeView,
   ValveView,
   WindowSettingsView,
   WindowView,

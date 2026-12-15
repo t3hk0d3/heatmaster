@@ -27,8 +27,6 @@ export type ApiClient = Readonly<{
   importOriginals(acceptEmpty: boolean): Promise<Result<void>>;
   /** Joins a valve whose originals cannot be read, taking them as unknown. */
   acceptOriginals(valveId: string): Promise<Result<void>>;
-  /** Hides the report of the conversion from an older configuration. */
-  dismissUpgrade(): Promise<Result<void>>;
   /** Ends a room's override or off and puts it back on its schedule. */
   resume(roomId: string): Promise<Result<void>>;
   /** Plans a vacation: ISO instants with an offset or `Z`. */
@@ -111,7 +109,6 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     importOriginals: (acceptEmpty) => call<undefined>("POST", "originals/import", { acceptEmpty }),
     acceptOriginals: (valveId) =>
       call<undefined>("POST", valvePath(valveId, "accept-originals"), {}),
-    dismissUpgrade: () => call<undefined>("POST", "upgrade/dismiss", {}),
     resume: (roomId) => call<undefined>("DELETE", `rooms/${encodeURIComponent(roomId)}/override`),
     setVacation: (from, until) => call<undefined>("POST", "house/vacation", { from, until }),
     clearVacation: () => call<undefined>("DELETE", "house/vacation"),

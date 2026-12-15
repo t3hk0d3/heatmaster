@@ -117,10 +117,6 @@ const B = "z2m:0xb2";
 const C = "z2m:0xc3";
 const S = "z2m:0x5e";
 const ROOM_SENSOR = "ha:sensor.living";
-const V2_FIXTURE = path.resolve(
-  import.meta.dirname,
-  "../test/fixtures/stores/house-config.v2.json",
-);
 const TRVZB = findProfile("TRVZB", "z2m");
 if (TRVZB === undefined) throw new Error("no TRVZB profile");
 const TRVZB_BINDING = TRVZB.binding;
@@ -228,7 +224,6 @@ function raw(
     id: room.id ?? (i === 0 ? "living" : `room${String(i)}`),
   }));
   const document: RawConfig = {
-    version: 3,
     settings: {
       hold_writes: options.hold ?? false,
       ...(timezone === null ? {} : { timezone }),
@@ -789,7 +784,6 @@ function execRig(
       Promise.resolve({
         state: "empty",
         stored: undefined,
-        convertedFrom: undefined,
         reason: undefined,
       }),
     async save(_stored, overwriteUnreadable) {
@@ -2113,41 +2107,6 @@ describe("runtime", () => {
       });
     });
 
-    describe("With a config file of version 2", () => {
-      const seed: Seed = { configFile: readFileSync(V2_FIXTURE, "utf8") };
-
-      it("the converted file is saved once, then by the sensor import, then once more by the tick with Home Assistant's membership", async () => {
-        const rig = await boot({ seed });
-        expect(rig.stores.calls.filter((call) => call === "config.save")).toHaveLength(3);
-        const file = readJson(path.join(rig.dataDir, "config.json"));
-        expect(file.version).toBe(3);
-        expect(file).toMatchObject({
-          data: { revision: 3, membership: { rooms: { living: {} } } },
-        });
-        await rig.advance(TICK_INTERVAL_MS);
-        expect(rig.stores.calls.filter((call) => call === "config.save")).toHaveLength(3);
-      });
-
-      it('"config converted" is logged once', async () => {
-        const rig = await boot({ seed });
-        expect(rig.logged.filter((line) => line.message === "config converted")).toEqual([
-          { level: "info", message: "config converted", data: { fromVersion: 2 } },
-        ]);
-      });
-
-      it("writes are held", async () => {
-        const rig = await boot({ seed });
-        expect(rig.rt.snapshot().held).toBe(true);
-      });
-
-      it("the original file is kept next to it as config.v2.json", async () => {
-        const rig = await boot({ seed });
-        expect(readFileSync(path.join(rig.dataDir, "config.v2.json"), "utf8")).toBe(
-          seed.configFile,
-        );
-      });
-    });
-
     describe("With no config file, no ledger and an empty readable copy", () => {
       it("FRESH_STORED is saved and configState is ok", async () => {
         // Without a Home Assistant link the first tick saves no membership after it.
@@ -2285,18 +2244,6 @@ describe("runtime", () => {
           message: "the config cannot be read",
           data: { reason: expect.any(String) as unknown },
         });
-      });
-    });
-
-    describe("With a version 2 config file that cannot be converted", () => {
-      it("the conversion's error is logged at error level and the page shows config_unreadable", async () => {
-        const v2 = JSON.parse(readFileSync(V2_FIXTURE, "utf8")) as { data: { revision?: unknown } };
-        delete v2.data.revision;
-        const rig = await boot({ seed: { configFile: JSON.stringify(v2) } });
-        const line = rig.logged.find((entry) => entry.message === "the config cannot be read");
-        expect(line?.level).toBe("error");
-        expect(line?.data?.reason).toEqual(expect.any(String));
-        expect(problemKinds(rig.rt.snapshot())).toContain("config_unreadable");
       });
     });
 
@@ -3903,9 +3850,9 @@ describe("runtime", () => {
     });
 
     describe("Always", () => {
-      it("returns a version 3 document", async () => {
+      it("returns a document without a version key", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
-        expect(rig.rt.exportConfig().config.version).toBe(3);
+        expect(rig.rt.exportConfig().config).not.toHaveProperty("version");
       });
     });
   });
@@ -4348,25 +4295,6 @@ describe("runtime", () => {
           expect(codeOf(error)).toBe("valve_not_pending");
         }
         expect(rig.stores.calls).not.toContain("ledger.save");
-      });
-    });
-  });
-
-  describe("dismissUpgrade", () => {
-    describe("With an upgrade report", () => {
-      it("the report is gone from the snapshot and from the file, and the revision is unchanged", async () => {
-        const rig = await boot({ seed: { configFile: readFileSync(V2_FIXTURE, "utf8") } });
-        expect(rig.rt.snapshot().upgrade).toBeDefined();
-        const revision = rig.rt.snapshot().revision;
-        await rig.rt.dismissUpgrade();
-        expect(rig.rt.snapshot().upgrade).toBeUndefined();
-        expect(rig.snapshots.at(-1)?.upgrade).toBeUndefined();
-        const file = readJson(path.join(rig.dataDir, "config.json")) as {
-          data: Record<string, unknown>;
-        };
-        expect(Object.hasOwn(file.data, "upgrade")).toBe(false);
-        expect(file.data.revision).toBe(revision);
-        expect(rig.rt.snapshot().revision).toBe(revision);
       });
     });
   });
@@ -6198,17 +6126,19 @@ describe("runtime", () => {
     const LIVING_T = "sensor.living_t";
     const OK_SENSOR = { exists: true, isTemperature: true, onValve: false };
 
-    /** The version 2 fixture, its room in area living with valve A and no sensors. */
-    function v2WithoutSensors(): string {
-      const file = JSON.parse(readFileSync(V2_FIXTURE, "utf8")) as {
-        data: { releasing: object; config: { rooms: Record<string, unknown>[] } };
+    /**
+     * A config file of revision 3, writes held, whose room in area living holds valve A, has no
+     * sensors and has not had its sensor import.
+     */
+    function notImported(): string {
+      const stored: StoredConfig = {
+        ...FRESH_STORED,
+        config: validateConfig(raw({ hold: true })),
+        revision: 3,
+        membership: membershipOf(DEFAULT_HOUSE),
+        importedAreas: [],
       };
-      file.data.releasing = {};
-      const room = file.data.config.rooms[0] ?? {};
-      room.area_id = "living";
-      room.valves = [{ id: A }];
-      delete room.sensors;
-      return JSON.stringify(file);
+      return JSON.stringify({ version: 3, data: storedToRaw(stored) });
     }
 
     function legacyHouse(): HaSnapshot {
@@ -6221,19 +6151,19 @@ describe("runtime", () => {
     const storedData = (rig: Rig): Record<string, unknown> =>
       readJson(path.join(rig.dataDir, "config.json")).data as Record<string, unknown>;
 
-    describe("On the first start after a v2 conversion, with a room without sensors whose temperature entity carries room_temperature_sensor", () => {
-      async function converted(): Promise<Rig> {
+    describe("On a start with a room without sensors that has not had its import, whose temperature entity carries room_temperature_sensor", () => {
+      async function notYetImported(): Promise<Rig> {
         const ha = createStubHaLink();
         ha.setSensorInfo(LIVING_T, OK_SENSOR);
         return boot({
           ha,
-          seed: { configFile: v2WithoutSensors(), ledger: [record(A)] },
+          seed: { configFile: notImported(), ledger: [record(A)] },
           snapshot: legacyHouse(),
         });
       }
 
       it("the room gets that sensor, it is marked imported and one revision is saved", async () => {
-        const rig = await converted();
+        const rig = await notYetImported();
         expect(storedData(rig)).toMatchObject({
           revision: 4,
           sensor_import: ["living"],
@@ -6256,7 +6186,7 @@ describe("runtime", () => {
       });
 
       it("the entity gets heatmaster_temp_sensor", async () => {
-        const rig = await converted();
+        const rig = await notYetImported();
         await vi.waitFor(() => {
           expect(rig.ha?.snapshot()?.entities.get(LIVING_T)?.labels).toEqual([
             LEGACY,
@@ -6266,7 +6196,7 @@ describe("runtime", () => {
       });
 
       it("legacy_label_present names the room", async () => {
-        const rig = await converted();
+        const rig = await notYetImported();
         expect(rig.rt.snapshot().problems).toContainEqual({
           kind: "legacy_label_present",
           subject: { kind: "room", id: "living" },
@@ -6276,7 +6206,7 @@ describe("runtime", () => {
       });
     });
 
-    describe("After a v2 conversion, with a second room whose valve Zigbee2MQTT lists only after Home Assistant has loaded", () => {
+    describe("With a room that has not had its import, and a second room whose valve Zigbee2MQTT lists only after Home Assistant has loaded", () => {
       const OFFICE_T = "sensor.office_t";
 
       async function lateListing(): Promise<Rig> {
@@ -6287,7 +6217,7 @@ describe("runtime", () => {
         const rig = await boot({
           ha,
           devices: [trvzb(A)],
-          seed: { configFile: v2WithoutSensors(), ledger: [record(A)] },
+          seed: { configFile: notImported(), ledger: [record(A)] },
           snapshot: {
             ...snapshot,
             entities: new Map([

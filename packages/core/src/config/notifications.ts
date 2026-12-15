@@ -55,9 +55,3 @@ export function parseNotifications(
     push,
   };
 }
-
-/** Defaults are left out of the raw document, so a config that never set them stays readable by 0.8.x. */
-export function notificationsAreDefault(n: NotificationSettings): boolean {
-  const d = DEFAULT_NOTIFICATIONS;
-  return n.enabled === d.enabled && n.delayMs === d.delayMs && n.push.length === 0;
-}

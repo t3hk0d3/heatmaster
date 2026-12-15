@@ -387,7 +387,6 @@ function weekOf(weekend: number): unknown[] {
 /** The house's config: the area living's entry holds the Home Assistant sensor. */
 function houseConfig(weekend = 20): Record<string, unknown> {
   return {
-    version: 3,
     settings: { hold_writes: false, timezone: "Europe/Amsterdam" },
     schedules: [{ id: "main", name: "Main", week: weekOf(weekend) }],
     default_schedule: "main",
@@ -554,7 +553,7 @@ describe("main (runtime)", () => {
         );
       });
 
-      it("POST /api/upgrade/dismiss and POST /api/valves/:id/accept-originals reach the runtime", async () => {
+      it("POST /api/valves/:id/accept-originals reaches the runtime", async () => {
         const broker = await startRawBroker();
         live.push(() => broker.stop());
         const port = await freePort();
@@ -580,7 +579,6 @@ describe("main (runtime)", () => {
             headers: { "content-type": "application/json" },
             body: "{}",
           });
-        expect((await post("/api/upgrade/dismiss")).status).toBe(204);
         const refused = await post("/api/valves/z2m:0xa1/accept-originals");
         expect(refused.status).toBe(409);
         expect(((await refused.json()) as { code: string }).code).toBe("valve_not_pending");
@@ -1184,7 +1182,6 @@ const HEAT_TIMING_FIELDS: Readonly<Record<string, Shape>> = {
 };
 const CONFIG_DOCUMENT: Shape = {
   fields: {
-    version: "leaf",
     default_schedule: "leaf",
     settings: {
       fields: {
@@ -1205,6 +1202,7 @@ const CONFIG_DOCUMENT: Shape = {
         frost_floor_c: "leaf",
         heat_network: "leaf",
         heat_output: { fields: HEAT_TIMING_FIELDS },
+        notifications: { fields: { enabled: "leaf", delay_min: "leaf", push: { listOf: "leaf" } } },
       },
     },
     presets: PRESETS,
@@ -1290,21 +1288,6 @@ const CONFIG_FILE: Shape = {
                     setting: "leaf",
                     value: "leaf",
                   },
-                },
-              },
-            },
-          },
-        },
-        upgrade: {
-          fields: {
-            from_version: "leaf",
-            dropped_rooms: {
-              listOf: {
-                fields: {
-                  room_id: "leaf",
-                  name: "leaf",
-                  valves: { listOf: "leaf" },
-                  reason: "leaf",
                 },
               },
             },

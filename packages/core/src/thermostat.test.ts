@@ -238,7 +238,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           houseModeChange: undefined,
           childLock: undefined,
           heatNetwork: undefined,
-          heatRequest: undefined,
+          heatRequest: "count",
           ...entry,
         },
       ],
@@ -1023,7 +1023,7 @@ describe("thermostat", () => {
             houseModeChange: undefined,
             childLock: undefined,
             heatNetwork: undefined,
-            heatRequest: undefined,
+            heatRequest: "count",
           });
         });
       });

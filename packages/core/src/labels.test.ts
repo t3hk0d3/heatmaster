@@ -74,7 +74,7 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     houseModeChange: undefined,
     childLock: undefined,
     heatNetwork: undefined,
-    heatRequest: undefined,
+    heatRequest: "count",
   };
 }
 
@@ -1093,7 +1093,6 @@ describe("labels", () => {
         expect(next.membership).toBe(stored.membership);
         expect(next.config.settings.holdWrites).toBe(true);
         expect(next.importedAreas).toBe(stored.importedAreas);
-        expect(next.upgrade).toBe(stored.upgrade);
       });
     });
 

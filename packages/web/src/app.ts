@@ -30,7 +30,6 @@ import {
   renderProblems,
   renderRooms,
   renderUnused,
-  renderUpgrade,
   outputStateText,
 } from "./render.ts";
 import type { VacationDraft } from "./render.ts";
@@ -99,7 +98,6 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   const pendingBox = element(document, "div", "pending-box");
   const unusedBox = element(document, "div", "unused-box");
   const haChangesBox = element(document, "div", "ha-changes-box");
-  const upgradeBox = element(document, "div", "upgrade-box");
   const othersBox = element(document, "div", "others-box");
   const problemsBox = element(document, "div", "problems-box");
   const editorSection = element(document, "section", "editor");
@@ -116,7 +114,6 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     noticeBox,
     houseBox,
     heatBox,
-    upgradeBox,
     roomsBox,
     pendingBox,
     unusedBox,
@@ -143,13 +140,11 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
       pendingBox.replaceChildren();
       unusedBox.replaceChildren();
       haChangesBox.replaceChildren();
-      upgradeBox.replaceChildren();
       othersBox.replaceChildren();
       problemsBox.replaceChildren();
     } else {
       houseBox.replaceChildren(renderConfigUnreadable(state, t), renderHouse(state, t));
       heatBox.replaceChildren(renderHeatSources(state, t, language));
-      upgradeBox.replaceChildren(renderUpgrade(state, t));
       roomsBox.replaceChildren(renderRooms(state, language, t));
       pendingBox.replaceChildren(renderPending(state, t));
       unusedBox.replaceChildren(renderUnused(state, t));
@@ -343,11 +338,6 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     if (!halted()) render();
   }
 
-  async function dismissUpgrade(): Promise<void> {
-    report(await run(() => client.dismissUpgrade()));
-    if (!halted()) render();
-  }
-
   async function importOriginals(acceptEmpty: boolean): Promise<void> {
     if (acceptEmpty && !deps.confirm(translator(language)("originals.import_empty_question"))) {
       return;
@@ -418,9 +408,6 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
         break;
       case "reset-thermostats":
         void resetThermostats();
-        break;
-      case "dismiss-upgrade":
-        void dismissUpgrade();
         break;
       case "import":
         void importOriginals(false);

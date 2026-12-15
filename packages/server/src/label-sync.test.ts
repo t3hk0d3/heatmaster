@@ -27,7 +27,6 @@ function config(
   schedules: readonly string[] = ["day", "night"],
 ): Config {
   const document: RawConfig = {
-    version: 3,
     settings: { hold_writes: false, timezone: "Europe/Amsterdam" },
     schedules: schedules.map((id) => ({
       id,

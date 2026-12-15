@@ -54,7 +54,6 @@ export type ApiRuntime = Pick<
   | "forgetValve"
   | "importOriginals"
   | "acceptOriginals"
-  | "dismissUpgrade"
   | "setHold"
   | "setHeatNetworkArmed"
   | "diagnostics"
@@ -533,15 +532,6 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       { schema: { body: SCHEMAS.importOriginals } },
       async (request, reply) => {
         await runtime.importOriginals(request.body.acceptEmpty ?? false);
-        return noContent(reply);
-      },
-    );
-
-    routes.post(
-      "/api/upgrade/dismiss",
-      { schema: { body: NO_FIELDS } },
-      async (_request, reply) => {
-        await runtime.dismissUpgrade();
         return noContent(reply);
       },
     );

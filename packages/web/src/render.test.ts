@@ -30,7 +30,6 @@ import {
   renderProblems,
   renderRooms,
   renderUnused,
-  renderUpgrade,
   valveActions,
 } from "./render.ts";
 import {
@@ -49,7 +48,6 @@ import {
 
 const t = translator("en");
 const en = DICTIONARIES.en;
-const ru = DICTIONARIES.ru;
 const ID = "z2m:0x00124b0012345678";
 
 function text(element: HTMLElement): string {
@@ -513,45 +511,6 @@ describe("render", () => {
     describe("With no HA change", () => {
       it("shows nothing", () => {
         expect(text(renderHaChanges(stateView(), "en", t))).toBe("");
-      });
-    });
-  });
-
-  describe("renderUpgrade", () => {
-    describe("With a report dropping a room without an area", () => {
-      it("names the room, its valves and the reason, with a Dismiss button", () => {
-        const state = stateView({
-          upgrade: {
-            fromVersion: 2,
-            droppedRooms: [{ roomId: "bath", name: "Bath", valveIds: [ID], reason: "no_area" }],
-          },
-        });
-        const out = renderUpgrade(state, t);
-        expect(text(out)).toContain("Bath");
-        expect(text(out)).toContain(ID);
-        expect(text(out)).toContain(en["upgrade.dropped.no_area"]);
-        expect(text(out)).toContain(en["upgrade.dropped_intro"]);
-        expect(button(out, "dismiss-upgrade")).not.toBeNull();
-      });
-    });
-    describe("With a report that dropped no room", () => {
-      const state = stateView({ upgrade: { fromVersion: 2, droppedRooms: [] } });
-      it("says every old room was kept, and nothing about rooms that could not be kept (en)", () => {
-        const out = text(renderUpgrade(state, t));
-        expect(out).toContain(en["upgrade.intro"]);
-        expect(out).toContain(en["upgrade.none_dropped"]);
-        expect(out).not.toContain(en["upgrade.dropped_intro"]);
-        expect(out).not.toContain("could not be kept");
-      });
-      it("says the same in Russian", () => {
-        const out = text(renderUpgrade(state, translator("ru")));
-        expect(out).toContain(ru["upgrade.none_dropped"]);
-        expect(out).not.toContain("сохранить не удалось");
-      });
-    });
-    describe("Without a report", () => {
-      it("shows nothing", () => {
-        expect(text(renderUpgrade(stateView(), t))).toBe("");
       });
     });
   });

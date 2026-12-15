@@ -840,35 +840,6 @@ export function renderHaChanges(state: StateView, language: Language, t: Transla
   return section;
 }
 
-export function renderUpgrade(state: StateView, t: Translate): HTMLElement {
-  const section = el("section", { class: "upgrade" });
-  const report = state.upgrade;
-  if (report === undefined) return section;
-  section.append(textElement("h2", t("upgrade.title")), textElement("p", t("upgrade.intro")));
-  if (report.droppedRooms.length === 0) {
-    section.append(textElement("p", t("upgrade.none_dropped")));
-  } else {
-    section.append(textElement("p", t("upgrade.dropped_intro")));
-    const list = el("ul", {});
-    for (const room of report.droppedRooms) {
-      list.append(
-        textElement(
-          "li",
-          t("upgrade.room", {
-            name: room.name,
-            roomId: room.roomId,
-            valves: room.valveIds.length === 0 ? t("upgrade.no_valves") : room.valveIds.join(", "),
-            reason: codeText(t, "upgrade.dropped", room.reason),
-          }),
-        ),
-      );
-    }
-    section.append(list);
-  }
-  section.append(button(t("upgrade.dismiss"), "dismiss-upgrade"));
-  return section;
-}
-
 export function renderOtherValves(state: StateView, t: Translate): HTMLElement {
   const section = el("section", { class: "others" });
   section.append(textElement("h2", t("others.title")));

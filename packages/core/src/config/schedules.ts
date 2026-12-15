@@ -84,7 +84,7 @@ const MIDNIGHT = Temporal.PlainTime.from("00:00");
 type DayGroup = Readonly<{ days: readonly Weekday[] }>;
 
 /** Groups the weekdays that share a key, in the order of each group's first day. */
-export function groupDays(keys: Readonly<Record<Weekday, string>>): readonly DayGroup[] {
+function groupDays(keys: Readonly<Record<Weekday, string>>): readonly DayGroup[] {
   const groups = new Map<string, Weekday[]>();
   for (const day of WEEKDAYS) {
     const key = keys[day];
@@ -96,7 +96,7 @@ export function groupDays(keys: Readonly<Record<Weekday, string>>): readonly Day
 }
 
 /** The `days` of a block: `all`, `weekdays`, `weekend`, or the day names in week order. */
-export function daysToRaw(days: readonly Weekday[]): RawDays {
+function daysToRaw(days: readonly Weekday[]): RawDays {
   const same = (names: readonly Weekday[]): boolean =>
     days.length === names.length && names.every((name, i) => days[i] === name);
   if (same(WEEKDAYS)) return "all";
@@ -105,7 +105,7 @@ export function daysToRaw(days: readonly Weekday[]): RawDays {
   return days;
 }
 
-export function dayPlanKey(plan: readonly [string, number | PresetName][]): string {
+function dayPlanKey(plan: readonly [string, number | PresetName][]): string {
   return JSON.stringify(plan);
 }
 

@@ -15,7 +15,6 @@ import {
   EMPTY_THERMOSTAT_STATE,
   INITIAL_HOUSE_STATE,
   ledgerToRaw,
-  storedFromRaw,
   storedToRaw,
   thermostatStateToRaw,
 } from "@heatmaster/core";
@@ -23,7 +22,6 @@ import type { Ledger, Thermostat, ThermostatState, ValveRecord } from "@heatmast
 import { rejectionOf } from "../test/rejection.ts";
 import { createManualClock } from "../test/manual-clock.ts";
 import {
-  convertedStored,
   ledgerWith,
   overrideState,
   record,
@@ -32,7 +30,6 @@ import {
   SAMPLE_OPENING,
   sampleStored,
   sampleThermostats,
-  SAMPLE_VALVE,
 } from "../test/store-samples.ts";
 import { HeatmasterError } from "./errors.ts";
 import {
@@ -156,7 +153,6 @@ describe("ConfigStore", () => {
         expect(await w.config.load()).toEqual({
           state: "empty",
           stored: undefined,
-          convertedFrom: undefined,
         });
       });
     });
@@ -169,7 +165,6 @@ describe("ConfigStore", () => {
         expect(await w.config.load()).toEqual({
           state: "ok",
           stored: sampleStored(),
-          convertedFrom: undefined,
         });
       });
     });
@@ -181,7 +176,6 @@ describe("ConfigStore", () => {
         expect(await w.config.load()).toEqual({
           state: "unreadable",
           stored: undefined,
-          convertedFrom: undefined,
           reason: expect.any(String) as unknown,
         });
       });
@@ -220,65 +214,28 @@ describe("ConfigStore", () => {
     describe("With a leftover config.json.tmp holding garbage and a good config.json", () => {
       it("returns state ok", async () => {
         const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
+        put(w.file("config.json"), fixtureText("house-config.v3.json"));
         put(w.file("config.json.tmp"), "garbage");
         expect((await w.config.load()).state).toBe("ok");
       });
     });
 
-    describe("With the fixture house-config.v1.json (a stored version 1 config)", () => {
-      it("returns state ok and a StoredConfig whose schedules equal the version 1 days", async () => {
+    describe("With the house-config.v3.json fixture", () => {
+      it("gives state ok and the same rooms, schedules and settings as 0.9.0 read", async () => {
         const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
-        expect(await w.config.load()).toEqual({
-          state: "ok",
-          stored: convertedStored(),
-          convertedFrom: 1,
-        });
+        put(w.file("config.json"), fixtureText("house-config.v3.json"));
+        const loaded = await w.config.load();
+        expect(loaded).toStrictEqual({ state: "ok", stored: sampleStored(), reason: undefined });
+        expect(loaded.stored).not.toHaveProperty("upgrade");
       });
 
-      it("the next save writes the current file version in the week-block form", async () => {
+      it("writes no config.v3.json beside it on the first save", async () => {
         const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
+        put(w.file("config.json"), fixtureText("house-config.v3.json"));
         const { stored } = await w.config.load();
         if (stored === undefined) throw new Error("the fixture loads");
         await w.config.save(stored);
-        const file = jsonOf(w.file("config.json"));
-        expect(file.version).toBe(3);
-        expect(file.data).toEqual(storedToRaw(convertedStored()));
-        expect(JSON.stringify(file)).not.toContain("default_week");
-      });
-    });
-
-    describe("With the fixture house-config.v2.json", () => {
-      it("returns state ok, the converted StoredConfig and convertedFrom 2", async () => {
-        const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v2.json"));
-        expect(await w.config.load()).toEqual({
-          state: "ok",
-          stored: convertedStored(),
-          convertedFrom: 2,
-        });
-      });
-
-      it("leaves the file as it is until a save", async () => {
-        const w = world();
-        const text = fixtureText("house-config.v2.json");
-        put(w.file("config.json"), text);
-        await w.config.load();
-        expect(readFileSync(w.file("config.json"), "utf8")).toBe(text);
-      });
-    });
-
-    describe("With the fixture house-config.v3.json", () => {
-      it("returns state ok, the full StoredConfig and convertedFrom undefined", async () => {
-        const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v3.json"));
-        expect(await w.config.load()).toEqual({
-          state: "ok",
-          stored: sampleStored(),
-          convertedFrom: undefined,
-        });
+        expect(names(w.dataDir)).toEqual(["config.json"]);
       });
     });
 
@@ -306,31 +263,6 @@ describe("ConfigStore", () => {
       });
     });
 
-    describe("With a version 2 file whose data cannot be converted", () => {
-      it("returns state unreadable and the file is unchanged", async () => {
-        const w = world();
-        const file = jsonOf(path.join(FIXTURES, "house-config.v2.json"));
-        // Valid under version 2; under version 3 the schedule id is no longer a valid id.
-        const data = file.data as { config: { schedules: { id: string }[] } };
-        const text = JSON.stringify(file).replaceAll('"default"', '"Not Valid!"');
-        expect(data.config.schedules[0]?.id).toBe("default");
-        put(w.file("config.json"), text);
-        const loaded = await w.config.load();
-        expect(loaded.state).toBe("unreadable");
-        expect(loaded.convertedFrom).toBeUndefined();
-        expect(readFileSync(w.file("config.json"), "utf8")).toBe(text);
-      });
-
-      it("reason names the failure, for the log", async () => {
-        const w = world();
-        const text = fixtureText("house-config.v2.json").replaceAll('"default"', '"Not Valid!"');
-        put(w.file("config.json"), text);
-        const { reason } = await w.config.load();
-        expect(typeof reason).toBe("string");
-        expect(reason).not.toBe("");
-      });
-    });
-
     describe("With a version 4 file", () => {
       it("returns state unreadable and the file is unchanged", async () => {
         const w = world();
@@ -352,8 +284,7 @@ describe("ConfigStore", () => {
         await w.config.load();
         await w.config.save(sampleStored());
         const file = jsonOf(w.file("config.json"));
-        expect(file.version).toBe(3);
-        expect(file).toEqual(jsonOf(path.join(FIXTURES, "house-config.v3.json")));
+        expect(file).toEqual({ version: 3, data: storedToRaw(sampleStored()) });
         expect((await w.config.load()).stored).toEqual(sampleStored());
       });
 
@@ -367,105 +298,10 @@ describe("ConfigStore", () => {
       });
     });
 
-    describe("After loading a v2 file", () => {
-      async function convertedAndSaved(w: ReturnType<typeof world>): Promise<void> {
-        put(w.file("config.json"), fixtureText("house-config.v2.json"));
-        const { stored } = await w.config.load();
-        if (stored === undefined) throw new Error("the fixture loads");
-        await w.config.save(stored);
-      }
-
-      it("config.v2.json beside it holds the original file, byte for byte", async () => {
-        const w = world();
-        await convertedAndSaved(w);
-        expect(readFileSync(w.file("config.v2.json"), "utf8")).toBe(
-          fixtureText("house-config.v2.json"),
-        );
-      });
-
-      it("a second save leaves config.v2.json as it is", async () => {
-        const w = world();
-        await convertedAndSaved(w);
-        await w.config.save({ ...convertedStored(), revision: 9 });
-        expect(readFileSync(w.file("config.v2.json"), "utf8")).toBe(
-          fixtureText("house-config.v2.json"),
-        );
-        expect(names(w.dataDir)).toEqual(["config.json", "config.v2.json"]);
-      });
-
-      it("the written file has version 3 and the converted data", async () => {
-        const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v2.json"));
-        const { stored } = await w.config.load();
-        if (stored === undefined) throw new Error("the fixture loads");
-        await w.config.save(stored);
-        const file = jsonOf(w.file("config.json"));
-        expect(file.version).toBe(3);
-        expect(file.data).toEqual(storedToRaw(convertedStored()));
-        expect(storedFromRaw(file.data)).toEqual(convertedStored());
-      });
-    });
-
-    describe("After loading a v2 file, with a config.v2.json already there", () => {
-      it("that file is not overwritten", async () => {
-        const w = world();
-        put(w.file("config.v2.json"), "an older copy");
-        put(w.file("config.json"), fixtureText("house-config.v2.json"));
-        const { stored } = await w.config.load();
-        if (stored === undefined) throw new Error("the fixture loads");
-        await w.config.save(stored);
-        expect(readFileSync(w.file("config.v2.json"), "utf8")).toBe("an older copy");
-        expect(jsonOf(w.file("config.json")).version).toBe(3);
-      });
-    });
-
-    describe("After loading a v2 file, with the copy failing", () => {
-      it("the failure is logged at error level and the converted file is saved", async () => {
-        const w = world();
-        const errors: string[] = [];
-        const store = createConfigStore(w.dataDir, w.clock, {
-          error: (message) => errors.push(message),
-          warn: () => undefined,
-        });
-        // A directory where the copy's temporary file goes: opening it for writing fails.
-        mkdirSync(w.file("config.v2.json.tmp"));
-        put(w.file("config.json"), fixtureText("house-config.v2.json"));
-        const { stored } = await store.load();
-        if (stored === undefined) throw new Error("the fixture loads");
-        await store.save(stored);
-        expect(errors).toHaveLength(1);
-        expect(jsonOf(w.file("config.json")).version).toBe(3);
-        expect(existsSync(w.file("config.v2.json"))).toBe(false);
-      });
-    });
-
-    describe("After loading a v1 file", () => {
-      it("config.v1.json beside it holds the original file", async () => {
-        const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
-        const { stored } = await w.config.load();
-        if (stored === undefined) throw new Error("the fixture loads");
-        await w.config.save(stored);
-        expect(readFileSync(w.file("config.v1.json"), "utf8")).toBe(
-          fixtureText("house-config.v1.json"),
-        );
-      });
-    });
-
-    describe("After loading a v3 file", () => {
-      it("no copy is written", async () => {
-        const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v3.json"));
-        await w.config.load();
-        await w.config.save(sampleStored());
-        expect(names(w.dataDir)).toEqual(["config.json"]);
-      });
-    });
-
     describe("After a good load", () => {
       it("the file holds the new document", async () => {
         const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
+        put(w.file("config.json"), fixtureText("house-config.v3.json"));
         await w.config.load();
         await w.config.save({ ...sampleStored(), revision: 4 });
         expect((jsonOf(w.file("config.json")).data as Record<string, unknown>).revision).toBe(4);
@@ -536,7 +372,7 @@ describe("ConfigStore", () => {
     describe("After a good load, with overwriteUnreadable", () => {
       it("the document is saved and nothing is set aside", async () => {
         const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
+        put(w.file("config.json"), fixtureText("house-config.v3.json"));
         await w.config.load();
         await w.config.save({ ...sampleStored(), revision: 8 }, true);
         expect(setAsideNames(w.dataDir, "config")).toEqual([]);
@@ -547,7 +383,7 @@ describe("ConfigStore", () => {
     describe("With a directory standing where config.json.tmp must be written", () => {
       it("rejects with the file system's error and config.json is unchanged", async () => {
         const w = world();
-        const text = fixtureText("house-config.v1.json");
+        const text = fixtureText("house-config.v3.json");
         put(w.file("config.json"), text);
         mkdirSync(w.file("config.json.tmp"));
         await w.config.load();
@@ -574,7 +410,7 @@ describe("ConfigStore", () => {
     describe("After a good load", () => {
       it("the config file is gone and a later load returns state empty", async () => {
         const w = world();
-        put(w.file("config.json"), fixtureText("house-config.v1.json"));
+        put(w.file("config.json"), fixtureText("house-config.v3.json"));
         await w.config.load();
         await w.config.remove();
         expect(existsSync(w.file("config.json"))).toBe(false);
@@ -1120,6 +956,20 @@ describe("migrations", () => {
   describe("migrateConfigFile / migrateLedgerFile / migrateCopyFile", () => {
     const migrations = [migrateLedgerFile, migrateCopyFile];
 
+    describe("With the house-config.v3.json fixture", () => {
+      it("migrateConfigFile returns it unchanged", () => {
+        const file = jsonOf(path.join(FIXTURES, "house-config.v3.json"));
+        expect(migrateConfigFile(file)).toEqual(file);
+      });
+    });
+
+    describe("With a config file of version 4 or no version", () => {
+      it("migrateConfigFile throws", () => {
+        expect(() => migrateConfigFile({ version: 4, data: {} })).toThrow();
+        expect(() => migrateConfigFile({ data: {} })).toThrow();
+      });
+    });
+
     describe("With a version 1 file", () => {
       it("returns an equal document", () => {
         const file = { version: 1, data: { a: 1 } };
@@ -1134,57 +984,6 @@ describe("migrations", () => {
           expect(() => migrate({ data: {} })).toThrow();
         }
       });
-    });
-  });
-});
-
-describe("migrateConfigFile", () => {
-  const v2 = (): Record<string, unknown> => jsonOf(path.join(FIXTURES, "house-config.v2.json"));
-  const v1 = (): Record<string, unknown> => jsonOf(path.join(FIXTURES, "house-config.v1.json"));
-
-  describe("With the v2 fixture", () => {
-    it("the result has version 3 and its data passes storedFromRaw", () => {
-      const migrated = migrateConfigFile(v2());
-      expect(migrated.version).toBe(3);
-      expect(storedFromRaw(migrated.data)).toEqual(convertedStored());
-    });
-
-    it("hold_writes is true and the upgrade report lists no dropped room", () => {
-      const stored = storedFromRaw(migrateConfigFile(v2()).data);
-      expect(stored.config.settings.holdWrites).toBe(true);
-      expect(stored.upgrade).toEqual({ fromVersion: 2, droppedRooms: [] });
-    });
-  });
-
-  describe("With an inline v2 file holding a room without area_id", () => {
-    it("the upgrade report lists that room with reason no_area", () => {
-      const file = v2();
-      const data = file.data as { config: { rooms: Record<string, unknown>[] } };
-      delete data.config.rooms[0]?.area_id;
-      const stored = storedFromRaw(migrateConfigFile(file).data);
-      expect(stored.upgrade?.droppedRooms).toEqual([
-        { roomId: "living", name: "Living room", valveIds: [SAMPLE_VALVE], reason: "no_area" },
-      ]);
-    });
-  });
-
-  describe("With the v1 fixture", () => {
-    it("the result has version 3 after both steps", () => {
-      expect(migrateConfigFile(v1()).version).toBe(3);
-    });
-  });
-
-  describe("With version 3", () => {
-    it("returns the file unchanged", () => {
-      const file = jsonOf(path.join(FIXTURES, "house-config.v3.json"));
-      expect(migrateConfigFile(file)).toEqual(file);
-    });
-  });
-
-  describe("With version 4 or no version", () => {
-    it("throws", () => {
-      expect(() => migrateConfigFile({ version: 4, data: {} })).toThrow();
-      expect(() => migrateConfigFile({ data: {} })).toThrow();
     });
   });
 });

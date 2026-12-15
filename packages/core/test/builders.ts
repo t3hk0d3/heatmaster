@@ -102,7 +102,6 @@ import type {
  */
 export function validRaw(): RawConfig {
   return {
-    version: 3,
     settings: {
       external_write_interval_min: 10,
       sensor_stale_min: 30,
@@ -550,7 +549,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               houseModeChange: maybe(manualChange),
               childLock: maybe(childLockPolicy),
               heatNetwork: networkRef,
-              heatRequest: maybe(fc.constantFrom<"count" | "ignore">("count", "ignore")),
+              heatRequest: fc.constantFrom<"count" | "ignore">("count", "ignore"),
             }),
           ),
         )
@@ -778,7 +777,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         houseModeChange: room.houseModeChange,
         childLock: room.childLockSource === "room" ? room.childLock : undefined,
         heatNetwork: room.heatNetwork,
-        heatRequest: room.heatRequest === "count" ? undefined : room.heatRequest,
+        heatRequest: room.heatRequest,
       },
     ]),
   );

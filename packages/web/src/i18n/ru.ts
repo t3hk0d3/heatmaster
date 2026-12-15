@@ -256,18 +256,6 @@ export const ru: Dictionary = {
   "ha_changes.item.child_lock_setting": "Защита от детей в {area}: {value}",
   "ha_changes.item.child_lock_setting.house": "Защита от детей для дома: {value}",
 
-  "upgrade.title": "Конфигурация преобразована",
-  "upgrade.intro":
-    "Конфигурация переведена в новый формат. Теперь комнаты берутся из зон Home Assistant.",
-  "upgrade.dropped_intro": "Эти старые комнаты сохранить не удалось:",
-  "upgrade.none_dropped": "Все прежние комнаты сохранены.",
-  "upgrade.room": "{name} ({roomId}), клапаны: {valves}. Причина: {reason}",
-  "upgrade.no_valves": "нет",
-  "upgrade.dropped.no_area": "в ней не указана зона Home Assistant",
-  "upgrade.dropped.area_duplicate": "её зону уже занимает другая комната",
-  "upgrade.dropped.area_id_invalid": "идентификатор зоны недопустим для Home Assistant",
-  "upgrade.dismiss": "Скрыть",
-
   "unassigned.reason.no_area": "у его устройства нет зоны в Home Assistant",
   "unassigned.reason.ignored_area": "у его зоны есть метка heatmaster_ignore",
   "unassigned.reason.not_in_ha": "в Home Assistant для него нет устройства",

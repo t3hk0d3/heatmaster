@@ -246,13 +246,14 @@ function parseEntry(
       read(obj, "heat_network"),
       networks,
     ),
-    heatRequest: optionalChoice(
-      report,
-      at(path, "heat_request"),
-      read(obj, "heat_request"),
-      HEAT_REQUEST_MODES,
-      "heat_request_unsupported",
-    ),
+    heatRequest:
+      optionalChoice(
+        report,
+        at(path, "heat_request"),
+        read(obj, "heat_request"),
+        HEAT_REQUEST_MODES,
+        "heat_request_unsupported",
+      ) ?? "count",
   };
 }
 
@@ -298,7 +299,10 @@ function sensorToRaw(sensor: SensorRef): RawSensor {
   return { ref: sensor.ref, weight: sensor.weight };
 }
 
-/** Leaves out a missing schedule, empty sensors, empty presets and missing override keys: an entry with none is `{}`. */
+/**
+ * Leaves out what the entry inherits or does not have (a missing schedule, empty sensors, empty
+ * presets, missing override keys and the like); `heat_request`, a default, is always written.
+ */
 export function entryToRaw(entry: RoomEntry): RawRoomEntry {
   const presets = presetsToRaw(entry.presets);
   const window = windowPatchToRaw(entry.window);
@@ -317,6 +321,6 @@ export function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(entry.houseModeChange === undefined ? {} : { house_mode_change: entry.houseModeChange }),
     ...(entry.childLock === undefined ? {} : { child_lock: entry.childLock }),
     ...(entry.heatNetwork === undefined ? {} : { heat_network: entry.heatNetwork }),
-    ...(entry.heatRequest === undefined ? {} : { heat_request: entry.heatRequest }),
+    heat_request: entry.heatRequest,
   };
 }

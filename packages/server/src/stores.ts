@@ -3,16 +3,7 @@
  * originals.
  */
 
-import {
-  access,
-  constants,
-  copyFile,
-  mkdir,
-  open,
-  readFile,
-  rename,
-  unlink,
-} from "node:fs/promises";
+import { constants, copyFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   ConfigError,
@@ -28,8 +19,6 @@ import {
   storedToRaw,
   thermostatStateFromRaw,
   thermostatStateToRaw,
-  upgradeRawV1,
-  upgradeStoredV2,
 } from "@heatmaster/core";
 import type {
   ConfigState,
@@ -39,12 +28,11 @@ import type {
   ValveRecord,
 } from "@heatmaster/core";
 import type { Clock } from "./clock.ts";
-import { consoleErrorLog, HeatmasterError, type ErrorLog } from "./errors.ts";
+import { HeatmasterError } from "./errors.ts";
 
 /**
- * Version 3 holds rooms from Home Assistant: an entry per area, the saved membership, the HA
- * changes and the upgrade report. Version 2 wrote a schedule's week as blocks of days and listed
- * rooms with their valves; version 1 wrote `default_week`.
+ * Version 3 holds rooms from Home Assistant: an entry per area, the saved membership and the HA
+ * changes. Versions 1 and 2 are no longer upgraded: their data does not read.
  */
 export const CONFIG_FILE_VERSION = 3;
 export const LEDGER_FILE_VERSION = 1;
@@ -57,15 +45,11 @@ export const COPY_GENERATIONS = 5;
 export type StoreDirs = Readonly<{ dataDir: string; publicDir: string }>;
 
 export type ConfigStore = Readonly<{
-  /**
-   * `convertedFrom` is the file version of a readable file older than the current one. `reason`
-   * says why a file is unreadable (its JSON, its conversion or its validation), for the log.
-   */
+  /** `reason` says why a file is unreadable (its JSON, its version or its validation), for the log. */
   load(): Promise<
     Readonly<{
       state: ConfigState;
       stored: StoredConfig | undefined;
-      convertedFrom: number | undefined;
       reason: string | undefined;
     }>
   >;
@@ -142,19 +126,7 @@ function migrateFile(file: File, current: number): File {
 }
 
 export function migrateConfigFile(file: File): File {
-  let migrated = migrateFile(file, CONFIG_FILE_VERSION);
-  if (migrated.version === 1) {
-    // Version 1 holds a version 1 config document under `data.config`.
-    const data = migrated.data;
-    migrated = isFile(data)
-      ? { ...migrated, version: 2, data: { ...data, config: upgradeRawV1(data.config) } }
-      : { ...migrated, version: 2 };
-  }
-  if (migrated.version === 2) {
-    // Version 3 turns the rooms into entries by area and adds the saved membership.
-    migrated = { ...migrated, version: 3, data: upgradeStoredV2(migrated.data) };
-  }
-  return migrated;
+  return migrateFile(file, CONFIG_FILE_VERSION);
 }
 
 export function migrateLedgerFile(file: File): File {
@@ -239,7 +211,7 @@ function render(document: unknown): string {
 type Read =
   | Readonly<{ kind: "missing" }>
   | Readonly<{ kind: "unreadable"; reason: string }>
-  | Readonly<{ kind: "ok"; file: File; text: string }>;
+  | Readonly<{ kind: "ok"; file: File }>;
 
 /** A failure as one line of text for the log. */
 function reasonOf(error: unknown): string {
@@ -259,20 +231,10 @@ async function readJson(file: string): Promise<Read> {
   try {
     const parsed: unknown = JSON.parse(text);
     return isFile(parsed)
-      ? { kind: "ok", file: parsed, text }
+      ? { kind: "ok", file: parsed }
       : { kind: "unreadable", reason: "the file holds no JSON object" };
   } catch (error) {
     return { kind: "unreadable", reason: reasonOf(error) };
-  }
-}
-
-async function exists(file: string): Promise<boolean> {
-  try {
-    await access(file);
-    return true;
-  } catch (error) {
-    if (errnoCode(error) === "ENOENT") return false;
-    throw error;
   }
 }
 
@@ -343,52 +305,25 @@ function ledgerFromData(data: unknown): Ledger | undefined {
   }
 }
 
-/**
- * The config file. A file converted from an older version is kept as it was, as
- * `config.v<old version>.json` beside it, before the first save overwrites it; that copy is never
- * replaced, and a copy that cannot be written is logged and the save goes on.
- */
-export function createConfigStore(
-  dataDir: string,
-  clock: Clock,
-  log: ErrorLog = consoleErrorLog,
-): ConfigStore {
+/** The config file. */
+export function createConfigStore(dataDir: string, clock: Clock): ConfigStore {
   const file = path.join(dataDir, "config.json");
   // `undefined` until a load has finished: a store that was never loaded is locked.
   let state: ConfigState | undefined;
-  /** The text of a converted file, until a save has overwritten it. */
-  let original: Readonly<{ version: number; text: string }> | undefined;
-
-  async function keepOriginal(): Promise<void> {
-    if (original === undefined) return;
-    const copy = path.join(dataDir, `config.v${String(original.version)}.json`);
-    try {
-      if (!(await exists(copy))) await writeAtomic(copy, original.text);
-    } catch (error) {
-      log.error("the copy of the converted config file was not written", {
-        file: copy,
-        err: reasonOf(error),
-      });
-    }
-  }
 
   return {
     async load() {
-      original = undefined;
       const read = await readJson(file);
       if (read.kind === "missing") {
         state = "empty";
-        return { state: "empty", stored: undefined, convertedFrom: undefined, reason: undefined };
+        return { state: "empty", stored: undefined, reason: undefined };
       }
       let reason = read.kind === "unreadable" ? read.reason : "";
       if (read.kind === "ok") {
         try {
           const stored = storedFromRaw(migrateConfigFile(read.file).data);
           state = "ok";
-          const version = read.file.version as number;
-          const convertedFrom = version < CONFIG_FILE_VERSION ? version : undefined;
-          if (convertedFrom !== undefined) original = { version, text: read.text };
-          return { state: "ok", stored, convertedFrom, reason: undefined };
+          return { state: "ok", stored, reason: undefined };
         } catch (error) {
           reason =
             error instanceof ConfigError
@@ -397,7 +332,7 @@ export function createConfigStore(
         }
       }
       state = "unreadable";
-      return { state: "unreadable", stored: undefined, convertedFrom: undefined, reason };
+      return { state: "unreadable", stored: undefined, reason };
     },
 
     async save(stored, overwriteUnreadable = false) {
@@ -406,9 +341,7 @@ export function createConfigStore(
       }
       const text = render({ version: CONFIG_FILE_VERSION, data: storedToRaw(stored) });
       if (state === "unreadable") await setAside(file, "config", clock);
-      await keepOriginal();
       await writeAtomic(file, text);
-      original = undefined;
       state = "ok";
     },
 

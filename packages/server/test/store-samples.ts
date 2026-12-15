@@ -27,10 +27,9 @@ const SETTINGS = {
 
 const PRESETS = { comfort: 21, eco: 18, frost: 8, boost: 24 };
 
-/** A small valid version 3 config document: two schedules, two room entries. */
+/** A small valid config document: two schedules, two room entries. */
 export function rawConfig(): Record<string, unknown> {
   return {
-    version: 3,
     settings: SETTINGS,
     presets: PRESETS,
     schedules: [
@@ -51,7 +50,10 @@ export function rawConfig(): Record<string, unknown> {
 export const SAMPLE_VALVE = "z2m:0x00124b0012345678";
 export const SAMPLE_RELEASED_VALVE = "z2m:0x00124b00aaaaaaaa";
 
-/** A full version 3 stored config: a membership, an HA change and an upgrade report. */
+/**
+ * A full stored config: a membership and an HA change. It is what fixtures/stores/house-config.v3.json
+ * (saved by 0.9.0, upgrade report included) reads as.
+ */
 export function sampleStored(): StoredConfig {
   const config = validateConfig(rawConfig());
   return {
@@ -100,44 +102,6 @@ export function sampleStored(): StoredConfig {
         ],
       },
     ],
-    upgrade: {
-      fromVersion: 2,
-      droppedRooms: [
-        { roomId: "attic", name: "Attic", valveIds: ["z2m:0x00124b0000000007"], reason: "no_area" },
-      ],
-    },
-  };
-}
-
-/**
- * What the version 1 and version 2 house fixtures become on load: their one room is the area
- * `living_room`, writes are held, no area has had its sensor import, and the report is empty.
- */
-export function convertedStored(): StoredConfig {
-  const config = validateConfig({
-    version: 3,
-    settings: { ...SETTINGS, hold_writes: true },
-    presets: PRESETS,
-    schedules: [{ id: "default", name: "Default week", week: WEEK }],
-    default_schedule: "default",
-    rooms: {
-      living_room: {
-        sensors: [{ ref: "ha:sensor.living_temperature", weight: 2 }],
-        presets: { comfort: 22 },
-      },
-    },
-  });
-  return {
-    config,
-    revision: 3,
-    releasing: new Map([[SAMPLE_RELEASED_VALVE, 1_700_000_000_000]]),
-    membership: {
-      rooms: new Map([["living_room", { name: "Living room", valveIds: [SAMPLE_VALVE] }]]),
-      ignored: [],
-    },
-    importedAreas: [],
-    haChanges: [],
-    upgrade: { fromVersion: 2, droppedRooms: [] },
   };
 }
 

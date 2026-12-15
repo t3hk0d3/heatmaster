@@ -13,7 +13,6 @@ import {
   storedToRaw,
   withRecord,
   withoutRecord,
-  withoutUpgradeReport,
   type ConfigState,
   type HaChange,
   type HaChangeItem,
@@ -21,7 +20,6 @@ import {
   type Membership,
   type ReleasedRecord,
   type StoredConfig,
-  type UpgradeReport,
   type ValveRecord,
 } from "./ledger.ts";
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, ConfigError, type Room } from "./model.ts";
@@ -181,18 +179,6 @@ const arbHaChange: fc.Arbitrary<HaChange> = fc.record({
   at: arbInstant,
   items: fc.array(arbHaChangeItem, { maxLength: 3 }),
 });
-const arbUpgrade: fc.Arbitrary<UpgradeReport> = fc.record({
-  fromVersion: fc.constant(2 as const),
-  droppedRooms: fc.array(
-    fc.record({
-      roomId: text,
-      name: text,
-      valveIds: fc.array(address, { maxLength: 3 }),
-      reason: fc.constantFrom("no_area", "area_duplicate", "area_id_invalid"),
-    }),
-    { maxLength: 3 },
-  ),
-});
 const arbStored: fc.Arbitrary<StoredConfig> = fc.record({
   config: arbConfig,
   revision: fc.nat(),
@@ -204,7 +190,6 @@ const arbStored: fc.Arbitrary<StoredConfig> = fc.record({
     .uniqueArray(fc.stringMatching(/^[a-z0-9_]{1,12}$/), { maxLength: 3 })
     .map((areas) => areas.sort()),
   haChanges: fc.array(arbHaChange, { maxLength: 3 }),
-  upgrade: fc.option(arbUpgrade, { nil: undefined }),
 });
 
 /** The error `fn` throws, or undefined. */
@@ -240,7 +225,7 @@ function aRawStored(): Record<string, unknown> {
   };
 }
 
-/** A stored config with a membership, two HA changes and an upgrade report. */
+/** A stored config with a membership and two HA changes. */
 function aFullStored(): StoredConfig {
   return {
     config: makeConfig(),
@@ -295,10 +280,6 @@ function aFullStored(): StoredConfig {
         ],
       },
     ],
-    upgrade: {
-      fromVersion: 2,
-      droppedRooms: [{ roomId: "attic", name: "Attic", valveIds: [V2], reason: "no_area" }],
-    },
   };
 }
 
@@ -734,8 +715,30 @@ describe("ledger", () => {
     });
   });
 
+  describe("storedFromRaw", () => {
+    describe("With a stored config holding an upgrade report", () => {
+      it("reads it, ignoring the report", () => {
+        const report = {
+          from_version: 2,
+          dropped_rooms: [{ room_id: "attic", name: "Attic", valves: [V2], reason: "no_area" }],
+        };
+        const withReport = storedFromRaw({ ...aRawStored(), upgrade: report });
+        expect(withReport).toEqual(storedFromRaw(aRawStored()));
+        expect(withReport).not.toHaveProperty("upgrade");
+      });
+    });
+  });
+
+  describe("storedToRaw", () => {
+    describe("With any StoredConfig", () => {
+      fcTest.prop([arbStored])("writes no upgrade key", (value) => {
+        expect(storedToRaw(value)).not.toHaveProperty("upgrade");
+      });
+    });
+  });
+
   describe("storedToRaw and storedFromRaw", () => {
-    describe("For a stored config with a membership, two HA changes and an upgrade report", () => {
+    describe("For a stored config with a membership and two HA changes", () => {
       it("storedFromRaw(storedToRaw(stored)) equals stored", () => {
         const value = aFullStored();
         const raw: unknown = JSON.parse(JSON.stringify(storedToRaw(value)));
@@ -903,14 +906,13 @@ describe("ledger", () => {
         expect(storedFromRaw(raw).haChanges[0]?.items[0]?.rule).toBe("manual");
       });
     });
-    describe("With membership and upgrade undefined", () => {
-      it("both keys are left out and read back undefined", () => {
-        const value: StoredConfig = { ...aFullStored(), membership: undefined, upgrade: undefined };
+    describe("With membership undefined", () => {
+      it("the key is left out and reads back undefined", () => {
+        const value: StoredConfig = { ...aFullStored(), membership: undefined };
         const raw = storedToRaw(value);
         expect(Object.keys(raw)).not.toContain("membership");
-        expect(Object.keys(raw)).not.toContain("upgrade");
         const back = storedFromRaw(JSON.parse(JSON.stringify(raw)));
-        expect([back.membership, back.upgrade]).toEqual([undefined, undefined]);
+        expect(back.membership).toBeUndefined();
       });
     });
     describe('With sensor_import "pending", from a file of before the per-room import', () => {
@@ -1016,21 +1018,6 @@ describe("ledger", () => {
           if (error !== undefined) expect(error).toBeInstanceOf(ConfigError);
         },
       );
-    });
-  });
-
-  describe("withoutUpgradeReport", () => {
-    describe("With a report", () => {
-      it("upgrade is undefined, the revision is unchanged, everything else is equal", () => {
-        const value = aFullStored();
-        expect(withoutUpgradeReport(value)).toEqual({ ...value, upgrade: undefined });
-      });
-    });
-    describe("Without one", () => {
-      it("returns the given value itself", () => {
-        const value: StoredConfig = { ...aFullStored(), upgrade: undefined };
-        expect(withoutUpgradeReport(value)).toBe(value);
-      });
     });
   });
 });

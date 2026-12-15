@@ -111,7 +111,6 @@ const PUBLIC_VALUES: readonly string[] = [
   "BOOST_DURATION_MS",
   "BUCKET",
   "CHILD_LOCK_POLICIES",
-  "CONFIG_VERSION",
   "ChangeRefused",
   "ConfigError",
   "DAY_KEYS",
@@ -302,7 +301,6 @@ const PUBLIC_VALUES: readonly string[] = [
   "mergeReadings",
   "mergeSeasonOff",
   "mergeWindow",
-  "migrateRaw",
   "mirrorLabels",
   "needsAsk",
   "networkTiming",
@@ -432,8 +430,6 @@ const PUBLIC_VALUES: readonly string[] = [
   "transportListed",
   "transportOf",
   "transportUsable",
-  "upgradeRawV1",
-  "upgradeStoredV2",
   "vacationCommand",
   "vacationSpans",
   "vacationWeek",
@@ -462,7 +458,6 @@ const PUBLIC_VALUES: readonly string[] = [
   "withRecord",
   "withRoomChoice",
   "withoutRecord",
-  "withoutUpgradeReport",
 ];
 
 const linter = new ESLint({

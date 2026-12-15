@@ -64,23 +64,11 @@ export type HaChangeItem = Readonly<{
 /** A config revision made from label edits in Home Assistant; `at` is when it was saved. */
 export type HaChange = Readonly<{ revision: number; at: number; items: readonly HaChangeItem[] }>;
 
-export type DroppedRoomReason = "no_area" | "area_duplicate" | "area_id_invalid";
-
-/** A version 2 room the conversion to version 3 could not keep. */
-export type DroppedRoom = Readonly<{
-  roomId: string;
-  name: string;
-  valveIds: readonly string[];
-  reason: DroppedRoomReason;
-}>;
-
-export type UpgradeReport = Readonly<{ fromVersion: 2; droppedRooms: readonly DroppedRoom[] }>;
-
 /**
  * `releasing` maps a valve id to the time its release was ordered. `importedAreas` lists, in
  * ascending order, the areas whose one-time `room_temperature_sensor` import has run (each room
- * gets it once). `releasing`, `membership` (the saved membership), `importedAreas`, `haChanges`
- * (oldest first) and `upgrade` are the server's: no document carries or sets them. Whoever rebuilds a stored config spreads the old one and replaces
+ * gets it once). `releasing`, `membership` (the saved membership), `importedAreas` and `haChanges`
+ * (oldest first) are the server's: no document carries or sets them. Whoever rebuilds a stored config spreads the old one and replaces
  * only what it changes.
  */
 export type StoredConfig = Readonly<{
@@ -90,7 +78,6 @@ export type StoredConfig = Readonly<{
   membership: AreaMembership | undefined;
   importedAreas: readonly string[];
   haChanges: readonly HaChange[];
-  upgrade: UpgradeReport | undefined;
 }>;
 
 /** A fresh install's stored config: the empty config (writes held), revision 0, nothing else. */
@@ -101,13 +88,7 @@ export const FRESH_STORED: StoredConfig = {
   membership: undefined,
   importedAreas: [],
   haChanges: [],
-  upgrade: undefined,
 };
-
-/** The stored config without its upgrade report, the revision unchanged; itself without one. */
-export function withoutUpgradeReport(stored: StoredConfig): StoredConfig {
-  return stored.upgrade === undefined ? stored : { ...stored, upgrade: undefined };
-}
 
 export type ConfigState = "ok" | "empty" | "unreadable";
 
@@ -484,19 +465,7 @@ function haChangeToRaw(path: string, change: HaChange): Record<string, unknown> 
   };
 }
 
-function upgradeToRaw(upgrade: UpgradeReport): Record<string, unknown> {
-  return {
-    from_version: upgrade.fromVersion,
-    dropped_rooms: upgrade.droppedRooms.map((room) => ({
-      room_id: room.roomId,
-      name: room.name,
-      valves: [...room.valveIds],
-      reason: room.reason,
-    })),
-  };
-}
-
-/** The stored config file's data; `membership` and `upgrade` only when defined. */
+/** The stored config file's data; `membership` only when defined. */
 export function storedToRaw(stored: StoredConfig): Record<string, unknown> {
   return {
     revision: stored.revision,
@@ -512,11 +481,11 @@ export function storedToRaw(stored: StoredConfig): Record<string, unknown> {
     ha_changes: stored.haChanges.map((change, i) =>
       haChangeToRaw(`ha_changes[${String(i)}]`, change),
     ),
-    ...(stored.upgrade === undefined ? {} : { upgrade: upgradeToRaw(stored.upgrade) }),
   };
 }
 
 const STORED_REQUIRED = ["revision", "releasing", "config", "sensor_import", "ha_changes"];
+/** `upgrade`, the report of the v2 to v3 upgrade that 0.9.0 and before wrote, is read and ignored. */
 const STORED_OPTIONAL = ["membership", "upgrade"];
 const HA_CHANGE_KINDS: readonly HaChangeKind[] = [
   "schedule",
@@ -531,12 +500,6 @@ const HA_CHANGE_KINDS: readonly HaChangeKind[] = [
   "house_mode_setting",
   "child_lock_setting",
 ];
-const DROPPED_ROOM_REASONS: readonly DroppedRoomReason[] = [
-  "no_area",
-  "area_duplicate",
-  "area_id_invalid",
-];
-
 /** Collects the issues of a stored config document while its parts are read. */
 type StoredReader = Readonly<{
   issue: (path: string, code: string, message: string) => void;
@@ -703,39 +666,6 @@ function importedFromRaw(
   return areas === undefined ? undefined : ascending(new Set(areas));
 }
 
-function upgradeFromRaw(read: StoredReader, value: unknown): UpgradeReport | undefined {
-  const obj = read.object("upgrade", value, ["from_version", "dropped_rooms"]);
-  if (obj === undefined) return undefined;
-  if (obj.from_version !== undefined && obj.from_version !== 2) {
-    read.issue("upgrade.from_version", "type_invalid", "expected 2");
-  }
-  if (!Array.isArray(obj.dropped_rooms)) {
-    if (obj.dropped_rooms !== undefined) {
-      read.issue("upgrade.dropped_rooms", "type_invalid", "expected a list");
-    }
-    return undefined;
-  }
-  const droppedRooms: DroppedRoom[] = [];
-  for (const [i, rawRoom] of (obj.dropped_rooms as readonly unknown[]).entries()) {
-    const path = `upgrade.dropped_rooms[${String(i)}]`;
-    const room = read.object(path, rawRoom, ["room_id", "name", "valves", "reason"]);
-    if (room === undefined) continue;
-    const roomId = read.text(at(path, "room_id"), room.room_id);
-    const name = read.text(at(path, "name"), room.name);
-    const valveIds = read.texts(at(path, "valves"), room.valves);
-    const reason = read.oneOf(at(path, "reason"), room.reason, DROPPED_ROOM_REASONS);
-    if (
-      roomId !== undefined &&
-      name !== undefined &&
-      valveIds !== undefined &&
-      reason !== undefined
-    ) {
-      droppedRooms.push({ roomId, name, valveIds, reason });
-    }
-  }
-  return { fromVersion: 2, droppedRooms };
-}
-
 /**
  * Reads a stored config document; throws ConfigError listing every issue. Issues of the config
  * part carry its path under `config`.
@@ -787,8 +717,6 @@ export function storedFromRaw(raw: unknown): StoredConfig {
     rawImport === undefined ? undefined : importedFromRaw(read, rawImport, membership);
   const rawChanges = value("ha_changes");
   const haChanges = rawChanges === undefined ? [] : haChangesFromRaw(read, rawChanges);
-  const rawUpgrade = value("upgrade");
-  const upgrade = rawUpgrade === undefined ? undefined : upgradeFromRaw(read, rawUpgrade);
 
   if (
     issues.length > 0 ||
@@ -798,5 +726,5 @@ export function storedFromRaw(raw: unknown): StoredConfig {
   ) {
     throw new ConfigError(issues);
   }
-  return { config, revision, releasing, membership, importedAreas, haChanges, upgrade };
+  return { config, revision, releasing, membership, importedAreas, haChanges };
 }

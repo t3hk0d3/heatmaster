@@ -2,13 +2,10 @@ import { fc, test as fcTest } from "@fast-check/vitest";
 import { describe, expect, it } from "vitest";
 import { arbConfig, validRaw } from "../../test/builders.ts";
 import {
-  CONFIG_VERSION,
   ConfigError,
   EMPTY_CONFIG,
   configToRaw,
   effectivePresets,
-  migrateRaw,
-  upgradeRawV1,
   sensorId,
   validateConfig,
 } from "../index.ts";
@@ -133,12 +130,6 @@ function allPaths(value: unknown, prefix: Path = []): readonly Path[] {
 
 describe("validation", () => {
   describe("validateConfig", () => {
-    describe("On {version: 3} alone", () => {
-      it("returns a Config equal to EMPTY_CONFIG", () => {
-        expect(validateConfig({ version: 3 })).toEqual(EMPTY_CONFIG);
-      });
-    });
-
     describe("On a complete valid document", () => {
       it("returns a Config whose rooms, schedules and presets match the document", () => {
         const config = validateConfig(validRaw());
@@ -166,12 +157,12 @@ describe("validation", () => {
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
           childLock: undefined,
+          heatRequest: "count",
         });
       });
 
       it('applies defaults: interval 300 000 ms, stale 7 200 000 ms, holdWrites true, language "en", timezone undefined, presets 20/17/7/23, sensor weight 1', () => {
         const raw = {
-          version: 3,
           schedules: validRaw().schedules,
           default_schedule: "default",
           rooms: { a: { sensors: [{ ref: "ha:sensor.x" }] } },
@@ -246,15 +237,6 @@ describe("validation", () => {
       );
     });
 
-    describe("On a missing or unsupported version", () => {
-      it.each([{}, { version: 4 }, { version: "3" }, { version: null }, { version: 0 }])(
-        "throws ConfigError with code version_unsupported (%j)",
-        (raw) => {
-          expect(codesOf(raw)).toEqual(["version_unsupported"]);
-        },
-      );
-    });
-
     describe("On an unknown key at any level", () => {
       it.each([
         [["extra"], "extra"],
@@ -321,7 +303,7 @@ describe("validation", () => {
         "never throws anything but ConfigError, whatever replaces any value",
         (n, value) => {
           const paths = allPaths(validRaw()).filter((p) => p.length > 0);
-          const path = paths[n % paths.length] ?? ["version"];
+          const path = paths[n % paths.length] ?? ["settings"];
           try {
             validateConfig(patched(path, value));
           } catch (error) {
@@ -626,16 +608,6 @@ describe("validation", () => {
       });
     });
 
-    describe("On a version 1 document", () => {
-      it("throws version_unsupported at version and says the week format changed", () => {
-        const issues = issuesOf({ ...validRaw(), version: 1 });
-        expect(issues).toEqual([
-          expect.objectContaining({ code: "version_unsupported", path: "version" }),
-        ]);
-        expect(issues[0]?.message).toContain("week format changed");
-      });
-    });
-
     describe("On duplicate schedule ids", () => {
       it("throws ConfigError with code id_duplicate", () => {
         const doc = validRaw();
@@ -935,30 +907,12 @@ describe("validation", () => {
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
           childLock: undefined,
+          heatRequest: "count",
         });
       });
 
       it("defaultScheduleId is the schedule default_schedule names", () => {
         expect(config.defaultScheduleId).toBe("default");
-      });
-    });
-
-    describe("With a version 2 document", () => {
-      it('throws ConfigError with one issue, version_unsupported at "version"', () => {
-        const v2 = { version: 2, rooms: [{ id: "living", name: "Living", valves: [] }] };
-        expect(issuesOf(v2)).toEqual([
-          expect.objectContaining({ code: "version_unsupported", path: "version" }),
-        ]);
-      });
-    });
-
-    describe("With a version 1 document", () => {
-      it('throws ConfigError with one issue, version_unsupported at "version", whose message names version 3', () => {
-        const issues = issuesOf({ ...validRaw(), version: 1 });
-        expect(issues).toEqual([
-          expect.objectContaining({ code: "version_unsupported", path: "version" }),
-        ]);
-        expect(issues[0]?.message).toContain("version must be 3");
       });
     });
 
@@ -984,7 +938,7 @@ describe("validation", () => {
     });
 
     describe("With an entry that is {}", () => {
-      it("the entry has no schedule, no sensor and no preset", () => {
+      it("the entry has no schedule, no sensor and no preset, and heatRequest count", () => {
         expect(validateConfig(withRooms({ hall: {} })).rooms.get("hall")).toEqual({
           scheduleId: undefined,
           sensors: [],
@@ -994,6 +948,7 @@ describe("validation", () => {
           seasonOff: NO_SEASON_OFF_PATCH,
           houseModeChange: undefined,
           childLock: undefined,
+          heatRequest: "count",
         });
       });
     });
@@ -1022,7 +977,7 @@ describe("validation", () => {
 
     describe("With no schedule and no default_schedule", () => {
       it("returns a Config with no schedule", () => {
-        const config = validateConfig({ version: 3, rooms: { hall: {} } });
+        const config = validateConfig({ rooms: { hall: {} } });
         expect(config.schedules).toEqual([]);
         expect(config.defaultScheduleId).toBeUndefined();
       });
@@ -1030,11 +985,7 @@ describe("validation", () => {
 
     describe("With no schedule and a default_schedule", () => {
       it("schedule_unknown at default_schedule", () => {
-        expectIssue(
-          { version: 3, default_schedule: "default" },
-          "schedule_unknown",
-          "default_schedule",
-        );
+        expectIssue({ default_schedule: "default" }, "schedule_unknown", "default_schedule");
       });
     });
 
@@ -1059,7 +1010,6 @@ describe("validation", () => {
     describe('With two schedules named "Night" and "night"', () => {
       it("name_duplicate at the second one's name", () => {
         const raw = {
-          version: 3,
           schedules: [
             { id: "a", name: "Night", week: ECO_WEEK },
             { id: "b", name: "night", week: ECO_WEEK },
@@ -1075,7 +1025,6 @@ describe("validation", () => {
     describe('With the schedule ids "work-week" and "work_week"', () => {
       it("label_id_duplicate at the second one's id", () => {
         const raw = {
-          version: 3,
           schedules: [
             { id: "work-week", name: "Work", week: ECO_WEEK },
             { id: "work_week", name: "Week", week: ECO_WEEK },
@@ -1091,7 +1040,6 @@ describe("validation", () => {
     describe('With the schedule ids "day-2" and "eve_12"', () => {
       it("schedule_id_reserved at each one's id", () => {
         const raw = {
-          version: 3,
           schedules: [
             { id: "night", name: "Night", week: ECO_WEEK },
             { id: "day-2", name: "Day", week: ECO_WEEK },
@@ -1109,7 +1057,6 @@ describe("validation", () => {
     describe('With the schedule ids "2", "day2" and "2-day"', () => {
       it("no issue", () => {
         const raw = {
-          version: 3,
           schedules: [
             { id: "2", name: "Two", week: ECO_WEEK },
             { id: "day2", name: "Day", week: ECO_WEEK },
@@ -1248,12 +1195,70 @@ describe("validation", () => {
     });
   });
 
+  describe("validateConfig (version)", () => {
+    describe("With a document holding version 3", () => {
+      it("accepts it and gives the same Config as without the key", () => {
+        expect(validateConfig({ ...validRaw(), version: 3 })).toEqual(validateConfig(validRaw()));
+      });
+    });
+    describe('With a document holding version 7 or "x"', () => {
+      it.each([7, "x"])("accepts it and ignores the key (%j)", (version) => {
+        expect(validateConfig({ ...validRaw(), version })).toEqual(
+          validateConfig({ ...validRaw(), version: 3 }),
+        );
+      });
+    });
+    describe("With a document without version", () => {
+      it("accepts it", () => {
+        expect(validRaw()).not.toHaveProperty("version");
+        expect(validateConfig(validRaw()).defaultScheduleId).toBe("default");
+        expect(validateConfig({})).toEqual(EMPTY_CONFIG);
+      });
+    });
+  });
+
   describe("configToRaw", () => {
-    describe("Property: for every arbConfig", () => {
-      fcTest.prop([arbConfig])("validateConfig(configToRaw(config)) equals config", (config) => {
-        expect(validateConfig(configToRaw(config))).toEqual(config);
+    describe("With notifications at their defaults", () => {
+      it("writes settings.notifications with enabled true, delay_min 5 and push []", () => {
+        expect(configToRaw(EMPTY_CONFIG).settings?.notifications).toStrictEqual({
+          enabled: true,
+          delay_min: 5,
+          push: [],
+        });
+      });
+    });
+
+    describe("With a network that is not armed and an output that is not inverted", () => {
+      it("writes armed false and invert false", () => {
+        const config = validateConfig({
+          heat_networks: [
+            { id: "boiler", name: "Boiler", outputs: [{ entity: "ha:switch.boiler" }] },
+          ],
+        });
+        const network = configToRaw(config).heat_networks?.[0];
+        expect(network?.armed).toBe(false);
+        expect(network?.outputs?.[0]?.invert).toBe(false);
+      });
+    });
+
+    describe("With a room entry that sets no heat_request", () => {
+      it('writes heat_request "count"', () => {
+        const config = validateConfig(withRooms({ hall: {} }));
+        expect(configToRaw(config).rooms?.hall?.heat_request).toBe("count");
+      });
+    });
+
+    describe("With any Config", () => {
+      fcTest.prop([arbConfig])("writes no version key", (config) => {
+        expect(configToRaw(config)).not.toHaveProperty("version");
       });
 
+      fcTest.prop([arbConfig])("round-trips through validateConfig unchanged", (config) => {
+        expect(validateConfig(configToRaw(config))).toEqual(config);
+      });
+    });
+
+    describe("Property: for every arbConfig", () => {
       fcTest.prop([arbConfig])(
         "the output survives JSON.stringify and JSON.parse unchanged",
         (config) => {
@@ -1279,6 +1284,7 @@ describe("validation", () => {
         expect(configToRaw(config).rooms?.office).toStrictEqual({
           override_end: "timer",
           override_duration_min: 45,
+          heat_request: "count",
         });
       });
     });
@@ -1406,9 +1412,9 @@ describe("validation", () => {
     });
 
     describe("For a config with an entry that has nothing", () => {
-      it("the entry is written as {}", () => {
+      it('the entry is written with heat_request "count" only', () => {
         const config = validateConfig(withRooms({ hall: {} }));
-        expect(configToRaw(config).rooms?.hall).toStrictEqual({});
+        expect(configToRaw(config).rooms?.hall).toStrictEqual({ heat_request: "count" });
       });
     });
 
@@ -1422,90 +1428,6 @@ describe("validation", () => {
     describe("On settings without a timezone", () => {
       it("the output has no timezone key", () => {
         expect(configToRaw(EMPTY_CONFIG).settings).not.toHaveProperty("timezone");
-      });
-    });
-  });
-
-  describe("migrateRaw", () => {
-    describe("With a version 3 document", () => {
-      it("returns an equal document", () => {
-        const doc = validRaw() as unknown as Record<string, unknown>;
-        expect(migrateRaw(doc)).toStrictEqual(doc);
-        expect(CONFIG_VERSION).toBe(3);
-      });
-    });
-  });
-
-  describe("upgradeRawV1", () => {
-    const day = [
-      { time: "00:00", preset: "eco" },
-      { time: "06:30", temperature: 20 },
-    ];
-    const weekend = [{ time: "00:00", temperature: 17 }];
-    function v1(week: unknown): Record<string, unknown> {
-      const doc = structuredClone(validRaw()) as Record<string, unknown>;
-      doc.version = 1;
-      doc.schedules = [{ id: "default", name: "Default week", default_week: week }];
-      doc.rooms = {};
-      return doc;
-    }
-
-    describe("With a version 1 document", () => {
-      it("groups equal days into blocks and sets version 2", () => {
-        const doc = v1({
-          mon: day,
-          tue: day,
-          wed: day,
-          thu: day,
-          fri: day,
-          sat: weekend,
-          sun: weekend,
-        });
-        const upgraded = upgradeRawV1(doc) as Record<string, unknown>;
-        expect(upgraded.version).toBe(2);
-        expect(upgraded.schedules).toStrictEqual([
-          {
-            id: "default",
-            name: "Default week",
-            week: [
-              { days: "weekdays", temperature: { "00:00": "eco", "06:30": 20 } },
-              { days: "weekend", temperature: { "00:00": 17 } },
-            ],
-          },
-        ]);
-      });
-
-      it("keeps every day's set points", () => {
-        const doc = v1({
-          mon: day,
-          tue: weekend,
-          wed: day,
-          thu: weekend,
-          fri: day,
-          sat: day,
-          sun: day,
-        });
-        const config = validateConfig({ ...(upgradeRawV1(doc) as object), version: 3 });
-        const week = config.schedules[0]?.defaultWeek;
-        expect(week?.mon).toEqual(week?.wed);
-        expect(week?.tue.map((p) => p.temperature)).toEqual([17]);
-        expect(week?.sun.map((p) => p.preset)).toEqual(["eco", undefined]);
-      });
-
-      it("leaves a malformed week as it is so that validation reports it", () => {
-        const doc = v1({ mon: "x" });
-        const upgraded = upgradeRawV1(doc) as { schedules: [Record<string, unknown>] };
-        expect(upgraded.schedules[0]).toHaveProperty("default_week");
-        expect(issuesOf({ ...upgraded, version: 3 }).map((i) => i.path)).toContain(
-          "schedules[0].default_week",
-        );
-      });
-    });
-
-    describe("With a document of another version", () => {
-      it("returns it unchanged", () => {
-        const doc = validRaw();
-        expect(upgradeRawV1(doc)).toBe(doc);
       });
     });
   });
@@ -1668,11 +1590,11 @@ describe("validation", () => {
         expect(config().valves.size).toBe(0);
         expect(config().settings.heatNetwork).toBeUndefined();
       });
-      it("gives every room entry heatNetwork and heatRequest undefined", () => {
+      it("gives every room entry heatNetwork undefined and heatRequest count", () => {
         const entries = [...config().rooms.values()];
         expect(entries.length).toBeGreaterThan(0);
         expect(entries.map((entry) => [entry.heatNetwork, entry.heatRequest])).toEqual(
-          entries.map(() => [undefined, undefined]),
+          entries.map(() => [undefined, "count"]),
         );
       });
     });
@@ -2082,13 +2004,13 @@ describe("validation", () => {
           stale_after_min: 120,
         });
       });
-      it("writes no heat_networks, no valves, no heat_network and no heat_request", () => {
+      it('writes no heat_networks, no valves and no heat_network, and heat_request "count"', () => {
         expect(raw()).not.toHaveProperty("heat_networks");
         expect(raw()).not.toHaveProperty("valves");
         expect(raw().settings).not.toHaveProperty("heat_network");
         for (const entry of Object.values(raw().rooms ?? {})) {
           expect(entry).not.toHaveProperty("heat_network");
-          expect(entry).not.toHaveProperty("heat_request");
+          expect(entry.heat_request).toBe("count");
         }
       });
     });

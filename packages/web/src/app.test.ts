@@ -49,7 +49,6 @@ function setup(
     forget: vi.fn<ApiClient["forget"]>(() => Promise.resolve(ok(undefined))),
     importOriginals: vi.fn<ApiClient["importOriginals"]>(() => Promise.resolve(ok(undefined))),
     acceptOriginals: vi.fn<ApiClient["acceptOriginals"]>(() => Promise.resolve(ok(undefined))),
-    dismissUpgrade: vi.fn<ApiClient["dismissUpgrade"]>(() => Promise.resolve(ok(undefined))),
     resume: vi.fn<ApiClient["resume"]>(() => Promise.resolve(ok(undefined))),
     setVacation: vi.fn<ApiClient["setVacation"]>(() => Promise.resolve(ok(undefined))),
     clearVacation: vi.fn<ApiClient["clearVacation"]>(() => Promise.resolve(ok(undefined))),
@@ -468,34 +467,25 @@ describe("app", () => {
     });
   });
 
-  describe("dismiss upgrade", () => {
-    describe("When Dismiss is pressed", () => {
-      it("dismissUpgrade is called", async () => {
+  describe("page render", () => {
+    describe("With any state", () => {
+      it("shows no upgrade report box", async () => {
         const page = setup();
         await settle();
-        page.emit(stateView({ upgrade: { fromVersion: 2, droppedRooms: [] } }));
-        page.button("dismiss-upgrade").click();
-        await settle();
-        expect(page.client.dismissUpgrade).toHaveBeenCalledOnce();
-      });
-    });
-    describe("When it is refused", () => {
-      it("the error is shown", async () => {
-        const page = setup({
-          client: { dismissUpgrade: vi.fn(() => Promise.resolve(fail("not_ready"))) },
+        // A state as a 0.9.0 server sent it after an upgrade, report included.
+        const old: StateView = Object.assign(stateView({ haChanges: [] }), {
+          upgrade: { fromVersion: 2, droppedRooms: [] },
         });
-        await settle();
-        page.emit(stateView({ upgrade: { fromVersion: 2, droppedRooms: [] } }));
-        page.button("dismiss-upgrade").click();
-        await settle();
-        expect(page.text()).toContain(en["error.not_ready"]);
+        page.emit(old);
+        expect(page.root.querySelector(".upgrade, .upgrade-box")).toBeNull();
+        expect(page.root.querySelector('[data-action="dismiss-upgrade"]')).toBeNull();
       });
     });
   });
 
   describe("sections of the new state", () => {
     describe("With a state that holds every new section", () => {
-      it("the page shows the banner, the pending valve, the unused entry, the HA change and the report", async () => {
+      it("the page shows the banner, the pending valve, the unused entry and the HA change", async () => {
         const page = setup();
         await settle();
         page.emit(
@@ -506,7 +496,6 @@ describe("app", () => {
             haChanges: [
               { revision: 4, at: 0, items: [{ kind: "sensors_imported", areaId: "hall" }] },
             ],
-            upgrade: { fromVersion: 2, droppedRooms: [] },
             pending: [
               {
                 valveId: ID,
@@ -525,7 +514,6 @@ describe("app", () => {
           en["unused.title"],
           "attic",
           en["ha_changes.title"],
-          en["upgrade.title"],
         ]) {
           expect(out).toContain(part);
         }

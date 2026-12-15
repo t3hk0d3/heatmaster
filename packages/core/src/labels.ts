@@ -297,7 +297,7 @@ export const EMPTY_ENTRY: RoomEntry = {
   houseModeChange: undefined,
   childLock: undefined,
   heatNetwork: undefined,
-  heatRequest: undefined,
+  heatRequest: "count",
 };
 
 /** The schedule id each existing schedule's own label stands for, by label id. */

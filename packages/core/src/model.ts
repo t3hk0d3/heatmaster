@@ -329,8 +329,8 @@ export type RoomEntry = Readonly<{
   childLock: ChildLockPolicy | undefined;
   /** A configured network id; undefined: the house default. */
   heatNetwork: string | undefined;
-  /** Undefined: `count`. */
-  heatRequest: HeatRequestMode | undefined;
+  /** `count` unless the entry says otherwise. */
+  heatRequest: HeatRequestMode;
 }>;
 
 /**

@@ -58,7 +58,6 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
     forgetValve: (valveId) => current().forgetValve(valveId),
     importOriginals: (acceptEmpty) => current().importOriginals(acceptEmpty),
     acceptOriginals: (valveId) => current().acceptOriginals(valveId),
-    dismissUpgrade: () => current().dismissUpgrade(),
     setHold: (on) => current().setHold(on),
     setHeatNetworkArmed: (networkId, armed) => current().setHeatNetworkArmed(networkId, armed),
     diagnostics: () => current().diagnostics(),
@@ -101,7 +100,7 @@ export async function start(
   const mqtt = createMqttClient(options.mqtt, clock, DEFAULT_TUNING, log);
   late.mqtt = mqtt;
   const runtime = createRuntime({
-    configStore: createConfigStore(options.dataDir, clock, log),
+    configStore: createConfigStore(options.dataDir, clock),
     pacingStore: createPacingStore(options.dataDir),
     thermostatStore: createThermostatStore(options.dataDir, clock),
     ledgerStore: createLedgerStore(

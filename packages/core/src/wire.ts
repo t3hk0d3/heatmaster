@@ -9,7 +9,7 @@ import type { HeatOutputReading, HeatOutputReason } from "./heat-output.ts";
 import type { UnplacedReason } from "./house.ts";
 import type { HouseReason } from "./house-mode.ts";
 import type { PendingReason } from "./join.ts";
-import type { ConfigState, DroppedRoomReason, HaChangeKind, Membership } from "./ledger.ts";
+import type { ConfigState, HaChangeKind, Membership } from "./ledger.ts";
 import type {
   AbsenceMode,
   AfterLimit,
@@ -332,16 +332,6 @@ export type HaChangeView = Readonly<{
   items: readonly HaChangeItemView[];
 }>;
 
-export type DroppedRoomView = Readonly<{
-  roomId: string;
-  name: string;
-  valveIds: readonly string[];
-  reason: DroppedRoomReason;
-}>;
-
-/** The report of the conversion from a version 2 config. */
-export type UpgradeView = Readonly<{ fromVersion: 2; droppedRooms: readonly DroppedRoomView[] }>;
-
 export type ProblemView = Readonly<{
   kind: ProblemKind;
   subject: Subject;
@@ -376,7 +366,6 @@ export type StateView = Readonly<{
   pending: readonly PendingView[];
   problems: readonly ProblemView[];
   haChanges: readonly HaChangeView[];
-  upgrade?: UpgradeView;
   /** The config's schedules in config order; empty while the config is unreadable. */
   schedules: readonly Readonly<{ id: string; name: string }>[];
   /** Left out before the first tick and while the config is unreadable. */

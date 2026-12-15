@@ -2794,7 +2794,7 @@ describe("control", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatNetwork: undefined,
-          heatRequest: undefined,
+          heatRequest: "count",
         });
         const config = {
           ...stored.config,

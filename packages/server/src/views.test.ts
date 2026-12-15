@@ -131,7 +131,6 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     rooms: [],
     unusedEntries: [],
     haChanges: [],
-    upgrade: undefined,
     problems: [],
     memberships: {},
     stranded: [],
@@ -818,27 +817,6 @@ describe("views", () => {
       });
     });
 
-    describe("With an upgrade report", () => {
-      it("upgrade holds the old version and the dropped rooms in camelCase", () => {
-        const view = viewOf({
-          upgrade: {
-            fromVersion: 2,
-            droppedRooms: [{ roomId: "hall", name: "Hall", valveIds: [A], reason: "no_area" }],
-          },
-        });
-        expect(view.upgrade).toEqual({
-          fromVersion: 2,
-          droppedRooms: [{ roomId: "hall", name: "Hall", valveIds: [A], reason: "no_area" }],
-        });
-      });
-    });
-
-    describe("Without an upgrade report", () => {
-      it("upgrade is left out", () => {
-        expect(Object.hasOwn(viewOf({}), "upgrade")).toBe(false);
-      });
-    });
-
     describe("With a pending valve", () => {
       it("pending lists it with its name, room and reason", () => {
         const view = viewOf({
@@ -1083,7 +1061,6 @@ describe("views", () => {
               ],
             },
           ],
-          upgrade: { fromVersion: 2, droppedRooms: [] },
           devices: [device(A), device(B)],
           season: FORCED_SUMMER,
           houseMode: PLANNED_VACATION,

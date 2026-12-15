@@ -84,8 +84,6 @@ describe("i18n", () => {
           "unused.title",
           "unused.hint",
           "ha_changes.title",
-          "upgrade.title",
-          "upgrade.dismiss",
           "config_unreadable.title",
           "config_unreadable.recover",
           "error.valve_not_pending",
@@ -108,9 +106,6 @@ describe("i18n", () => {
             "child_lock_setting",
           ].map((kind) => `ha_changes.item.${kind}`),
           "ha_changes.item.child_lock_setting.house",
-          ...["no_area", "area_duplicate", "area_id_invalid"].map(
-            (reason) => `upgrade.dropped.${reason}`,
-          ),
           ...["no_area", "ignored_area", "not_in_ha"].map(
             (reason) => `unassigned.reason.${reason}`,
           ),

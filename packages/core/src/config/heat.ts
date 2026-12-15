@@ -320,10 +320,10 @@ export function heatNetworkToRaw(network: HeatNetwork): RawHeatNetwork {
       : {
           outputs: network.outputs.map((output) => ({
             entity: output.entity,
-            ...(output.invert ? { invert: true } : {}),
+            invert: output.invert,
           })),
         }),
-    ...(network.armed ? { armed: true } : {}),
+    armed: network.armed,
     ...heatTimingToRaw(network.timing),
   };
 }

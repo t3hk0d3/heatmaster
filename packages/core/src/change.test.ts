@@ -174,7 +174,6 @@ function doc(
   const day = { "00:00": "eco", "06:30": "comfort", "22:00": "eco" } as const;
   const timezone = "timezone" in options ? options.timezone : BUILDER_NOW.timeZoneId;
   return {
-    version: 3,
     settings: {
       hold_writes: false,
       ...(timezone === undefined ? {} : { timezone }),
@@ -195,7 +194,6 @@ function doc(
 /** The document with no schedule, no default schedule and no entry. */
 function noSchedule(): RawConfig {
   return {
-    version: 3,
     settings: { hold_writes: false, timezone: BUILDER_NOW.timeZoneId },
     schedules: [],
   };
@@ -524,23 +522,8 @@ describe("change", () => {
       });
     });
 
-    describe("With a version 2 document", () => {
-      it("throws ConfigError version_unsupported", () => {
-        let caught: unknown;
-        try {
-          plan(current({ rooms: [] }), { ...doc(), version: 2 });
-        } catch (error) {
-          caught = error;
-        }
-        expect(caught).toBeInstanceOf(ConfigError);
-        expect((caught as ConfigError).issues).toContainEqual(
-          expect.objectContaining({ path: "version", code: "version_unsupported" }),
-        );
-      });
-    });
-
-    describe("With a current stored config holding a membership, HA changes, an upgrade report and a releasing valve", () => {
-      it("stored keeps all four", () => {
+    describe("With a current stored config holding a membership, HA changes and a releasing valve", () => {
+      it("stored keeps all three", () => {
         const base = current({
           rooms: [room("living", [V1])],
           ledger: ledgerOf(record(V1), record(V2)),
@@ -549,7 +532,6 @@ describe("change", () => {
         const kept = {
           membership: storedOf(base).membership,
           haChanges: [{ revision: 1, at: NOW_MS - HOUR_MS, items: [HA_CHANGE_ITEM] }],
-          upgrade: { fromVersion: 2 as const, droppedRooms: [] },
           releasing: new Map([[V2, NOW_MS - HOUR_MS]]),
         };
         const world: World = { ...base, stored: { ...storedOf(base), ...kept } };
@@ -685,7 +667,7 @@ describe("change", () => {
     describe("With an invalid document", () => {
       it("throws ConfigError and returns nothing", () => {
         const world = first(devicesOf({ [V1]: observedView() }));
-        const raw = { version: 3, presets: { eco: "warm" }, rooms: "none" };
+        const raw = { presets: { eco: "warm" }, rooms: "none" };
         let caught: unknown;
         let result: ChangePlan | undefined;
         try {

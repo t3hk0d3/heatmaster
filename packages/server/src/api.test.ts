@@ -51,7 +51,6 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     rooms: [],
     unusedEntries: [],
     haChanges: [],
-    upgrade: undefined,
     problems: [],
     memberships: {},
     stranded: [],
@@ -85,7 +84,7 @@ function planOf(revision = 3): ChangePlan {
   };
 }
 
-const DOCUMENT = { version: 3, settings: { timezone: "Europe/Amsterdam" }, rooms: {} };
+const DOCUMENT = { settings: { timezone: "Europe/Amsterdam" }, rooms: {} };
 
 type Stub = Readonly<{
   runtime: ApiRuntime;
@@ -105,7 +104,6 @@ type Stub = Readonly<{
   setHold: ReturnType<typeof vi.fn<ApiRuntime["setHold"]>>;
   setHeatNetworkArmed: ReturnType<typeof vi.fn<ApiRuntime["setHeatNetworkArmed"]>>;
   acceptOriginals: ReturnType<typeof vi.fn<ApiRuntime["acceptOriginals"]>>;
-  dismissUpgrade: ReturnType<typeof vi.fn<ApiRuntime["dismissUpgrade"]>>;
   diagnostics: ReturnType<typeof vi.fn<ApiRuntime["diagnostics"]>>;
   roomCommand: ReturnType<typeof vi.fn<ApiRuntime["roomCommand"]>>;
   resetThermostats: ReturnType<typeof vi.fn<ApiRuntime["resetThermostats"]>>;
@@ -136,7 +134,6 @@ function stub(): Stub {
   const setHold = vi.fn<ApiRuntime["setHold"]>(() => Promise.resolve());
   const setHeatNetworkArmed = vi.fn<ApiRuntime["setHeatNetworkArmed"]>(() => Promise.resolve());
   const acceptOriginals = vi.fn<ApiRuntime["acceptOriginals"]>(() => Promise.resolve());
-  const dismissUpgrade = vi.fn<ApiRuntime["dismissUpgrade"]>(() => Promise.resolve());
   const diagnostics = vi.fn<ApiRuntime["diagnostics"]>(() => ({ devices: { a: 1 } }));
   const roomCommand = vi.fn<ApiRuntime["roomCommand"]>(() => Promise.resolve());
   const resetThermostats = vi.fn<ApiRuntime["resetThermostats"]>(() => Promise.resolve());
@@ -157,7 +154,6 @@ function stub(): Stub {
     setHold,
     setHeatNetworkArmed,
     acceptOriginals,
-    dismissUpgrade,
     diagnostics,
     roomCommand,
     resetThermostats,
@@ -559,7 +555,6 @@ describe("api", () => {
   describe("GET /api/config", () => {
     describe("With a stored config", () => {
       const config = {
-        version: 3,
         settings: { timezone: "Europe/Amsterdam", hold_writes: false },
         rooms: { living: { sensors: [{ ref: "ha:sensor.living" }] } },
       };
@@ -667,7 +662,7 @@ describe("api", () => {
     describe("With the same document as YAML text", () => {
       it("preview receives an equal document", async () => {
         const { app, stub: runtime } = await rig();
-        const yaml = "version: 3\nsettings:\n  timezone: Europe/Amsterdam\nrooms: {}\n";
+        const yaml = "settings:\n  timezone: Europe/Amsterdam\nrooms: {}\n";
         await post(app, "/api/config/preview", { yaml });
         expect(runtime.preview.mock.calls[0]?.[0]).toEqual(DOCUMENT);
       });
@@ -1111,11 +1106,10 @@ describe("api", () => {
 
   describe("POST /api/upgrade/dismiss", () => {
     describe("Always", () => {
-      it("answers 204", async () => {
-        const { app, stub: runtime } = await rig();
+      it("answers 404", async () => {
+        const { app } = await rig();
         const response = await post(app, "/api/upgrade/dismiss", {});
-        expect(response.statusCode).toBe(204);
-        expect(runtime.dismissUpgrade).toHaveBeenCalledTimes(1);
+        expect(response.statusCode).toBe(404);
       });
     });
   });
@@ -1641,7 +1635,6 @@ describe("api", () => {
         ["POST", `/api/valves/${VALVE}/forget`, {}, "forgetValve"],
         ["POST", "/api/originals/import", {}, "importOriginals"],
         ["POST", `/api/valves/${VALVE}/accept-originals`, {}, "acceptOriginals"],
-        ["POST", "/api/upgrade/dismiss", {}, "dismissUpgrade"],
         ["GET", "/api/diagnostics", undefined, "diagnostics"],
         ["GET", "/api/health", undefined, ""],
       ];
@@ -1739,7 +1732,6 @@ describe("api", () => {
     };
 
     const document = {
-      version: 3,
       settings: { hold_writes: true, timezone: "Europe/Amsterdam" },
       schedules: [
         {
@@ -1841,32 +1833,10 @@ describe("api", () => {
         expect(planned.writes.length).toBeGreaterThan(0);
       });
 
-      it("POST /api/config/preview with a version 2 document answers 400 with the issue version_unsupported at version", async () => {
-        const response = await post(world.app, "/api/config/preview", {
-          config: { ...document, version: 2 },
+      it("POST /api/config with the document holding version 3 applies it as without the key: applied true and revision 1", async () => {
+        const response = await post(world.app, "/api/config", {
+          config: { ...document, version: 3 },
         });
-        expect(response.statusCode).toBe(400);
-        const error = errorOf(response);
-        expect(error.code).toBe("config_invalid");
-        expect(error.data.issues).toEqual([
-          expect.objectContaining({ code: "version_unsupported", path: "version" }),
-        ]);
-      });
-
-      it("POST /api/config/preview with a version 1 document is refused with the version issue", async () => {
-        const response = await post(world.app, "/api/config/preview", {
-          config: { ...document, version: 1 },
-        });
-        expect(response.statusCode).toBe(400);
-        const error = errorOf(response);
-        expect(error.code).toBe("config_invalid");
-        expect(error.data.issues).toEqual([
-          expect.objectContaining({ code: "version_unsupported", path: "version" }),
-        ]);
-      });
-
-      it("POST /api/config with the same body answers applied true and revision 1", async () => {
-        const response = await post(world.app, "/api/config", { config: document });
         expect(response.statusCode).toBe(200);
         expect(response.json<PlanView>()).toMatchObject({ applied: true, revision: 1 });
       });
@@ -1884,8 +1854,8 @@ describe("api", () => {
         const response = await world.app.inject({ method: "GET", url: "/api/config" });
         const exported = response.json<{ revision: number; config: Record<string, unknown> }>();
         expect(exported.revision).toBe(1);
+        expect(exported.config).not.toHaveProperty("version");
         expect(exported.config).toMatchObject({
-          version: 3,
           settings: { timezone: "Europe/Amsterdam" },
           schedules: [{ id: "main", name: "Main", week: document.schedules[0]?.week }],
           default_schedule: "main",
@@ -1893,10 +1863,10 @@ describe("api", () => {
         expect(response.body).not.toContain("releasing");
       });
 
-      it("GET /api/config shows the week as blocks of days under version 3 in the YAML text", async () => {
+      it("GET /api/config shows the week as blocks of days, and no version, in the YAML text", async () => {
         const response = await world.app.inject({ method: "GET", url: "/api/config" });
         const { yaml } = response.json<{ yaml: string }>();
-        expect(yaml).toContain("version: 3");
+        expect(yaml).not.toMatch(/^version:/m);
         expect(yaml).toContain("days: all");
         expect(yaml).toContain('"07:00": 20');
         expect(yaml).not.toContain("default_week");

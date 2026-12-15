@@ -1,6 +1,5 @@
 import type {
   ChangeRefusedCode,
-  DroppedRoomReason,
   Evidence,
   HaChangeKind,
   HeatOutputReason,
@@ -55,7 +54,6 @@ type CodedKey =
   | `problem.contact_label_unused.${ContactUnusedReason}`
   | `pending.reason.${PendingReason}`
   | `unassigned.reason.${UnplacedReason}`
-  | `upgrade.dropped.${DroppedRoomReason}`
   | `ha_changes.item.${HaChangeKind}`
   | `frozen_reason.${FrozenReason}`
   | `label_op.${LabelOpKind}`
@@ -361,18 +359,6 @@ export const en = {
   "ha_changes.item.house_mode_setting": "House-mode setting {setting} in {area}: {value}",
   "ha_changes.item.child_lock_setting": "Child lock in {area}: {value}",
   "ha_changes.item.child_lock_setting.house": "House child lock: {value}",
-
-  "upgrade.title": "Configuration converted",
-  "upgrade.intro":
-    "Your configuration was converted to the new format. Rooms now come from Home Assistant areas.",
-  "upgrade.dropped_intro": "These old rooms could not be kept:",
-  "upgrade.none_dropped": "Every old room was kept.",
-  "upgrade.room": "{name} ({roomId}), valves {valves}: {reason}",
-  "upgrade.no_valves": "none",
-  "upgrade.dropped.no_area": "it names no Home Assistant area",
-  "upgrade.dropped.area_duplicate": "its area is already used by another room",
-  "upgrade.dropped.area_id_invalid": "its area id is not a valid Home Assistant area id",
-  "upgrade.dismiss": "Dismiss",
 
   "unassigned.reason.no_area": "its device has no area in Home Assistant",
   "unassigned.reason.ignored_area": "its area carries the label heatmaster_ignore",
