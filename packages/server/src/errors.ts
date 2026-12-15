@@ -11,6 +11,16 @@ export class HeatmasterError extends Error {
   }
 }
 
+/** A failure as one line of text for the log. */
+export function errorText(error: unknown): string {
+  if (error instanceof Error) return `${error.name}: ${error.message}`;
+  return typeof error === "string" ? error : JSON.stringify(error);
+}
+
+export function codeOf(error: unknown): string | undefined {
+  return error instanceof HeatmasterError ? error.code : undefined;
+}
+
 /** Where a module reports a fault it cannot throw; `main` passes Fastify's logger. */
 export type ErrorLog = Readonly<{
   error(message: string, data?: Readonly<Record<string, unknown>>): void;

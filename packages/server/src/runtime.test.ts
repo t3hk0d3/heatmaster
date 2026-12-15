@@ -46,6 +46,7 @@ import { createStubHaLink, type StubHaLink } from "../test/stub-ha-link.ts";
 import { createStubTransport, type StubTransport } from "../test/stub-transport.ts";
 import { HeatmasterError } from "./errors.ts";
 import { HA_LABEL_TIMEOUT_MS } from "./ha-link.ts";
+import { windowNotice } from "./notice-sender.ts";
 import {
   CLOCK_JUMP_MS,
   DIRECT_ASK_SPACING_MS,
@@ -54,7 +55,6 @@ import {
   TICK_INTERVAL_MS,
   createRuntime,
   executeEffects,
-  windowNotice,
   type ApplyOptions,
   type EffectContext,
   type HeatmasterRuntime,

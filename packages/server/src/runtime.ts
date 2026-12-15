@@ -124,7 +124,7 @@ import type {
   World,
 } from "@heatmaster/core";
 import type { Clock } from "./clock.ts";
-import { HeatmasterError } from "./errors.ts";
+import { HeatmasterError, codeOf, errorText } from "./errors.ts";
 import type { HaEvent, HaLink } from "./ha-link.ts";
 import {
   configuredContacts,
@@ -133,6 +133,7 @@ import {
   sensorInfos,
   type LabelScope,
 } from "./label-sync.ts";
+import { createNoticeSender } from "./notice-sender.ts";
 import type {
   ConfigStore,
   LedgerStore,
@@ -140,7 +141,6 @@ import type {
   PacingStore,
   ThermostatStore,
 } from "./stores.ts";
-import { TEXTS } from "./texts/texts.ts";
 import type { DeviceInfo, RawEvent, Transport } from "./transport.ts";
 import { noticeText } from "./views.ts";
 
@@ -401,9 +401,6 @@ export type EffectContext = Readonly<{
 
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
 
-/** The kinds of notice call, each logging its failures on its own. */
-type NoticeCall = "show" | "push" | "dismiss" | "clear";
-
 /**
  * `unsent` and `unpushed` list the valves whose sends did not go out; `held` the valves whose
  * mode and setpoint publish was dropped behind a failed save (R20): held, not unsent.
@@ -416,22 +413,12 @@ export type EffectOutcome = Readonly<{
   stores: Readonly<Partial<Record<StoreName, boolean>>>;
 }>;
 
-/** A failure as one line of text for the log. */
-function errorText(error: unknown): string {
-  if (error instanceof Error) return `${error.name}: ${error.message}`;
-  return typeof error === "string" ? error : JSON.stringify(error);
-}
-
 /** Raises the first failure of an effect list, as it was raised. */
 function raise(outcome: EffectOutcome): void {
   const error = outcome.error;
   if (error === undefined) return;
   if (error instanceof Error) throw error;
   throw new Error(errorText(error));
-}
-
-function codeOf(error: unknown): string | undefined {
-  return error instanceof HeatmasterError ? error.code : undefined;
 }
 
 type ValveEffect = Extract<
@@ -680,28 +667,6 @@ const UNKNOWN_CONTACT: ContactReading = {
   lastAt: undefined,
 };
 
-function noticeId(roomId: string): string {
-  return `heatmaster_window_${roomId}`;
-}
-
-/** The id of the Away notice (H14). */
-export const AWAY_NOTICE_ID = "heatmaster_away";
-
-/** The title and text of the Away notice (H14), in the entity language. */
-export function awayNotice(language: Language): Readonly<{ title: string; message: string }> {
-  return TEXTS[language].away;
-}
-
-/** The title and text of a room's window-limit notification, in the entity language. */
-export function windowNotice(
-  language: Language,
-  roomName: string,
-  limitMs: number,
-  afterLimit: "heat" | "stay",
-): Readonly<{ title: string; message: string }> {
-  return TEXTS[language].windowNotice(roomName, limitMs, afterLimit);
-}
-
 function entityOf(ref: string): string | undefined {
   return ref.startsWith(HA_PREFIX) ? ref.slice(HA_PREFIX.length) : undefined;
 }
@@ -854,12 +819,34 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
    * Assistant may have restarted and lost its notifications. Undefined until a drop.
    */
   let haReloadedAt: number | undefined;
-  /** The failure code last logged per notice call, until a call of that kind works again. */
-  const noticeFailures = new Map<string, string>();
   const directAsks = new Map<string, number[]>();
   const listeners = new Set<(snapshot: Snapshot) => void>();
   /** Keeps Home Assistant's labels and the config in step; see label-sync.ts. */
   const labelSync = ha === undefined ? undefined : createLabelSync(ha, valveAddresses);
+  /**
+   * Sends the problem, window and Away notices. A problem notice's texts are in the last good
+   * config's language; the window and Away notices' in the readable config's, else English.
+   */
+  const noticeSender = createNoticeSender({
+    ha: () => ha,
+    language: () => readableStored()?.config.settings.language ?? "en",
+    room: (roomId) => {
+      const room = roomsOf(configState, stored, houseInput())?.find((found) => found.id === roomId);
+      return room?.window.limitMs === undefined
+        ? undefined
+        : { name: room.name, limitMs: room.window.limitMs, afterLimit: room.window.afterLimit };
+    },
+    noticeText: (problem) => {
+      const snapshot = makeSnapshot();
+      const language = stored?.config.settings.language ?? snapshot.language;
+      return noticeText(problem, { ...snapshot, language });
+    },
+    log,
+    clock,
+    outcome: (outcome) => {
+      noticeOutcomes.push(outcome);
+    },
+  });
 
   /** The membership acted on while the house is live, and the valves it was placed for. */
   let accepted: MembershipView | undefined;
@@ -1687,89 +1674,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       onSent: (valveId, what) => {
         applyCore({ kind: "sent", valveId, what, at: clock.nowMs() }, clock.nowMs());
       },
-      notify: notifyWindowOpen,
-      dismiss: dismissWindowOpen,
-      notifyAway,
-      dismissAway,
+      notify: noticeSender.notifyWindowOpen,
+      dismiss: noticeSender.dismissWindowOpen,
+      notifyAway: noticeSender.notifyAway,
+      dismissAway: noticeSender.dismissAway,
       switchHeatOutput,
-      notice: carryOutNotice,
+      notice: noticeSender.notice,
     };
-  }
-
-  /**
-   * One problem notice (plan 4b). A show and a push each record one outcome for the next tick: a
-   * push is ok only when every service took it. Dismissing and clearing record none. The texts
-   * are in the last good config's language.
-   */
-  async function carryOutNotice(effect: NoticeEffect): Promise<void> {
-    switch (effect.kind) {
-      case "noticeShow":
-      case "noticePush": {
-        const channel = effect.kind === "noticeShow" ? "show" : "push";
-        let text: Readonly<{ title: string; message: string }>;
-        try {
-          const snapshot = makeSnapshot();
-          const language = stored?.config.settings.language ?? snapshot.language;
-          text = noticeText(effect.problem, { ...snapshot, language });
-        } catch (error) {
-          noticeFailed(effect.id, channel, error);
-          noticeOutcomes.push({ id: effect.id, channel, ok: false, at: clock.nowMs() });
-          return;
-        }
-        const { title, message } = text;
-        let ok = true;
-        if (effect.kind === "noticeShow") {
-          ok = await noticeCall(effect.id, "show", (link) =>
-            link.notify(effect.id, title, message),
-          );
-        } else {
-          for (const service of effect.services) {
-            const pushed = await noticeCall(effect.id, "push", (link) =>
-              link.push(service, title, message, effect.id),
-            );
-            ok &&= pushed;
-          }
-        }
-        noticeOutcomes.push({ id: effect.id, channel, ok, at: clock.nowMs() });
-        break;
-      }
-      case "noticeDismiss":
-        await noticeCall(effect.id, "dismiss", (link) => link.dismiss(effect.id));
-        break;
-      case "noticeClearPush":
-        for (const service of effect.services) {
-          await noticeCall(effect.id, "clear", (link) => link.clearPush(service, effect.id));
-        }
-        break;
-    }
-  }
-
-  /** Makes one notice call; resolves whether it went through (`noticeFailed` logs a failure). */
-  async function noticeCall(
-    id: string,
-    call: NoticeCall,
-    send: (link: HaLink) => Promise<void>,
-  ): Promise<boolean> {
-    try {
-      if (ha === undefined) throw new HeatmasterError("ha_link_missing");
-      await send(ha);
-      noticeFailures.delete(call);
-      return true;
-    } catch (error) {
-      noticeFailed(id, call, error);
-      return false;
-    }
-  }
-
-  /**
-   * Logs a failed notice at warn once per kind of call and failure code, until a call of that kind
-   * goes through again: an undelivered notice is tried again every few minutes while it lasts.
-   */
-  function noticeFailed(id: string, call: NoticeCall, error: unknown): void {
-    const code = codeOf(error) ?? errorText(error);
-    if (noticeFailures.get(call) === code) return;
-    log.warn("a problem notice failed", { id, call, error: errorText(error) });
-    noticeFailures.set(call, code);
   }
 
   /** Switches a heat output (D12, D18); a failure is logged and not retried here. */
@@ -1783,55 +1694,6 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       await ha.switchHeatOutput(entity, on);
     } catch (error) {
       log.warn("switching a heat output failed", { entity, on, error: errorText(error) });
-    }
-  }
-
-  /** The window-limit notice of a room (W7); a failure is logged and not retried. */
-  async function notifyWindowOpen(roomId: string): Promise<void> {
-    const room = roomsOf(configState, stored, houseInput())?.find((found) => found.id === roomId);
-    if (ha === undefined || room?.window.limitMs === undefined) {
-      log.warn("a window notification was not sent: the room is unknown", { roomId });
-      return;
-    }
-    const text = windowNotice(
-      readableStored()?.config.settings.language ?? "en",
-      room.name,
-      room.window.limitMs,
-      room.window.afterLimit,
-    );
-    try {
-      await ha.notify(noticeId(roomId), text.title, text.message);
-    } catch (error) {
-      log.warn("a window notification failed", { roomId, error: errorText(error) });
-    }
-  }
-
-  /** The Away notice (H14); a failure is logged and not retried, as the window notice's. */
-  async function notifyAway(): Promise<void> {
-    if (ha === undefined) return;
-    const text = awayNotice(readableStored()?.config.settings.language ?? "en");
-    try {
-      await ha.notify(AWAY_NOTICE_ID, text.title, text.message);
-    } catch (error) {
-      log.warn("the away notification failed", { error: errorText(error) });
-    }
-  }
-
-  async function dismissAway(): Promise<void> {
-    if (ha === undefined) return;
-    try {
-      await ha.dismiss(AWAY_NOTICE_ID);
-    } catch (error) {
-      log.warn("dismissing the away notification failed", { error: errorText(error) });
-    }
-  }
-
-  async function dismissWindowOpen(roomId: string): Promise<void> {
-    if (ha === undefined) return;
-    try {
-      await ha.dismiss(noticeId(roomId));
-    } catch (error) {
-      log.warn("dismissing a window notification failed", { roomId, error: errorText(error) });
     }
   }
 
