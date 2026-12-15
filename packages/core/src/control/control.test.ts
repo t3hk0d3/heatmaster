@@ -35,36 +35,28 @@ import {
   startsOf,
   weekOf,
   withExpectation,
-} from "../test/builders.ts";
-import {
-  RELEASE_HOLD_MS,
-  RELEASE_STALLED_AFTER_MS,
-  THERMOSTAT_SETTLE_MS,
-  candidates,
-  confirmedWeek,
-  preview,
-  roomVacation,
-  roomWeek,
-  tick,
-} from "./control.ts";
-import { isObservable, isThermostatWrite, transportUsable } from "./control/world.ts";
-import type { DeviceView, Effect, TickResult, World } from "./control/world.ts";
-import { fitted, weekKey } from "./desired.ts";
-import type { Desired } from "./desired.ts";
-import { applyEvent } from "./events.ts";
-import type { Event } from "./events.ts";
-import type { HeatRequest } from "./heat-demand.ts";
-import type { HeatNetworkMemory, HeatOutputReading, HeatOutputState } from "./heat-output.ts";
-import type { HouseState } from "./house-mode.ts";
-import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "./house.ts";
-import type { AreaMembership, HouseInput } from "./house.ts";
-import { HEARTBEAT_MS } from "./feed.ts";
-import { reconcile } from "./join.ts";
-import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "./ledger.ts";
-import type { ConfigState, Ledger, Membership, ValveRecord } from "./ledger.ts";
-import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "./memory.ts";
-import type { ValveMemory } from "./memory.ts";
-import type { ScheduleCheck, Warming } from "./health.ts";
+} from "../../test/builders.ts";
+import { THERMOSTAT_SETTLE_MS, preview, tick } from "./control.ts";
+import { roomVacation, roomWeek } from "./rooms.ts";
+import { RELEASE_HOLD_MS, RELEASE_STALLED_AFTER_MS, candidates, confirmedWeek } from "./valve.ts";
+import { isObservable, isThermostatWrite, transportUsable } from "./world.ts";
+import type { DeviceView, Effect, TickResult, World } from "./world.ts";
+import { fitted, weekKey } from "../desired.ts";
+import type { Desired } from "../desired.ts";
+import { applyEvent } from "../events.ts";
+import type { Event } from "../events.ts";
+import type { HeatRequest } from "../heat-demand.ts";
+import type { HeatNetworkMemory, HeatOutputReading, HeatOutputState } from "../heat-output.ts";
+import type { HouseState } from "../house-mode.ts";
+import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, NO_PRESETS, roomsOf } from "../house.ts";
+import type { AreaMembership, HouseInput } from "../house.ts";
+import { HEARTBEAT_MS } from "../feed.ts";
+import { reconcile } from "../join.ts";
+import { EMPTY_LEDGER, FRESH_STORED, memberships, withRecord } from "../ledger.ts";
+import type { ConfigState, Ledger, Membership, ValveRecord } from "../ledger.ts";
+import { EMPTY_MEMORY, START_TOKENS, mark, newValveMemory } from "../memory.ts";
+import type { ValveMemory } from "../memory.ts";
+import type { ScheduleCheck, Warming } from "../health.ts";
 import {
   DEFAULT_HOUSE_MODES,
   DEFAULT_PRESETS,
@@ -73,7 +65,7 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
   WEEKDAYS,
-} from "./model.ts";
+} from "../model.ts";
 import type {
   ChildLockPolicy,
   Config,
@@ -94,20 +86,20 @@ import type {
   Week,
   Weekday,
   WindowSettings,
-} from "./model.ts";
-import { EMPTY_NOTICES, NOTICE_START_GRACE_MS } from "./notices.ts";
-import type { NoticeEntry } from "./notices.ts";
-import { EDIT_GROUP_SETTLE_MS, newState } from "./observation.ts";
-import type { Decoded, DeviceState } from "./observation.ts";
-import { Z2M_DAY_PAYLOAD, encodeDay } from "./profiles/sonoff-codec.ts";
-import { TRVZB_SPEC } from "./profiles/sonoff-trvzb.ts";
-import { TRV_ZBT_BINDING, TRV_ZBT_SPEC } from "./profiles/sonoff-trv-zbt.ts";
-import { BUCKET, NOT_HOLDING_AFTER, REFILL_MS, charge, chargeAsk, noteDesired } from "./pacing.ts";
-import { activePoint, resolveWeek } from "./schedule.ts";
-import type { ResolvedDay, ResolvedWeek } from "./schedule.ts";
-import { seasonWeek } from "./season.ts";
-import type { ForcedSeason } from "./season.ts";
-import { DAY_KEYS, EMPTY_READINGS, groupOf } from "./settings.ts";
+} from "../model.ts";
+import { EMPTY_NOTICES, NOTICE_START_GRACE_MS } from "../notices.ts";
+import type { NoticeEntry } from "../notices.ts";
+import { EDIT_GROUP_SETTLE_MS, newState } from "../observation.ts";
+import type { Decoded, DeviceState } from "../observation.ts";
+import { Z2M_DAY_PAYLOAD, encodeDay } from "../profiles/sonoff-codec.ts";
+import { TRVZB_SPEC } from "../profiles/sonoff-trvzb.ts";
+import { TRV_ZBT_BINDING, TRV_ZBT_SPEC } from "../profiles/sonoff-trv-zbt.ts";
+import { BUCKET, NOT_HOLDING_AFTER, REFILL_MS, charge, chargeAsk, noteDesired } from "../pacing.ts";
+import { activePoint, resolveWeek } from "../schedule.ts";
+import type { ResolvedDay, ResolvedWeek } from "../schedule.ts";
+import { seasonWeek } from "../season.ts";
+import type { ForcedSeason } from "../season.ts";
+import { DAY_KEYS, EMPTY_READINGS, groupOf } from "../settings.ts";
 import type {
   Group,
   LockState,
@@ -117,7 +109,7 @@ import type {
   SettingValues,
   ValveMode,
   ValveSpec,
-} from "./settings.ts";
+} from "../settings.ts";
 import {
   problemFrostFloor,
   problemStoreWriteFailed,
@@ -129,32 +121,32 @@ import {
   problemTrackerMissing,
   problemValveNoHeatNetwork,
   problemValveTemperatureImplausible,
-} from "./status.ts";
-import type { HeatNetworkStatus, Problem, ProblemKind, ValveStatus } from "./status.ts";
-import type { SensorReading } from "./temperature.ts";
+} from "../status.ts";
+import type { HeatNetworkStatus, Problem, ProblemKind, ValveStatus } from "../status.ts";
+import type { SensorReading } from "../temperature.ts";
 import {
   EMPTY_THERMOSTAT_STATE,
   SCHEDULE,
   SENT_RETIRE_MS,
   thermostatCommand,
   vacationCommand,
-} from "./thermostat.ts";
+} from "../thermostat.ts";
 import type {
   GateState,
   Thermostat,
   ThermostatState,
   ThermostatWanted,
   ValveExpectation,
-} from "./thermostat.ts";
-import type { ContactReading, WindowOpening } from "./window.ts";
-import type { OutdoorReading } from "./outdoor.ts";
+} from "../thermostat.ts";
+import type { ContactReading, WindowOpening } from "../window.ts";
+import type { OutdoorReading } from "../outdoor.ts";
 import {
   createSimDriver,
   inSyncValve,
   recordedLedger,
   simRoom,
   valveIdOf,
-} from "../test/sim/driver.ts";
+} from "../../test/sim/driver.ts";
 
 const V = BUILDER_VALVE;
 const SECOND_MS = 1000;

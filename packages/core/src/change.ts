@@ -1,4 +1,4 @@
-import { preview } from "./control.ts";
+import { preview } from "./control/control.ts";
 import { transportOf } from "./control/world.ts";
 import type { Effect, PlannedWrite, World } from "./control/world.ts";
 import { ascending, roomsOf } from "./house.ts";

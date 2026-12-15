@@ -471,18 +471,15 @@ export {
 export type { HaEdit, LabelOp, LabelPlan } from "./labels.ts";
 export { applyEvent } from "./events.ts";
 export type { Event, Inbox } from "./events.ts";
+export { THERMOSTAT_SETTLE_MS, preview, tick } from "./control/control.ts";
+export { roomVacation, roomWeek } from "./control/rooms.ts";
+export type { RoomVacation } from "./control/rooms.ts";
 export {
   RELEASE_HOLD_MS,
   RELEASE_STALLED_AFTER_MS,
-  THERMOSTAT_SETTLE_MS,
   candidates,
   confirmedWeek,
-  preview,
-  roomVacation,
-  roomWeek,
-  tick,
-} from "./control.ts";
-export type { RoomVacation } from "./control.ts";
+} from "./control/valve.ts";
 export {
   isObservable,
   isThermostatWrite,

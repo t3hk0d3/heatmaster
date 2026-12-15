@@ -1,5 +1,6 @@
 import { ChangeRefused } from "./refusal.ts";
-import { membershipsOf, roomVacation, roomWeek } from "./control.ts";
+import { membershipsOf } from "./control/control.ts";
+import { roomVacation, roomWeek } from "./control/rooms.ts";
 import type { Effect, World } from "./control/world.ts";
 import type { HeatOutputState } from "./heat-output.ts";
 import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.ts";
