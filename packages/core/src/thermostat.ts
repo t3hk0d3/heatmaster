@@ -800,7 +800,7 @@ function finiteRaw(raw: Record<string, unknown>, what: string): Record<string, u
 
 /**
  * `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs, notices }` of
- * `state.json` (S2, H2, D14); the store adds `version`. Keys left undefined are left out. Throws a RangeError
+ * `state.json` (S2, H2, D14). Keys left undefined are left out. Throws a RangeError
  * for a state holding a number that is not finite (JSON would write `null`, and the file could not
  * be read back), an opening, a forced season, the gate, a season or house hold, the house, a heat
  * output or a notice holding a negative instant, or a planned vacation that does not end after it starts.
@@ -1117,32 +1117,42 @@ function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap
   return new Map(Object.entries(value).map(([id, item]) => [id, read(item)]));
 }
 
+/** The sections of `state.json`, and `version`, which 0.9.0 and before wrote and which is ignored. */
+const STATE_KEYS = [
+  "version",
+  "rooms",
+  "valves",
+  "windows",
+  "season",
+  "holds",
+  "house",
+  "house_holds",
+  "heat_outputs",
+  "notices",
+];
+
 /**
  * Reads `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs, notices }` of
- * `state.json` (S2, H2, D14); undefined for anything not well formed, including a missing
- * `windows`, `season`, `holds`, `house`, `house_holds`, `heat_outputs` or `notices` key, a heat
- * output
- * missing `on`, `since` or `pulse`, a notice missing `severity` or `since` or of an unknown
- * severity, an unknown season, gate state, house mode, reason or force
- * rule, a planned vacation that does not end after it starts, an unknown key, or an instant of an
- * opening, the season, a hold, the house, a heat output or a notice (`since`, `shown_at`,
- * `pushed_at`, `tried_at`) that is not finite or is negative. A
- * missing `rooms` or `valves` key is an empty map.
+ * `state.json` (S2, H2, D14). A missing section reads as its default: no room held, no valve
+ * expectation, no opening, no forced season and no gate, no hold, the house home since 0 for
+ * reason untracked (`INITIAL_HOUSE_STATE`), no heat output state and no notice. A `version` key,
+ * written by 0.9.0 and before, is ignored whatever it holds. Undefined for anything not well formed:
+ * a heat output missing `on`, `since` or `pulse`, a notice missing `severity` or `since` or of an
+ * unknown severity, an unknown season, gate state, house mode, reason or force rule, a planned
+ * vacation that does not end after it starts, an unknown key, or an instant of an opening, the
+ * season, a hold, the house, a heat output or a notice (`since`, `shown_at`, `pushed_at`,
+ * `tried_at`) that is not finite or is negative.
  */
 export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefined {
   try {
-    const doc = objectOf(
-      raw,
-      ["windows", "season", "holds", "house", "house_holds", "heat_outputs", "notices"],
-      ["rooms", "valves"],
-    );
+    const doc = objectOf(raw, [], STATE_KEYS);
     return {
       rooms: mapFromRaw(doc.rooms, thermostatFromRaw),
       valves: mapFromRaw(doc.valves, expectationFromRaw),
       windows: mapFromRaw(doc.windows, openingFromRaw),
-      season: seasonFromRaw(doc.season),
+      season: doc.season === undefined ? EMPTY_THERMOSTAT_STATE.season : seasonFromRaw(doc.season),
       holds: mapFromRaw(doc.holds, holdFromRaw),
-      house: houseFromRaw(doc.house),
+      house: doc.house === undefined ? INITIAL_HOUSE_STATE : houseFromRaw(doc.house),
       houseHolds: mapFromRaw(doc.house_holds, holdFromRaw),
       heatOutputs: mapFromRaw(doc.heat_outputs, heatOutputFromRaw),
       notices: mapFromRaw(doc.notices, noticeFromRaw),

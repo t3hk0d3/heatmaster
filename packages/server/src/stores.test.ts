@@ -15,7 +15,6 @@ import {
   EMPTY_THERMOSTAT_STATE,
   INITIAL_HOUSE_STATE,
   ledgerToRaw,
-  storedToRaw,
   thermostatStateToRaw,
 } from "@heatmaster/core";
 import type { Ledger, Thermostat, ThermostatState, ValveRecord } from "@heatmaster/core";
@@ -30,6 +29,7 @@ import {
   SAMPLE_OPENING,
   sampleStored,
   sampleThermostats,
+  stateV6Thermostats,
 } from "../test/store-samples.ts";
 import { HeatmasterError } from "./errors.ts";
 import {
@@ -39,11 +39,6 @@ import {
   createLedgerStore,
   createPacingStore,
   createThermostatStore,
-  migrateConfigFile,
-  migrateCopyFile,
-  migrateLedgerFile,
-  migratePacingFile,
-  migrateStateFile,
 } from "./stores.ts";
 
 const FIXTURES = path.resolve(import.meta.dirname, "../test/fixtures/stores");
@@ -81,8 +76,9 @@ function put(file: string, content: unknown): void {
   writeFileSync(file, typeof content === "string" ? content : JSON.stringify(content));
 }
 
-function ledgerFile(ledger: Ledger, version = 1): unknown {
-  return { version, data: ledgerToRaw(ledger) };
+/** A ledger file as the current build writes it, or with `version` as 0.9.0 and before did. */
+function ledgerFile(ledger: Ledger, version?: unknown): unknown {
+  return { ...(version === undefined ? {} : { version }), data: ledgerToRaw(ledger) };
 }
 
 function ledgerOf(valveId: string, originals: ValveRecord["originals"]): Ledger {
@@ -99,11 +95,17 @@ function bogusLockFile(): unknown {
   };
   const raw = data.records["z2m:0x1"];
   if (raw !== undefined) raw.originals.child_lock = "bogus";
-  return { version: 1, data };
+  return { data };
 }
 
-function copyFile(ledger: Ledger): unknown {
-  return { version: 1, written_at: "x", heatmaster: "x", data: ledgerToRaw(ledger) };
+/** A readable copy as 0.9.0 and before wrote it (`version` 1), or as the current build does. */
+function copyFile(ledger: Ledger, version: unknown = 1): unknown {
+  return {
+    ...(version === undefined ? {} : { version }),
+    written_at: "x",
+    heatmaster: "x",
+    data: ledgerToRaw(ledger),
+  };
 }
 
 function fixtureText(name: string): string {
@@ -143,6 +145,45 @@ function v4Raw(): Record<string, unknown> {
 
 function jsonOf(file: string): Record<string, unknown> {
   return JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+}
+
+function fixtureJson(name: string): Record<string, unknown> {
+  return jsonOf(path.join(FIXTURES, name));
+}
+
+/** `document` without its `version` key. */
+function withoutVersion(document: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(document).filter(([key]) => key !== "version"));
+}
+
+/**
+ * house-config.v3.json as the current build writes it: no `version` in the envelope or in the
+ * config document, no upgrade report (0.9.0 and before kept one; it is read and dropped), and the
+ * defaults the fixture leaves out written: the notification settings and each room's
+ * `heat_request`.
+ */
+function currentConfigFile(): Record<string, unknown> {
+  type Section = Record<string, unknown>;
+  const fixture = fixtureJson("house-config.v3.json");
+  const data = fixture.data as Section;
+  const config = withoutVersion(data.config as Section);
+  const rest = Object.fromEntries(Object.entries(data).filter(([key]) => key !== "upgrade"));
+  const rooms = Object.fromEntries(
+    Object.entries(config.rooms as Section).map(([areaId, entry]) => [
+      areaId,
+      { ...(entry as Section), heat_request: "count" },
+    ]),
+  );
+  const settings = {
+    ...(config.settings as Section),
+    notifications: { enabled: true, delay_min: 5, push: [] },
+  };
+  return { data: { ...rest, config: { ...config, settings, rooms } } };
+}
+
+/** The fixture as the current build writes it: the same document without its `version`. */
+function currentFile(name: string): Record<string, unknown> {
+  return withoutVersion(fixtureJson(name));
 }
 
 describe("ConfigStore", () => {
@@ -191,10 +232,10 @@ describe("ConfigStore", () => {
       });
     });
 
-    describe("With a file that has no version", () => {
+    describe("With a file holding no envelope: the stored document without data (guard)", () => {
       it("returns state unreadable and the file is unchanged", async () => {
         const w = world();
-        const text = JSON.stringify({ data: {} });
+        const text = JSON.stringify(currentConfigFile().data);
         put(w.file("config.json"), text);
         expect((await w.config.load()).state).toBe("unreadable");
         expect(readFileSync(w.file("config.json"), "utf8")).toBe(text);
@@ -263,28 +304,30 @@ describe("ConfigStore", () => {
       });
     });
 
-    describe("With a version 4 file", () => {
-      it("returns state unreadable and the file is unchanged", async () => {
-        const w = world();
-        const text = JSON.stringify({
-          ...jsonOf(path.join(FIXTURES, "house-config.v3.json")),
-          version: 4,
-        });
-        put(w.file("config.json"), text);
-        expect((await w.config.load()).state).toBe("unreadable");
-        expect(readFileSync(w.file("config.json"), "utf8")).toBe(text);
+    describe("With the fixture's envelope holding version 4, a text or null, or no version", () => {
+      it("returns state ok and the same stored config", async () => {
+        for (const version of [4, "three", null, undefined]) {
+          const w = world();
+          put(w.file("config.json"), { ...currentConfigFile(), version });
+          expect(await w.config.load(), String(version)).toStrictEqual({
+            state: "ok",
+            stored: sampleStored(),
+            reason: undefined,
+          });
+        }
       });
     });
   });
 
   describe("save", () => {
     describe("After a load with no file", () => {
-      it("the file holds version 3 and the stored document, and a second load returns an equal value", async () => {
+      it("the file holds the stored document in data and no version key, and a second load returns an equal value", async () => {
         const w = world();
         await w.config.load();
         await w.config.save(sampleStored());
         const file = jsonOf(w.file("config.json"));
-        expect(file).toEqual({ version: 3, data: storedToRaw(sampleStored()) });
+        expect(file).toEqual(currentConfigFile());
+        expect(file).not.toHaveProperty("version");
         expect((await w.config.load()).stored).toEqual(sampleStored());
       });
 
@@ -474,7 +517,7 @@ describe("LedgerStore", () => {
       it("returns undefined and the store is locked", async () => {
         const w = world();
         put(w.copy("originals.json"), "junk");
-        put(w.copy("originals.2.json"), { version: 2, data: {} });
+        put(w.copy("originals.2.json"), ledgerToRaw(ledgerWith(1)));
         expect(await w.ledger.load(false)).toBeUndefined();
         expect(await rejectionOf(w.ledger.save(EMPTY_LEDGER))).toBeInstanceOf(StoreLocked);
       });
@@ -512,11 +555,11 @@ describe("LedgerStore", () => {
       });
     });
 
-    describe("With a file that is not valid JSON, has version 2, or holds a document of the wrong shape", () => {
+    describe("With a file that is not valid JSON, holds no envelope, or holds a document of the wrong shape", () => {
       const cases: [string, string][] = [
         ["not valid JSON", "{ nope"],
-        ["version 2", JSON.stringify(ledgerFile(sampleLedger(), 2))],
-        ["a wrong shape", JSON.stringify({ version: 1, data: { records: [], released: [] } })],
+        ["no envelope (no data)", JSON.stringify(ledgerToRaw(sampleLedger()))],
+        ["a wrong shape", JSON.stringify({ data: { records: [], released: [] } })],
       ];
       for (const [label, text] of cases) {
         it(`${label}: returns undefined, the store is locked and the file is unchanged`, async () => {
@@ -527,6 +570,16 @@ describe("LedgerStore", () => {
           expect(readFileSync(w.file("ledger.json"), "utf8")).toBe(text);
         });
       }
+    });
+
+    describe("With a file holding version 1, 2, a text or null", () => {
+      it("returns the ledger and ignores the key", async () => {
+        for (const version of [1, 2, "one", null]) {
+          const w = world();
+          put(w.file("ledger.json"), ledgerFile(sampleLedger(), version));
+          expect(await w.ledger.load(true), String(version)).toEqual(sampleLedger());
+        }
+      });
     });
 
     describe("With a ledger whose record holds originals.child_lock locked, on a TRVZB", () => {
@@ -594,13 +647,11 @@ describe("LedgerStore", () => {
 
   describe("save", () => {
     describe("After a good load", () => {
-      it("the file holds version 1 and the ledger, and a second load returns an equal value", async () => {
+      it("the file holds the ledger in data and no version key, and a second load returns an equal value", async () => {
         const w = world();
         await w.ledger.load(false);
         await w.ledger.save(sampleLedger());
-        const file = jsonOf(w.file("ledger.json"));
-        expect(file.version).toBe(1);
-        expect(file.data).toEqual(jsonOf(path.join(FIXTURES, "ledger.v1.json")).data);
+        expect(jsonOf(w.file("ledger.json"))).toEqual(currentFile("ledger.v1.json"));
         expect(await w.ledger.load(true)).toEqual(sampleLedger());
       });
     });
@@ -629,23 +680,18 @@ describe("LedgerStore", () => {
 
   describe("writeCopy", () => {
     describe("Always", () => {
-      it("originals.json holds version 1, written_at from the clock, the app version and the ledger, in indented JSON", async () => {
+      it("originals.json holds written_at from the clock, the app version and the ledger, and no version key, in indented JSON", async () => {
         const w = world();
         await w.ledger.load(false);
         await w.ledger.writeCopy(sampleLedger());
         const text = readFileSync(w.copy("originals.json"), "utf8");
-        expect(text).toBe(
-          `${JSON.stringify(
-            {
-              version: 1,
-              written_at: "2023-11-14T22:13:20.000Z",
-              heatmaster: "9.9.9",
-              data: ledgerToRaw(sampleLedger()),
-            },
-            null,
-            2,
-          )}\n`,
-        );
+        const document: unknown = JSON.parse(text);
+        expect(text).toBe(`${JSON.stringify(document, null, 2)}\n`);
+        expect(document).toEqual({
+          ...currentFile("originals.v1.json"),
+          written_at: "2023-11-14T22:13:20.000Z",
+          heatmaster: "9.9.9",
+        });
       });
 
       it("the public directory is created if it was missing", async () => {
@@ -735,6 +781,28 @@ describe("LedgerStore", () => {
       });
     });
 
+    describe("With the newest copy saved without version and four older copies with version 1", () => {
+      it("imports the newest copy", async () => {
+        const w = world();
+        put(w.copy("originals.json"), copyFile(ledgerWith(5), undefined));
+        for (let generation = 1; generation < COPY_GENERATIONS; generation += 1) {
+          put(w.copy(`originals.${String(generation)}.json`), copyFile(ledgerWith(5 - generation)));
+        }
+        await w.ledger.load(true);
+        expect(await w.ledger.importCopy()).toEqual(ledgerWith(5));
+      });
+    });
+
+    describe("With the newest copy unreadable and the next one holding version 1", () => {
+      it("imports the next one", async () => {
+        const w = world();
+        put(w.copy("originals.json"), { written_at: "x", heatmaster: "x", data: { records: [] } });
+        put(w.copy("originals.1.json"), copyFile(ledgerWith(3), 1));
+        await w.ledger.load(true);
+        expect(await w.ledger.importCopy()).toEqual(ledgerWith(3));
+      });
+    });
+
     describe("With originals.json unreadable and originals.1.json good", () => {
       it("uses originals.1.json", async () => {
         const w = world();
@@ -770,7 +838,6 @@ describe("LedgerStore", () => {
         const w = world();
         put(w.file("ledger.json"), "junk");
         put(w.copy("originals.json"), {
-          version: 1,
           written_at: "x",
           heatmaster: "x",
           data: (bogusLockFile() as { data: unknown }).data,
@@ -952,50 +1019,11 @@ describe("LedgerStore", () => {
   });
 });
 
-describe("migrations", () => {
-  describe("migrateConfigFile / migrateLedgerFile / migrateCopyFile", () => {
-    const migrations = [migrateLedgerFile, migrateCopyFile];
-
-    describe("With the house-config.v3.json fixture", () => {
-      it("migrateConfigFile returns it unchanged", () => {
-        const file = jsonOf(path.join(FIXTURES, "house-config.v3.json"));
-        expect(migrateConfigFile(file)).toEqual(file);
-      });
-    });
-
-    describe("With a config file of version 4 or no version", () => {
-      it("migrateConfigFile throws", () => {
-        expect(() => migrateConfigFile({ version: 4, data: {} })).toThrow();
-        expect(() => migrateConfigFile({ data: {} })).toThrow();
-      });
-    });
-
-    describe("With a version 1 file", () => {
-      it("returns an equal document", () => {
-        const file = { version: 1, data: { a: 1 } };
-        for (const migrate of migrations) expect(migrate(file)).toEqual(file);
-      });
-    });
-
-    describe("With a version 2 file, or no version", () => {
-      it("throws", () => {
-        for (const migrate of migrations) {
-          expect(() => migrate({ version: 2, data: {} })).toThrow();
-          expect(() => migrate({ data: {} })).toThrow();
-        }
-      });
-    });
-  });
-});
-
 describe("stores — pacing.json", () => {
-  describe("With the version 1 fixture", () => {
-    it("migrates unchanged and loads its stamps", async () => {
+  describe("With the pacing.v1.json fixture", () => {
+    it("loads its stamps", async () => {
       const w = world();
       put(w.file("pacing.json"), fixtureText("pacing.v1.json"));
-      const file = JSON.parse(fixtureText("pacing.v1.json")) as Record<string, unknown>;
-      expect(migratePacingFile(file)).toEqual(file);
-      expect(() => migratePacingFile({ version: 2, valves: {} })).toThrow();
       const loaded = await createPacingStore(w.dataDir).load();
       expect(loaded.state).toBe("ok");
       expect([...loaded.stamps]).toEqual([
@@ -1021,7 +1049,8 @@ describe("stores — pacing.json", () => {
       it.each([
         ["not JSON", "{ not json"],
         ["not an object", "[1]"],
-        ["no valves", { version: 1 }],
+        ["no envelope (no valves)", { version: 1 }],
+        ["no envelope (the valves at the top)", { a: { bucketFullAt: START_MS } }],
         ["an entry without bucketFullAt", { version: 1, valves: { a: {} } }],
         [
           "a bucketFullAt that is not a number",
@@ -1050,7 +1079,6 @@ describe("stores — pacing.json", () => {
       it("loads the free ask of the first only", async () => {
         const w = world();
         put(w.file("pacing.json"), {
-          version: 1,
           valves: {
             a: { bucketFullAt: START_MS, freeAskAt: START_MS - 60_000 },
             b: { bucketFullAt: START_MS },
@@ -1062,12 +1090,16 @@ describe("stores — pacing.json", () => {
         expect(loaded.stamps.size).toBe(2);
       });
     });
-    describe("With version other than 1", () => {
-      it.each([0, 2, "1"])("reports unreadable (version %s)", async (version) => {
-        const w = world();
-        put(w.file("pacing.json"), { version, valves: { a: { bucketFullAt: START_MS } } });
-        expect((await createPacingStore(w.dataDir).load()).state).toBe("unreadable");
-      });
+    describe("With any version, or none", () => {
+      it.each([0, 1, 2, "1", null, undefined])(
+        "loads the stamps and ignores the key (version %s)",
+        async (version) => {
+          const w = world();
+          put(w.file("pacing.json"), { version, valves: { a: { bucketFullAt: START_MS } } });
+          const loaded = await createPacingStore(w.dataDir).load();
+          expect([loaded.state, [...loaded.stamps]]).toEqual(["ok", [["a", START_MS]]]);
+        },
+      );
     });
   });
 
@@ -1076,7 +1108,6 @@ describe("stores — pacing.json", () => {
       const w = world();
       await createPacingStore(w.dataDir).save(STAMPS);
       expect(jsonOf(w.file("pacing.json"))).toEqual({
-        version: 1,
         valves: {
           "z2m:a": { bucketFullAt: START_MS + 3_600_000 },
           "z2m:b": { bucketFullAt: START_MS + 7_200_000 },
@@ -1104,7 +1135,6 @@ describe("stores — pacing.json", () => {
         ]),
       );
       expect(jsonOf(w.file("pacing.json"))).toEqual({
-        version: 1,
         valves: {
           "z2m:a": { bucketFullAt: START_MS + 3_600_000, freeAskAt: START_MS - 60_000 },
           "z2m:b": { bucketFullAt: START_MS + 7_200_000 },
@@ -1239,13 +1269,13 @@ describe("stores", () => {
             new Map(),
           ]);
         });
-        it("saves as v6", async () => {
+        it("saves it without a version key and with notices {}", async () => {
           const w = world();
           put(stateFile(w), { version: 5, ...v5Raw() });
-          const migrated = store(w);
-          const loaded = await migrated.load();
-          await migrated.save(loaded.thermostats);
-          expect(jsonOf(stateFile(w)).version).toBe(6);
+          const reread = store(w);
+          const loaded = await reread.load();
+          await reread.save(loaded.thermostats);
+          expect(jsonOf(stateFile(w))).not.toHaveProperty("version");
           expect(jsonOf(stateFile(w)).notices).toEqual({});
         });
       });
@@ -1270,17 +1300,23 @@ describe("stores", () => {
           expect((await store(w).load()).reason).toMatch(/^SyntaxError: /);
         });
       });
-      describe("With a version 7 file", () => {
-        const v6 = { version: 7, ...thermostatStateToRaw(EMPTY_THERMOSTAT_STATE) };
-        it("reports it unreadable", async () => {
-          const w = world();
-          put(stateFile(w), v6);
-          expect((await store(w).load()).state).toBe("unreadable");
+      describe("With a file holding version 7, a text or null", () => {
+        it("ok, and the key is ignored", async () => {
+          for (const version of [7, "six", null]) {
+            const w = world();
+            put(stateFile(w), { version, ...thermostatStateToRaw(overrideState()) });
+            expect(await store(w).load(), String(version)).toEqual({
+              state: "ok",
+              thermostats: overrideState(),
+            });
+          }
         });
-        it("its reason names the version", async () => {
+      });
+      describe("With a file holding the sections inside data, as the other stores' envelope (guard)", () => {
+        it("unreadable", async () => {
           const w = world();
-          put(stateFile(w), v6);
-          expect((await store(w).load()).reason).toContain("7");
+          put(stateFile(w), { data: thermostatStateToRaw(overrideState()) });
+          expect((await store(w).load()).state).toBe("unreadable");
         });
       });
       describe("With a valid file", () => {
@@ -1320,13 +1356,12 @@ describe("stores", () => {
 
     describe("save", () => {
       describe("With any state", () => {
-        it("writes version 6 with notices last in the key list", async () => {
+        it("writes no version key, every section, and notices last in the key list", async () => {
           const w = world();
           const first = store(w);
           await first.load();
           await first.save(sampleThermostats());
           expect(Object.keys(jsonOf(stateFile(w)))).toEqual([
-            "version",
             "rooms",
             "valves",
             "windows",
@@ -1337,10 +1372,6 @@ describe("stores", () => {
             "heat_outputs",
             "notices",
           ]);
-          expect(jsonOf(stateFile(w))).toEqual({
-            version: 6,
-            ...thermostatStateToRaw(sampleThermostats()),
-          });
           expect(await store(w).load()).toEqual({ state: "ok", thermostats: sampleThermostats() });
         });
       });
@@ -1392,7 +1423,6 @@ describe("stores", () => {
         it("state.json holds an empty state", async () => {
           const { w } = await resetUnreadable();
           expect(jsonOf(stateFile(w))).toEqual({
-            version: 6,
             rooms: {},
             valves: {},
             windows: {},
@@ -1412,58 +1442,122 @@ describe("stores", () => {
       });
     });
   });
+});
 
-  describe("migrateStateFile", () => {
-    const emptyV4 = {
-      rooms: {},
-      valves: {},
-      windows: {},
-      season: {},
-      holds: {},
-      house: { mode: "home", since: 0, reason: "untracked" },
-      house_holds: {},
-    };
-    const emptyV5 = { ...emptyV4, heat_outputs: {} };
-    const empty = { ...emptyV5, notices: {} };
-    describe("With version 1", () => {
-      it("returns version 6 with no opening, no force, no gate, no hold, the house home and no heat output", () => {
-        const file = { version: 1, rooms: {}, valves: {} };
-        expect(migrateStateFile(file)).toEqual({ version: 6, ...empty });
+describe("ConfigStore / LedgerStore / PacingStore / ThermostatStore", () => {
+  /** A fixture put where its store reads it, how the store loads it, and how it saves it back. */
+  type FixtureCase = Readonly<{
+    fixture: string;
+    /** The file the fixture is put in and the store saves to. */
+    file: (w: ReturnType<typeof world>) => string;
+    /** What the store loads: the same content as 0.9.0 read. */
+    expected: () => unknown;
+    load: (w: ReturnType<typeof world>) => Promise<unknown>;
+    save: (w: ReturnType<typeof world>, loaded: unknown) => Promise<void>;
+    /** The document saved back: the fixture without `version`, plus default sections (R2). */
+    saved: () => Record<string, unknown>;
+  }>;
+
+  const cases: readonly FixtureCase[] = [
+    {
+      fixture: "house-config.v3.json",
+      file: (w) => w.file("config.json"),
+      expected: () => ({ state: "ok", stored: sampleStored(), reason: undefined }),
+      load: (w) => w.config.load(),
+      save: async (w, loaded) => {
+        const { stored } = loaded as Awaited<ReturnType<typeof w.config.load>>;
+        if (stored === undefined) throw new Error("the fixture loads");
+        await w.config.save(stored);
+      },
+      saved: currentConfigFile,
+    },
+    {
+      fixture: "ledger.v1.json",
+      file: (w) => w.file("ledger.json"),
+      expected: sampleLedger,
+      load: (w) => w.ledger.load(true),
+      save: (w, loaded) => w.ledger.save(loaded as Ledger),
+      saved: () => currentFile("ledger.v1.json"),
+    },
+    {
+      fixture: "originals.v1.json",
+      file: (w) => w.copy("originals.json"),
+      expected: sampleLedger,
+      load: async (w) => {
+        await w.ledger.load(true);
+        return w.ledger.importCopy();
+      },
+      save: (w, loaded) => w.ledger.writeCopy(loaded as Ledger),
+      saved: () => ({
+        ...currentFile("originals.v1.json"),
+        written_at: "2023-11-14T22:13:20.000Z",
+        heatmaster: "9.9.9",
+      }),
+    },
+    {
+      fixture: "pacing.v1.json",
+      file: (w) => w.file("pacing.json"),
+      expected: () => ({
+        state: "ok",
+        stamps: new Map([
+          ["z2m:0x00124b0012345678", 1_700_003_600_000],
+          ["z2m:0x00124b00abcdef01", 1_700_007_200_000],
+        ]),
+        freeAsks: new Map(),
+      }),
+      load: (w) => createPacingStore(w.dataDir).load(),
+      save: (w, loaded) => {
+        const { stamps, freeAsks } = loaded as Awaited<
+          ReturnType<ReturnType<typeof createPacingStore>["load"]>
+        >;
+        return createPacingStore(w.dataDir).save(stamps, freeAsks);
+      },
+      saved: () => currentFile("pacing.v1.json"),
+    },
+    {
+      fixture: "state.v4.json",
+      file: (w) => w.file("state.json"),
+      expected: () => ({ state: "ok", thermostats: overrideState(), reason: undefined }),
+      load: (w) => createThermostatStore(w.dataDir, w.clock).load(),
+      save: async (w, loaded) => {
+        const { thermostats } = loaded as { thermostats: ThermostatState };
+        const saving = createThermostatStore(w.dataDir, w.clock);
+        await saving.load();
+        await saving.save(thermostats);
+      },
+      saved: () => ({ ...currentFile("state.v4.json"), heat_outputs: {}, notices: {} }),
+    },
+    {
+      fixture: "state.v6.json",
+      file: (w) => w.file("state.json"),
+      expected: () => ({ state: "ok", thermostats: stateV6Thermostats(), reason: undefined }),
+      load: (w) => createThermostatStore(w.dataDir, w.clock).load(),
+      save: async (w, loaded) => {
+        const { thermostats } = loaded as { thermostats: ThermostatState };
+        const saving = createThermostatStore(w.dataDir, w.clock);
+        await saving.load();
+        await saving.save(thermostats);
+      },
+      saved: () => currentFile("state.v6.json"),
+    },
+  ];
+
+  describe("With each fixture written by 0.9 or earlier", () => {
+    for (const c of cases) {
+      it(`${c.fixture}: loads it with the same content as 0.9.0 read`, async () => {
+        const w = world();
+        put(c.file(w), fixtureText(c.fixture));
+        expect(await c.load(w)).toStrictEqual(c.expected());
       });
-    });
-    describe("With version 2", () => {
-      it("returns version 6 with no force, no gate, no hold, the house home and no heat output", () => {
-        const file = { version: 2, rooms: {}, valves: {}, windows: {} };
-        expect(migrateStateFile(file)).toEqual({ version: 6, ...empty });
+
+      it(`${c.fixture}: saves it back without a version key and otherwise the same document`, async () => {
+        const w = world();
+        put(c.file(w), fixtureText(c.fixture));
+        await c.save(w, await c.load(w));
+        const saved = jsonOf(c.file(w));
+        expect(saved).not.toHaveProperty("version");
+        expect(saved).toEqual(c.saved());
       });
-    });
-    describe("With version 3", () => {
-      it("returns version 6 with the house home, untracked, no house hold and no heat output", () => {
-        const file = { version: 3, rooms: {}, valves: {}, windows: {}, season: {}, holds: {} };
-        expect(migrateStateFile(file)).toEqual({ version: 6, ...empty });
-      });
-    });
-    describe("With a version 4 file", () => {
-      it("gives version 6 with heat_outputs {} and notices {}", () => {
-        expect(migrateStateFile({ version: 4, ...emptyV4 })).toEqual({ version: 6, ...empty });
-      });
-    });
-    describe("With version 5", () => {
-      it("gives version 6 with notices {}", () => {
-        expect(migrateStateFile({ version: 5, ...emptyV5 })).toEqual({ version: 6, ...empty });
-      });
-    });
-    describe("With version 6", () => {
-      it("returns the file unchanged", () => {
-        const file = { version: 6, ...empty };
-        expect(migrateStateFile(file)).toEqual(file);
-      });
-    });
-    describe("With version 7 or no version", () => {
-      it("throws", () => {
-        expect(() => migrateStateFile({ version: 7, ...empty })).toThrow();
-        expect(() => migrateStateFile({ rooms: {}, valves: {} })).toThrow();
-      });
-    });
+    }
   });
 });

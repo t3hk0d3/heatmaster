@@ -1529,6 +1529,87 @@ describe("thermostat", () => {
   });
 
   describe("thermostatStateFromRaw", () => {
+    describe("With a document missing windows, season, holds, house, house_holds, heat_outputs and notices", () => {
+      it("gives empty maps, no season force or gate, house home since 0 for reason untracked", () => {
+        const raw = { rooms: RAW_EMPTY.rooms, valves: RAW_EMPTY.valves };
+        expect(thermostatStateFromRaw(raw)).toEqual({
+          rooms: new Map(),
+          valves: new Map(),
+          windows: new Map(),
+          season: { forced: undefined, gate: undefined },
+          holds: new Map(),
+          house: {
+            mode: "home",
+            since: 0,
+            reason: "untracked",
+            emptySince: undefined,
+            presence: undefined,
+            forced: undefined,
+            planned: undefined,
+            notifiedAt: undefined,
+          },
+          houseHolds: new Map(),
+          heatOutputs: new Map(),
+          notices: new Map(),
+        });
+      });
+    });
+    describe("With each of windows, season, holds, house, house_holds, heat_outputs and notices missing alone", () => {
+      it("gives that section's default and reads the others", () => {
+        const sections = [
+          "windows",
+          "season",
+          "holds",
+          "house",
+          "house_holds",
+          "heat_outputs",
+          "notices",
+        ];
+        for (const key of sections) {
+          expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, key)), key).toEqual(
+            EMPTY_THERMOSTAT_STATE,
+          );
+        }
+      });
+    });
+    describe("With a document holding version 6", () => {
+      it("reads it and ignores the key", () => {
+        const raw = {
+          version: 6,
+          ...RAW_EMPTY,
+          holds: { [BUILDER_ROOM]: { since: NOW_MS } },
+        };
+        expect(thermostatStateFromRaw(raw)).toEqual({
+          ...EMPTY_THERMOSTAT_STATE,
+          holds: new Map([[BUILDER_ROOM, { since: NOW_MS, droppedAt: undefined }]]),
+        });
+      });
+    });
+    describe("With a document holding version 1, 99, a text or null", () => {
+      it("reads it and ignores the key", () => {
+        for (const version of [1, 99, "six", null]) {
+          expect(thermostatStateFromRaw({ version, ...RAW_EMPTY }), String(version)).toEqual(
+            EMPTY_THERMOSTAT_STATE,
+          );
+        }
+      });
+    });
+    describe("With an unknown key, or a malformed rooms, house or heat_outputs section (guard)", () => {
+      it("gives undefined", () => {
+        const raws = [
+          { ...RAW_EMPTY, extra: true },
+          { ...RAW_EMPTY, rooms: [] },
+          { ...RAW_EMPTY, rooms: { [BUILDER_ROOM]: { kind: "boost" } } },
+          { ...RAW_EMPTY, house: { mode: "home" } },
+          { ...RAW_EMPTY, house: "home" },
+          { ...RAW_EMPTY, heat_outputs: { boiler: { on: true } } },
+          { ...RAW_EMPTY, heat_outputs: [] },
+        ];
+        for (const raw of raws) {
+          expect(thermostatStateFromRaw(raw), JSON.stringify(raw)).toBeUndefined();
+        }
+      });
+    });
     describe("With a windows entry", () => {
       it("reads the opening", () => {
         const raw = {
@@ -1565,11 +1646,6 @@ describe("thermostat", () => {
         expect(thermostatStateFromRaw(raw)).toBeUndefined();
       });
     });
-    describe("With windows missing", () => {
-      it("is unreadable", () => {
-        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "windows"))).toBeUndefined();
-      });
-    });
     describe("With an opening whose started_at is -1", () => {
       it("is unreadable", () => {
         const raw = { ...RAW_EMPTY, windows: { [BUILDER_ROOM]: { started_at: -1 } } };
@@ -1600,16 +1676,6 @@ describe("thermostat", () => {
             ["bedroom", { since: NOW_MS - 4 * MINUTE_MS, droppedAt: undefined }],
           ]),
         ]);
-      });
-    });
-    describe("With season missing", () => {
-      it("is unreadable", () => {
-        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "season"))).toBeUndefined();
-      });
-    });
-    describe("With holds missing", () => {
-      it("is unreadable", () => {
-        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "holds"))).toBeUndefined();
       });
     });
     describe('With forced.season "spring"', () => {
@@ -1668,11 +1734,6 @@ describe("thermostat", () => {
         ]);
       });
     });
-    describe("With house missing", () => {
-      it("is unreadable", () => {
-        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "house"))).toBeUndefined();
-      });
-    });
     describe('With house.mode "holiday"', () => {
       it("is unreadable", () => {
         const house = { ...RAW_HOUSE, mode: "holiday" };
@@ -1716,11 +1777,6 @@ describe("thermostat", () => {
         };
         const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
         expect(thermostatStateFromRaw(raw)).toEqual(state);
-      });
-    });
-    describe("With no heat_outputs key", () => {
-      it("returns undefined", () => {
-        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "heat_outputs"))).toBeUndefined();
       });
     });
     describe("With heat_outputs {}", () => {
@@ -1805,11 +1861,6 @@ describe("thermostat", () => {
       it("reads them back equal", () => {
         const raw: unknown = JSON.parse(JSON.stringify(thermostatStateToRaw(state)));
         expect(thermostatStateFromRaw(raw)).toEqual(state);
-      });
-    });
-    describe("With no notices key", () => {
-      it("returns undefined", () => {
-        expect(thermostatStateFromRaw(withoutKey(RAW_EMPTY, "notices"))).toBeUndefined();
       });
     });
     describe('With a notice of severity "fatal", since -1, shown_at -1, or an unknown key', () => {

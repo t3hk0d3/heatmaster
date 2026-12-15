@@ -66,7 +66,6 @@ import {
   createLedgerStore,
   createPacingStore,
   createThermostatStore,
-  STATE_FILE_VERSION,
   type ConfigStore,
   type LedgerStore,
   type PacingStore,
@@ -320,17 +319,14 @@ function seedFiles(dataDir: string, publicDir: string, seed: Seed): void {
       // As a running install: every area of its house has had its sensor import.
       importedAreas: house === null || house === undefined ? [] : Object.keys(house).sort(),
     };
-    writeFileSync(
-      path.join(dataDir, "config.json"),
-      JSON.stringify({ version: 3, data: storedToRaw(stored) }),
-    );
+    writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ data: storedToRaw(stored) }));
   }
   if (seed.ledger === "unreadable") {
     writeFileSync(path.join(dataDir, "ledger.json"), "{ not json");
   } else if (seed.ledger !== undefined) {
     writeFileSync(
       path.join(dataDir, "ledger.json"),
-      JSON.stringify({ version: 1, data: ledgerToRaw(ledgerOf(seed.ledger)) }),
+      JSON.stringify({ data: ledgerToRaw(ledgerOf(seed.ledger)) }),
     );
   }
   if (seed.pacing === "unreadable") {
@@ -339,21 +335,20 @@ function seedFiles(dataDir: string, publicDir: string, seed: Seed): void {
     const valves = Object.fromEntries(
       Object.entries(seed.pacing).map(([id, bucketFullAt]) => [id, { bucketFullAt }]),
     );
-    writeFileSync(path.join(dataDir, "pacing.json"), JSON.stringify({ version: 1, valves }));
+    writeFileSync(path.join(dataDir, "pacing.json"), JSON.stringify({ valves }));
   }
   if (seed.state === "unreadable") {
     writeFileSync(path.join(dataDir, "state.json"), "{ not json");
   } else if (seed.state !== undefined) {
     writeFileSync(
       path.join(dataDir, "state.json"),
-      JSON.stringify({ version: STATE_FILE_VERSION, ...thermostatStateToRaw(seed.state) }),
+      JSON.stringify(thermostatStateToRaw(seed.state)),
     );
   }
   if (seed.copy !== undefined) {
     writeFileSync(
       path.join(publicDir, "originals.json"),
       JSON.stringify({
-        version: 1,
         written_at: new Date(T).toISOString(),
         heatmaster: "test",
         data: ledgerToRaw(ledgerOf(seed.copy)),
@@ -2113,7 +2108,7 @@ describe("runtime", () => {
         const rig = await boot({ ha: null });
         expect(rig.stores.calls).toEqual(["config.save"]);
         expect(readJson(path.join(rig.dataDir, "config.json"))).toEqual(
-          JSON.parse(JSON.stringify({ version: 3, data: storedToRaw(FRESH_STORED) })),
+          JSON.parse(JSON.stringify({ data: storedToRaw(FRESH_STORED) })),
         );
         expect(rig.rt.snapshot().configState).toBe("ok");
         expect(rig.rt.snapshot().revision).toBe(0);
@@ -2178,7 +2173,7 @@ describe("runtime", () => {
       });
     });
 
-    describe("With a config file of version 3", () => {
+    describe("With a config file as the current build writes it", () => {
       it("nothing is saved at start", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
         expect(rig.stores.calls.filter((call) => call.startsWith("config."))).toEqual([]);
@@ -5330,7 +5325,6 @@ describe("runtime", () => {
         writeFileSync(
           file,
           JSON.stringify({
-            version: 1,
             valves: { [A]: { bucketFullAt: T + BUCKET * REFILL_MS, freeAskAt: T - 10 * MINUTE } },
           }),
         );
@@ -5349,7 +5343,6 @@ describe("runtime", () => {
         writeFileSync(
           path.join(rig.dataDir, "pacing.json"),
           JSON.stringify({
-            version: 1,
             valves: { [A]: { bucketFullAt: T + BUCKET * REFILL_MS, freeAskAt: T - 5 * MINUTE } },
           }),
         );
@@ -6138,7 +6131,7 @@ describe("runtime", () => {
         membership: membershipOf(DEFAULT_HOUSE),
         importedAreas: [],
       };
-      return JSON.stringify({ version: 3, data: storedToRaw(stored) });
+      return JSON.stringify({ data: storedToRaw(stored) });
     }
 
     function legacyHouse(): HaSnapshot {
@@ -6271,7 +6264,7 @@ describe("runtime", () => {
         const rig = await boot({
           ha,
           seed: {
-            configFile: JSON.stringify({ version: 3, data }),
+            configFile: JSON.stringify({ data }),
             ledger: [record(A)],
           },
           snapshot: legacyHouse(),

@@ -300,3 +300,102 @@ export function sampleThermostats(): ThermostatState {
     ]),
   };
 }
+
+/** What 0.9.0 read from fixtures/stores/state.v6.json. */
+export function stateV6Thermostats(): ThermostatState {
+  const kitchenValve = "z2m:0x00124b0000000a01";
+  const guestValve = "z2m:0x00124b0000000b02";
+  return {
+    rooms: new Map<string, Thermostat>([
+      [
+        "kitchen",
+        {
+          kind: "override",
+          target: 21.5,
+          preset: "comfort",
+          rule: "next_change",
+          endsAt: undefined,
+          origin: { source: "valve", valveId: kitchenValve },
+          since: 1_765_702_800_000,
+        },
+      ],
+      [
+        "guest_room",
+        {
+          kind: "off",
+          rule: "manual",
+          endsAt: undefined,
+          origin: { source: "api", valveId: undefined },
+          since: 1_765_530_000_000,
+        },
+      ],
+    ]),
+    valves: new Map([
+      [
+        kitchenValve,
+        {
+          roomId: "kitchen",
+          confirmed: { mode: "heat", setpoint: 21.5, scheduled: false },
+          sent: [
+            {
+              wanted: { mode: "heat", setpoint: 21.5, scheduled: false },
+              at: 1_765_702_805_000,
+              from: { mode: "auto", setpoint: 19 },
+            },
+          ],
+          week: { key: "a3f09c1e", values: [19, 21, 19] },
+          written: { key: "a3f09c1e", values: [19, 21, 19] },
+          previous: undefined,
+        },
+      ],
+      [
+        guestValve,
+        {
+          roomId: "guest_room",
+          confirmed: { mode: "off", setpoint: undefined, scheduled: false },
+          sent: [],
+          week: undefined,
+          written: undefined,
+          previous: undefined,
+        },
+      ],
+    ]),
+    windows: new Map(),
+    season: { forced: undefined, gate: { state: "open", since: 1_765_440_000_000 } },
+    holds: new Map(),
+    house: {
+      mode: "home",
+      since: 1_765_695_600_000,
+      reason: "presence",
+      emptySince: undefined,
+      presence: { occupied: true, unknownSince: undefined, lostAt: undefined },
+      forced: undefined,
+      planned: undefined,
+      notifiedAt: undefined,
+    },
+    houseHolds: new Map([["study", { since: 1_765_695_600_000, droppedAt: undefined }]]),
+    heatOutputs: new Map([["boiler", { on: true, since: 1_765_702_860_000, pulse: false }]]),
+    notices: new Map([
+      [
+        `valve_silent:valve:${guestValve}`,
+        {
+          severity: "error",
+          since: 1_765_699_200_000,
+          shownAt: 1_765_699_500_000,
+          pushedAt: undefined,
+          triedAt: 1_765_699_500_000,
+        },
+      ],
+      [
+        "sensor_stale:sensor:ha:sensor.study_temperature",
+        {
+          severity: "warning",
+          since: 1_765_701_000_000,
+          shownAt: undefined,
+          pushedAt: undefined,
+          triedAt: undefined,
+        },
+      ],
+    ]),
+  };
+}

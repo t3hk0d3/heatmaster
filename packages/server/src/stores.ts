@@ -1,6 +1,11 @@
 /**
  * The config file, the ledger file, the pacing file, the state file and the readable copy of the
  * originals.
+ *
+ * Their envelopes: `config.json` `{data}`, `state.json` `{…sections}`, `ledger.json` `{data}`,
+ * `pacing.json` `{valves}` and the copies `{data, written_at, heatmaster}`. None holds a version
+ * (STYLEGUIDE "Stored data"); the `version` key that 0.9.0 and before wrote is read whatever it
+ * holds and ignored. A file without its envelope (no `data`, no `valves`) cannot be read.
  */
 
 import { constants, copyFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
@@ -30,22 +35,13 @@ import type {
 import type { Clock } from "./clock.ts";
 import { HeatmasterError } from "./errors.ts";
 
-/**
- * Version 3 holds rooms from Home Assistant: an entry per area, the saved membership and the HA
- * changes. Versions 1 and 2 are no longer upgraded: their data does not read.
- */
-export const CONFIG_FILE_VERSION = 3;
-export const LEDGER_FILE_VERSION = 1;
-export const PACING_FILE_VERSION = 1;
-export const STATE_FILE_VERSION = 6;
-export const COPY_FILE_VERSION = 1;
 /** The readable copy and the four before it. */
 export const COPY_GENERATIONS = 5;
 
 export type StoreDirs = Readonly<{ dataDir: string; publicDir: string }>;
 
 export type ConfigStore = Readonly<{
-  /** `reason` says why a file is unreadable (its JSON, its version or its validation), for the log. */
+  /** `reason` says why a file is unreadable (its JSON or its validation), for the log. */
   load(): Promise<
     Readonly<{
       state: ConfigState;
@@ -88,7 +84,7 @@ export type PacingStore = Readonly<{
  * to `save` until `reset` has set the file aside and saved an empty state.
  */
 export type ThermostatStore = Readonly<{
-  /** `reason` says why a file is unreadable (its JSON, its version or its content), for the log. */
+  /** `reason` says why a file is unreadable (its JSON or its content), for the log. */
   load(): Promise<
     Readonly<{
       state: "ok" | "unreadable";
@@ -111,64 +107,6 @@ type File = Readonly<Record<string, unknown>>;
 
 function isFile(value: unknown): value is File {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Brings a file up to `current`; throws on a missing, older or newer version. */
-function migrateFile(file: File, current: number): File {
-  const version = file.version;
-  if (typeof version !== "number" || !Number.isInteger(version)) {
-    throw new Error("the file has no version");
-  }
-  if (version < 1 || version > current)
-    throw new Error(`unsupported file version ${String(version)}`);
-  // A change of a file's shape adds its step to the file's own migrate function.
-  return file;
-}
-
-export function migrateConfigFile(file: File): File {
-  return migrateFile(file, CONFIG_FILE_VERSION);
-}
-
-export function migrateLedgerFile(file: File): File {
-  return migrateFile(file, LEDGER_FILE_VERSION);
-}
-
-export function migratePacingFile(file: File): File {
-  return migrateFile(file, PACING_FILE_VERSION);
-}
-
-export function migrateCopyFile(file: File): File {
-  return migrateFile(file, COPY_FILE_VERSION);
-}
-
-export function migrateStateFile(file: File): File {
-  let migrated = migrateFile(file, STATE_FILE_VERSION);
-  if (migrated.version === 1) {
-    // Version 2 adds the rooms' window openings; version 1 had none.
-    migrated = { ...migrated, version: 2, windows: {} };
-  }
-  if (migrated.version === 2) {
-    // Version 3 adds the season (no force, no gate) and the rooms' season holds (S2).
-    migrated = { ...migrated, version: 3, season: {}, holds: {} };
-  }
-  if (migrated.version === 3) {
-    // Version 4 adds the house's mode (home, untracked) and the rooms' house holds (H2).
-    migrated = {
-      ...migrated,
-      version: 4,
-      house: { mode: "home", since: 0, reason: "untracked" },
-      house_holds: {},
-    };
-  }
-  if (migrated.version === 4) {
-    // Version 5 adds each heat network's output state (D14); every network starts off.
-    migrated = { ...migrated, version: 5, heat_outputs: {} };
-  }
-  if (migrated.version === 5) {
-    // Version 6 adds each problem's notice state (plan 4b); no problem has notified yet.
-    migrated = { ...migrated, version: 6, notices: {} };
-  }
-  return migrated;
 }
 
 function errnoCode(error: unknown): string | undefined {
@@ -321,7 +259,7 @@ export function createConfigStore(dataDir: string, clock: Clock): ConfigStore {
       let reason = read.kind === "unreadable" ? read.reason : "";
       if (read.kind === "ok") {
         try {
-          const stored = storedFromRaw(migrateConfigFile(read.file).data);
+          const stored = storedFromRaw(read.file.data);
           state = "ok";
           return { state: "ok", stored, reason: undefined };
         } catch (error) {
@@ -339,7 +277,7 @@ export function createConfigStore(dataDir: string, clock: Clock): ConfigStore {
       if (state === undefined || (state === "unreadable" && !overwriteUnreadable)) {
         throw new StoreLocked("config");
       }
-      const text = render({ version: CONFIG_FILE_VERSION, data: storedToRaw(stored) });
+      const text = render({ data: storedToRaw(stored) });
       if (state === "unreadable") await setAside(file, "config", clock);
       await writeAtomic(file, text);
       state = "ok";
@@ -369,12 +307,7 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
 
   async function readCopy(generation: number): Promise<Ledger | undefined> {
     const read = await readJson(copyName(generation));
-    if (read.kind !== "ok") return undefined;
-    try {
-      return ledgerFromData(migrateCopyFile(read.file).data);
-    } catch {
-      return undefined;
-    }
+    return read.kind === "ok" ? ledgerFromData(read.file.data) : undefined;
   }
 
   async function newestCopy(): Promise<Ledger | undefined> {
@@ -399,7 +332,7 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
   }
 
   async function saveLedger(ledger: Ledger): Promise<void> {
-    await writeAtomic(file, render({ version: LEDGER_FILE_VERSION, data: ledgerToRaw(ledger) }));
+    await writeAtomic(file, render({ data: ledgerToRaw(ledger) }));
     holdsRecords = ledger.records.size > 0;
     locked = false;
     fileKnown = true;
@@ -420,17 +353,11 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
         locked = true;
         return undefined;
       }
-      if (read.kind === "ok") {
-        try {
-          const ledger = ledgerFromData(migrateLedgerFile(read.file).data);
-          if (ledger !== undefined) {
-            locked = false;
-            holdsRecords = ledger.records.size > 0;
-            return ledger;
-          }
-        } catch {
-          // fall through: unreadable
-        }
+      const ledger = read.kind === "ok" ? ledgerFromData(read.file.data) : undefined;
+      if (ledger !== undefined) {
+        locked = false;
+        holdsRecords = ledger.records.size > 0;
+        return ledger;
       }
       locked = true;
       return undefined;
@@ -444,7 +371,6 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
     async writeCopy(ledger) {
       if (locked) throw new StoreLocked("ledger");
       const text = render({
-        version: COPY_FILE_VERSION,
         written_at: new Date(clock.nowMs()).toISOString(),
         heatmaster: appVersion,
         data: ledgerToRaw(ledger),
@@ -469,12 +395,7 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
         // Never loaded: look at the file itself and refuse as after a normal load.
         const read = await readJson(file);
         if (read.kind === "ok") {
-          try {
-            const current = ledgerFromData(migrateLedgerFile(read.file).data);
-            holdsRecords = (current?.records.size ?? 0) > 0;
-          } catch {
-            holdsRecords = false;
-          }
+          holdsRecords = (ledgerFromData(read.file.data)?.records.size ?? 0) > 0;
         }
       }
       if (holdsRecords) throw new HeatmasterError("ledger_readable");
@@ -530,7 +451,7 @@ export function createPacingStore(dataDir: string): PacingStore {
       if (read.kind === "missing") return { state: "ok", stamps: new Map(), freeAsks: new Map() };
       if (read.kind === "ok") {
         try {
-          return { state: "ok", ...stampsFromData(migratePacingFile(read.file).valves) };
+          return { state: "ok", ...stampsFromData(read.file.valves) };
         } catch {
           // fall through: unreadable
         }
@@ -545,17 +466,9 @@ export function createPacingStore(dataDir: string): PacingStore {
         const bucketFullAt = stamps.get(valveId) ?? freeAskAt ?? 0;
         valves[valveId] = freeAskAt === undefined ? { bucketFullAt } : { bucketFullAt, freeAskAt };
       }
-      await writeAtomic(file, render({ version: PACING_FILE_VERSION, valves }));
+      await writeAtomic(file, render({ valves }));
     },
   };
-}
-
-/** The state of a `state.json` document: everything but its `version`, read by the core. */
-function thermostatsFromFile(file: File): ThermostatState | undefined {
-  const document = Object.fromEntries(
-    Object.entries(migrateStateFile(file)).filter(([key]) => key !== "version"),
-  );
-  return thermostatStateFromRaw(document);
 }
 
 export function createThermostatStore(dataDir: string, clock: Clock): ThermostatStore {
@@ -564,8 +477,7 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
   let locked = true;
 
   async function write(thermostats: ThermostatState): Promise<void> {
-    const document = { version: STATE_FILE_VERSION, ...thermostatStateToRaw(thermostats) };
-    await writeAtomic(file, render(document));
+    await writeAtomic(file, render(thermostatStateToRaw(thermostats)));
   }
 
   return {
@@ -578,7 +490,7 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
       let reason = read.kind === "unreadable" ? read.reason : "the file holds no valid room state";
       if (read.kind === "ok") {
         try {
-          const thermostats = thermostatsFromFile(read.file);
+          const thermostats = thermostatStateFromRaw(read.file);
           if (thermostats !== undefined) {
             locked = false;
             return { state: "ok", thermostats, reason: undefined };

@@ -1,0 +1,70 @@
+{
+  "version": 6,
+  "rooms": {
+    "kitchen": {
+      "kind": "override",
+      "target": 21.5,
+      "preset": "comfort",
+      "rule": "next_change",
+      "origin": { "source": "valve", "valve_id": "z2m:0x00124b0000000a01" },
+      "since": 1765702800000
+    },
+    "guest_room": {
+      "kind": "off",
+      "rule": "manual",
+      "origin": { "source": "api" },
+      "since": 1765530000000
+    }
+  },
+  "valves": {
+    "z2m:0x00124b0000000a01": {
+      "room": "kitchen",
+      "confirmed": { "mode": "heat", "setpoint": 21.5, "scheduled": false },
+      "sent": [
+        {
+          "mode": "heat",
+          "setpoint": 21.5,
+          "scheduled": false,
+          "at": 1765702805000,
+          "from": { "mode": "auto", "setpoint": 19 }
+        }
+      ],
+      "week": { "key": "a3f09c1e", "values": [19, 21, 19] },
+      "written": { "key": "a3f09c1e", "values": [19, 21, 19] }
+    },
+    "z2m:0x00124b0000000b02": {
+      "room": "guest_room",
+      "confirmed": { "mode": "off", "scheduled": false },
+      "sent": []
+    }
+  },
+  "windows": {},
+  "season": {
+    "gate": { "state": "open", "since": 1765440000000 }
+  },
+  "holds": {},
+  "house": {
+    "mode": "home",
+    "since": 1765695600000,
+    "reason": "presence",
+    "presence": { "occupied": true }
+  },
+  "house_holds": {
+    "study": { "since": 1765695600000 }
+  },
+  "heat_outputs": {
+    "boiler": { "on": true, "since": 1765702860000, "pulse": false }
+  },
+  "notices": {
+    "valve_silent:valve:z2m:0x00124b0000000b02": {
+      "severity": "error",
+      "since": 1765699200000,
+      "shown_at": 1765699500000,
+      "tried_at": 1765699500000
+    },
+    "sensor_stale:sensor:ha:sensor.study_temperature": {
+      "severity": "warning",
+      "since": 1765701000000
+    }
+  }
+}

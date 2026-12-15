@@ -1256,7 +1256,6 @@ const CONFIG_DOCUMENT: Shape = {
 };
 const CONFIG_FILE: Shape = {
   fields: {
-    version: "leaf",
     data: {
       fields: {
         revision: "leaf",
@@ -1299,7 +1298,6 @@ const CONFIG_FILE: Shape = {
 };
 const LEDGER_FILE: Shape = {
   fields: {
-    version: "leaf",
     data: {
       fields: {
         records: { mapOf: { fields: RECORD_FIELDS }, keys: (key) => VALVE_ID.test(key) },
