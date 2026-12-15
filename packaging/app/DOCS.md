@@ -32,6 +32,8 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Upgrading to 0.6.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-060)
 - [Upgrading to 0.7.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-070)
 - [Upgrading to 0.8.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-080)
+- [Upgrading to 0.9.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-090)
+- [Upgrading to 0.10.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-0100)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)

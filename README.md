@@ -273,7 +273,7 @@ are kept in `state.json` in `/data`. A missing file means every room is on its s
 valve is taken over. Since 0.4.0 the file also holds each room's open window (see
 [Open windows](#open-windows)), and since 0.5.0 the forced season, the outdoor gate and each room's
 season hold (see [Seasons](#seasons)), and since 0.6.0 the house mode, the forced mode and the
-vacation range (see [House modes](#house-modes)); it is version 4. A change made on a valve is saved
+vacation range (see [House modes](#house-modes)). A change made on a valve is saved
 before any valve is written for it, so a failed save is tried again with the same report on the next
 tick, and meanwhile no mode or setpoint is written; schedules, temperature pushes and frost
 protection go on.
@@ -462,7 +462,7 @@ one, none ended by a contact. The limit and the `fixed` end still run on the clo
 before any window write at a start. A saved opening whose contacts are now closed ends through the
 debounce; one still open continues with its saved start.
 
-The openings are kept in `state.json`, which is at version 3 since 0.5.0.
+The openings are kept in `state.json`, which has held them since 0.4.0.
 
 Known limits of windows:
 

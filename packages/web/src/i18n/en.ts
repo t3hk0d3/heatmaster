@@ -320,7 +320,7 @@ export const en = {
 
   "config_unreadable.title": "The saved configuration cannot be read",
   "config_unreadable.why":
-    "Heatmaster manages no room and leaves every valve as it is. After a conversion from an older version this happens when the configuration breaks a rule of the new format, for example when two schedule ids give the same Home Assistant label (label_id_duplicate), or when a schedule id ends in a dash or underscore and digits (schedule_id_reserved). The file config.json in Heatmaster's data directory has not been changed.",
+    "Heatmaster manages no room and leaves every valve as it is. This happens when the configuration breaks a rule of the format, for example when two schedule ids give the same Home Assistant label (label_id_duplicate), or when a schedule id ends in a dash or underscore and digits (schedule_id_reserved), or when it has the shape of 0.1 or 0.2, which this version no longer converts (upgrade through 0.9.x first). The file config.json in Heatmaster's data directory has not been changed.",
   "config_unreadable.recover":
     "To recover, write a valid configuration in the editor below, tick “Overwrite the unreadable configuration” and press Apply. The old file is kept beside the new one as config.unreadable.<time>.json. Or correct config.json by hand and restart Heatmaster.",
 
