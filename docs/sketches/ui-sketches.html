@@ -1,4 +1,4 @@
-<title>Heatmaster UI Sketches</title>
+<title>Heatmaster Panel Sketches</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=Space+Grotesk:wght@500&display=swap">
 <style>
@@ -109,6 +109,29 @@ input[type=range]{accent-color:var(--text-accent);min-width:0}
 .card{background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:16px 18px;width:300px;max-width:100%}
 .round{width:40px;height:40px;border-radius:50%;padding:0}
 footer{color:var(--text-muted);font-size:12px}
+.lk{opacity:.5;cursor:not-allowed}
+.lkn{font-size:11px;color:var(--text-muted);display:inline-flex;align-items:center;gap:3px;font-weight:400}
+.plan{font-size:11px;padding:1px 7px;border-radius:var(--radius);background:var(--surface-1);color:var(--text-secondary);margin-left:8px;vertical-align:2px;font-family:var(--font-body)}
+.phone{width:360px;max-width:100%;margin:0 auto;border:1px solid var(--border);border-radius:24px;padding:14px 12px 18px;background:var(--bg)}
+.stage2{background:var(--surface-1);border-radius:12px;padding:22px 16px;display:flex;justify-content:center}
+.sheet{border:1px solid var(--border);border-radius:16px;padding:16px 18px;background:var(--surface-2);width:380px;max-width:100%;box-shadow:0 6px 24px rgba(0,0,0,.10)}
+.dlg{border:1px solid var(--border);border-radius:12px;padding:16px 18px;background:var(--surface-2);width:480px;max-width:100%;box-shadow:0 8px 28px rgba(0,0,0,.12);display:flex;flex-direction:column;gap:10px}
+.banner{border-radius:var(--radius);padding:8px 12px;font-size:13px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.hdr{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.grp{border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-top:10px}
+.grp>.gt{font-size:12px;color:var(--text-secondary);margin-bottom:6px;display:flex;align-items:center;gap:8px}
+.w40{width:40px!important}.w64{width:64px!important}.w90{width:90px!important}.w110{width:110px!important}.w130{width:130px!important}.w200{width:200px!important}
+.tl{display:grid;grid-template-columns:70px minmax(0,1fr);gap:4px 8px;align-items:center;font-size:11px;color:var(--text-muted)}
+.tl .strip{height:16px}
+.strip .d{background:var(--bg-warning)}
+.strip .o{background:var(--fill-warning)}
+.menu{border:1px solid var(--border);border-radius:10px;background:var(--surface-2);width:230px;box-shadow:0 6px 20px rgba(0,0,0,.10);padding:6px 0;font-size:13px}
+.menu div{padding:6px 14px;display:flex;align-items:center;gap:8px}
+.menu hr{border:none;border-top:1px solid var(--border);margin:4px 0}
+textarea{font:12px/1.5 ui-monospace,monospace;width:100%;box-sizing:border-box;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface-1);color:var(--text-primary);padding:8px}
+.kbd{font-family:ui-monospace,monospace;font-size:12px}
+@media (max-width:520px){.two{grid-template-columns:minmax(0,1fr)}}
 </style>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -131,133 +154,242 @@ footer{color:var(--text-muted);font-size:12px}
 <symbol id="i-dots" viewBox="0 0 24 24"><path d="M5 12h.01 M12 12h.01 M19 12h.01" stroke-width="3"/></symbol>
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14 M9 7V4h6v3 M7 7l1 13h8l1-13"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+<symbol id="i-stop" viewBox="0 0 24 24"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z M9 12h6"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21c1-4 4-6 8-6s7 2 8 6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M16 16l5 5"/></symbol>
+<symbol id="i-wrench" viewBox="0 0 24 24"><path d="M14 6a4 4 0 0 0 5 5l-8 8a2 2 0 0 1-3-3l8-8a4 4 0 0 0-2-2z"/></symbol>
+<symbol id="i-cal" viewBox="0 0 24 24"><path d="M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-12a7 7 0 0 0-14 0c0 6 7 12 7 12z M12 11a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></symbol>
+<symbol id="i-door" viewBox="0 0 24 24"><path d="M6 3h12v18H6z M14 12h.01"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v12 M7 11l5 5 5-5 M5 20h14"/></symbol>
+<symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14 5 M4 12a8 8 0 0 1 14-5 M18 3v4h-4 M6 21v-4h4"/></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></symbol>
 </defs></svg>
 
 <div class="page">
 <header>
-  <h1>Heatmaster UI sketches</h1>
-  <p class="lede">Rough mockups of the admin panel and the family room card. All values are made-up sample data. Controls are drawn, not wired. The first-run setup wizard is not drawn yet.</p>
+  <h1>Heatmaster panel sketches</h1>
+  <p class="lede">Every page of the planned panel, redrawn on 14 December 2026 from the November sketches with the decisions since: heat networks, Vacation, the problem list, the family and admin split, and the new backend features. Sample data only; controls are drawn, not wired. The tag next to each title names the plan that builds it.</p>
+  <p class="lede"><span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span> marks a part that a family member sees but cannot change. Faded controls show how it looks to them.</p>
   <nav aria-label="Sketches">
-    <a href="#rooms-cards">Rooms, cards</a><a href="#rooms-tiles">Rooms, tiles</a><a href="#room">Room detail</a><a href="#schedules">Schedules, list</a><a href="#schedule">Schedule, presets</a><a href="#curve">Schedule, Advanced</a><a href="#season-weeks">Schedule, seasons</a><a href="#seasons">Seasons</a><a href="#modes">House modes</a><a href="#heat">Heat source</a><a href="#health">Health</a><a href="#card">Room card</a>
+    <a href="#rooms-cards">Rooms, cards</a><a href="#rooms-tiles">Rooms, tiles (phone)</a><a href="#quick">Quick change</a><a href="#room">Room page</a><a href="#room-family">Room page, family</a><a href="#add-room">Add room and valve</a><a href="#picker">Entity picker</a><a href="#schedules">Schedules, list</a><a href="#schedule">Schedule, presets</a><a href="#curve">Schedule, Advanced</a><a href="#season-weeks">Schedule, seasons and modes</a><a href="#seasons">Seasons</a><a href="#modes">House modes</a><a href="#settings">House settings</a><a href="#heat">Heat source</a><a href="#health">Health</a><a href="#admin">Admin menu and YAML</a><a href="#conflict">Saving and conflicts</a><a href="#card">Room card (next phase)</a>
   </nav>
 </header>
 
 <section id="rooms-cards">
-  <h2>Rooms tab, cards</h2>
-  <p class="cap">The default view of the Rooms tab. A status strip for the whole house, then one card per room with its temperature, target, what happens next and any problem.</p>
+  <h2>Rooms tab, cards <span class="plan">5a</span></h2>
+  <p class="cap">The start page, as an admin sees it. The header carries the problem count, who is looking, Stop writing (anyone may pull it) and the admin menu. The status strip shows on every tab; each block opens its tab. One card per room; tapping the temperature opens the quick change, tapping the card opens the room.</p>
   <div class="frame"><div class="mock free">
-    <div class="row"><svg class="ic t-warn" style="font-size:20px" aria-hidden="true"><use href="#i-flame"/></svg><span class="b" style="font-size:17px">Heatmaster</span><span class="ch bad" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> 2 repairs</span></div>
+    <div class="hdr"><svg class="ic t-warn" style="font-size:20px" aria-hidden="true"><use href="#i-flame"/></svg><span class="b" style="font-size:17px">Heatmaster</span><span class="ch bad"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> 4 problems</span><span style="margin-left:auto" class="mu"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg> Parent 1 · admin</span><button><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg> Stop writing</button><button aria-label="Admin menu" style="padding:5px 7px"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg></button></div>
     <div class="tabs" style="flex-wrap:wrap;gap:4px 20px"><span class="cur">Rooms</span><span>Schedules</span><span>Seasons and modes</span><span>Heat source</span><span>Health</span></div>
     <div class="tiles" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:16px">
       <div class="tile"><div class="mu">Season</div><div class="v">Autumn <span class="mu">auto</span></div><div class="mu t-ok">Heating allowed · 7.4 °C avg</div></div>
       <div class="tile"><div class="mu">House mode</div><div class="v">Home</div><div class="mu">2 of 2 people home</div></div>
-      <div class="tile"><div class="mu">Heat request</div><div class="v t-warn"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> On · 14 min</div><div class="mu">3 rooms asking</div></div>
-      <div class="tile"><div class="mu">Output</div><div class="v">Dry run</div><div class="mu">Not armed</div></div>
+      <div class="tile"><div class="mu">Heat demand</div><div class="v t-warn"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Main house · 14 min</div><div class="mu">3 rooms calling · Garage wing idle</div></div>
+      <div class="tile"><div class="mu">Heat sources</div><div class="v">1 on · 1 dry run</div><div class="mu">Main house armed</div></div>
     </div>
-    <div class="row" style="margin-bottom:12px"><span class="b">Rooms</span><span style="margin-left:auto;display:flex;gap:4px"><button class="on" aria-label="Card view"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg> Cards</button><button aria-label="Tile view"><svg class="ic" aria-hidden="true"><use href="#i-tiles"/></svg> Tiles</button></span></div>
+    <div class="row" style="margin-bottom:12px"><span class="b">Rooms</span><span class="mu">9 rooms · 3 calling for heat</span><span style="margin-left:auto;display:flex;gap:4px"><button class="on"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg> Cards</button><button><svg class="ic" aria-hidden="true"><use href="#i-tiles"/></svg> Tiles</button></span></div>
     <div class="cards">
-      <div class="rc"><div class="top"><span class="b">Living room</span><span class="ch warn"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Heating</span></div><div><span class="big">19.6°</span> <span class="mu">target 20°</span></div><div style="font-size:13px">Comfort until 23:00, then Eco</div><div class="mu">2 valves · 2 sensors · 3 windows</div></div>
-      <div class="rc"><div class="top"><span class="b">Kids' room</span><svg class="ic mu" role="img" aria-label="Child lock on"><use href="#i-lock"/></svg><span class="ch info">Override</span></div><div><span class="big">19.8°</span> <span class="mu">target 22°</span></div><div style="font-size:13px">Override · 1 h 12 min left</div><div class="mu">Set on the valve knob · then Eco</div></div>
-      <div class="rc"><div class="top"><span class="b">Bedroom</span><span class="ch neu"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg> Window</span></div><div><span class="big">17.1°</span> <span class="mu">off</span></div><div style="font-size:13px">Window open · 18 min</div><div class="mu">Resumes Eco 17° when closed</div></div>
-      <div class="rc" style="border-color:var(--border-danger)"><div class="top"><span class="b">Bathroom</span><span class="ch bad"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> Problem</span></div><div><span class="big">18.2°</span> <span class="mu">target 21°</span></div><div style="font-size:13px">Comfort until 09:00, then Eco</div><div class="mu t-bad">Heating 70 min, room not warming</div></div>
-      <div class="rc" style="border-color:var(--border-danger)"><div class="top"><span class="b">Entrance</span><span class="ch bad"><svg class="ic" aria-hidden="true"><use href="#i-off"/></svg> Offline</span></div><div><span class="big t-mut">–</span> <span class="mu">target 17°</span></div><div style="font-size:13px">Valve offline since 22:42</div><div class="mu">Schedule sync pending</div></div>
-      <div class="rc"><div class="top"><span class="b">Attic</span><span class="ch warn"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Heating</span></div><div><span class="big">16.5°</span> <span class="mu">target 19°</span></div><div style="font-size:13px">Comfort until 23:00, then Eco</div><div class="mu">1 valve · 1 sensor</div></div>
+      <div class="rc"><div class="top"><span class="b">Living room</span><span class="ch warn"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Heating</span></div><div><span class="big">19.6°</span> <span class="mu">target 20°</span></div><div style="font-size:13px">Comfort until 23:00, then Eco 17°</div><div class="mu">2 valves · 2 sensors · 3 windows</div></div>
+      <div class="rc"><div class="top"><span class="b">Kids' room</span><svg class="ic mu" role="img" aria-label="Child lock on"><use href="#i-lock"/></svg><span class="ch info"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg> Override</span></div><div><span class="big">19.8°</span> <span class="mu">target 22°</span></div><div style="font-size:13px">22° for 1 h 12 min more, then Eco 17°</div><div class="mu">Set on the valve knob · at most 24 °C</div></div>
+      <div class="rc"><div class="top"><span class="b">Bedroom</span><span class="ch neu"><svg class="ic" aria-hidden="true"><use href="#i-window"/></svg> Window</span></div><div><span class="big">17.1°</span> <span class="mu">frost heat</span></div><div style="font-size:13px">Window open since 10:02 · 18 min</div><div class="mu">Back to Eco 17° when it closes</div></div>
+      <div class="rc" style="border-color:var(--border-danger)"><div class="top"><span class="b">Bathroom</span><span class="ch bad"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> Problem</span></div><div><span class="big">18.2°</span> <span class="mu">target 21°</span></div><div style="font-size:13px">Comfort until 09:00, then Eco 17°</div><div class="mu t-bad">Valve running 70 min, room up 0.1°</div></div>
+      <div class="rc" style="border-color:var(--border-danger)"><div class="top"><span class="b">Entrance</span><span class="ch bad"><svg class="ic" aria-hidden="true"><use href="#i-off"/></svg> Silent</span></div><div><span class="big t-mut">–</span> <span class="mu">target 17°</span></div><div style="font-size:13px">Valve not heard since 22:42</div><div class="mu">Week waiting for the valve</div></div>
+      <div class="rc"><div class="top"><span class="b">Attic</span><span class="ch neu"><svg class="ic" aria-hidden="true"><use href="#i-moon"/></svg> Away</span></div><div><span class="big">16.5°</span> <span class="mu">target 19°</span></div><div style="font-size:13px">Ignores Away · Comfort until 23:00</div><div class="mu">1 valve · 1 sensor · Garage wing</div></div>
     </div>
-    <div class="row" style="margin-top:14px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add room</button><button>Set house mode</button></div>
+    <div class="row" style="margin-top:14px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add room</button><span class="mu">Rooms are Home Assistant areas that hold a valve.</span></div>
   </div></div>
 </section>
 
 <section id="rooms-tiles">
-  <h2>Rooms tab, tiles</h2>
-  <p class="cap">The compact view, for seeing the whole house at once on a phone or a wall tablet. Each tile shows the room, its temperature and target, with colour and an icon for its state. Tapping a tile opens the room.</p>
-  <div class="frame"><div class="mock free">
-    <div class="row" style="margin-bottom:12px"><span class="b">Rooms</span><span style="margin-left:auto;display:flex;gap:4px"><button aria-label="Card view"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg> Cards</button><button class="on" aria-label="Tile view"><svg class="ic" aria-hidden="true"><use href="#i-tiles"/></svg> Tiles</button></span></div>
-    <div class="rtg">
+  <h2>Rooms tab, tiles, on a phone <span class="plan">5a</span></h2>
+  <p class="cap">A family member on a phone (360 px). Tabs scroll sideways, the status strip folds to one line, tiles fill two columns. The view (cards or tiles) is remembered per browser. No admin menu for a family member.</p>
+  <div class="frame"><div class="mock free"><div class="phone">
+    <div class="hdr"><svg class="ic t-warn" style="font-size:18px" aria-hidden="true"><use href="#i-flame"/></svg><span class="b">Heatmaster</span><span class="ch bad" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> 4</span><button aria-label="Stop writing" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg></button></div>
+    <div class="tabs" style="gap:16px;overflow:hidden;white-space:nowrap;margin:8px 0 10px"><span class="cur">Rooms</span><span>Schedules</span><span>Seasons and modes</span><span>Heat…</span></div>
+    <div class="tile" style="font-size:12px;margin-bottom:10px">Autumn · allowed · <b>Home</b> 2/2 · <span class="t-warn">Heat 14 min</span></div>
+    <div class="row" style="margin-bottom:8px"><span class="b">Rooms</span><span style="margin-left:auto;display:flex;gap:4px"><button aria-label="Cards" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-grid"/></svg></button><button class="on" aria-label="Tiles" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-tiles"/></svg></button></span></div>
+    <div class="rtg" style="grid-template-columns:repeat(2,minmax(0,1fr))">
       <div class="rt warn"><div class="n"><span>Living room</span><svg class="ic" role="img" aria-label="Heating"><use href="#i-flame"/></svg></div><div class="t">19.6°</div><div class="s">to 20°</div></div>
       <div class="rt info"><div class="n"><span>Kids' room</span><svg class="ic" role="img" aria-label="Override"><use href="#i-clock"/></svg></div><div class="t">19.8°</div><div class="s">to 22° · 1 h 12</div></div>
-      <div class="rt neu"><div class="n"><span>Bedroom</span><svg class="ic" role="img" aria-label="Window open"><use href="#i-window"/></svg></div><div class="t">17.1°</div><div class="s">off · window</div></div>
+      <div class="rt neu"><div class="n"><span>Bedroom</span><svg class="ic" role="img" aria-label="Window open"><use href="#i-window"/></svg></div><div class="t">17.1°</div><div class="s">window · 18 min</div></div>
       <div class="rt bad"><div class="n"><span>Bathroom</span><svg class="ic" role="img" aria-label="Problem"><use href="#i-alert"/></svg></div><div class="t">18.2°</div><div class="s">to 21° · not warming</div></div>
-      <div class="rt bad"><div class="n"><span>Entrance</span><svg class="ic" role="img" aria-label="Offline"><use href="#i-off"/></svg></div><div class="t">–</div><div class="s">valve offline</div></div>
-      <div class="rt warn"><div class="n"><span>Attic</span><svg class="ic" role="img" aria-label="Heating"><use href="#i-flame"/></svg></div><div class="t">16.5°</div><div class="s">to 19°</div></div>
+      <div class="rt bad"><div class="n"><span>Entrance</span><svg class="ic" role="img" aria-label="Silent"><use href="#i-off"/></svg></div><div class="t">–</div><div class="s">valve silent</div></div>
+      <div class="rt neu"><div class="n"><span>Attic</span><svg class="ic" role="img" aria-label="Away"><use href="#i-moon"/></svg></div><div class="t">16.5°</div><div class="s">to 19°</div></div>
       <div class="rt"><div class="n"><span>Kitchen</span></div><div class="t">19.4°</div><div class="s">at 19°</div></div>
       <div class="rt"><div class="n"><span>Study</span></div><div class="t">20.1°</div><div class="s">at 20°</div></div>
-      <div class="rt"><div class="n"><span>Guest room</span></div><div class="t">17.3°</div><div class="s">at 17°</div></div>
     </div>
-    <div class="row mu" style="gap:14px;margin-top:12px"><span><span class="pill warn">Heating</span></span><span><span class="pill info">Override</span></span><span><span class="pill neu">Window open</span></span><span><span class="pill bad">Problem</span></span><span><span class="pill" style="background:var(--surface-1)">At target</span></span></div>
-  </div></div>
+    <div class="row mu" style="gap:6px;margin-top:10px;font-size:11px"><span class="pill warn">Heating</span><span class="pill info">Override</span><span class="pill neu">Window, Away, off</span><span class="pill bad">Problem</span><span class="pill" style="background:var(--surface-1)">At target</span></div>
+  </div></div></div>
+</section>
+
+<section id="quick">
+  <h2>Quick change <span class="plan">5a</span></h2>
+  <p class="cap">Opened by tapping a room's temperature, for everyone. A temperature, a preset or Boost, and when the change ends; the resolved end time shows before Save. Clamped to the room's limits. "Until a time…" opens a time field, capped by the room's longest override.</p>
+  <div class="frame"><div class="mock free"><div class="stage2"><div class="sheet">
+    <div class="row"><span class="b">Kids' room</span><span class="mu">now 19.8°</span><button aria-label="Close" style="margin-left:auto;padding:3px 6px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 0 4px"><button class="round" aria-label="Lower target"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><div style="text-align:center"><div style="font-size:34px;font-weight:500;line-height:1.1">22.5°</div><div class="mu">limits 16–24 °C</div></div><button class="round" aria-label="Raise target"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+    <div class="seg" style="justify-content:center;margin:10px 0"><button>Comfort 20°</button><button>Eco 17°</button><button>Frost 7°</button><button>Boost 23°</button></div>
+    <div class="sec" style="margin-top:6px">Ends</div>
+    <div class="seg"><button>Next change</button><button>For 2 h</button><button class="on">Until a time…</button><button>Until I cancel</button></div>
+    <div class="row" style="margin-top:8px"><label style="font-size:13px">At <input type="text" value="21:30" class="w64" aria-label="Ends at"></label><span class="mu">today · at most 24 h</span></div>
+    <div class="tile" style="margin:12px 0;font-size:13px">22.5° until 21:30 today, then Eco 17°</div>
+    <div class="row"><button>Turn off</button><button>Resume schedule</button><button class="on" style="margin-left:auto">Save</button></div>
+  </div></div></div></div>
 </section>
 
 <section id="room">
-  <h2>Room detail</h2>
-  <p class="cap">Where a room is set up: its valves, which schedule it follows, the sensors that make up its temperature and how much each counts, its windows and doors, and its options.</p>
+  <h2>Room page, admin <span class="plan">5a</span></h2>
+  <p class="cap">Everything about one room. The upper groups are everyday choices (each is an HA entity, so the family may change them too); the lower groups are setup, for admins. Valves come from the room's HA area.</p>
   <div class="frame"><div class="mock">
-    <div class="row"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:17px">Living room</span><span class="mu">area: Living room</span><span style="margin-left:auto"><span class="big">19.6°</span> <span class="mu">/ 20° · Comfort until 23:00</span></span></div>
+    <div class="row"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:17px">Living room</span><span class="mu">HA area: Living room</span><span style="margin-left:auto"><span class="big">19.6°</span> <span class="mu">/ 20° · Comfort until 23:00, then Eco 17°</span></span><button>Change…</button></div>
     <div class="sec">Valves</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.6fr) 70px 50px minmax(0,1fr) 72px"><div><div class="b">By the window</div><div class="mu">Sonoff TRV-ZBT · Zigbee2MQTT · fw 1.1.0</div></div><span class="mu"><svg class="ic" aria-hidden="true"><use href="#i-batt"/></svg> 78%</span><span class="mu">auto</span><span class="mu">Room sensor · 4 min ago</span><span class="ch ok">In sync</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.6fr) 70px 50px minmax(0,1fr) 72px"><div><div class="b">Vertical radiator</div><div class="mu">Sonoff TRVZB · Zigbee2MQTT · fw 1.4.4</div></div><span class="mu"><svg class="ic" aria-hidden="true"><use href="#i-batt"/></svg> 41%</span><span class="mu">auto</span><span class="mu">Room sensor · 4 min ago</span><span class="ch ok">In sync</span></div>
-    <div class="sec">Schedule</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.5fr)"><span class="b">Room schedule</span><select aria-label="Room schedule"><option>Living areas</option><option>Bedrooms</option><option>Bathroom</option><option>Evenings only</option></select><span><button>Edit schedule</button></span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.5fr)"><span class="b">Valve by the window</span><select aria-label="Schedule for the valve by the window"><option>Same as room</option><option>Bedrooms</option><option>Bathroom</option><option>Evenings only</option></select><label class="mu">back to room schedule after <select aria-label="Valve schedule time limit"><option>1 day</option><option>1 week</option><option>Never</option></select></label></div>
-    <div class="sec">Temperature sensors · weighted average 19.6°</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px"><span class="b">Sofa corner</span><span>19.4°</span><label class="mu" style="display:flex;align-items:center;gap:8px">Weight <input type="range" min="0.5" max="3" step="0.5" value="2" style="flex:1" aria-label="Weight, sofa corner"><span>2</span></label><span class="mu">2 min ago</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px"><span class="b">Air quality sensor</span><span>20.0°</span><label class="mu" style="display:flex;align-items:center;gap:8px">Weight <input type="range" min="0.5" max="3" step="0.5" value="1" style="flex:1" aria-label="Weight, air quality sensor"><span>1</span></label><span class="mu">6 min ago</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px"><span class="b t-mut">Shelf sensor</span><span class="t-mut">18.1°</span><span class="mu">Weight 1 · left out of the average</span><span class="ch warn">Stale 3 h</span></div>
-    <div class="sec">Windows and doors</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 70px minmax(0,1.6fr)"><span class="b">Garden door</span><span class="mu">Closed</span><select aria-label="Role, garden door"><option>Window or outside door · turns heating off</option><option>Inside door · ignored</option></select></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 70px minmax(0,1.6fr)"><span class="b">Hallway door</span><span class="mu">Open</span><select aria-label="Role, hallway door"><option>Inside door · ignored</option><option>Window or outside door · turns heating off</option></select></div>
-    <div class="sec">Room options</div>
-    <div class="two">
-      <label class="fld">Child lock <select><option>Off</option><option>Always</option><option>Only when away</option></select></label>
-      <label class="fld">Override limits <span><input type="text" value="16" aria-label="Lowest override"> to <input type="text" value="23" aria-label="Highest override"> °C</span></label>
-      <label class="row" style="font-size:13px"><input type="checkbox" checked> Overrides beat Away and warm-weather shutoff</label>
-      <label class="fld">Longest override <select><option>24 hours</option><option>4 hours</option><option>No limit</option></select></label>
-      <label class="row" style="font-size:13px"><input type="checkbox"> Own preset temperatures for this room</label>
-      <label class="row" style="font-size:13px"><input type="checkbox" checked> Follows house mode (Away and Holiday)</label>
-      <label class="row" style="font-size:13px"><input type="checkbox"> Ignore this room's heat request <span class="mu">heats only when another room runs the heat source</span></label>
+    <div class="ln mu" style="grid-template-columns:minmax(0,1.5fr) 58px 46px minmax(0,1fr) 70px minmax(0,1.1fr);padding-bottom:4px"><span>Valve</span><span>Battery</span><span>Mode</span><span>Reads from</span><span>Heard</span><span>Sync</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 58px 46px minmax(0,1fr) 70px minmax(0,1.1fr)"><div><div class="b">By the window</div><div class="mu">Sonoff TRV-ZBT · fw 1.1.0 · Main house</div></div><span class="mu"><svg class="ic" aria-hidden="true"><use href="#i-batt"/></svg> 78%</span><span class="mu">auto</span><span class="mu">Room temperature</span><span class="mu">4 min ago</span><span class="ch ok">In sync</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 58px 46px minmax(0,1fr) 70px minmax(0,1.1fr)"><div><div class="b">Vertical radiator</div><div class="mu">Sonoff TRVZB · fw 1.4.4 · Main house</div></div><span class="mu"><svg class="ic" aria-hidden="true"><use href="#i-batt"/></svg> 41%</span><span class="mu">auto</span><span class="mu">Room temperature</span><span class="mu">1 min ago</span><div><span class="ch warn">Pending</span><div class="mu">waiting for write budget</div></div></div>
+    <div class="grp"><div class="gt">Everyday</div>
+      <div class="two">
+        <label class="fld">Schedule <span class="row" style="gap:6px"><select><option>Living areas</option><option>Bedrooms</option><option>Bathroom</option></select><button style="padding:4px 6px" aria-label="Edit schedule"><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg></button></span></label>
+        <label class="fld">A change ends <select><option>At the next change</option><option>After a set time</option><option>When cancelled</option></select></label>
+        <label class="fld">Child lock <select><option>As the schedule says (off)</option><option>Off</option><option>Always</option><option>When away</option></select></label>
+        <label class="fld">Change while away <select><option>Heats until its end</option><option>Is put back</option></select></label>
+        <label class="fld">Out of season <select><option>Frost heat</option><option>Valves off</option></select></label>
+        <label class="fld">Change out of season <select><option>Heats until its end</option><option>Is put back</option></select></label>
+      </div>
     </div>
-    <div class="row" style="margin-top:16px"><button>Add valve</button><button>Add sensor</button><button style="margin-left:auto">Resync valves</button></div>
+    <div class="grp"><div class="gt">Windows <span class="mu">· everyday</span></div>
+      <div class="two">
+        <label class="row" style="font-size:13px"><input type="checkbox" checked> Open windows turn heating down</label>
+        <label class="row" style="font-size:13px"><input type="checkbox" checked> Also detect a falling temperature</label>
+        <label class="fld">While open <select><option>Frost heat</option><option>Valves off</option></select></label>
+        <label class="fld">Ends <select><option>When the contact closes</option><option>When the drop stops</option></select></label>
+        <label class="fld">Limit <select><option>60 min</option><option>30 min</option><option>2 h</option><option>None</option></select></label>
+        <label class="fld">Change while open <select><option>Heats until its end</option><option>Is put back</option></select></label>
+      </div>
+    </div>
+    <div class="grp"><div class="gt">Temperature sensors · weighted average 19.6° <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
+      <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px 30px"><div><div class="b">Sofa corner</div><div class="mu">sensor.sofa_temperature</div></div><span>19.4°</span><label class="mu" style="display:flex;align-items:center;gap:8px">Weight <input type="range" min="0.5" max="10" step="0.5" value="2" style="flex:1" aria-label="Weight, sofa corner"><span>2</span></label><span class="mu">2 min ago</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px 30px"><div><div class="b">Air quality sensor</div><div class="mu">sensor.aq_living_temperature</div></div><span>20.0°</span><label class="mu" style="display:flex;align-items:center;gap:8px">Weight <input type="range" min="0.5" max="10" step="0.5" value="1" style="flex:1" aria-label="Weight, air quality"><span>1</span></label><span class="mu">6 min ago</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="ln last" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px 30px"><div><div class="b t-mut">Shelf sensor</div><div class="mu">sensor.shelf_temperature</div></div><span class="t-mut">18.1°</span><span class="mu">Weight 1 · left out of the average</span><span class="ch warn">Stale 3 h</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="row" style="margin-top:8px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add sensor</button><span class="mu">or put the label heatmaster_temp_sensor on it in Home Assistant</span></div>
+    </div>
+    <div class="grp"><div class="gt">Windows and doors <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
+      <div class="ln" style="grid-template-columns:minmax(0,1.4fr) 64px 60px minmax(0,1.6fr) 30px"><span class="b">Garden door</span><span class="mu">Closed</span><span class="mu"><svg class="ic" aria-hidden="true"><use href="#i-batt"/></svg> 90%</span><select aria-label="Role, garden door"><option>Window or outside door · turns heating down</option><option>Inside door · shown only</option></select><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="ln" style="grid-template-columns:minmax(0,1.4fr) 64px 60px minmax(0,1.6fr) 30px"><span class="b">Bay window</span><span class="mu">Closed</span><span class="t-warn"><svg class="ic" aria-hidden="true"><use href="#i-batt"/></svg> 14%</span><select aria-label="Role, bay window"><option>Window or outside door · turns heating down</option><option>Inside door · shown only</option></select><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="ln last" style="grid-template-columns:minmax(0,1.4fr) 64px 60px minmax(0,1.6fr) 30px"><span class="b">Hallway door</span><span class="mu">Open</span><span class="mu">–</span><select aria-label="Role, hallway door"><option>Inside door · shown only</option><option>Window or outside door · turns heating down</option></select><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="row" style="margin-top:8px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add contact</button></div>
+    </div>
+    <div class="grp"><div class="gt">Room setup <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
+      <div class="two">
+        <label class="fld">Override limits <span><input type="text" value="16" aria-label="Lowest"> to <input type="text" value="24" aria-label="Highest"> °C</span></label>
+        <label class="fld">Longest override <select><option>House value (24 h)</option><option>4 h</option><option>12 h</option><option>No limit</option></select></label>
+        <label class="fld">Follows house mode <select><option>As the schedule says</option><option>Never (keeps its week)</option></select></label>
+        <label class="fld">Heat network <select><option>Main house (house default)</option><option>Garage wing</option></select></label>
+        <label class="fld">Its call for heat <select><option>Counts</option><option>Is only shown</option></select></label>
+        <span></span>
+      </div>
+      <div class="row" style="margin-top:10px;font-size:13px"><label class="row" style="gap:6px"><input type="checkbox" checked> Own presets</label><label>Comfort <input type="text" value="21" class="w40"></label><label>Eco <input type="text" value="17" class="w40"></label><label>Frost <input type="text" value="7" class="w40"></label><label>Boost <input type="text" value="23" class="w40"></label></div>
+    </div>
+    <div class="row" style="margin-top:14px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add valve</button><button><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg> Resync valves</button><span class="mu" style="margin-left:auto">Saved · revision 214</span></div>
   </div></div>
 </section>
 
-<section id="schedules">
-  <h2>Schedules tab, list</h2>
-  <p class="cap">Schedules are named and kept in one place. A room is assigned a schedule, and one schedule can serve several rooms. Editing a schedule updates every room that uses it.</p>
+<section id="room-family">
+  <h2>Room page, as a family member sees it <span class="plan">5a</span></h2>
+  <p class="cap">Same page for a non-admin. Everyday choices work; setup is visible but locked, with one hint per group. No Add or Resync buttons.</p>
   <div class="frame"><div class="mock">
-    <div class="row" style="margin-bottom:6px"><span class="b">Schedules</span><span class="mu">5 schedules · 9 rooms</span><button style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> New schedule</button></div>
-    <div class="ln mu" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.3fr) 70px 34px;padding-bottom:5px"><span>Schedule</span><span>Week</span><span>Used by</span><span>Valves</span><span></span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.3fr) 70px 34px"><div><div class="b">Living areas</div><div class="mu">Presets · 5 set points a day · own Winter week</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:27%"></span><span class="com" style="width:10.4%"></span><span class="eco" style="width:33.4%"></span><span class="com" style="width:25%"></span><span class="eco" style="width:4.2%"></span></div><span>S–S</span><div><span class="eco" style="width:33.3%"></span><span class="com" style="width:62.5%"></span><span class="eco" style="width:4.2%"></span></div></div><div class="mu">Living room, Kitchen, Entrance, Study</div><span class="ch ok">In sync</span><button aria-label="Options for Living areas" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.3fr) 70px 34px"><div><div class="b">Bedrooms</div><div class="mu">Presets · 4 set points a day</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:25%"></span><span class="com" style="width:8%"></span><span class="eco" style="width:54%"></span><span class="com" style="width:9%"></span><span class="eco" style="width:4%"></span></div><span>S–S</span><div><span class="eco" style="width:31%"></span><span class="com" style="width:10%"></span><span class="eco" style="width:46%"></span><span class="com" style="width:9%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">Bedroom, Kids' room, Guest room</div><span class="ch ok">In sync</span><button aria-label="Options for Bedrooms" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.3fr) 70px 34px"><div><div class="b">Bathroom</div><div class="mu">Advanced · free temperatures · heats in summer</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:23%"></span><span class="com" style="width:12%"></span><span class="eco" style="width:49%"></span><span class="com" style="width:12%"></span><span class="eco" style="width:4%"></span></div><span>S–S</span><div><span class="eco" style="width:30%"></span><span class="com" style="width:16%"></span><span class="eco" style="width:36%"></span><span class="com" style="width:14%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">Bathroom</div><span class="ch ok">In sync</span><button aria-label="Options for Bathroom" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.3fr) 70px 34px"><div><div class="b">Evenings only</div><div class="mu">Presets · 2 set points a day</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:75%"></span><span class="com" style="width:21%"></span><span class="eco" style="width:4%"></span></div><span>S–S</span><div><span class="eco" style="width:75%"></span><span class="com" style="width:21%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">Attic</div><span class="ch warn">Pending</span><button aria-label="Options for Evenings only" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="ln last" style="grid-template-columns:minmax(0,1.2fr) minmax(0,1.3fr) minmax(0,1.3fr) 70px 34px"><div><div class="b">Old plan</div><div class="mu">Presets · 3 set points a day</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:29%"></span><span class="com" style="width:67%"></span><span class="eco" style="width:4%"></span></div><span>S–S</span><div><span class="eco" style="width:29%"></span><span class="com" style="width:67%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">Not used by any room</div><span class="ch neu">Unused</span><button aria-label="Options for Old plan" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <p class="mu" style="margin:12px 0 0">The menu on each row has Edit, Rename, Duplicate, Assign to rooms and Delete. A schedule that is in use can't be deleted until its rooms are moved to another one.</p>
+    <div class="row"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:17px">Kids' room</span><span class="mu"><svg class="ic" aria-hidden="true"><use href="#i-user"/></svg> Parent 2 · family</span><span style="margin-left:auto"><span class="big">19.8°</span> <span class="mu">/ 22° · until 18:00</span></span><button>Change…</button></div>
+    <div class="grp"><div class="gt">Everyday</div>
+      <div class="two">
+        <label class="fld">Schedule <select><option>Bedrooms</option></select></label>
+        <label class="fld">A change ends <select><option>At the next change</option></select></label>
+        <label class="fld">Child lock <select><option>Always</option></select></label>
+        <label class="fld">Change while away <select><option>Heats until its end</option></select></label>
+      </div>
+    </div>
+    <div class="grp"><div class="gt">Temperature sensors · 19.8° <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Only an admin can change these</span></div>
+      <div class="ln last lk" style="grid-template-columns:minmax(0,1.5fr) 56px minmax(0,1.4fr) 84px"><span class="b">Desk sensor</span><span>19.8°</span><span class="mu">Weight 1</span><span class="mu">3 min ago</span></div>
+    </div>
+    <div class="grp"><div class="gt">Room setup <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Only an admin can change these</span></div>
+      <div class="two lk">
+        <label class="fld">Override limits <span><input type="text" value="16" disabled aria-label="Lowest"> to <input type="text" value="24" disabled aria-label="Highest"> °C</span></label>
+        <label class="fld">Longest override <select disabled><option>House value (24 h)</option></select></label>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<section id="add-room">
+  <h2>Add room and add valve <span class="plan">5a</span></h2>
+  <p class="cap">Admin only. A room is an HA area with a valve, so adding one picks or creates an area and moves a valve's device into it. Heatmaster writes it to HA's registry; the room then appears as usual. "Add valve" on a room page is the same dialog with the area fixed.</p>
+  <div class="frame"><div class="mock free"><div class="stage2"><div class="dlg">
+    <div class="row"><span class="b">Add room</span><button aria-label="Close" style="margin-left:auto;padding:3px 6px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <label class="fld">HA area <select class="w200"><option>Create a new area…</option><option>Pantry (no valve)</option><option>Laundry (no valve)</option></select></label>
+    <label class="fld">Name <input type="text" value="Workshop" class="w200"></label>
+    <div class="sec" style="margin:4px 0 0">Valve · not in any area</div>
+    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) 80px"><input type="radio" name="v" checked aria-label="Pick"><div><div class="b">0x00124b00aabbccdd</div><div class="mu">Sonoff TRVZB · fw 1.4.4 · heard 1 min ago</div></div><span class="ch ok">Reports</span></div>
+    <div class="ln last" style="grid-template-columns:22px minmax(0,1fr) 80px"><input type="radio" name="v" aria-label="Pick"><div><div class="b">Spare valve</div><div class="mu">Sonoff TRV-ZBT · not heard yet</div></div><span class="ch neu">Silent</span></div>
+    <label class="fld">Schedule <select class="w200"><option>Default (Living areas)</option><option>Bedrooms</option></select></label>
+    <div class="row"><span class="mu">Creates the area and moves the valve into it.</span><button class="on" style="margin-left:auto">Add room</button></div>
+  </div></div></div></div>
+</section>
+
+<section id="picker">
+  <h2>Entity picker <span class="plan">5a</span></h2>
+  <p class="cap">One picker for every place that takes an HA entity: room sensors and contacts, trackers, zones, heat outputs, the outdoor source, the calendar, notify services. It lists only fitting entities (here: temperature sensors), with area and live value; entities that fail Heatmaster's checks show why.</p>
+  <div class="frame"><div class="mock free"><div class="stage2"><div class="dlg">
+    <div class="row"><span class="b">Add a temperature sensor to Living room</span><button aria-label="Close" style="margin-left:auto;padding:3px 6px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="row"><svg class="ic mu" aria-hidden="true"><use href="#i-search"/></svg><input type="text" value="living" style="flex:1;width:auto" aria-label="Search"><label class="row mu" style="gap:4px"><input type="checkbox" checked> This area first</label></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 56px"><div><div class="b">Bookshelf</div><div class="mu">sensor.bookshelf_temperature</div></div><span class="mu">Living room</span><span>19.9°</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 56px"><div><div class="b">Window sill</div><div class="mu">sensor.sill_temperature</div></div><span class="mu">Living room</span><span>17.2°</span></div>
+    <div class="ln last t-mut" style="grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) 56px"><div><div>By the window, local temperature</div><div style="font-size:12px">belongs to a valve, cannot be used</div></div><span>Living room</span><span>20.4°</span></div>
+    <div class="row"><label class="fld">Weight <input type="text" value="1" class="w40"></label><button class="on" style="margin-left:auto">Add</button></div>
+  </div></div></div></div>
+</section>
+
+<section id="schedules">
+  <h2>Schedules tab, list <span class="plan">5b</span></h2>
+  <p class="cap">Every schedule in one place; a room uses one, one serves many. The summary names its editor, points a day, season weeks and house-mode settings. Sync is the worst of its rooms' valves. Everyone sees the list; only admins edit, create or delete.</p>
+  <div class="frame"><div class="mock">
+    <div class="row" style="margin-bottom:6px"><span class="b">Schedules</span><span class="mu">5 schedules · 9 rooms · default: Living areas</span><button style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> New schedule</button></div>
+    <div class="ln mu" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.2fr) 84px 34px;padding-bottom:5px"><span>Schedule</span><span>Week</span><span>Used by</span><span>Valves</span><span></span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.2fr) 84px 34px"><div><div class="b">Living areas <span class="ch neu">default</span></div><div class="mu">Presets · 5 points a day · own Winter week</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:27%"></span><span class="com" style="width:10.4%"></span><span class="eco" style="width:33.4%"></span><span class="com" style="width:25%"></span><span class="eco" style="width:4.2%"></span></div><span>S–S</span><div><span class="eco" style="width:33.3%"></span><span class="com" style="width:62.5%"></span><span class="eco" style="width:4.2%"></span></div></div><div class="mu">Living room, Kitchen, Entrance, Study</div><div><span class="ch warn">Pending</span><div class="mu">1 valve silent</div></div><button aria-label="Options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.2fr) 84px 34px"><div><div class="b">Bedrooms</div><div class="mu">Presets · 4 points a day · child lock when away</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:25%"></span><span class="com" style="width:8%"></span><span class="eco" style="width:54%"></span><span class="com" style="width:9%"></span><span class="eco" style="width:4%"></span></div><span>S–S</span><div><span class="eco" style="width:31%"></span><span class="com" style="width:10%"></span><span class="eco" style="width:46%"></span><span class="com" style="width:9%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">Bedroom, Kids' room, Guest room</div><span class="ch ok">In sync</span><button aria-label="Options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.2fr) 84px 34px"><div><div class="b">Bathroom</div><div class="mu">Advanced · free temperatures · heats in Summer</div></div><div class="mini"><span>M–F</span><div><span class="eco" style="width:23%"></span><span class="com" style="width:12%"></span><span class="eco" style="width:49%"></span><span class="com" style="width:12%"></span><span class="eco" style="width:4%"></span></div><span>S–S</span><div><span class="eco" style="width:30%"></span><span class="com" style="width:16%"></span><span class="eco" style="width:36%"></span><span class="com" style="width:14%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">Bathroom</div><span class="ch ok">In sync</span><button aria-label="Options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.2fr) 84px 34px"><div><div class="b">Children</div><div class="mu">Presets · 3 points a day · ignores Away · Vacation 12°</div></div><div class="mini"><span>All</span><div><span class="eco" style="width:29%"></span><span class="com" style="width:58%"></span><span class="eco" style="width:13%"></span></div></div><div class="mu">Attic</div><span class="ch ok">In sync</span><button aria-label="Options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="ln last" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.2fr) 84px 34px"><div><div class="b">Old plan</div><div class="mu">Presets · 3 points a day</div></div><div class="mini"><span>All</span><div><span class="eco" style="width:29%"></span><span class="com" style="width:67%"></span><span class="eco" style="width:4%"></span></div></div><div class="mu">No room</div><span class="ch neu">Unused</span><button aria-label="Options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="row" style="margin-top:12px;align-items:flex-start">
+      <div class="menu"><div><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg> Edit</div><div>Rename</div><div>Duplicate</div><div>Assign to rooms…</div><div>Make default</div><hr><div class="t-mut"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg> Delete · used by 3 rooms</div></div>
+      <p class="mu" style="margin:0;max-width:40ch">The row menu (admin). Delete is refused while rooms use the schedule, as today; the menu says by how many.</p>
+    </div>
   </div></div>
 </section>
 
 <section id="schedule">
-  <h2>Schedule editor, presets</h2>
-  <p class="cap">Opened from the Schedules list. The default editor. Identical days are grouped into one bar. Tap a slot to edit its times and preset in the row below. Up to 6 set points per day.</p>
+  <h2>Schedule editor, presets <span class="plan">5b</span></h2>
+  <p class="cap">The default editor. Each row is a block of the schedule's week: days edited together. Tap a slot to edit it below; the day's options split days off or copy a day. At most 6 set points a day. A free temperature shows as Custom and opens in Advanced. Leaving with unsaved changes asks first.</p>
   <div class="frame"><div class="mock">
-    <div class="row" style="margin-bottom:12px"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:16px">Living areas</span><span class="mu">used by 4 rooms</span><span style="display:flex;gap:4px"><button class="on">Presets</button><button>Advanced</button></span><span style="margin-left:auto;display:flex;gap:6px"><span class="pill com">Comfort 20°</span><span class="pill eco">Eco 17°</span><span class="pill fro">Frost 7°</span></span></div>
-    <div class="row" style="margin-bottom:12px"><span class="mu">Week for</span><span style="display:flex;gap:4px;flex-wrap:wrap"><button class="on">Default</button><button>Winter</button><button>Autumn and spring</button><button>Summer</button></span><span class="mu" style="margin-left:auto">Running now: Default</span></div>
+    <div class="row" style="margin-bottom:12px"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:16px">Living areas</span><span class="mu">used by 4 rooms</span><span class="seg"><button class="on">Presets</button><button>Advanced</button></span><span style="margin-left:auto" class="seg"><span class="pill com">Comfort 20°</span><span class="pill eco">Eco 17°</span><span class="pill fro">Frost 7°</span></span></div>
+    <div class="row" style="margin-bottom:12px"><span class="mu">Week for</span><span class="seg"><button class="on">Default</button><button>Winter</button><button>Autumn and spring</button><button>Summer</button></span><span class="mu" style="margin-left:auto">Running now: Default (Autumn)</span></div>
     <div class="day" style="margin-bottom:2px"><span></span><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><span></span></div>
-    <div class="day"><span class="b">Mon–Fri</span><div class="bar"><span class="eco" style="width:27%">Eco</span><span class="com" style="width:10.4%;outline:2px solid var(--text-primary);outline-offset:-2px">Comfort</span><span class="eco" style="width:33.4%">Eco</span><span class="com" style="width:25%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Options for Monday to Friday" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="day"><span class="b">Sat–Sun</span><div class="bar"><span class="eco" style="width:33.3%">Eco</span><span class="com" style="width:62.5%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Options for Saturday and Sunday" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="tile row" style="margin:12px 0"><span class="mu">Selected slot · Mon–Fri</span><label style="font-size:13px">From <input type="text" value="06:30" style="width:64px" aria-label="Slot start"></label><label style="font-size:13px">to <input type="text" value="09:00" style="width:64px" aria-label="Slot end"></label><select aria-label="Preset"><option>Comfort 20°</option><option>Eco 17°</option><option>Frost 7°</option></select><button aria-label="Delete slot" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button></div>
-    <div class="row"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add slot</button><button>Ungroup days</button><button>Duplicate schedule</button><span class="mu" style="margin-left:auto">5 valves in 4 rooms · acknowledged 09:41</span><button>Save and sync</button></div>
-    <p class="mu" style="margin:12px 0 0">Presets show the house values. A room with its own preset temperatures uses those instead.</p>
+    <div class="day"><span class="b">Mon–Fri</span><div class="bar"><span class="eco" style="width:27%">Eco</span><span class="com" style="width:10.4%;outline:2px solid var(--text-primary);outline-offset:-2px">Comfort</span><span class="eco" style="width:33.4%">Eco</span><span class="com" style="width:25%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Day options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="day"><span class="b">Sat–Sun</span><div class="bar"><span class="eco" style="width:33.3%">Eco</span><span class="com" style="width:50%">Comfort</span><span class="fro" style="width:12.5%;border-left:1px dashed var(--border)">Custom 18.5°</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Day options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="tile row" style="margin:12px 0"><span class="mu">Selected slot · Mon–Fri</span><label style="font-size:13px">From <input type="text" value="06:30" class="w64" aria-label="Slot start"></label><label style="font-size:13px">to <input type="text" value="09:00" class="w64" aria-label="Slot end"></label><select aria-label="Preset"><option>Comfort 20°</option><option>Eco 17°</option><option>Frost 7°</option></select><button aria-label="Delete slot" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button></div>
+    <div class="row"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add slot</button><button>Split days…</button><button>Copy a day…</button><span class="mu" style="margin-left:auto">Unsaved · 2 changes</span><button>Discard</button><button class="on">Save and sync</button></div>
+    <div class="banner info" style="margin-top:12px"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg> After saving: 4 of 5 valves have the new week · Entrance is silent and will get it when heard</div>
   </div></div>
 </section>
 
 <section id="curve">
-  <h2>Schedule editor, Advanced</h2>
-  <p class="cap">The same schedule as free temperatures. Up to 6 draggable set points per day group, each a time and a temperature. Only the set points matter: the valve changes temperature at each one, and the curve between them is just a drawing.</p>
+  <h2>Schedule editor, Advanced <span class="plan">5b</span></h2>
+  <p class="cap">The same week as free temperatures. Up to 6 draggable set points per day block (snaps to 15 min and 0.5 °C), each also typed below. The valve switches at each point and holds until the next; the curve is only a drawing.</p>
   <div class="frame"><div class="mock">
-    <div class="row" style="margin-bottom:8px"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:16px">Bathroom</span><span class="mu">used by 1 room</span><span style="display:flex;gap:4px"><button>Presets</button><button class="on">Advanced</button></span><span style="display:flex;gap:4px;margin-left:auto"><button class="on">Mon–Fri</button><button>Sat–Sun</button></span><span class="mu">6 of 6 set points used</span></div>
-    <div class="row" style="margin-bottom:12px"><span class="mu">Week for</span><span style="display:flex;gap:4px;flex-wrap:wrap"><button class="on">Default</button><button>Winter</button><button>Autumn and spring</button><button>Summer</button></span><span class="mu" style="margin-left:auto">Running now: Default</span></div>
-    <svg viewBox="0 0 600 212" style="width:100%;display:block" role="img" aria-label="Temperature curve for Monday to Friday through six points: 17 degrees at midnight, 20 at 06:30, 17 at 09:00, 20.5 at 17:00, 19 at 21:00, 17 at 23:00">
+    <div class="row" style="margin-bottom:8px"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:16px">Bathroom</span><span class="mu">used by 1 room</span><span class="seg"><button>Presets</button><button class="on">Advanced</button></span><span class="seg" style="margin-left:auto"><button class="on">Mon–Fri</button><button>Sat–Sun</button></span><span class="mu">6 of 6 points</span></div>
+    <div class="row" style="margin-bottom:12px"><span class="mu">Week for</span><span class="seg"><button class="on">Default</button><button>Winter</button><button>Autumn and spring</button><button>Summer</button></span></div>
+    <svg viewBox="0 0 600 212" style="width:100%;display:block" role="img" aria-label="Temperature curve with six points">
       <rect x="40" y="20" width="540" height="160" fill="var(--surface-1)" rx="4"/>
-      <line x1="40" y1="80" x2="580" y2="80" stroke="var(--text-warning)" stroke-opacity="0.45" stroke-width="1"/><line x1="40" y1="140" x2="580" y2="140" stroke="var(--text-accent)" stroke-opacity="0.45" stroke-width="1"/>
+      <line x1="40" y1="80" x2="580" y2="80" stroke="var(--text-warning)" stroke-opacity="0.45"/><line x1="40" y1="140" x2="580" y2="140" stroke="var(--text-accent)" stroke-opacity="0.45"/>
       <text x="574" y="76" text-anchor="end" style="fill:var(--text-warning);font-size:11px">Comfort 20°</text><text x="574" y="154" text-anchor="end" style="fill:var(--text-accent);font-size:11px">Eco 17°</text>
       <text x="34" y="24" text-anchor="end" style="fill:var(--text-muted);font-size:11px">23°</text><text x="34" y="184" text-anchor="end" style="fill:var(--text-muted);font-size:11px">15°</text>
       <path d="M40,140 C113,140 113,80 186.25,80 C214,80 214,140 242.5,140 C332,140 332,70 422.5,70 C467,70 467,100 512.5,100 C535,100 535,140 557.5,140 L580,140" fill="none" stroke="var(--text-primary)" stroke-width="2.5"/>
@@ -265,151 +397,254 @@ footer{color:var(--text-muted);font-size:12px}
       <text x="422.5" y="54" text-anchor="middle" style="fill:var(--text-primary);font-size:12px;font-weight:500">17:00 · 20.5°</text>
       <text x="40" y="200" text-anchor="middle" style="fill:var(--text-muted);font-size:11px">00</text><text x="175" y="200" text-anchor="middle" style="fill:var(--text-muted);font-size:11px">06</text><text x="310" y="200" text-anchor="middle" style="fill:var(--text-muted);font-size:11px">12</text><text x="445" y="200" text-anchor="middle" style="fill:var(--text-muted);font-size:11px">18</text><text x="580" y="200" text-anchor="middle" style="fill:var(--text-muted);font-size:11px">24</text>
     </svg>
-    <p class="mu" style="margin:6px 0 12px 40px">The valve switches to each set point's temperature at its time and holds it until the next one.</p>
-    <div class="tile row"><span class="mu">Selected set point</span><label style="font-size:13px">Time <input type="text" value="17:00" style="width:64px" aria-label="Point time"></label><label style="font-size:13px">Temperature <input type="text" value="20.5" aria-label="Point temperature"> °C</label><select aria-label="Snap to preset"><option>Free temperature</option><option>Snap to Comfort</option><option>Snap to Eco</option><option>Snap to Frost</option></select><button aria-label="Delete set point" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button></div>
+    <div class="ln mu" style="grid-template-columns:60px 70px 90px minmax(0,1fr) 34px;padding-bottom:4px;margin-top:8px"><span>Time</span><span>°C</span><span>Snap</span><span></span><span></span></div>
+    <div class="ln" style="grid-template-columns:60px 70px 90px minmax(0,1fr) 34px"><span class="mu">00:00</span><span>17</span><span class="mu">Eco</span><span></span><span></span></div>
+    <div class="ln" style="grid-template-columns:60px 70px 90px minmax(0,1fr) 34px;background:var(--surface-1)"><input type="text" value="17:00" class="w64" aria-label="Time"><input type="text" value="20.5" aria-label="Temperature"><select aria-label="Snap"><option>Free</option><option>Comfort</option><option>Eco</option><option>Frost</option></select><span class="mu">selected</span><button aria-label="Delete" style="padding:3px 5px"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg></button></div>
+    <p class="mu" style="margin:6px 0 0">The 00:00 point is required and cannot be moved or deleted. Tap the plot to add a point while fewer than 6.</p>
   </div></div>
 </section>
 
 <section id="season-weeks">
-  <h2>Schedule, season overrides</h2>
-  <p class="cap">A schedule has a default week. Each season can use that week, have its own week, or be off. Here the Winter week of "Living areas" is being edited: longer Comfort than the default.</p>
+  <h2>Schedule, seasons and house modes <span class="plan">5b</span></h2>
+  <p class="cap">Each season can use the default week, have its own, or be off. Below the weeks, what the schedule's rooms do in Away and Vacation, and the schedule's child-lock policy. The year view shows the whole schedule at once.</p>
   <div class="frame"><div class="mock">
-    <div class="row" style="margin-bottom:12px"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:16px">Living areas</span><span class="mu">used by 4 rooms</span><span style="display:flex;gap:4px"><button class="on">Presets</button><button>Advanced</button></span></div>
-    <div class="row" style="margin-bottom:12px"><span class="mu">Week for</span><span style="display:flex;gap:4px;flex-wrap:wrap"><button>Default</button><button class="on">Winter</button><button>Autumn and spring</button><button>Summer</button></span><span class="mu" style="margin-left:auto">Running now: Default</span></div>
-    <div class="tile row" style="margin-bottom:12px"><label style="font-size:13px">In winter <select aria-label="Winter behaviour"><option>Use its own week</option><option>Use the default week</option><option>Heating off</option></select></label><button style="margin-left:auto">Copy from the default week</button></div>
+    <div class="row" style="margin-bottom:12px"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:16px">Living areas</span><span class="mu">used by 4 rooms</span><span class="seg"><button class="on">Presets</button><button>Advanced</button></span></div>
+    <div class="row" style="margin-bottom:12px"><span class="mu">Week for</span><span class="seg"><button>Default</button><button class="on">Winter</button><button>Autumn and spring</button><button>Summer</button></span></div>
+    <div class="tile row" style="margin-bottom:12px"><label style="font-size:13px">In Winter <select aria-label="Winter"><option>Its own week</option><option>The default week</option><option>Heating off</option></select></label><button style="margin-left:auto">Copy from the default week</button></div>
     <div class="day" style="margin-bottom:2px"><span></span><div class="axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div><span></span></div>
-    <div class="day"><span class="b">Mon–Fri</span><div class="bar"><span class="eco" style="width:25%">Eco</span><span class="com" style="width:70.8%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Options for Monday to Friday" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
-    <div class="day"><span class="b">Sat–Sun</span><div class="bar"><span class="eco" style="width:29.2%">Eco</span><span class="com" style="width:66.6%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Options for Saturday and Sunday" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="day"><span class="b">Mon–Fri</span><div class="bar"><span class="eco" style="width:25%">Eco</span><span class="com" style="width:70.8%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Day options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
+    <div class="day"><span class="b">Sat–Sun</span><div class="bar"><span class="eco" style="width:29.2%">Eco</span><span class="com" style="width:66.6%">Comfort</span><span class="eco" style="width:4.2%"></span></div><button aria-label="Day options" style="padding:4px 6px"><svg class="ic" aria-hidden="true"><use href="#i-dots"/></svg></button></div>
     <div class="sec">This schedule across the year</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr)"><span class="b">Winter</span><span>Own week</span><div class="mini"><span>M–F</span><div><span class="eco" style="width:25%"></span><span class="com" style="width:70.8%"></span><span class="eco" style="width:4.2%"></span></div><span>S–S</span><div><span class="eco" style="width:29.2%"></span><span class="com" style="width:66.6%"></span><span class="eco" style="width:4.2%"></span></div></div></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr)"><span class="b">Autumn and spring</span><span>Default week <span class="mu">· only when cold outside</span></span><div class="mini"><span>M–F</span><div><span class="eco" style="width:27%"></span><span class="com" style="width:10.4%"></span><span class="eco" style="width:33.4%"></span><span class="com" style="width:25%"></span><span class="eco" style="width:4.2%"></span></div><span>S–S</span><div><span class="eco" style="width:33.3%"></span><span class="com" style="width:62.5%"></span><span class="eco" style="width:4.2%"></span></div></div></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr)"><span class="b">Winter</span><span>Own week</span><div class="mini"><span>M–F</span><div><span class="eco" style="width:25%"></span><span class="com" style="width:70.8%"></span><span class="eco" style="width:4.2%"></span></div></div></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr)"><span class="b">Autumn and spring</span><span>Default week <span class="mu">· only when cold outside</span></span><div class="mini"><span>M–F</span><div><span class="eco" style="width:27%"></span><span class="com" style="width:10.4%"></span><span class="eco" style="width:33.4%"></span><span class="com" style="width:25%"></span><span class="eco" style="width:4.2%"></span></div></div></div>
     <div class="ln last" style="grid-template-columns:minmax(0,1fr) minmax(0,1.5fr) minmax(0,1.3fr)"><span class="b">Summer</span><span>Heating off</span><span class="mu">–</span></div>
-    <p class="mu" style="margin:12px 0 0">Choosing a week for Summer makes rooms on this schedule heat in summer too, and lets them turn the heat source on.</p>
+    <div class="sec">When the house is away</div>
+    <div class="two">
+      <label class="fld">In Away <select><option>Follow the house (Eco)</option><option>Keep the week</option><option>Eco</option><option>Frost</option><option>A temperature…</option></select></label>
+      <label class="fld">In Vacation <span class="row" style="gap:6px"><select><option>A temperature…</option><option>Follow the house (Frost)</option><option>Keep the week</option></select><input type="text" value="12" class="w40" aria-label="Vacation temperature"> °C</span></label>
+      <label class="fld">Child lock <select><option>House value (off)</option><option>Off</option><option>Always</option><option>When away</option></select></label>
+    </div>
+    <p class="mu" style="margin:12px 0 0">A week for Summer makes rooms on this schedule heat in Summer too, and call for heat. A room can still opt out of house modes on its own page.</p>
   </div></div>
 </section>
 
 <section id="seasons">
-  <h2>Seasons</h2>
-  <p class="cap">Top half of the Seasons and modes tab. The year as a strip of months with draggable season edges, and the autumn and spring rule next to its live reading. The date ranges shown are proposed defaults.</p>
+  <h2>Seasons <span class="plan">5c</span></h2>
+  <p class="cap">Top of the Seasons and modes tab. Forcing a season is for everyone (an HA select today); the dates and the outdoor rule are admin settings. Season edges drag by whole days; the strip shows today.</p>
   <div class="frame"><div class="mock">
-    <div class="row"><span class="b">Season</span><select aria-label="Season"><option>Automatic, by date</option><option>Force Winter</option><option>Force Autumn or Spring</option><option>Force Summer</option></select><span class="mu">Now: Autumn · heating allowed</span></div>
-    <div class="sec">Date ranges · drag the edges to change</div>
-    <div class="yr"><span class="eco">Jan</span><span class="eco">Feb</span><span class="com">Mar</span><span class="com">Apr</span><span class="com">May</span><span class="fro">Jun</span><span class="fro">Jul</span><span class="fro">Aug</span><span class="com">Sep</span><span class="com">Oct</span><span class="com" style="outline:2px solid var(--text-primary);outline-offset:-2px">Nov</span><span class="eco">Dec</span></div>
-    <div class="row mu" style="gap:14px;margin-top:8px"><span><span class="pill eco">Winter</span> always allowed</span><span><span class="pill com">Autumn and spring</span> only when cold outside</span><span><span class="pill fro">Summer</span> heating off</span></div>
-    <div class="sec">Autumn and spring rule</div>
+    <div class="row"><span class="b">Season</span><span class="seg"><button class="on">Auto</button><button>Winter</button><button>Autumn/Spring</button><button>Summer</button></span><span class="mu">Now: Autumn · heating allowed · next: Winter on 1 Dec</span></div>
+    <div class="sec">Date ranges · drag the edges <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
+    <div class="yr"><span class="eco">Jan</span><span class="eco">Feb</span><span class="com">Mar</span><span class="com">Apr</span><span class="com">May</span><span class="fro">Jun</span><span class="fro">Jul</span><span class="fro">Aug</span><span class="com">Sep</span><span class="com">Oct</span><span class="com">Nov</span><span class="eco" style="outline:2px solid var(--text-primary);outline-offset:-2px">Dec</span></div>
+    <div class="row mu" style="gap:14px;margin-top:8px"><span><span class="pill eco">Winter</span> from 1 Dec</span><span><span class="pill com">Autumn and spring</span> from 1 Mar, 1 Sep · when cold</span><span><span class="pill fro">Summer</span> from 1 Jun · off</span><button style="margin-left:auto">Add a change date</button></div>
+    <div class="sec">Autumn and spring rule <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
     <div style="display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:16px">
       <div style="display:flex;flex-direction:column;gap:10px">
-        <label class="fld">Outdoor source <select><option>weather.buienradar</option><option>sensor.outdoor_temperature</option></select></label>
+        <label class="fld">Outdoor source <span class="row" style="gap:6px"><span class="kbd">weather.home</span><button style="padding:3px 6px">Change…</button></span></label>
+        <label class="fld">Second source <span class="row" style="gap:6px"><span class="kbd">sensor.outdoor_temperature</span><button style="padding:3px 6px">Change…</button></span></label>
         <label class="fld">Allow heating below <span><input type="text" value="10" aria-label="Threshold"> °C</span></label>
-        <label class="fld">Measured as <select><option>Average of last 24 h</option><option>Lowest of last 24 h</option></select></label>
         <label class="fld">Turn off again above <span><input type="text" value="12" aria-label="Off threshold"> °C</span></label>
+        <label class="fld">Measured as <span class="row" style="gap:6px"><select><option>Average</option><option>Lowest</option></select> of the last <select><option>24 h</option><option>12 h</option><option>48 h</option></select></span></label>
+        <label class="fld">With no outdoor data <select><option>Keep the last verdict</option><option>Allow heating</option><option>No heating</option></select></label>
       </div>
-      <div class="tile"><div class="mu">Right now</div><div style="font-size:24px;font-weight:500">7.4°</div><div class="mu">24 h average · lowest 3.1°</div><div class="t-ok" style="font-size:13px;margin-top:6px"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg> Heating allowed since 2 Nov</div></div>
+      <div class="tile"><div class="mu">Right now</div><div style="font-size:24px;font-weight:500">7.4°</div><div class="mu">24 h average · lowest 3.1° · 96 samples</div><div class="t-ok" style="font-size:13px;margin-top:6px"><svg class="ic" aria-hidden="true"><use href="#i-check"/></svg> Heating allowed since 2 Nov</div></div>
     </div>
   </div></div>
 </section>
 
 <section id="modes">
-  <h2>House modes</h2>
-  <p class="cap">Lower half of the Seasons and modes tab. Who counts as home, which zones count, and how Away and Holiday start, what they do to the rooms, and how they end.</p>
+  <h2>House modes <span class="plan">5c</span></h2>
+  <p class="cap">Lower half of the tab. Forcing a mode and the vacation range are for everyone; the rest is admin. New since the November sketch: near-home zones, how a silent tracker counts, an end delay for Away, Vacation's end rule and a calendar.</p>
   <div class="frame"><div class="mock">
-    <div class="row"><span class="b">House mode</span><span style="display:flex;gap:4px"><button class="on">Home</button><button>Away</button><button>Holiday</button></span><span class="mu">Automatic · 2 of 2 home</span><label class="mu" style="margin-left:auto">A manual choice lasts <select aria-label="Manual mode lasts"><option>until I clear it</option><option>until someone arrives</option></select></label></div>
-    <div class="sec">Who counts as home · the house is occupied while anyone here is home</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 70px 30px"><span class="b">Parent 1</span><span class="mu">person</span><span class="ch ok">Home</span><button aria-label="Remove Parent 1" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 70px 30px"><span class="b">Parent 2</span><span class="mu">person</span><span class="ch ok">Home</span><button aria-label="Remove Parent 2" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 70px 30px"><span class="b">Hallway presence sensor</span><span class="mu">binary_sensor</span><span class="ch neu">Clear</span><button aria-label="Remove hallway presence sensor" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <div class="ln last" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 70px 30px"><div><div class="b">Guest mode</div><div class="mu">Keeps the house in Home while on</div></div><span class="mu">input_boolean</span><span class="ch neu">Off</span><button aria-label="Remove guest mode" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
-    <div class="row" style="margin-top:8px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add entity</button><span class="mu">People, device trackers, groups, presence sensors and toggles.</span></div>
-    <div class="sec">Zones</div>
+    <div class="row"><span class="b">House mode</span><span class="seg"><button class="on">Auto</button><button>Home</button><button>Away</button><button>Vacation</button></span><span class="mu">Home since 07:12 · 2 of 2 home</span><label class="mu" style="margin-left:auto">A forced mode lasts <select aria-label="Forced mode lasts"><option>until presence changes</option><option>until set back to Auto</option></select></label></div>
+    <div class="grp"><div class="gt"><svg class="ic" aria-hidden="true"><use href="#i-cal"/></svg> Vacation range · everyone</div>
+      <div class="row"><label style="font-size:13px">From <input type="text" placeholder="23 Dec 10:00" class="w110" aria-label="From"></label><label style="font-size:13px">until <input type="text" placeholder="2 Jan 16:00" class="w110" aria-label="Until"></label><button>Set</button><button>Clear</button><span class="mu" style="margin-left:auto">From the calendar: "Vacation in the mountains" 23 Dec – 2 Jan</span></div>
+    </div>
+    <div class="sec">Who counts as home · occupied while anyone here is home <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 84px 30px"><span class="b">Parent 1</span><span class="mu">person</span><span class="ch ok">Home</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 84px 30px"><span class="b">Parent 2</span><span class="mu">person</span><span class="ch info">Near home</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 84px 30px"><span class="b">Hallway presence</span><span class="mu">binary_sensor</span><span class="ch neu">Not reporting</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="ln last" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 84px 30px"><div><div class="b">Guest mode</div><div class="mu">keeps the house occupied while on</div></div><span class="mu">input_boolean</span><span class="ch neu">Off</span><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    <div class="row" style="margin-top:8px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add tracker</button><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add keep-home entity</button></div>
+    <div class="sec">Zones and silent trackers</div>
     <div class="two">
-      <label class="fld">Home zone <select><option>Home</option></select></label>
-      <label class="fld">Also counts as home <select><option>Near home</option><option>None</option></select></label>
-      <span></span><span class="mu">Arriving in this zone ends Away or Holiday early, so rooms warm up first.</span>
-      <label class="fld">If a tracker stops reporting <select><option>Count it as home</option><option>Count it as away</option></select></label>
+      <label class="fld">Home zones <span class="row" style="gap:6px"><span class="pill neu"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg> Home</span><button style="padding:3px 6px">Add</button></span></label>
+      <label class="fld">Near-home zones <span class="row" style="gap:6px"><span class="pill info"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg> Near home</span><button style="padding:3px 6px">Add</button></span></label>
+      <span class="mu">Being in a home zone counts as home.</span><span class="mu">Entering a near-home zone ends Away (and a Vacation that ends on arrival) early, so rooms warm up first.</span>
+      <label class="fld">A tracker that stops reporting <select><option>Is left out (today)</option><option>Counts as home</option><option>Counts as away</option></select></label>
     </div>
     <div class="sec">Away</div>
     <div class="two">
-      <label class="fld">Start when everyone has left for <select><option>30 minutes</option><option>10 minutes</option><option>1 hour</option></select></label>
-      <label class="fld">Rooms go to <select><option>Eco</option><option>Frost</option><option>A fixed temperature</option></select></label>
-      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox"> Never start between <input type="text" value="23:00" style="width:60px" aria-label="Quiet hours start"> and <input type="text" value="06:00" style="width:60px" aria-label="Quiet hours end"></label>
-      <label class="fld">End <select><option>As soon as anyone arrives</option><option>5 minutes after arrival</option></select></label>
-      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" checked> Notify with a "Cancel Away" button</label>
+      <label class="fld">Starts when empty for <span><input type="text" value="30" class="w40" aria-label="Delay"> min</span></label>
+      <label class="fld">Rooms go to <select><option>Eco</option><option>Frost</option><option>A temperature…</option></select></label>
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" checked> Never start between <input type="text" value="23:00" class="w64" aria-label="Quiet from"> and <input type="text" value="06:00" class="w64" aria-label="Quiet to"></label>
+      <label class="fld">Ends <select><option>On arrival</option><option>5 min after arrival</option><option>15 min after arrival</option></select></label>
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" checked> Notify when Away starts by itself</label>
+      <span></span>
     </div>
-    <div class="sec">Holiday</div>
+    <div class="sec">Vacation</div>
     <div class="two">
-      <label class="fld">Planned <span class="mu"><input type="text" placeholder="23 Dec 10:00" style="width:104px" aria-label="Holiday from"> to <input type="text" placeholder="2 Jan 16:00" style="width:104px" aria-label="Holiday until"></span></label>
-      <label class="fld">Rooms go to <select><option>Frost</option><option>Eco</option><option>A fixed temperature</option></select></label>
-      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" checked> Start by itself after Away for <select aria-label="Away duration before Holiday"><option>24 hours</option><option>48 hours</option></select></label>
-      <label class="fld">End <select><option>On the end date or when anyone arrives</option><option>Only when anyone arrives</option><option>Only on the end date</option></select></label>
-      <label class="fld">Calendar <select><option>None</option><option>calendar.family</option></select></label>
-      <label class="fld">Events titled <input type="text" value="Holiday" style="width:110px" aria-label="Calendar event title"></label>
+      <label class="fld">Rooms go to <select><option>Frost</option><option>Eco</option><option>A temperature…</option></select></label>
+      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox" checked> Starts after Away for <input type="text" value="24" class="w40" aria-label="Hours"> h</label>
+      <label class="fld">A planned range ends <select><option>On its end date (today)</option><option>On arrival</option><option>On its end date or on arrival</option></select></label>
+      <span></span>
+      <label class="fld">Calendar <span class="row" style="gap:6px"><span class="kbd">calendar.family</span><button style="padding:3px 6px">Change…</button></span></label>
+      <label class="fld">Events whose title has <input type="text" value="Vacation" class="w110" aria-label="Title text"></label>
     </div>
-    <p class="mu" style="margin:14px 0 0">Each room can opt out with "Follows house mode" in its room options.</p>
+    <p class="mu" style="margin:12px 0 0">The calendar is read every 30 minutes; an event in the next 14 days becomes the planned range unless one was set by hand. Each schedule says what its rooms do in Away and Vacation; a room can opt out on its page.</p>
+  </div></div>
+</section>
+
+<section id="settings">
+  <h2>House settings <span class="plan">5c</span></h2>
+  <p class="cap">Admin only, from the admin menu. Every house-wide value that no other page holds, so the YAML editor is never needed for normal use. Rooms and schedules can override most of these on their own pages. Rare keys fold under Advanced.</p>
+  <div class="frame"><div class="mock">
+    <div class="row"><svg class="ic mu" style="font-size:17px" aria-hidden="true"><use href="#i-back"/></svg><span class="b" style="font-size:17px">House settings</span><span class="mu" style="margin-left:auto">Revision 214</span><button class="on">Save</button></div>
+    <div class="grp"><div class="gt">Presets</div>
+      <div class="row" style="font-size:13px"><label>Comfort <input type="text" value="20" class="w40"> °C</label><label>Eco <input type="text" value="17" class="w40"> °C</label><label>Frost <input type="text" value="7" class="w40"> °C</label><label>Boost <input type="text" value="23" class="w40"> °C</label></div>
+    </div>
+    <div class="grp"><div class="gt">Changes and overrides</div>
+      <div class="two">
+        <label class="fld">A change ends <select><option>At the next change</option><option>After a set time</option><option>When cancelled</option></select></label>
+        <label class="fld">Set time <span><input type="text" value="2" class="w40"> h</span></label>
+        <label class="fld">Longest override <select><option>24 h</option><option>4 h</option><option>12 h</option><option>No limit</option></select></label>
+        <label class="fld">Change while away <select><option>Heats until its end</option><option>Is put back</option></select></label>
+      </div>
+    </div>
+    <div class="grp"><div class="gt">Windows (house defaults)</div>
+      <div class="two">
+        <label class="row" style="font-size:13px"><input type="checkbox" checked> Open windows turn heating down</label>
+        <label class="fld">While open <select><option>Frost heat</option><option>Valves off</option></select></label>
+        <label class="fld">Open after <span><input type="text" value="30" class="w40"> s</span></label>
+        <label class="fld">Closed after <span><input type="text" value="60" class="w40"> s</span></label>
+        <label class="fld">Limit <select><option>60 min</option><option>None</option></select></label>
+        <label class="fld">After the limit <select><option>Heat again</option><option>Stay down</option></select></label>
+        <label class="fld">Valves' own detection <select><option>Off where Heatmaster watches</option><option>Always off</option><option>Leave as is</option></select></label>
+        <label class="row" style="font-size:13px"><input type="checkbox" checked> Notify past the limit</label>
+      </div>
+    </div>
+    <div class="grp"><div class="gt">Notifications</div>
+      <div class="two">
+        <label class="row" style="font-size:13px"><input type="checkbox" checked> Notify about problems</label>
+        <label class="fld">After a problem lasts <span><input type="text" value="5" class="w40"> min</span></label>
+        <label class="fld">Push critical ones to <span class="row" style="gap:6px"><span class="pill neu">notify.mobile_app_phone_1</span><button style="padding:3px 6px">Add</button></span></label>
+        <span class="mu">Critical: bell and push. Error: bell. Warning: this page only.</span>
+      </div>
+    </div>
+    <div class="grp"><div class="gt">House</div>
+      <div class="two">
+        <label class="fld">Child lock <select><option>Off</option><option>Always</option><option>When away</option></select></label>
+        <label class="fld">Frost floor <span><input type="text" value="5" class="w40"> °C</span></label>
+        <label class="fld">Entity names in HA <select><option>English</option><option>Русский</option></select></label>
+        <label class="fld">Time zone <select><option>From Home Assistant (Europe/Amsterdam)</option></select></label>
+        <label class="row" style="font-size:13px"><input type="checkbox"> Hold all valve writes</label>
+      </div>
+    </div>
+    <div class="row" style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;font-size:13px"><svg class="ic mu" aria-hidden="true"><use href="#i-chev"/></svg><span>Advanced</span><span class="mu">temperature write every 5 min · sensors stale after 60 min · calls for heat 0.3° below target · valve running after 2 min · window temperature drop · contact unavailable after 30 min</span></div>
   </div></div>
 </section>
 
 <section id="heat">
-  <h2>Heat source</h2>
-  <p class="cap">The boiler or valve output: which entity, whether it's armed, which rooms are asking for heat and why, and when it ran in the last 24 hours. Timings stay folded under Advanced.</p>
+  <h2>Heat source <span class="plan">5d</span></h2>
+  <p class="cap">One block per heat network. Demand, today's run time and starts, armed or dry run, the 24-hour strip (demand above, output below, from Home Assistant's history), which rooms call and which are not counted and why. Arming is admin-only, as is everything under Settings.</p>
   <div class="frame"><div class="mock">
-    <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr))">
-      <div class="tile"><div class="mu">Heat request</div><div class="t-warn" style="font-size:20px;font-weight:500"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> On</div><div class="mu">for 14 min · 3 rooms asking</div></div>
+    <div class="row"><span class="b" style="font-size:16px">Main house</span><span class="ch ok">Armed</span><span class="mu">2 outputs · 7 rooms</span><button style="margin-left:auto">Disarm</button></div>
+    <div class="tiles" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-top:10px">
+      <div class="tile"><div class="mu">Heat demand</div><div class="t-warn" style="font-size:20px;font-weight:500"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> On</div><div class="mu">since 10:06 · 3 rooms calling, 1 needed</div></div>
       <div class="tile"><div class="mu">Today</div><div style="font-size:20px;font-weight:500">3 h 40 min</div><div class="mu">on · 6 starts</div></div>
-      <div class="tile"><div class="mu">Output</div><div style="font-size:20px;font-weight:500">Dry run</div><div class="mu">computed only, nothing switched</div></div>
+      <div class="tile"><div class="mu">Outputs</div><div style="font-size:20px;font-weight:500">On</div><div class="mu">boiler_main on · pump on</div></div>
     </div>
-    <div class="sec">Output</div>
-    <div class="two">
-      <label class="fld">Entity <select><option>input_boolean.heatmaster_test</option><option>switch.valve_water_supply</option><option>None</option></select></label>
-      <label class="fld">Ask for heat when <span><input type="text" value="1" style="width:40px" aria-label="Rooms needed"> room or more asks</span></label>
-      <label class="row" style="gap:6px;font-size:13px"><input type="checkbox"> Inverted (on means closed)</label>
-      <div class="row" style="font-size:13px;flex-wrap:nowrap"><button style="white-space:nowrap">Arm output</button><span class="mu">Admins only. Until armed, Heatmaster never switches it.</span></div>
-    </div>
-    <div class="sec">Rooms asking for heat now</div>
-    <div class="ln" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span class="b">Living room</span><span>19.6° / 20°</span><span class="mu">0.4° below target</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span class="b">Attic</span><span>16.5° / 19°</span><span class="mu">2.5° below target · valve reports heating</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span class="b">Bathroom</span><span>18.2° / 21°</span><span class="mu">2.8° below target · valve reports heating</span></div>
-    <div class="ln t-mut" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span>Bedroom</span><span>17.1° / off</span><span style="font-size:12px">Not counted · window open</span></div>
-    <div class="ln last t-mut" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span>Pantry</span><span>15.2° / 17°</span><span style="font-size:12px">Not counted · heat request ignored for this room</span></div>
     <div class="sec">Last 24 hours</div>
-    <div class="strip"><span style="left:26%;width:6%"></span><span style="left:34%;width:3%"></span><span style="left:70%;width:9%"></span><span style="left:82%;width:4%"></span><span style="left:92%;width:2%"></span><span style="left:97%;width:3%"></span></div>
-    <div class="axis" style="margin-top:2px"><span>10:00 yesterday</span><span>22:00</span><span>now</span></div>
-    <div class="row" style="border-top:1px solid var(--border);margin-top:16px;padding-top:12px;font-size:13px"><svg class="ic mu" aria-hidden="true"><use href="#i-chev"/></svg><span>Advanced</span><span class="mu">delay 30 s · min on 5 min · min off 5 min · max on 6 h · if data is missing for 15 min: turn on in heating season</span></div>
+    <div class="tl"><span>Demand</span><div class="strip"><span class="d" style="left:25%;width:8%"></span><span class="d" style="left:34%;width:4%"></span><span class="d" style="left:69%;width:11%"></span><span class="d" style="left:82%;width:5%"></span><span class="d" style="left:91%;width:9%"></span></div><span>Output</span><div class="strip"><span class="o" style="left:26%;width:7%"></span><span class="o" style="left:34.5%;width:3.5%"></span><span class="o" style="left:70%;width:10%"></span><span class="o" style="left:82.5%;width:4.5%"></span><span class="o" style="left:91.5%;width:8.5%"></span></div><span></span><div class="axis"><span>10:00 yesterday</span><span>22:00</span><span>now</span></div></div>
+    <div class="sec">Rooms calling for heat</div>
+    <div class="ln" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span class="b">Living room</span><span>19.6° / 20°</span><span class="mu">0.4° below target</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span class="b">Bathroom</span><span>18.2° / 21°</span><span class="mu">2.8° below target · valve running</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span class="b">Study</span><span>4.6° / 17°</span><span class="mu t-bad">below the frost floor</span></div>
+    <div class="sec">Not counted</div>
+    <div class="ln t-mut" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span>Bedroom</span><span>17.1° / 7°</span><span style="font-size:12px">window open</span></div>
+    <div class="ln last t-mut" style="grid-template-columns:minmax(0,1fr) 110px minmax(0,1.6fr)"><span>Pantry</span><span>15.2° / 17°</span><span style="font-size:12px">its call is only shown</span></div>
+    <div class="grp"><div class="gt">Settings <span class="lkn"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> Admins only</span></div>
+      <div class="ln" style="grid-template-columns:minmax(0,1.6fr) 120px 30px"><span class="kbd">input_boolean.boiler_main</span><label class="row" style="gap:6px;font-size:13px"><input type="checkbox"> Inverted</label><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="ln last" style="grid-template-columns:minmax(0,1.6fr) 120px 30px"><span class="kbd">switch.heating_pump</span><label class="row" style="gap:6px;font-size:13px"><input type="checkbox"> Inverted</label><button aria-label="Remove" style="padding:2px 5px"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+      <div class="row" style="margin:8px 0"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add output</button><label class="fld" style="margin-left:auto">Calls needed <input type="text" value="1" class="w40"></label></div>
+      <div class="row" style="font-size:13px"><svg class="ic mu" aria-hidden="true"><use href="#i-chev"/></svg><span>Advanced</span><span class="mu">on after 30 s · min on 5 min · min off 5 min · max on 6 h · fail-safe after 120 min of stale data</span></div>
+    </div>
+    <div class="row" style="border-top:1px solid var(--border);margin-top:18px;padding-top:12px"><span class="b" style="font-size:16px">Garage wing</span><span class="ch neu">Dry run</span><span class="mu">not armed · nothing is switched · 2 rooms · idle since 08:40</span><button style="margin-left:auto">Arm…</button></div>
+    <div class="row" style="margin-top:12px"><button><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Add heat network</button><span class="mu">Rooms and valves pick their network on the room page.</span></div>
   </div></div>
 </section>
 
 <section id="health">
-  <h2>Health</h2>
-  <p class="cap">The same problems Home Assistant shows under Repairs, with a fix button where one makes sense, followed by one row per valve.</p>
+  <h2>Health <span class="plan">5d</span></h2>
+  <p class="cap">The problem list (the same one behind the HA notifications), worst first, each with where to go and, when the core knows one, a fix. Then every valve, every contact with a battery, and valves waiting to join. Fixes are admin-only.</p>
   <div class="frame"><div class="mock">
-    <div class="row"><span class="b">Open problems</span><span class="mu">same list as Settings, Repairs · each clears itself when fixed</span></div>
-    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-bad" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Entrance valve is offline</div><div class="mu">Error · last seen yesterday 22:42 · schedule change waiting</div></div><button>Open room</button></div>
-    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-warn" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Bathroom is heating but not warming</div><div class="mu">Warning · valve heating 70 min, room up 0.1°</div></div><button>Open room</button></div>
-    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-warn" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Mancave valve fell back to its own sensor</div><div class="mu">Warning · after rejoining the network at 03:12</div></div><button>Switch back</button></div>
-    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-warn" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Living room shelf sensor is stale</div><div class="mu">Warning · no reading for 3 h · left out of the average</div></div><button>Open room</button></div>
-    <div class="ln last" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-warn" style="font-size:17px" aria-hidden="true"><use href="#i-batt"/></svg><div><div class="b">Bathroom window sensor battery low</div><div class="mu">Warning · 8%</div></div><span></span></div>
+    <div class="row"><span class="b">Open problems</span><span class="mu">4 · each clears itself when fixed · critical and error ones are also sent to HA</span></div>
+    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-bad" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Entrance valve is silent</div><div class="mu">Error · not heard since 22:42 yesterday · its week is waiting</div></div><span class="row" style="gap:6px"><button>Open room</button><button><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg> Ask it to report</button></span></div>
+    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-bad" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Mancave valve is on its own sensor</div><div class="mu">Error · since 03:12 · the room temperature was resent</div></div><span class="row" style="gap:6px"><button>Open room</button><button><svg class="ic" aria-hidden="true"><use href="#i-wrench"/></svg> Send temperature now</button></span></div>
+    <div class="ln" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-warn" style="font-size:17px" aria-hidden="true"><use href="#i-alert"/></svg><div><div class="b">Bathroom is not warming</div><div class="mu">Warning · valve running 70 min, room up 0.1°</div></div><button>Open room</button></div>
+    <div class="ln last" style="grid-template-columns:22px minmax(0,1fr) auto"><svg class="ic t-warn" style="font-size:17px" aria-hidden="true"><use href="#i-batt"/></svg><div><div class="b">Living room bay window battery low</div><div class="mu">Warning · 14%</div></div><button>Open room</button></div>
     <div class="sec">Valves</div>
-    <div class="ln mu" style="grid-template-columns:minmax(0,1.5fr) 58px 76px minmax(0,1fr) 72px 52px;padding-bottom:4px"><span>Valve</span><span>Battery</span><span>Last seen</span><span>Reads from</span><span>Schedule</span><span>Clock</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 58px 76px minmax(0,1fr) 72px 52px"><div><div class="b">Living room · window</div><div class="mu">TRV-ZBT · fw 1.1.0</div></div><span>78%</span><span class="mu">4 min</span><span>Room sensor</span><span class="ch ok">In sync</span><span class="mu">OK</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 58px 76px minmax(0,1fr) 72px 52px"><div><div class="b">Living room · vertical</div><div class="mu">TRVZB · fw 1.4.4</div></div><span>41%</span><span class="mu">4 min</span><span>Room sensor</span><span class="ch ok">In sync</span><span class="mu">OK</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 58px 76px minmax(0,1fr) 72px 52px"><div><div class="b">Mancave</div><div class="mu">TRVZB · fw 1.4.4</div></div><span>66%</span><span class="mu">2 min</span><span class="t-warn">Own sensor</span><span class="ch ok">In sync</span><span class="mu">OK</span></div>
-    <div class="ln" style="grid-template-columns:minmax(0,1.5fr) 58px 76px minmax(0,1fr) 72px 52px"><div><div class="b">Bathroom</div><div class="mu">TRVZB · fw 1.4.4</div></div><span>53%</span><span class="mu">1 min</span><span>Room sensor</span><span class="ch ok">In sync</span><span class="t-warn">+6 min</span></div>
-    <div class="ln last" style="grid-template-columns:minmax(0,1.5fr) 58px 76px minmax(0,1fr) 72px 52px"><div><div class="b">Entrance</div><div class="mu">TRV-ZBT · fw 1.1.0</div></div><span class="mu">–</span><span class="t-bad">11 h</span><span class="mu">–</span><span class="ch warn">Pending</span><span class="mu">–</span></div>
-    <div class="row" style="margin-top:14px"><button>Resync all valves</button><button>Download diagnostics</button></div>
+    <div class="ln mu" style="grid-template-columns:minmax(0,1.4fr) 52px 64px minmax(0,1fr) minmax(0,1.2fr) 64px;padding-bottom:4px"><span>Valve</span><span>Battery</span><span>Heard</span><span>Reads from</span><span>Sync</span><span>Clock</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) 52px 64px minmax(0,1fr) minmax(0,1.2fr) 64px"><div><div class="b">Living room · window</div><div class="mu">TRV-ZBT · fw 1.1.0</div></div><span>78%</span><span class="mu">4 min</span><span>Room</span><span class="ch ok">In sync</span><span class="mu">OK</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) 52px 64px minmax(0,1fr) minmax(0,1.2fr) 64px"><div><div class="b">Living room · vertical</div><div class="mu">TRVZB · fw 1.4.4</div></div><span>41%</span><span class="mu">1 min</span><span>Room</span><div><span class="ch warn">Pending</span><div class="mu">waiting for write budget</div></div><span class="mu">OK</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) 52px 64px minmax(0,1fr) minmax(0,1.2fr) 64px"><div><div class="b">Mancave</div><div class="mu">TRVZB · fw 1.4.4</div></div><span>66%</span><span class="mu">2 min</span><span class="t-bad">Own sensor</span><span class="ch ok">In sync</span><span class="t-warn">missed 2</span></div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) 52px 64px minmax(0,1fr) minmax(0,1.2fr) 64px"><div><div class="b">Bathroom</div><div class="mu">TRVZB · fw 1.4.4</div></div><span class="t-warn">18%</span><span class="mu">1 min</span><span>Room</span><span class="ch ok">In sync</span><span class="mu">OK</span></div>
+    <div class="ln last" style="grid-template-columns:minmax(0,1.4fr) 52px 64px minmax(0,1fr) minmax(0,1.2fr) 64px"><div><div class="b">Entrance</div><div class="mu">TRV-ZBT · fw 1.1.0</div></div><span class="mu">–</span><span class="t-bad">11 h</span><span class="mu">–</span><div><span class="ch warn">Pending</span><div class="mu">valve silent</div></div><span class="mu">–</span></div>
+    <div class="sec">Contacts with a battery</div>
+    <div class="ln" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 60px 64px"><span class="b">Bay window</span><span class="mu">Living room</span><span class="t-warn">14%</span><span class="mu">Closed</span></div>
+    <div class="ln last" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) 60px 64px"><span class="b">Garden door</span><span class="mu">Living room</span><span>90%</span><span class="mu">Closed</span></div>
+    <div class="sec">Waiting to join and other valves</div>
+    <div class="ln last" style="grid-template-columns:minmax(0,1.4fr) minmax(0,1.4fr) auto"><div><div class="b">0x00124b00aabbccdd</div><div class="mu">TRVZB · in no HA area</div></div><span class="mu">Put it in an area to make it part of a room.</span><button>Add to a room…</button></div>
+    <div class="row" style="margin-top:14px"><button><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg> Resync all valves</button><button><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg> Download diagnostics</button></div>
   </div></div>
 </section>
 
-<section id="card">
-  <h2>Room card</h2>
-  <p class="cap">The card family members use on a normal dashboard. Change the target, boost, choose when the change ends, or cancel it. One line says what happens next.</p>
-  <div class="frame"><div class="mock free"><div class="stage">
-    <div class="card">
-      <div class="row" style="gap:8px"><span class="b">Kids' room</span><svg class="ic mu" role="img" aria-label="Child lock on"><use href="#i-lock"/></svg><span class="ch warn" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Heating</span></div>
-      <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 0 6px"><button class="round" aria-label="Lower target"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><div style="text-align:center"><div style="font-size:32px;font-weight:500;line-height:1.1">22°</div><div class="mu">now 19.8°</div></div><button class="round" aria-label="Raise target"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
-      <div style="font-size:13px;text-align:center;margin-bottom:12px">Override until 18:00, then Eco 17°</div>
-      <div style="display:flex;gap:6px"><button style="flex:1">Boost</button><select aria-label="Override ends" style="flex:1.4;min-width:0"><option>Until next slot</option><option>For 2 hours</option><option>Until a time…</option><option>Until I cancel</option></select><button aria-label="Cancel override"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+<section id="admin">
+  <h2>Admin menu and YAML editor <span class="plan">5a</span></h2>
+  <p class="cap">The gear in the header, for admins only. The YAML editor is today's, unchanged (Preview, Apply). Until plan 5d lands, the classic page stays here so nothing the old page did is lost.</p>
+  <div class="frame"><div class="mock free"><div class="row" style="align-items:flex-start;gap:20px">
+    <div class="menu"><div><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg> House settings</div><div><svg class="ic" aria-hidden="true"><use href="#i-edit"/></svg> Edit config as YAML</div><div>Changed in Home Assistant <span class="ch neu" style="margin-left:auto">2</span></div><div>Unused room entries <span class="ch neu" style="margin-left:auto">1</span></div><div><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg> Diagnostics</div><hr><div>Release writes</div><div>Page language: English</div><div class="t-mut">Classic page (until 5d)</div></div>
+    <div style="flex:1;min-width:260px;display:flex;flex-direction:column;gap:8px">
+      <div class="row"><span class="b">Config as YAML</span><span class="mu">revision 214</span></div>
+      <textarea rows="9" aria-label="Config">version: 3
+settings:
+  timezone: Europe/Amsterdam
+  hold_writes: false
+schedules:
+  - id: living_areas
+    name: Living areas
+    week:
+      - days: weekdays
+        temperature: { "00:00": eco, "06:30": comfort, "09:00": eco }</textarea>
+      <div class="row"><button>Preview</button><button class="on">Apply</button><label class="row mu" style="gap:4px"><input type="checkbox"> Overwrite an unreadable file</label></div>
     </div>
   </div></div></div>
 </section>
 
-<footer>Heatmaster design sketches · 14 November 2026 · sample data only</footer>
+<section id="conflict">
+  <h2>Saving, refusals and conflicts <span class="plan">5a</span></h2>
+  <p class="cap">How every admin form behaves. A refusal shows beside the field it names. If someone else changed the config meanwhile (another admin, a family member's select, an HA label), the form re-applies its own change when it touched other fields; when it touched the same field, it shows the new value and keeps the form open. A family member who tries a locked action never gets this far: the control is disabled, and the server refuses it too.</p>
+  <div class="frame"><div class="mock">
+    <div class="banner bad"><svg class="ic" aria-hidden="true"><use href="#i-alert"/></svg> Not saved. One value was refused.</div>
+    <label class="fld" style="margin-top:10px">Override limits <span><input type="text" value="16" aria-label="Lowest"> to <input type="text" value="40" style="border-color:var(--text-danger)" aria-label="Highest"> °C</span></label>
+    <div class="mu t-bad" style="text-align:right">Above the valves' range (5–35 °C).</div>
+    <div class="banner warn" style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg> Changed elsewhere while you edited: Parent 2 set this room's child lock to "Always". Your other changes were kept. <button style="margin-left:auto">Keep theirs</button><button>Use mine</button></div>
+    <div class="banner info" style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg> You are viewing as family. Setup and settings are read-only; ask an admin to change them.</div>
+    <div class="banner neu" style="margin-top:14px"><svg class="ic" aria-hidden="true"><use href="#i-off"/></svg> Connection lost. Values may be old; reconnecting…</div>
+  </div></div>
+</section>
+
+<section id="card">
+  <h2>Room card <span class="plan">next phase</span></h2>
+  <p class="cap">Not part of plans 5a–5d. The card family members use on a normal HA dashboard, built later from the panel's quick-change parts. Unchanged from November except the end choices, which match the quick change.</p>
+  <div class="frame"><div class="mock free"><div class="stage">
+    <div class="card">
+      <div class="row" style="gap:8px"><span class="b">Kids' room</span><svg class="ic mu" role="img" aria-label="Child lock on"><use href="#i-lock"/></svg><span class="ch warn" style="margin-left:auto"><svg class="ic" aria-hidden="true"><use href="#i-flame"/></svg> Heating</span></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 0 6px"><button class="round" aria-label="Lower target"><svg class="ic" aria-hidden="true"><use href="#i-minus"/></svg></button><div style="text-align:center"><div style="font-size:32px;font-weight:500;line-height:1.1">22°</div><div class="mu">now 19.8°</div></div><button class="round" aria-label="Raise target"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button></div>
+      <div style="font-size:13px;text-align:center;margin-bottom:12px">22° until 18:00, then Eco 17°</div>
+      <div style="display:flex;gap:6px"><button style="flex:1">Boost</button><select aria-label="Ends" style="flex:1.4;min-width:0"><option>Next change</option><option>For 2 h</option><option>Until a time…</option><option>Until I cancel</option></select><button aria-label="Resume schedule"><svg class="ic" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    </div>
+  </div></div></div>
+</section>
+
+<footer>Heatmaster panel sketches · redrawn 14 December 2026 from the sketches of 14 November 2026 · sample data only</footer>
 </div>
