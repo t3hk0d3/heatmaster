@@ -24,7 +24,6 @@ import {
   configToRaw,
   describeValue,
   entityIdOf,
-  exportBucket,
   findProfile,
   forgetValve as coreForgetValve,
   houseModeCommand as coreHouseModeCommand,
@@ -134,13 +133,13 @@ import {
   type LabelScope,
 } from "./label-sync.ts";
 import { createNoticeSender } from "./notice-sender.ts";
-import type {
-  ConfigStore,
-  LedgerStore,
-  PacingStamps,
-  PacingStore,
-  ThermostatStore,
-} from "./stores.ts";
+import {
+  createPacingSaver,
+  pacingFreeAsks,
+  pacingStamps,
+  type PacingInputs,
+} from "./pacing-saves.ts";
+import type { ConfigStore, LedgerStore, PacingStore, ThermostatStore } from "./stores.ts";
 import type { DeviceInfo, RawEvent, Transport } from "./transport.ts";
 import { noticeText } from "./views.ts";
 
@@ -789,12 +788,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   /**
    * The write budget. `buckets` is what a valve with no memory starts with: the stamps known for
    * the valves, and the stamp of a valve with none (full, or empty after a file that could not be
-   * read). `persisted` is what `pacing.json` holds, undefined when it holds nothing usable.
+   * read). `pacingSaver` keeps what `pacing.json` holds and saves it.
    * `pacingUnreadableUntil` keeps the problem shown while the made-up empty buckets refill.
    */
-  type PacingFile = Readonly<{ stamps: PacingStamps; freeAsks: PacingStamps }>;
   let buckets: BucketStart = { stamps: new Map(), fallback: 0, freeAsks: new Map() };
-  let persisted: PacingFile | undefined = { stamps: new Map(), freeAsks: new Map() };
+  const pacingSaver = createPacingSaver(deps.pacingStore, log);
   let pacingUnreadableUntil: number | undefined;
   /** The error of the last timed or event tick, while it keeps failing; undefined once one runs. */
   let tickError: string | undefined;
@@ -1767,93 +1765,6 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   }
 
   /**
-   * The free asks made in the last `REFILL_MS`, by valve, so that a restart loop gets at most one
-   * per valve in that time. A valve with no memory yet keeps the one known of it while configured;
-   * after a file that could not be read every configured valve counts as asked at the start.
-   */
-  function pacingFreeAsks(memory: Memory, nowMs: number): PacingStamps {
-    const kinds = currentMemberships();
-    const recent = (at: number | undefined): at is number =>
-      at !== undefined && nowMs - at < REFILL_MS;
-    const configured = (valveId: string): boolean => {
-      const kind = kinds.get(valveId);
-      return kind === "managed" || kind === "releasing" || kind === "frozen";
-    };
-    const next = new Map<string, number>();
-    for (const [valveId, vm] of memory.valves) {
-      if (recent(vm.freeAskAt)) next.set(valveId, Math.min(vm.freeAskAt, nowMs));
-    }
-    // As for the buckets: with an unreadable config nothing known is dropped.
-    for (const [valveId, at] of buckets.freeAsks ?? new Map<string, number>()) {
-      if (next.has(valveId) || memory.valves.has(valveId) || !recent(at)) continue;
-      if (configState !== "ok" || configured(valveId)) next.set(valveId, Math.min(at, nowMs));
-    }
-    const fallback = buckets.freeAskFallback;
-    if (recent(fallback)) {
-      for (const valveId of kinds.keys()) {
-        if (next.has(valveId) || memory.valves.has(valveId)) continue;
-        if (configState !== "ok" || configured(valveId))
-          next.set(valveId, Math.min(fallback, nowMs));
-      }
-    }
-    return next;
-  }
-
-  /** The buckets that are not full, by valve: a full bucket has no entry. */
-  function pacingStamps(memory: Memory, nowMs: number): PacingStamps {
-    const kinds = currentMemberships();
-    const next = new Map<string, number>();
-    for (const [valveId, vm] of memory.valves) {
-      const stamp = exportBucket(vm, nowMs);
-      if (stamp > nowMs) next.set(valveId, stamp);
-    }
-    // A valve that has no memory yet (its device is not listed yet) keeps what was known of it,
-    // while it is configured; with an unreadable config nothing is dropped.
-    for (const [valveId, stamp] of buckets.stamps) {
-      if (next.has(valveId) || stamp <= nowMs) continue;
-      const kind = kinds.get(valveId);
-      const configured = kind === "managed" || kind === "releasing" || kind === "frozen";
-      if (configState !== "ok" || configured) {
-        next.set(valveId, Math.min(stamp, nowMs + BUCKET * REFILL_MS));
-      }
-    }
-    // After a file that could not be read the starting buckets are empty, and the file must say
-    // so for every configured valve, also those not listed yet: a rewrite as "all full" would
-    // fail open at the next restart.
-    if (buckets.fallback > nowMs) {
-      const emptyAt = Math.min(buckets.fallback, nowMs + BUCKET * REFILL_MS);
-      for (const [valveId, kind] of kinds) {
-        const configured = kind === "managed" || kind === "releasing" || kind === "frozen";
-        if (!next.has(valveId) && (configured || configState !== "ok")) next.set(valveId, emptyAt);
-      }
-    }
-    return next;
-  }
-
-  /**
-   * Saves the buckets when one of them changed. A failure is logged and shown as a problem; the
-   * next tick tries again.
-   */
-  async function savePacing(memory: Memory, nowMs: number): Promise<void> {
-    const next = pacingStamps(memory, nowMs);
-    const freeAsks = pacingFreeAsks(memory, nowMs);
-    buckets = { ...buckets, stamps: next, freeAsks };
-    const same = (a: PacingStamps | undefined, b: PacingStamps): boolean =>
-      a?.size === b.size && [...b].every(([valveId, stamp]) => a.get(valveId) === stamp);
-    if (same(persisted?.stamps, next) && same(persisted?.freeAsks, freeAsks)) return;
-    try {
-      await deps.pacingStore.save(next, freeAsks);
-      persisted = { stamps: next, freeAsks };
-      storeFailed.pacing = false;
-    } catch (error) {
-      if (storeFailed.pacing !== true) {
-        log.error("saving the write budget failed", { error: errorText(error) });
-      }
-      storeFailed.pacing = true;
-    }
-  }
-
-  /**
    * A save of the config made by `tick` holds the real config, not the world's with the hold forced
    * on after a failed `setHold(true)` or a network forced disarmed (D25): what is forced is the
    * world's, and is saved only by its own change.
@@ -1894,8 +1805,19 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     inbox = { ...inbox, memory: result.memory };
     const previous = lastTick;
     // The budget is saved before anything is sent: a crash after a send never loses a charge.
+    // The buckets take the new stamps before the save is awaited: a direct ask may read them.
     const outcome = await execute(result.effects, false, {
-      before: () => savePacing(result.memory, nowMs),
+      before: async () => {
+        const pacing: PacingInputs = {
+          memory: result.memory,
+          buckets,
+          kinds: currentMemberships(),
+          configState,
+          nowMs,
+        };
+        buckets = { ...buckets, stamps: pacingStamps(pacing), freeAsks: pacingFreeAsks(pacing) };
+        await pacingSaver.save(pacing);
+      },
       start: world.memory,
     });
     // R20: the room statuses, the season and the house mode show the committed state; a state
@@ -2068,9 +1990,9 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   }
 
   function storeProblems(): Problem[] {
-    return STORE_NAMES.filter((name) => storeFailed[name] === true).map((name) =>
-      problemStoreWriteFailed(name),
-    );
+    const failed = (name: StoreName): boolean =>
+      name === "pacing" ? pacingSaver.failed() : storeFailed[name] === true;
+    return STORE_NAMES.filter(failed).map((name) => problemStoreWriteFailed(name));
   }
 
   /** The label problems Home Assistant shows, while the house is live and the config readable. */
@@ -2420,7 +2342,9 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         freeAsks: pacing.freeAsks,
         ...(unreadable ? { freeAskFallback: startedAt } : {}),
       };
-      persisted = unreadable ? undefined : { stamps: pacing.stamps, freeAsks: pacing.freeAsks };
+      pacingSaver.seed(
+        unreadable ? undefined : { stamps: pacing.stamps, freeAsks: pacing.freeAsks },
+      );
       pacingUnreadableUntil = unreadable ? emptyAt : undefined;
       if (unreadable) log.error("the saved write budget cannot be read; every valve starts empty");
       // R10: while the room states cannot be read, no mode or setpoint is written.
