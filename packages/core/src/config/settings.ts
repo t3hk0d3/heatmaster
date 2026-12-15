@@ -6,7 +6,7 @@ import {
   DEFAULT_WINDOW_SETTINGS,
   MANUAL_CHANGES,
 } from "../model.ts";
-import type { ChildLockPolicy, EndRule, Settings } from "../model.ts";
+import type { ChildLockPolicy, EndRule, Language, Settings } from "../model.ts";
 import { heatTimingToRaw, parseHeatDemand, parseHeatOutputDefaults } from "./heat.ts";
 import type { RawHeatDemand, RawHeatOutputDefaults } from "./heat.ts";
 import { houseModesToRaw, parseHouseModes } from "./house-modes.ts";
@@ -43,7 +43,7 @@ export type RawSettings = Readonly<{
   sensor_stale_min?: number;
   hold_writes?: boolean;
   timezone?: string;
-  language?: "en" | "ru";
+  language?: Language;
   override_end?: EndRule;
   /** Whole minutes. */
   override_duration_min?: number;

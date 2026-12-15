@@ -112,6 +112,10 @@ export type OutdoorMethod = "average" | "min";
 export type OutdoorFallback = "on" | "off" | "keep";
 export type SeasonOffAction = "frost_heat" | "off";
 export type WindowEnd = "fixed" | "stopped_falling";
+/** A language of entity names, notices and the status page. */
+export type Language = "en" | "ru";
+export const LANGUAGES: readonly Language[] = ["en", "ru"];
+
 export type AfterLimit = "heat" | "stay";
 export type ManualChange = "resume_heating" | "ignore";
 export type ValveDetection = "off_when_watched" | "always_off" | "leave";
@@ -385,7 +389,7 @@ export type Settings = Readonly<{
   /** The house's IANA time zone name; `undefined` leaves the choice to the server. */
   timezone: string | undefined;
   /** The language of entity names. */
-  language: "en" | "ru";
+  language: Language;
   /** How a manual change ends in a room whose entry does not say. */
   overrideEnd: EndRule;
   /** Milliseconds; how long a `timer` override lasts in a room whose entry does not say. */

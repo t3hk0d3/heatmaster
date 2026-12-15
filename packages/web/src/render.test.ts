@@ -15,6 +15,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { edited, loaded, previewed, refused, request } from "./editor.ts";
 import { DICTIONARIES, translator } from "./i18n.ts";
+import type { Language } from "./i18n.ts";
 import {
   formatTemperature,
   renderConfigUnreadable,
@@ -1412,7 +1413,7 @@ describe("render", () => {
     });
     /** 2026-11-23 18:00 in the viewer's zone. */
     const NOW = new Date(2026, 10, 23, 18, 0).getTime();
-    const lineOf = (season: SeasonView | undefined, language: "en" | "ru" = "en") =>
+    const lineOf = (season: SeasonView | undefined, language: Language = "en") =>
       renderHeader(
         stateView(season === undefined ? {} : { season }),
         "live",
@@ -1516,7 +1517,7 @@ describe("render", () => {
     const NOW = Date.UTC(2026, 11, 2, 12, 0);
     const AT_0940 = Date.UTC(2026, 11, 2, 8, 40);
     const UNTIL = Date.UTC(2026, 11, 27, 17, 0);
-    const header = (house: HouseView | undefined, language: "en" | "ru" = "en") =>
+    const header = (house: HouseView | undefined, language: Language = "en") =>
       renderHeader(
         stateView(house === undefined ? {} : { houseMode: house }),
         "live",
@@ -1524,7 +1525,7 @@ describe("render", () => {
         translator(language),
         NOW,
       );
-    const lineOf = (house: HouseView | undefined, language: "en" | "ru" = "en") =>
+    const lineOf = (house: HouseView | undefined, language: Language = "en") =>
       header(house, language).querySelector(".house-mode")?.textContent;
     describe("With home and two home", () => {
       it('shows "Home · 2 home (by presence)"', () => {
@@ -1671,7 +1672,7 @@ describe("render", () => {
     const lineOf = (
       hold: HouseHoldView | undefined,
       house?: HouseView,
-      language: "en" | "ru" = "en",
+      language: Language = "en",
     ) =>
       renderRooms(
         stateView({
@@ -1746,7 +1747,7 @@ describe("render", () => {
   });
 
   describe("renderRooms child lock line", () => {
-    const lineOf = (room: Partial<RoomView>, language: "en" | "ru" = "en"): string | undefined =>
+    const lineOf = (room: Partial<RoomView>, language: Language = "en"): string | undefined =>
       renderRooms(
         stateView({ rooms: [roomView(room)] }),
         language,

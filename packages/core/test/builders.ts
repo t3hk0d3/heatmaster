@@ -30,7 +30,9 @@ import {
   DEFAULT_SEASON_SETTINGS,
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
+  LANGUAGES,
 } from "../src/model.ts";
+import type { Language } from "../src/model.ts";
 import type { PresenceInput, PresenceVerdict, TrackerReading } from "../src/presence.ts";
 import type {
   Config,
@@ -469,7 +471,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         timezone: fc.option(fc.constantFrom("Europe/Amsterdam", "UTC", "America/New_York"), {
           nil: undefined,
         }),
-        language: fc.constantFrom<"en" | "ru">("en", "ru"),
+        language: fc.constantFrom<Language>(...LANGUAGES),
         overrideEnd: endRule,
         overrideDurationMs: fc.integer({ min: 15, max: 1440 }).map((n) => n * 60_000),
         window: arbWindowSettings,

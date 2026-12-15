@@ -1,7 +1,8 @@
+import type { Language } from "@heatmaster/core";
 import { en } from "./i18n/en.ts";
 import { ru } from "./i18n/ru.ts";
 
-export type Language = "en" | "ru";
+export type { Language };
 export const LANGUAGE_KEY = "heatmaster.language";
 
 export type TextKey = keyof typeof en;

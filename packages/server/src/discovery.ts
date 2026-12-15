@@ -14,26 +14,22 @@ import {
   houseHoldValue,
   seasonHoldValue,
   type ChildLockPolicy,
-  type EndRule,
   type HeatNetworkView,
   type HouseChoice,
   type HouseView,
-  type ManualChange,
   type PlannedVacation,
   type ProblemView,
   type RoomChoice,
   type RoomView,
   type SeasonChoice,
-  type SeasonOffAction,
   type SeasonView,
   type StateView,
   type SyncState,
   type ThermostatCommand,
-  type WindowAction,
-  type WindowEnd,
 } from "@heatmaster/core";
 import { consoleErrorLog, type ErrorLog } from "./errors.ts";
 import { STATUS_OFFLINE, STATUS_ONLINE, STATUS_TOPIC, type MqttClient } from "./mqtt.ts";
+import { TEXTS, type EntityTexts } from "./texts/texts.ts";
 
 export const DISCOVERY_NODE = "heatmaster";
 export const HA_STATUS_TOPIC = "homeassistant/status";
@@ -85,173 +81,6 @@ const VACATION_TEXT =
   /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}) [-–—] (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/u;
 const VACATION_TEXT_MAX = 64;
 const HOUR_MS = 60 * 60 * 1000;
-
-export type EntityTexts = Readonly<{
-  temperature: string;
-  problem: string;
-  target: string;
-  sync: string;
-  problemCount: string;
-  held: string;
-  stopWriting: string;
-  roomModel: string;
-  thermostat: string;
-  schedule: string;
-  /** The name of the select that sets how an override ends. */
-  overrideEnd: string;
-  /** The select's options, one text per end rule. */
-  overrideEndOptions: Readonly<Record<EndRule, string>>;
-  /** The window entities' names. */
-  window: string;
-  windowEnabled: string;
-  windowTemperature: string;
-  windowAction: string;
-  windowEnd: string;
-  windowLimit: string;
-  windowManualChange: string;
-  /** The window selects' options: one text per value; the limit's are `WINDOW_LIMIT_CHOICES_MS` and then none. */
-  windowActionOptions: Readonly<Record<WindowAction, string>>;
-  windowEndOptions: Readonly<Record<WindowEnd, string>>;
-  windowLimitOptions: readonly string[];
-  windowManualChangeOptions: Readonly<Record<ManualChange, string>>;
-  /** The season entities' names (the Heatmaster device's four, then the room's two selects). */
-  season: string;
-  activeSeason: string;
-  heatingAllowed: string;
-  outdoorTemperature: string;
-  seasonOffAction: string;
-  seasonManualChange: string;
-  /** The Season select's options; the room's manual-change select reuses `windowManualChangeOptions`. */
-  seasonOptions: Readonly<Record<SeasonChoice, string>>;
-  seasonOffActionOptions: Readonly<Record<SeasonOffAction, string>>;
-  /** The house entities' names (the Heatmaster device's four, then the room's select). */
-  houseMode: string;
-  houseModeState: string;
-  occupied: string;
-  vacation: string;
-  houseManualChange: string;
-  /** The House mode select's options; the room's select reuses `windowManualChangeOptions`. */
-  houseModeOptions: Readonly<Record<HouseChoice, string>>;
-  /** The heat networks' sensor and the room's. */
-  heatDemand: string;
-  heatRequest: string;
-  /** The name of the house's and the room's child-lock selects. */
-  childLock: string;
-  /** Their options; only the room's has `default`. */
-  childLockOptions: Readonly<Record<ChildLockPolicy | "default", string>>;
-}>;
-
-export const ENTITY_TEXTS: Readonly<Record<"en" | "ru", EntityTexts>> = {
-  en: {
-    temperature: "Temperature",
-    problem: "Problem",
-    target: "Target temperature",
-    sync: "Sync",
-    problemCount: "Problems",
-    held: "Writes held",
-    stopWriting: "Stop writing",
-    roomModel: "Room",
-    thermostat: "Thermostat",
-    schedule: "Schedule",
-    overrideEnd: "Override ends",
-    overrideEndOptions: {
-      next_change: "Next schedule change",
-      timer: "For a set time",
-      manual: "Until cancelled",
-    },
-    window: "Window",
-    windowEnabled: "Open-window mode",
-    windowTemperature: "Detect by temperature drop",
-    windowAction: "Window action",
-    windowEnd: "Window end",
-    windowLimit: "Window limit",
-    windowManualChange: "Manual change during window",
-    windowActionOptions: { frost_heat: "Frost heat", off: "Valves off" },
-    windowEndOptions: { fixed: "After a set time", stopped_falling: "Stopped falling" },
-    windowLimitOptions: ["30 min", "1 h", "2 h", "4 h", "8 h", "none"],
-    windowManualChangeOptions: { resume_heating: "Resume heating", ignore: "Ignore" },
-    season: "Season",
-    activeSeason: "Active season",
-    heatingAllowed: "Heating allowed",
-    outdoorTemperature: "Outdoor temperature",
-    seasonOffAction: "Season off action",
-    seasonManualChange: "Change while season off",
-    seasonOptions: {
-      auto: "Auto",
-      winter: "Winter",
-      autumn_spring: "Autumn/Spring",
-      summer: "Summer",
-    },
-    seasonOffActionOptions: { frost_heat: "Frost heat", off: "Valves off" },
-    houseMode: "House mode",
-    houseModeState: "House mode",
-    occupied: "Occupied",
-    vacation: "Vacation",
-    houseManualChange: "Change while away",
-    houseModeOptions: { auto: "Auto", home: "Home", away: "Away", vacation: "Vacation" },
-    heatDemand: "Heat demand",
-    heatRequest: "Heat request",
-    childLock: "Child lock",
-    childLockOptions: {
-      default: "Default",
-      off: "Off",
-      always: "Always",
-      when_away: "When away",
-    },
-  },
-  ru: {
-    temperature: "Температура",
-    problem: "Проблема",
-    target: "Целевая температура",
-    sync: "Синхронизация",
-    problemCount: "Проблемы",
-    held: "Запись остановлена",
-    stopWriting: "Остановить запись",
-    roomModel: "Комната",
-    thermostat: "Термостат",
-    schedule: "Расписание",
-    overrideEnd: "Конец ручной настройки",
-    overrideEndOptions: {
-      next_change: "До смены по расписанию",
-      timer: "На заданное время",
-      manual: "До отмены",
-    },
-    window: "Окно",
-    windowEnabled: "Режим открытого окна",
-    windowTemperature: "Определять по падению температуры",
-    windowAction: "Действие при открытом окне",
-    windowEnd: "Конец режима окна",
-    windowLimit: "Предел времени окна",
-    windowManualChange: "Ручное изменение при открытом окне",
-    windowActionOptions: { frost_heat: "Защита от мороза", off: "Клапаны выключены" },
-    windowEndOptions: { fixed: "Через заданное время", stopped_falling: "Падение прекратилось" },
-    windowLimitOptions: ["30 мин", "1 ч", "2 ч", "4 ч", "8 ч", "нет"],
-    windowManualChangeOptions: { resume_heating: "Вернуть отопление", ignore: "Игнорировать" },
-    season: "Сезон",
-    activeSeason: "Активный сезон",
-    heatingAllowed: "Отопление разрешено",
-    outdoorTemperature: "Уличная температура",
-    seasonOffAction: "Действие вне сезона",
-    seasonManualChange: "Ручное изменение вне сезона",
-    seasonOptions: { auto: "Авто", winter: "Зима", autumn_spring: "Осень/весна", summer: "Лето" },
-    seasonOffActionOptions: { frost_heat: "Защита от мороза", off: "Клапаны выключены" },
-    houseMode: "Режим дома",
-    houseModeState: "Режим дома",
-    occupied: "Присутствие",
-    vacation: "Отпуск",
-    houseManualChange: "Ручное изменение в отсутствие",
-    houseModeOptions: { auto: "Авто", home: "Дома", away: "Нет дома", vacation: "Отпуск" },
-    heatDemand: "Потребность в тепле",
-    heatRequest: "Запрос тепла",
-    childLock: "Защита от детей",
-    childLockOptions: {
-      default: "По умолчанию",
-      off: "Выкл.",
-      always: "Всегда",
-      when_away: "Когда никого нет",
-    },
-  },
-};
 
 export type DiscoveryOptions = Readonly<{ prefix: string; version: string }>;
 
@@ -824,7 +653,7 @@ export function configMessages(
   state: StateView,
   options: DiscoveryOptions,
 ): ReadonlyMap<string, string> {
-  const texts = ENTITY_TEXTS[state.language];
+  const texts = TEXTS[state.language].entities;
   const messages = new Map<string, string>();
   messages.set(systemConfigTopic(options.prefix), systemConfig(texts, options));
   if (state.configState !== "ok") return messages;
@@ -926,7 +755,7 @@ function originText(room: RoomView, state: StateView): string | null {
 /** The part of a room's state message that belongs to its thermostat (R14). */
 function thermostatPayload(room: RoomView, state: StateView): Record<string, unknown> {
   const thermostat = room.thermostat;
-  const texts = ENTITY_TEXTS[state.language];
+  const texts = TEXTS[state.language].entities;
   return {
     mode: thermostat === undefined ? null : MODES[thermostat.kind],
     preset: thermostat?.preset ?? "none",
@@ -1090,17 +919,17 @@ export function stateMessages(state: StateView): ReadonlyMap<string, string> {
   if (state.season !== undefined) {
     messages.set(
       SEASON_TOPIC,
-      JSON.stringify(seasonPayload(state.season, ENTITY_TEXTS[state.language])),
+      JSON.stringify(seasonPayload(state.season, TEXTS[state.language].entities)),
     );
   }
   if (state.houseMode !== undefined) {
     messages.set(
       HOUSE_TOPIC,
-      JSON.stringify(housePayload(state.houseMode, ENTITY_TEXTS[state.language], state.timeZone)),
+      JSON.stringify(housePayload(state.houseMode, TEXTS[state.language].entities, state.timeZone)),
     );
   }
   if (state.childLock !== undefined) {
-    const { childLockOptions } = ENTITY_TEXTS[state.language];
+    const { childLockOptions } = TEXTS[state.language].entities;
     messages.set(CHILD_LOCK_TOPIC, JSON.stringify({ select: childLockOptions[state.childLock] }));
   }
   messages.set(
@@ -1305,7 +1134,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         return schedule === undefined ? undefined : { kind: "schedule", scheduleId: schedule.id };
       }
       case "override_end": {
-        const options = ENTITY_TEXTS[state.language].overrideEndOptions;
+        const options = TEXTS[state.language].entities.overrideEndOptions;
         const rule = END_RULES.find((candidate) => options[candidate] === text);
         return rule === undefined ? undefined : { kind: "override_end", rule };
       }
@@ -1315,17 +1144,17 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
         return { kind: what, on: text === "ON" };
       }
       case "window_action": {
-        const options = ENTITY_TEXTS[state.language].windowActionOptions;
+        const options = TEXTS[state.language].entities.windowActionOptions;
         const action = WINDOW_ACTIONS.find((candidate) => options[candidate] === text);
         return action === undefined ? undefined : { kind: "window_action", action };
       }
       case "window_end": {
-        const options = ENTITY_TEXTS[state.language].windowEndOptions;
+        const options = TEXTS[state.language].entities.windowEndOptions;
         const end = WINDOW_ENDS.find((candidate) => options[candidate] === text);
         return end === undefined ? undefined : { kind: "window_end", end };
       }
       case "window_limit": {
-        const options = ENTITY_TEXTS[state.language].windowLimitOptions;
+        const options = TEXTS[state.language].entities.windowLimitOptions;
         const index = options.indexOf(text);
         if (index < 0) return undefined;
         return { kind: "window_limit", limitMs: WINDOW_LIMIT_CHOICES_MS[index] };
@@ -1333,17 +1162,17 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
       case "window_manual_change":
       case "season_manual_change":
       case "house_manual_change": {
-        const options = ENTITY_TEXTS[state.language].windowManualChangeOptions;
+        const options = TEXTS[state.language].entities.windowManualChangeOptions;
         const manualChange = MANUAL_CHANGES.find((candidate) => options[candidate] === text);
         return manualChange === undefined ? undefined : { kind: what, manualChange };
       }
       case "season_off_action": {
-        const options = ENTITY_TEXTS[state.language].seasonOffActionOptions;
+        const options = TEXTS[state.language].entities.seasonOffActionOptions;
         const action = SEASON_OFF_ACTIONS.find((candidate) => options[candidate] === text);
         return action === undefined ? undefined : { kind: "season_off_action", action };
       }
       case "child_lock": {
-        const options = ENTITY_TEXTS[state.language].childLockOptions;
+        const options = TEXTS[state.language].entities.childLockOptions;
         const choice = CHILD_LOCK_CHOICES.find((candidate) => options[candidate] === text);
         if (choice === undefined) return undefined;
         return { kind: "child_lock", policy: choice === "default" ? undefined : choice };
@@ -1405,7 +1234,7 @@ export function createDiscovery(deps: DiscoveryDeps): Discovery {
   ): (topic: string, payload: Buffer, retained: boolean) => void {
     return (topic, payload, retained) => {
       const text = payload.toString("utf8");
-      const options = latest === undefined ? undefined : optionsOf(ENTITY_TEXTS[latest.language]);
+      const options = latest === undefined ? undefined : optionsOf(TEXTS[latest.language].entities);
       const choice = choices.find((candidate) => options?.[candidate] === text);
       if (retained || choice === undefined) {
         warn(`a ${what} command was ignored`, { topic, payload: text, retained });

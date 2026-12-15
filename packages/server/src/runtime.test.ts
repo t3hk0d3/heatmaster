@@ -22,6 +22,7 @@ import {
 } from "@heatmaster/core";
 import type {
   AreaMembership,
+  Language,
   AreaRoom,
   Binding,
   Effect,
@@ -1041,7 +1042,7 @@ const SITTER_REF = "ha:input_boolean.sitter";
  * sitter's switch), with the Away notice on when `notify`.
  */
 function houseSeed(
-  options: Readonly<{ notify?: boolean; language?: "en" | "ru"; keepHome?: boolean }> = {},
+  options: Readonly<{ notify?: boolean; language?: Language; keepHome?: boolean }> = {},
 ): Seed {
   const config = raw();
   const document = {

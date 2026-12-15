@@ -37,6 +37,7 @@ export {
   VALVE_DETECTIONS,
   WEEKDAYS,
   WINDOW_ACTIONS,
+  LANGUAGES,
   WINDOW_ENDS,
   WINDOW_LIMIT_CHOICES_MS,
   contactId,
@@ -45,6 +46,7 @@ export {
   windowTargetCelsius,
 } from "./model.ts";
 export type {
+  Language,
   AbsenceMode,
   AfterLimit,
   AwaySettings,

@@ -66,6 +66,7 @@ import {
 } from "@heatmaster/core";
 import type {
   AreaMembership,
+  Language,
   Binding,
   BucketStart,
   ChangeOptions,
@@ -139,6 +140,7 @@ import type {
   PacingStore,
   ThermostatStore,
 } from "./stores.ts";
+import { TEXTS } from "./texts/texts.ts";
 import type { DeviceInfo, RawEvent, Transport } from "./transport.ts";
 import { noticeText } from "./views.ts";
 
@@ -260,7 +262,7 @@ export type Snapshot = Readonly<{
   ledgerReadable: boolean;
   originalsCopyRecords: number;
   held: boolean;
-  language: "en" | "ru";
+  language: Language;
   timeZone: string;
   tickedAt: number | undefined;
   rooms: readonly RoomSnapshot[];
@@ -686,52 +688,18 @@ function noticeId(roomId: string): string {
 export const AWAY_NOTICE_ID = "heatmaster_away";
 
 /** The title and text of the Away notice (H14), in the entity language. */
-export function awayNotice(language: "en" | "ru"): Readonly<{ title: string; message: string }> {
-  if (language === "ru") {
-    return {
-      title: "Никого нет дома",
-      message:
-        "Все ушли. Комнаты переведены на температуру «Нет дома». Чтобы отменить, выберите режим «Дома».",
-    };
-  }
-  return {
-    title: "Away",
-    message:
-      "Everyone has left. Rooms are lowered to the Away target. Set House mode to Home to cancel.",
-  };
-}
-
-/** A limit as the notice says it: whole hours as `2 h` (`2 ч`), else minutes. */
-function limitText(limitMs: number, language: "en" | "ru"): string {
-  const minutes = Math.round(limitMs / 60000);
-  const hours = minutes % 60 === 0;
-  const count = String(hours ? minutes / 60 : minutes);
-  if (language === "ru") return `${count} ${hours ? "ч" : "мин"}`;
-  return `${count} ${hours ? "h" : "min"}`;
+export function awayNotice(language: Language): Readonly<{ title: string; message: string }> {
+  return TEXTS[language].away;
 }
 
 /** The title and text of a room's window-limit notification, in the entity language. */
 export function windowNotice(
-  language: "en" | "ru",
+  language: Language,
   roomName: string,
   limitMs: number,
   afterLimit: "heat" | "stay",
 ): Readonly<{ title: string; message: string }> {
-  const limit = limitText(limitMs, language);
-  if (language === "ru") {
-    return {
-      title: `Окно открыто: ${roomName}`,
-      message: `Окно открыто уже ${limit}: ${roomName}; ${
-        afterLimit === "stay" ? "защита от замерзания сохранена" : "отопление снова включено"
-      }.`,
-    };
-  }
-  return {
-    title: `Window open in ${roomName}`,
-    message: `A window has been open for ${limit} in ${roomName}; ${
-      afterLimit === "stay" ? "freeze protection kept" : "heating resumed"
-    }.`,
-  };
+  return TEXTS[language].windowNotice(roomName, limitMs, afterLimit);
 }
 
 function entityOf(ref: string): string | undefined {

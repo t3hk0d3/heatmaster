@@ -1,6 +1,7 @@
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS } from "@heatmaster/core";
 import type {
   ChildLockPolicy,
+  Language,
   HeatNetworkView,
   HeatRequestView,
   HouseChoice,
@@ -21,7 +22,6 @@ import { startFakeZ2m, type FakeZ2m } from "../test/fake-z2m.ts";
 import {
   CHILD_LOCK_COMMAND_TOPIC,
   CHILD_LOCK_TOPIC,
-  ENTITY_TEXTS,
   HOUSE_MODE_COMMAND_TOPIC,
   HOUSE_TOPIC,
   PRESS_TOPIC,
@@ -46,6 +46,7 @@ import {
   type DiscoveryOptions,
 } from "./discovery.ts";
 import { systemClock } from "./clock.ts";
+import { TEXTS } from "./texts/texts.ts";
 import { createMqttClient, type MqttEvent, type MqttState } from "./mqtt.ts";
 
 const OPTIONS: DiscoveryOptions = { prefix: "homeassistant", version: "1.2.3" };
@@ -237,14 +238,14 @@ describe("discovery", () => {
         const config = parse(
           configMessages(view({ language }), OPTIONS).get(roomConfigTopic("homeassistant", "a")),
         );
-        it(`target is named "${ENTITY_TEXTS[language].target}"`, () => {
-          expect(config.components.target.name).toBe(ENTITY_TEXTS[language].target);
+        it(`target is named "${TEXTS[language].entities.target}"`, () => {
+          expect(config.components.target.name).toBe(TEXTS[language].entities.target);
         });
-        it(`sync is named "${ENTITY_TEXTS[language].sync}"`, () => {
-          expect(config.components.sync.name).toBe(ENTITY_TEXTS[language].sync);
+        it(`sync is named "${TEXTS[language].entities.sync}"`, () => {
+          expect(config.components.sync.name).toBe(TEXTS[language].entities.sync);
         });
         it("every room component is named from the language's texts", () => {
-          const texts = ENTITY_TEXTS[language];
+          const texts = TEXTS[language].entities;
           const names = Object.fromEntries(
             Object.entries<Config>(config.components).map(([key, component]) => [
               key,
@@ -274,7 +275,7 @@ describe("discovery", () => {
           });
         });
         it("every system component is named from the language's texts", () => {
-          const texts = ENTITY_TEXTS[language];
+          const texts = TEXTS[language].entities;
           const system = parse(
             configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")),
           );
@@ -300,8 +301,8 @@ describe("discovery", () => {
             child_lock: texts.childLock,
           });
         });
-        it(`the device model is "${ENTITY_TEXTS[language].roomModel}"`, () => {
-          expect(config.device.model).toBe(ENTITY_TEXTS[language].roomModel);
+        it(`the device model is "${TEXTS[language].entities.roomModel}"`, () => {
+          expect(config.device.model).toBe(TEXTS[language].entities.roomModel);
         });
       });
     }
@@ -623,7 +624,7 @@ describe("discovery", () => {
   });
 
   describe("configMessages (windows)", () => {
-    const configOf = (language: "en" | "ru" = "en"): Config =>
+    const configOf = (language: Language = "en"): Config =>
       parse(
         configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
           roomConfigTopic("homeassistant", "a"),
@@ -674,7 +675,7 @@ describe("discovery", () => {
       });
       it("adds the four selects with their options in the entity language", () => {
         for (const language of ["en", "ru"] as const) {
-          const texts = ENTITY_TEXTS[language];
+          const texts = TEXTS[language].entities;
           const components = configOf(language).components;
           expect(components.window_action.options).toEqual([
             texts.windowActionOptions.frost_heat,
@@ -690,7 +691,7 @@ describe("discovery", () => {
             texts.windowManualChangeOptions.ignore,
           ]);
         }
-        expect(ENTITY_TEXTS.en.windowLimitOptions).toEqual([
+        expect(TEXTS.en.entities.windowLimitOptions).toEqual([
           "30 min",
           "1 h",
           "2 h",
@@ -834,7 +835,7 @@ describe("discovery", () => {
 
   describe("configMessages (seasons)", () => {
     describe("For the system device", () => {
-      const components = (language: "en" | "ru" = "en"): Config =>
+      const components = (language: Language = "en"): Config =>
         parse(configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")))
           .components;
       it("adds the Season select with the four options and its command topic", () => {
@@ -908,7 +909,7 @@ describe("discovery", () => {
       });
     });
     describe("For a managed room", () => {
-      const components = (language: "en" | "ru" = "en"): Config =>
+      const components = (language: Language = "en"): Config =>
         parse(
           configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
             roomConfigTopic("homeassistant", "a"),
@@ -1080,7 +1081,7 @@ describe("discovery", () => {
 
   describe("configMessages (house modes)", () => {
     describe("For the system device", () => {
-      const components = (language: "en" | "ru" = "en"): Config =>
+      const components = (language: Language = "en"): Config =>
         parse(configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")))
           .components;
       it("adds the House mode select with the four options and its command topic", () => {
@@ -1169,7 +1170,7 @@ describe("discovery", () => {
       });
     });
     describe("For a managed room", () => {
-      const components = (language: "en" | "ru" = "en"): Config =>
+      const components = (language: Language = "en"): Config =>
         parse(
           configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
             roomConfigTopic("homeassistant", "a"),
@@ -1313,13 +1314,13 @@ describe("discovery", () => {
   });
 
   describe("config payloads", () => {
-    const roomSelect = (language: "en" | "ru" = "en"): Config =>
+    const roomSelect = (language: Language = "en"): Config =>
       parse(
         configMessages(view({ language, rooms: [room("a")] }), OPTIONS).get(
           roomConfigTopic("homeassistant", "a"),
         ),
       ).components.child_lock;
-    const houseSelect = (language: "en" | "ru" = "en"): Config =>
+    const houseSelect = (language: Language = "en"): Config =>
       parse(configMessages(view({ language }), OPTIONS).get(systemConfigTopic("homeassistant")))
         .components.child_lock;
     describe("With a room", () => {
@@ -2448,7 +2449,7 @@ describe("discovery (createDiscovery)", () => {
   });
 
   describe("season command", () => {
-    async function ready(language: "en" | "ru" = "en") {
+    async function ready(language: Language = "en") {
       const seasonChoice = vi.fn<(choice: SeasonChoice) => Promise<unknown>>(() =>
         Promise.resolve(),
       );

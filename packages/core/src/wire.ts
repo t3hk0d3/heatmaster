@@ -9,6 +9,7 @@ import type { HeatOutputReading, HeatOutputReason } from "./heat-output.ts";
 import type { UnplacedReason } from "./house.ts";
 import type { HouseReason } from "./house-mode.ts";
 import type { PendingReason } from "./join.ts";
+import type { Language } from "./model.ts";
 import type { ConfigState, HaChangeKind, Membership } from "./ledger.ts";
 import type {
   AbsenceMode,
@@ -354,7 +355,7 @@ export type StateView = Readonly<{
   ledgerReadable: boolean;
   originalsCopyRecords: number;
   held: boolean;
-  language: "en" | "ru";
+  language: Language;
   timeZone: string;
   links: Readonly<Record<string, boolean>>;
   transportFaults: Readonly<Record<string, string>>;

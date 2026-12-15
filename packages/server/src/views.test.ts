@@ -10,6 +10,7 @@ import type {
   ChangePlan,
   DeviceState,
   HouseStatus,
+  Language,
   PlannedWrite,
   HeatNetworkStatus,
   Problem,
@@ -25,7 +26,8 @@ import type {
   SensorSnapshot,
   Snapshot,
 } from "./runtime.ts";
-import { NOTICE_TEXTS, noticeText, planView, stateView } from "./views.ts";
+import { TEXTS } from "./texts/texts.ts";
+import { noticeText, planView, stateView } from "./views.ts";
 
 const A = "z2m:0xa1";
 const B = "z2m:0xb2";
@@ -1167,14 +1169,14 @@ describe("views", () => {
       severity: "error",
       data,
     });
-    const named = (language: "en" | "ru"): Snapshot =>
+    const named = (language: Language): Snapshot =>
       snapshot({ language, devices: [device(A, { name: "Hall valve" })] });
 
     describe("With each ProblemKind", () => {
       it("has an en and a ru title and description", () => {
         for (const language of ["en", "ru"] as const) {
           for (const kind of KINDS) {
-            const words = NOTICE_TEXTS[language][kind];
+            const words = TEXTS[language].notices[kind];
             expect(words.title, `${language} ${kind}`).not.toBe("");
             expect(words.description, `${language} ${kind}`).not.toBe("");
           }
@@ -1183,8 +1185,8 @@ describe("views", () => {
 
       it("has the same data places in en and ru", () => {
         for (const kind of KINDS) {
-          expect(places(NOTICE_TEXTS.ru[kind].description), kind).toEqual(
-            places(NOTICE_TEXTS.en[kind].description),
+          expect(places(TEXTS.ru.notices[kind].description), kind).toEqual(
+            places(TEXTS.en.notices[kind].description),
           );
         }
       });
@@ -1193,13 +1195,13 @@ describe("views", () => {
     describe("With a valve problem", () => {
       it('the title is "Heatmaster: " and the kind\'s title', () => {
         expect(noticeText(valveProblem({ battery: "8" }), named("en")).title).toBe(
-          `Heatmaster: ${NOTICE_TEXTS.en.valve_battery_low.title}`,
+          `Heatmaster: ${TEXTS.en.notices.valve_battery_low.title}`,
         );
       });
 
       it("the message is the valve's name, a colon and the description", () => {
         expect(noticeText(valveProblem(), named("en")).message).toBe(
-          `Hall valve: ${NOTICE_TEXTS.en.valve_battery_low.description}`,
+          `Hall valve: ${TEXTS.en.notices.valve_battery_low.description}`,
         );
       });
     });
@@ -1215,8 +1217,8 @@ describe("views", () => {
     describe("With the language ru", () => {
       it("uses the ru texts", () => {
         const text = noticeText(valveProblem(), named("ru"));
-        expect(text.title).toBe(`Heatmaster: ${NOTICE_TEXTS.ru.valve_battery_low.title}`);
-        expect(text.message).toBe(`Hall valve: ${NOTICE_TEXTS.ru.valve_battery_low.description}`);
+        expect(text.title).toBe(`Heatmaster: ${TEXTS.ru.notices.valve_battery_low.title}`);
+        expect(text.message).toBe(`Hall valve: ${TEXTS.ru.notices.valve_battery_low.description}`);
       });
     });
   });
