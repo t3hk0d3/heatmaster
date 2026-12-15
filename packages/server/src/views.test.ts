@@ -959,6 +959,31 @@ describe("views", () => {
       });
     });
 
+    describe("With a setting_not_holding problem for valve z2m:a, group schedule", () => {
+      it('gives id "setting_not_holding:valve:z2m:a:schedule" and fix "resync"', () => {
+        const view = viewOf({
+          problems: [
+            {
+              kind: "setting_not_holding",
+              subject: { kind: "valve", id: "z2m:a" },
+              severity: "warning",
+              data: { setting: "schedule" },
+            },
+          ],
+        });
+        expect(view.problems[0]?.id).toBe("setting_not_holding:valve:z2m:a:schedule");
+        expect(view.problems[0]?.fix).toBe("resync");
+      });
+    });
+    describe("With a frost_floor problem", () => {
+      it("gives fix null", () => {
+        const view = viewOf({
+          problems: [problem("frost_floor", { kind: "room", id: "living" })],
+        });
+        expect(view.problems[0]?.fix).toBeNull();
+      });
+    });
+
     describe("With a problem on a valve that has no device", () => {
       it("name is the valve id", () => {
         const view = viewOf({ problems: [problem("valve_orphan", { kind: "valve", id: A })] });

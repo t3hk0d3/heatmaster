@@ -389,6 +389,68 @@ export function roomTarget(
 }
 
 /**
+ * What the companion can do about a problem, acting on its subject: `resync` writes a valve's wanted
+ * settings again, `refresh_valve` asks it to report all its values, `restore_valve` finishes a stalled
+ * release, `forget_valve` drops a valve no transport lists, `reset_state` starts over with an empty
+ * `state.json`, `pick_entity` chooses a replacement Home Assistant entity.
+ */
+export type FixAction =
+  "resync" | "refresh_valve" | "restore_valve" | "forget_valve" | "reset_state" | "pick_entity";
+
+/** The fix of each problem kind; undefined: none. The compiler asks for an entry with every new kind. */
+export const PROBLEM_FIXES: Readonly<Record<ProblemKind, FixAction | undefined>> = {
+  config_unreadable: undefined,
+  ledger_unreadable: undefined,
+  pacing_unreadable: undefined,
+  link_down: undefined,
+  transport_unusable: undefined,
+  ha_link_required: undefined,
+  rooms_frozen: undefined,
+  no_schedule: undefined,
+  valve_pending: undefined,
+  valve_not_in_ha: undefined,
+  valve_orphan: "forget_valve",
+  valve_unsupported: undefined,
+  valve_silent: "refresh_valve",
+  setting_not_holding: "resync",
+  release_stalled: "restore_valve",
+  schedule_clamped: undefined,
+  room_no_temperature: undefined,
+  sensor_stale: undefined,
+  sensor_out_of_range: undefined,
+  sensor_liveness_unobservable: undefined,
+  feed_lost: "resync",
+  state_unreadable: "reset_state",
+  store_write_failed: undefined,
+  tick_failed: undefined,
+  sensor_label_unused: undefined,
+  legacy_label_present: undefined,
+  label_foreign: undefined,
+  entry_unavailable: undefined,
+  ha_label_failed: undefined,
+  sensor_unlabellable: undefined,
+  contact_label_unused: undefined,
+  contact_unavailable: undefined,
+  window_open_too_long: undefined,
+  outdoor_unavailable: undefined,
+  outdoor_source_missing: "pick_entity",
+  tracker_missing: "pick_entity",
+  zone_missing: "pick_entity",
+  frost_floor: undefined,
+  heat_fail_safe: undefined,
+  heat_output_max_on: undefined,
+  heat_output_not_armed: undefined,
+  heat_output_missing: "pick_entity",
+  heat_output_not_following: undefined,
+  valve_no_heat_network: undefined,
+  valve_temperature_implausible: undefined,
+  notify_service_missing: "pick_entity",
+  valve_battery_low: undefined,
+  room_not_warming: undefined,
+  valve_off_schedule: "resync",
+};
+
+/**
  * `<kind>:<subject kind>:<subject id>`, plus the group, the store or the label op where one subject
  * has many.
  */

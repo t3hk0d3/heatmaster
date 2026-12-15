@@ -21,6 +21,7 @@ import {
   problemHeatOutputNotFollowing,
   problemHaLabelFailed,
   problemHaLinkRequired,
+  PROBLEM_FIXES,
   problemId,
   problemLabelForeign,
   problemLegacyLabelPresent,
@@ -757,6 +758,49 @@ describe("status", () => {
         expect(problem.subject).toEqual({ kind: "system", id: SYSTEM_ID });
         expect(problem.data.store).toBe("ledger");
         expect(problem.severity).toBe("error");
+      });
+    });
+  });
+
+  describe("PROBLEM_FIXES", () => {
+    const kindsOf = (fix: string | undefined): string[] =>
+      Object.entries(PROBLEM_FIXES)
+        .filter(([, f]) => f === fix)
+        .map(([k]) => k)
+        .sort();
+    describe("With setting_not_holding, valve_off_schedule and feed_lost", () => {
+      it("gives resync", () => {
+        expect(kindsOf("resync")).toEqual([
+          "feed_lost",
+          "setting_not_holding",
+          "valve_off_schedule",
+        ]);
+      });
+    });
+    describe("With valve_silent / release_stalled / valve_orphan / state_unreadable", () => {
+      it("gives refresh_valve / restore_valve / forget_valve / reset_state", () => {
+        expect(PROBLEM_FIXES.valve_silent).toBe("refresh_valve");
+        expect(PROBLEM_FIXES.release_stalled).toBe("restore_valve");
+        expect(PROBLEM_FIXES.valve_orphan).toBe("forget_valve");
+        expect(PROBLEM_FIXES.state_unreadable).toBe("reset_state");
+      });
+    });
+    describe("With outdoor_source_missing, heat_output_missing, tracker_missing, zone_missing and notify_service_missing", () => {
+      it("gives pick_entity", () => {
+        expect(kindsOf("pick_entity")).toEqual([
+          "heat_output_missing",
+          "notify_service_missing",
+          "outdoor_source_missing",
+          "tracker_missing",
+          "zone_missing",
+        ]);
+      });
+    });
+    describe("With any other kind", () => {
+      it("gives undefined", () => {
+        expect(PROBLEM_FIXES.frost_floor).toBeUndefined();
+        expect(PROBLEM_FIXES.config_unreadable).toBeUndefined();
+        expect(PROBLEM_FIXES.link_down).toBeUndefined();
       });
     });
   });

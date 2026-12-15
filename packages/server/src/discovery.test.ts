@@ -25,6 +25,7 @@ import {
   HOUSE_MODE_COMMAND_TOPIC,
   HOUSE_TOPIC,
   PRESS_TOPIC,
+  PROBLEM_FEED_TOPIC,
   PROBLEMS_TOPIC,
   SEASON_COMMAND_TOPIC,
   SEASON_TOPIC,
@@ -74,6 +75,8 @@ function problem(n: number): ProblemView {
     severity: "warning",
     name: `Valve ${String(n)}`,
     data: { n: String(n) },
+    id: `valve_silent:valve:z2m:${String(n)}`,
+    fix: "refresh_valve",
   };
 }
 
@@ -1006,7 +1009,12 @@ describe("discovery", () => {
       });
       it("publishes the season state after the system state and before the problems", () => {
         const topics = [...stateMessages(view({ season: FORCED_SUMMER })).keys()];
-        expect(topics.slice(-3)).toEqual([SYSTEM_STATE_TOPIC, SEASON_TOPIC, PROBLEMS_TOPIC]);
+        expect(topics.slice(-4)).toEqual([
+          SYSTEM_STATE_TOPIC,
+          SEASON_TOPIC,
+          PROBLEMS_TOPIC,
+          PROBLEM_FEED_TOPIC,
+        ]);
       });
     });
     describe("Not forced, with no next change and no gate tracked", () => {
@@ -1609,6 +1617,11 @@ describe("discovery", () => {
         );
       });
     });
+    describe("With no problems", () => {
+      it('the feed is {"problems":[]}', () => {
+        expect(one(view(), PROBLEM_FEED_TOPIC)).toBe('{"problems":[]}');
+      });
+    });
     describe("With three problems and writes not held", () => {
       const state = view({ problems: [problem(1), problem(2), problem(3)] });
       it('the system message has problem "ON", problem_count 3 and held "OFF"', () => {
@@ -1637,6 +1650,29 @@ describe("discovery", () => {
         const message = parse(one(state, PROBLEMS_TOPIC));
         expect(message.problems).toHaveLength(50);
         expect(message.more).toBe(10);
+      });
+      it("the feed lists all 60 in order, each with id, kind, severity, subject, name, data and fix", () => {
+        const message = parse(one(state, PROBLEM_FEED_TOPIC));
+        expect(message.problems).toHaveLength(60);
+        const ids: string[] = [];
+        for (const entry of message.problems) ids.push(String(entry.id));
+        expect(ids).toEqual(state.problems.map((p) => p.id));
+        expect(Object.keys(message.problems[59]).sort()).toEqual([
+          "data",
+          "fix",
+          "id",
+          "kind",
+          "name",
+          "severity",
+          "subject",
+        ]);
+        expect(message.problems[59].fix).toBe("refresh_valve");
+      });
+      it("the problems message has no id or fix in its entries", () => {
+        const message = parse(one(state, PROBLEMS_TOPIC));
+        for (const entry of message.problems) {
+          expect(Object.keys(entry)).toEqual(["kind", "subject", "name", "severity", "data"]);
+        }
       });
       it("problem_count is 60", () => {
         expect(parse(one(state, SYSTEM_STATE_TOPIC)).problem_count).toBe(60);
@@ -1794,6 +1830,7 @@ describe("discovery (createDiscovery)", () => {
           roomStateTopic("b"),
           SYSTEM_STATE_TOPIC,
           PROBLEMS_TOPIC,
+          PROBLEM_FEED_TOPIC,
         ]);
       });
       it("every message is retained with QoS 1", async () => {
@@ -1812,6 +1849,19 @@ describe("discovery (createDiscovery)", () => {
         s.clear();
         await discovery.sync(view());
         expect(s.published).toEqual([]);
+      });
+    });
+
+    describe("With the feed text unchanged between two snapshots", () => {
+      it("publishes it once, retained", async () => {
+        const { discovery, stub: s } = make();
+        await discovery.start();
+        const withProblems = (): StateView => view({ problems: [problem(1)] });
+        await discovery.sync(withProblems());
+        await discovery.sync(withProblems());
+        const feed = s.published.filter((m) => m.topic === PROBLEM_FEED_TOPIC);
+        expect(feed).toHaveLength(1);
+        expect(feed[0]?.retain).toBe(true);
       });
     });
 
@@ -1945,7 +1995,7 @@ describe("discovery (createDiscovery)", () => {
           await discovery.sync(view());
           s.connect();
           await vi.waitFor(() => {
-            expect(s.published).toHaveLength(7);
+            expect(s.published).toHaveLength(8);
           }, WAIT);
           expect(s.topics().slice(0, 3)).toEqual([SYSTEM_CONFIG, ROOM_A, ROOM_B]);
         });
@@ -2037,7 +2087,7 @@ describe("discovery (createDiscovery)", () => {
         s.clear();
         s.deliver("homeassistant/status", "online", false);
         await vi.waitFor(() => {
-          expect(s.published).toHaveLength(7);
+          expect(s.published).toHaveLength(8);
         }, WAIT);
         expect(s.topics().slice(0, 3)).toEqual([SYSTEM_CONFIG, ROOM_A, ROOM_B]);
       });

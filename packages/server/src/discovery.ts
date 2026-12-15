@@ -35,6 +35,8 @@ export const DISCOVERY_NODE = "heatmaster";
 export const HA_STATUS_TOPIC = "homeassistant/status";
 export const SYSTEM_STATE_TOPIC = "heatmaster/system/state";
 export const PROBLEMS_TOPIC = "heatmaster/system/problems";
+/** The full problem list, with ids and fix actions (the attributes topic keeps its 50). */
+export const PROBLEM_FEED_TOPIC = "heatmaster/system/problems/all";
 export const PRESS_TOPIC = "heatmaster/system/stop_writing/press";
 export const PRESS_PAYLOAD = "PRESS";
 /** The house's season, a retained JSON state the four season entities read. */
@@ -676,7 +678,7 @@ function onOff(on: boolean): "ON" | "OFF" {
   return on ? "ON" : "OFF";
 }
 
-function problemEntry(problem: ProblemView): ProblemView {
+function problemEntry(problem: ProblemView): Omit<ProblemView, "id" | "fix"> {
   return {
     kind: problem.kind,
     subject: problem.subject,
@@ -937,6 +939,20 @@ export function stateMessages(state: StateView): ReadonlyMap<string, string> {
     JSON.stringify({
       problems: state.problems.slice(0, PROBLEM_ATTRIBUTE_LIMIT).map(problemEntry),
       more: Math.max(0, state.problems.length - PROBLEM_ATTRIBUTE_LIMIT),
+    }),
+  );
+  messages.set(
+    PROBLEM_FEED_TOPIC,
+    JSON.stringify({
+      problems: state.problems.map((p) => ({
+        id: p.id,
+        kind: p.kind,
+        severity: p.severity,
+        subject: p.subject,
+        name: p.name,
+        data: p.data,
+        fix: p.fix,
+      })),
     }),
   );
   return messages;

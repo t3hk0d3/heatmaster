@@ -156,6 +156,8 @@ describe("app", () => {
                 severity: "error",
                 name: "Hall valve",
                 data: {},
+                id: `valve_silent:valve:${ID}`,
+                fix: "refresh_valve",
               },
             ],
           }),

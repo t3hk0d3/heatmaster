@@ -342,6 +342,7 @@ export {
   problemHeatOutputMissing,
   problemHeatOutputNotArmed,
   problemHeatOutputNotFollowing,
+  PROBLEM_FIXES,
   problemId,
   problemLedgerUnreadable,
   problemLinkDown,
@@ -402,6 +403,7 @@ export type {
   NoticeState,
 } from "./notices.ts";
 export type {
+  FixAction,
   HeatNetworkStatus,
   HouseStatus,
   Problem,

@@ -83,6 +83,8 @@ export function problemView(over: Partial<ProblemView> = {}): ProblemView {
     severity: "error",
     name: "Hall",
     data: {},
+    id: "valve_silent:valve:z2m:0x00124b0012345678",
+    fix: "refresh_valve",
     ...over,
   };
 }

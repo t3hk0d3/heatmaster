@@ -1,6 +1,13 @@
 /** Formatting only: a Snapshot or a ChangePlan becomes the JSON shapes of `wire.ts`. */
 
-import { IMPLICIT_HEAT_NETWORK, describeValue, findProfile, groupOf } from "@heatmaster/core";
+import {
+  IMPLICIT_HEAT_NETWORK,
+  PROBLEM_FIXES,
+  describeValue,
+  findProfile,
+  groupOf,
+  problemId,
+} from "@heatmaster/core";
 import type {
   ChangePlan,
   Evidence,
@@ -330,6 +337,8 @@ export function stateView(snapshot: Snapshot): StateView {
     severity: problem.severity,
     name: problemName(problem, snapshot, devices),
     data: problem.data,
+    id: problemId(problem),
+    fix: PROBLEM_FIXES[problem.kind] ?? null,
   }));
 
   return present<StateView>({

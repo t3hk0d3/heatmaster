@@ -33,6 +33,7 @@ import type { Liveness } from "./observation.ts";
 import type { HeatingReason } from "./outdoor.ts";
 import type { Evidence, LockState, SettingKey, ValveMode } from "./settings.ts";
 import type {
+  FixAction,
   ProblemKind,
   Severity,
   Subject,
@@ -339,6 +340,9 @@ export type ProblemView = Readonly<{
   severity: Severity;
   name: string;
   data: Readonly<Record<string, string>>;
+  /** `problemId`: stable across restarts, unique within the list. */
+  id: string;
+  fix: FixAction | null;
 }>;
 
 /**
