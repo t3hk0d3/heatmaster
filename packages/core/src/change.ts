@@ -10,7 +10,7 @@ import type { Ledger, Membership, StoredConfig } from "./ledger.ts";
 import { contactId, sensorId } from "./model.ts";
 import type { Config, ContactRef, HeatNetwork, SensorRef } from "./model.ts";
 import { ChangeRefused } from "./refusal.ts";
-import { validateConfig } from "./validation.ts";
+import { validateConfig } from "./config/config.ts";
 
 /** `haLinked`: a Home Assistant link is configured and has loaded its data at least once. */
 export type ChangeOptions = Readonly<{

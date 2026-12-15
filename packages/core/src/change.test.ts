@@ -33,8 +33,10 @@ import type { DeviceState } from "./observation.ts";
 import { DAY_KEYS } from "./settings.ts";
 import type { SettingKey, SettingValues, ValveSpec } from "./settings.ts";
 import type { SensorReading } from "./temperature.ts";
-import { validateConfig } from "./validation.ts";
-import type { RawConfig, RawHeatNetwork, RawRoomEntry, RawSensor } from "./validation.ts";
+import { validateConfig } from "./config/config.ts";
+import type { RawConfig } from "./config/config.ts";
+import type { RawHeatNetwork } from "./config/heat.ts";
+import type { RawRoomEntry, RawSensor } from "./config/rooms.ts";
 
 const V1 = "z2m:0x00124b0000000001";
 const V2 = "z2m:0x00124b0000000002";

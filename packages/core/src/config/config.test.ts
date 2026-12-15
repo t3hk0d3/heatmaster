@@ -1,6 +1,6 @@
 import { fc, test as fcTest } from "@fast-check/vitest";
 import { describe, expect, it } from "vitest";
-import { arbConfig, validRaw } from "../test/builders.ts";
+import { arbConfig, validRaw } from "../../test/builders.ts";
 import {
   CONFIG_VERSION,
   ConfigError,
@@ -11,7 +11,7 @@ import {
   upgradeRawV1,
   sensorId,
   validateConfig,
-} from "./index.ts";
+} from "../index.ts";
 import {
   DEFAULT_HEAT_DEMAND,
   DEFAULT_HEAT_OUTPUT,
@@ -24,11 +24,11 @@ import {
   absenceCelsius,
   houseModeSetting,
   seasonOffCelsius,
-} from "./model.ts";
-import { windowTargetCelsius } from "./model.ts";
-import type { HouseModeSetting, WindowTarget } from "./model.ts";
-import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, resolveRooms } from "./house.ts";
-import { MAX_CONTACTS, MAX_PRESENCE_REFS, MAX_SEASON_STARTS } from "./validation.ts";
+} from "../model.ts";
+import { windowTargetCelsius } from "../model.ts";
+import type { HouseModeSetting, WindowTarget } from "../model.ts";
+import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, resolveRooms } from "../house.ts";
+import { MAX_CONTACTS, MAX_PRESENCE_REFS, MAX_SEASON_STARTS } from "./read.ts";
 
 function resolveRoomsOf(config: Config): readonly Room[] {
   const rooms = new Map([
@@ -36,7 +36,7 @@ function resolveRoomsOf(config: Config): readonly Room[] {
   ]);
   return resolveRooms(config, { rooms, ignored: [] }).rooms;
 }
-import type { Config, ConfigIssue, RawConfig, Room, SensorRef } from "./index.ts";
+import type { Config, ConfigIssue, RawConfig, Room, SensorRef } from "../index.ts";
 
 type Path = readonly (string | number)[];
 

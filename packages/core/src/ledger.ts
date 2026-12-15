@@ -2,7 +2,7 @@ import { ascending } from "./house.ts";
 import type { AreaMembership, AreaRoom, HouseInput } from "./house.ts";
 import { ConfigError, EMPTY_CONFIG, END_RULES } from "./model.ts";
 import { SETTING_KEYS, groupOf, isLockState } from "./settings.ts";
-import { configToRaw, validateConfig } from "./validation.ts";
+import { configToRaw, validateConfig } from "./config/config.ts";
 import type { Config, ConfigIssue, EndRule, Room } from "./model.ts";
 import type { ResolvedDay, ResolvedPoint } from "./schedule.ts";
 import type { SettingKey, SettingValue, ValveMode } from "./settings.ts";

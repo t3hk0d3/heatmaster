@@ -66,7 +66,7 @@ import type {
   ThermostatState,
   ValveExpectation,
 } from "./thermostat.ts";
-import { MAX_ROOMS } from "./validation.ts";
+import { MAX_ROOMS } from "./config/read.ts";
 
 const MINUTE_MS = 60 * 1000;
 const NOW_MS = BUILDER_NOW.epochMilliseconds;

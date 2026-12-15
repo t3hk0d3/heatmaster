@@ -1,0 +1,271 @@
+import { DEFAULT_HOUSE_MODES, FORCED_UNTILS } from "../model.ts";
+import type {
+  AwaySettings,
+  ForcedUntil,
+  HouseModeSettings,
+  PresenceSettings,
+  PresetName,
+  QuietHours,
+  VacationSettings,
+} from "../model.ts";
+import {
+  asObject,
+  at,
+  atIndex,
+  isList,
+  MAX_PRESENCE_REFS,
+  MS_PER_HOUR,
+  MS_PER_MINUTE,
+  optionalBoolean,
+  optionalChoice,
+  optionalDuration,
+  parseWindowTarget,
+  read,
+  requiredKey,
+  TIME_PATTERN,
+  typeInvalid,
+  windowTargetToRaw,
+} from "./read.ts";
+import type { Report } from "./read.ts";
+
+/** Who counts as home: `ha:<entity id>` refs. */
+export type RawPresence = Readonly<{
+  trackers?: readonly string[];
+  home_zones?: readonly string[];
+  keep_home?: readonly string[];
+}>;
+
+export type RawAway = Readonly<{
+  /** Whole minutes. */
+  delay_min?: number;
+  quiet_hours?: Readonly<{ from: string; to: string }>;
+  /** A preset name or degrees. */
+  target?: number | PresetName;
+  notify?: boolean;
+}>;
+
+export type RawVacation = Readonly<{
+  /** Whole hours, or `"off"`. */
+  after_away_h?: number | "off";
+  /** A preset name or degrees. */
+  target?: number | PresetName;
+}>;
+
+export type RawHouseModes = Readonly<{
+  presence?: RawPresence;
+  away?: RawAway;
+  vacation?: RawVacation;
+  forced_until?: ForcedUntil;
+}>;
+
+/** The part of a ref after `ha:`: `<domain>.<object id>`. */
+const HA_REF_PATTERN = /^([a-z_]+)\.[a-z0-9_]+$/;
+const TRACKER_DOMAINS: readonly string[] = [
+  "person",
+  "device_tracker",
+  "group",
+  "binary_sensor",
+  "input_boolean",
+];
+const ZONE_DOMAINS: readonly string[] = ["zone"];
+const KEEP_HOME_DOMAINS: readonly string[] = ["input_boolean", "binary_sensor", "switch"];
+
+/** `ha:<domain>.<id>` with the domain one of `domains`. */
+function validRef(value: string, domains: readonly string[]): boolean {
+  if (!value.startsWith("ha:")) return false;
+  const match = HA_REF_PATTERN.exec(value.slice(3));
+  return match !== null && domains.includes(match[1] ?? "");
+}
+
+/** A list of refs: each of an allowed domain, no duplicates, at most `MAX_PRESENCE_REFS`. */
+function parseRefs(
+  report: Report,
+  path: string,
+  value: unknown,
+  domains: readonly string[],
+  code: string,
+  message: string,
+): readonly string[] {
+  if (value === undefined) return [];
+  if (!isList(value)) {
+    typeInvalid(report, path, "a list");
+    return [];
+  }
+  if (value.length > MAX_PRESENCE_REFS) {
+    report(path, "presence_refs_too_many", `at most ${String(MAX_PRESENCE_REFS)} entries`);
+  }
+  const seen = new Set<string>();
+  const refs: string[] = [];
+  value.forEach((item, index) => {
+    const itemPath = atIndex(path, index);
+    if (typeof item !== "string") {
+      typeInvalid(report, itemPath, "a text");
+      return;
+    }
+    if (!validRef(item, domains)) {
+      report(itemPath, code, message);
+      return;
+    }
+    if (seen.has(item)) {
+      report(itemPath, "presence_ref_duplicate", `"${item}" is listed twice`);
+      return;
+    }
+    seen.add(item);
+    refs.push(item);
+  });
+  return refs;
+}
+
+function parsePresence(report: Report, path: string, value: unknown): PresenceSettings {
+  const defaults = DEFAULT_HOUSE_MODES.presence;
+  const obj = asObject(report, path, value === undefined ? {} : value, [
+    "trackers",
+    "home_zones",
+    "keep_home",
+  ]);
+  const zones = read(obj, "home_zones");
+  return {
+    trackers: parseRefs(
+      report,
+      at(path, "trackers"),
+      read(obj, "trackers"),
+      TRACKER_DOMAINS,
+      "tracker_ref_invalid",
+      "a tracker is ha:person.<id>, ha:device_tracker.<id>, ha:group.<id>, ha:binary_sensor.<id> or ha:input_boolean.<id>",
+    ),
+    homeZones:
+      zones === undefined
+        ? defaults.homeZones
+        : parseRefs(
+            report,
+            at(path, "home_zones"),
+            zones,
+            ZONE_DOMAINS,
+            "zone_ref_invalid",
+            "a home zone is ha:zone.<id>",
+          ),
+    keepHome: parseRefs(
+      report,
+      at(path, "keep_home"),
+      read(obj, "keep_home"),
+      KEEP_HOME_DOMAINS,
+      "keep_home_ref_invalid",
+      "a keep-home entity is ha:input_boolean.<id>, ha:binary_sensor.<id> or ha:switch.<id>",
+    ),
+  };
+}
+
+/** A time of day `"HH:MM"`, or undefined (reported as `quiet_hours_invalid`). */
+function parseQuietTime(
+  report: Report,
+  path: string,
+  value: unknown,
+): Temporal.PlainTime | undefined {
+  if (typeof value !== "string") {
+    typeInvalid(report, path, "a text");
+    return undefined;
+  }
+  if (!TIME_PATTERN.test(value)) {
+    report(path, "quiet_hours_invalid", 'a time is "HH:MM"');
+    return undefined;
+  }
+  return Temporal.PlainTime.from(value);
+}
+
+function parseQuietHours(report: Report, path: string, value: unknown): QuietHours | undefined {
+  if (value === undefined) return undefined;
+  const obj = asObject(report, path, value, ["from", "to"]);
+  const from = parseQuietTime(report, at(path, "from"), requiredKey(report, path, obj, "from"));
+  const to = parseQuietTime(report, at(path, "to"), requiredKey(report, path, obj, "to"));
+  if (from === undefined || to === undefined) return undefined;
+  if (from.equals(to)) {
+    report(path, "quiet_hours_invalid", "the quiet hours start and end at different times");
+    return undefined;
+  }
+  return { from, to };
+}
+
+function parseAway(report: Report, path: string, value: unknown): AwaySettings {
+  const defaults = DEFAULT_HOUSE_MODES.away;
+  const obj = asObject(report, path, value === undefined ? {} : value, [
+    "delay_min",
+    "quiet_hours",
+    "target",
+    "notify",
+  ]);
+  const delay = optionalDuration(
+    report,
+    at(path, "delay_min"),
+    read(obj, "delay_min"),
+    [0, 240],
+    MS_PER_MINUTE,
+  );
+  return {
+    delayMs: delay ?? defaults.delayMs,
+    quietHours: parseQuietHours(report, at(path, "quiet_hours"), read(obj, "quiet_hours")),
+    target: parseWindowTarget(report, at(path, "target"), read(obj, "target")) ?? defaults.target,
+    notify: optionalBoolean(report, at(path, "notify"), read(obj, "notify")) ?? defaults.notify,
+  };
+}
+
+function parseVacation(report: Report, path: string, value: unknown): VacationSettings {
+  const defaults = DEFAULT_HOUSE_MODES.vacation;
+  const obj = asObject(report, path, value === undefined ? {} : value, ["after_away_h", "target"]);
+  const afterPath = at(path, "after_away_h");
+  const rawAfter = read(obj, "after_away_h");
+  const after =
+    rawAfter === "off"
+      ? undefined
+      : (optionalDuration(report, afterPath, rawAfter, [1, 336], MS_PER_HOUR) ??
+        defaults.afterAwayMs);
+  return {
+    afterAwayMs: after,
+    target: parseWindowTarget(report, at(path, "target"), read(obj, "target")) ?? defaults.target,
+  };
+}
+
+export function parseHouseModes(report: Report, path: string, value: unknown): HouseModeSettings {
+  const obj = asObject(report, path, value === undefined ? {} : value, [
+    "presence",
+    "away",
+    "vacation",
+    "forced_until",
+  ]);
+  return {
+    presence: parsePresence(report, at(path, "presence"), read(obj, "presence")),
+    away: parseAway(report, at(path, "away"), read(obj, "away")),
+    vacation: parseVacation(report, at(path, "vacation"), read(obj, "vacation")),
+    forcedUntil:
+      optionalChoice(report, at(path, "forced_until"), read(obj, "forced_until"), FORCED_UNTILS) ??
+      DEFAULT_HOUSE_MODES.forcedUntil,
+  };
+}
+
+export function houseModesToRaw(houseModes: HouseModeSettings): RawHouseModes {
+  const { presence, away, vacation } = houseModes;
+  return {
+    presence: {
+      trackers: [...presence.trackers],
+      home_zones: [...presence.homeZones],
+      keep_home: [...presence.keepHome],
+    },
+    away: {
+      delay_min: away.delayMs / MS_PER_MINUTE,
+      ...(away.quietHours === undefined
+        ? {}
+        : {
+            quiet_hours: {
+              from: away.quietHours.from.toString({ smallestUnit: "minute" }),
+              to: away.quietHours.to.toString({ smallestUnit: "minute" }),
+            },
+          }),
+      target: windowTargetToRaw(away.target),
+      notify: away.notify,
+    },
+    vacation: {
+      after_away_h: vacation.afterAwayMs === undefined ? "off" : vacation.afterAwayMs / MS_PER_HOUR,
+      target: windowTargetToRaw(vacation.target),
+    },
+    forced_until: houseModes.forcedUntil,
+  };
+}

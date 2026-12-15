@@ -106,46 +106,41 @@ export { childLockStep, effectiveChildLock } from "./child-lock.ts";
 export type { ChildLockStep, LockEdit } from "./child-lock.ts";
 export {
   AREA_ID_PATTERN,
-  CONFIG_VERSION,
   MAX_CONTACTS,
   MAX_PRESENCE_REFS,
   MAX_SEASON_STARTS,
+} from "./config/read.ts";
+export {
+  CONFIG_VERSION,
   configToRaw,
   migrateRaw,
   upgradeRawV1,
   validateConfig,
-} from "./validation.ts";
+} from "./config/config.ts";
+export type { RawConfig } from "./config/config.ts";
 export type {
-  RawConfig,
-  RawContact,
-  RawDayPlan,
-  RawAway,
-  RawDays,
   RawHeatDemand,
   RawHeatNetwork,
   RawHeatOutput,
   RawHeatOutputDefaults,
-  RawNotifications,
   RawHeatTiming,
-  RawHouseModes,
-  RawPresence,
+} from "./config/heat.ts";
+export type { RawAway, RawHouseModes, RawPresence, RawVacation } from "./config/house-modes.ts";
+export type { RawNotifications } from "./config/notifications.ts";
+export type { RawContact, RawRoomEntry, RawSensor } from "./config/rooms.ts";
+export type {
+  RawDayPlan,
+  RawDays,
   RawPresets,
-  RawRoomEntry,
   RawSchedule,
-  RawSensor,
-  RawSettings,
-  RawWeekBlock,
-  RawOutdoor,
   RawScheduleHouseModes,
   RawScheduleSeasons,
-  RawSeasonOff,
-  RawSeasons,
-  RawSeasonStart,
-  RawVacation,
-  RawValveEntry,
-  RawWindow,
-  RawWindowTemperature,
-} from "./validation.ts";
+  RawWeekBlock,
+} from "./config/schedules.ts";
+export type { RawOutdoor, RawSeasonOff, RawSeasons, RawSeasonStart } from "./config/seasons.ts";
+export type { RawSettings } from "./config/settings.ts";
+export type { RawValveEntry } from "./config/valves.ts";
+export type { RawWindow, RawWindowTemperature } from "./config/window.ts";
 export { PRESENCE_HOLD_MS, presenceProblems, presenceStep, trackerHome } from "./presence.ts";
 export type {
   PresenceInput,

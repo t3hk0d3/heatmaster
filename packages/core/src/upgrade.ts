@@ -1,6 +1,6 @@
 import { byCodeUnit } from "./house.ts";
 import type { DroppedRoomReason } from "./ledger.ts";
-import { AREA_ID_PATTERN } from "./validation.ts";
+import { AREA_ID_PATTERN } from "./config/read.ts";
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

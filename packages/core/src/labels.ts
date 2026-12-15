@@ -29,7 +29,7 @@ import {
   problemSensorLabelUnused,
   type Problem,
 } from "./status.ts";
-import { AREA_ID_PATTERN, MAX_CONTACTS, MAX_ROOMS, MAX_SENSORS } from "./validation.ts";
+import { AREA_ID_PATTERN, MAX_CONTACTS, MAX_ROOMS, MAX_SENSORS } from "./config/read.ts";
 
 /** One label write to Home Assistant. */
 export type LabelOp =
