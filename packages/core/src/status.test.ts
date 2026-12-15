@@ -797,10 +797,27 @@ describe("status", () => {
       });
     });
     describe("With any other kind", () => {
-      it("gives undefined", () => {
-        expect(PROBLEM_FIXES.frost_floor).toBeUndefined();
-        expect(PROBLEM_FIXES.config_unreadable).toBeUndefined();
-        expect(PROBLEM_FIXES.link_down).toBeUndefined();
+      it("gives undefined, so exactly the 12 kinds of the fix table have a fix", () => {
+        const withFix = Object.entries(PROBLEM_FIXES)
+          .filter(([, fix]) => fix !== undefined)
+          .map(([kind]) => kind)
+          .sort();
+        expect(withFix).toEqual(
+          [
+            "setting_not_holding",
+            "valve_off_schedule",
+            "feed_lost",
+            "valve_silent",
+            "release_stalled",
+            "valve_orphan",
+            "state_unreadable",
+            "outdoor_source_missing",
+            "heat_output_missing",
+            "tracker_missing",
+            "zone_missing",
+            "notify_service_missing",
+          ].sort(),
+        );
       });
     });
   });

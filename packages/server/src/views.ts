@@ -331,15 +331,22 @@ export function stateView(snapshot: Snapshot): StateView {
     }),
   );
 
-  const problems = snapshot.problems.map((problem): ProblemView => ({
-    kind: problem.kind,
-    subject: problem.subject,
-    severity: problem.severity,
-    name: problemName(problem, snapshot, devices),
-    data: problem.data,
-    id: problemId(problem),
-    fix: PROBLEM_FIXES[problem.kind] ?? null,
-  }));
+  // Ids are unique in the list: two failed label writes of one op on one subject share an id, and
+  // the first one stays.
+  const problems = snapshot.problems
+    .filter(
+      (problem, index) =>
+        snapshot.problems.findIndex((other) => problemId(other) === problemId(problem)) === index,
+    )
+    .map((problem): ProblemView => ({
+      kind: problem.kind,
+      subject: problem.subject,
+      severity: problem.severity,
+      name: problemName(problem, snapshot, devices),
+      data: problem.data,
+      id: problemId(problem),
+      fix: PROBLEM_FIXES[problem.kind] ?? null,
+    }));
 
   return present<StateView>({
     revision: snapshot.revision,

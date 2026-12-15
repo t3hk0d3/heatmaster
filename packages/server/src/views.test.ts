@@ -152,8 +152,12 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
   };
 }
 
-function problem(kind: Problem["kind"], subject: Problem["subject"]): Problem {
-  return { kind, subject, severity: "warning", data: { note: "x" } };
+function problem(
+  kind: Problem["kind"],
+  subject: Problem["subject"],
+  data: Problem["data"] = { note: "x" },
+): Problem {
+  return { kind, subject, severity: "warning", data };
 }
 
 function oneRoom(): Snapshot {
@@ -973,6 +977,43 @@ describe("views", () => {
         });
         expect(view.problems[0]?.id).toBe("setting_not_holding:valve:z2m:a:schedule");
         expect(view.problems[0]?.fix).toBe("resync");
+      });
+    });
+    describe("With two ha_label_failed problems of one op on one area and one on another area", () => {
+      it("lists each id once, keeping the first of a pair and the order", () => {
+        const failed = (area: string, error: string): Problem => ({
+          kind: "ha_label_failed",
+          subject: { kind: "area", id: area },
+          severity: "warning",
+          data: { op: "labelArea", error },
+        });
+        const view = viewOf({
+          problems: [failed("hall", "first"), failed("attic", "other"), failed("hall", "second")],
+        });
+        expect(view.problems.map((p) => p.id)).toEqual([
+          "ha_label_failed:area:hall:labelArea",
+          "ha_label_failed:area:attic:labelArea",
+        ]);
+        expect(view.problems[0]?.data.error).toBe("first");
+      });
+    });
+    describe("With a mix of core and runtime problems", () => {
+      it("gives pairwise distinct ids", () => {
+        const view = viewOf({
+          problems: [
+            problem("valve_silent", { kind: "valve", id: A }),
+            problem("valve_silent", { kind: "valve", id: B }),
+            problem("store_write_failed", { kind: "system", id: "system" }, { store: "config" }),
+            problem("store_write_failed", { kind: "system", id: "system" }, { store: "pacing" }),
+            problem("pacing_unreadable", { kind: "system", id: "system" }),
+            problem("tick_failed", { kind: "system", id: "system" }),
+            problem("ha_label_failed", { kind: "label", id: "x" }, { op: "createLabel" }),
+            problem("ha_label_failed", { kind: "label", id: "x" }, { op: "deleteLabel" }),
+          ],
+        });
+        const ids = view.problems.map((p) => p.id);
+        expect(ids).toHaveLength(8);
+        expect(new Set(ids).size).toBe(ids.length);
       });
     });
     describe("With a frost_floor problem", () => {
