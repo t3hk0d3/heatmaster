@@ -49,6 +49,7 @@ import {
   ended,
   endsAt,
   houseModeCommand,
+  readThermostatState,
   roomLimits,
   seasonCommand,
   thermostatCommand,
@@ -1572,6 +1573,11 @@ describe("thermostat", () => {
         }
       });
     });
+    describe("With an empty document", () => {
+      it("gives EMPTY_THERMOSTAT_STATE", () => {
+        expect(thermostatStateFromRaw({})).toEqual(EMPTY_THERMOSTAT_STATE);
+      });
+    });
     describe("With a document holding version 6", () => {
       it("reads it and ignores the key", () => {
         const raw = {
@@ -1863,21 +1869,6 @@ describe("thermostat", () => {
         expect(thermostatStateFromRaw(raw)).toEqual(state);
       });
     });
-    describe('With a notice of severity "fatal", since -1, shown_at -1, or an unknown key', () => {
-      it("returns undefined", () => {
-        const entries = [
-          { severity: "fatal", since: 1000 },
-          { severity: "error", since: -1 },
-          { severity: "error", since: 1000, shown_at: -1 },
-          { severity: "error", since: 1000, extra: 1 },
-          { severity: "error" },
-        ];
-        for (const entry of entries) {
-          const raw = { ...RAW_EMPTY, notices: { a: entry } };
-          expect(thermostatStateFromRaw(raw), JSON.stringify(entry)).toBeUndefined();
-        }
-      });
-    });
     describe("With a notice shown_at -1", () => {
       it("thermostatStateToRaw throws a RangeError naming the problem", () => {
         const state: ThermostatState = {
@@ -1897,6 +1888,86 @@ describe("thermostat", () => {
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow("valve_silent:valve:v1");
+      });
+    });
+  });
+
+  describe("readThermostatState", () => {
+    const VALID = { severity: "error", since: 1000 };
+    const VALID_ENTRY = {
+      severity: "error",
+      since: 1000,
+      shownAt: undefined,
+      pushedAt: undefined,
+      triedAt: undefined,
+    };
+
+    describe("With one notice entry of an unknown severity and one valid entry", () => {
+      const raw = {
+        ...RAW_EMPTY,
+        notices: { bad: { severity: "fatal", since: 1000 }, good: VALID },
+      };
+      it("keeps the valid entry", () => {
+        expect(readThermostatState(raw)?.state.notices).toEqual(new Map([["good", VALID_ENTRY]]));
+      });
+      it("drops the bad one and lists notices.<its id> in dropped", () => {
+        expect(readThermostatState(raw)?.dropped).toEqual(["notices.bad"]);
+      });
+    });
+    describe("With a notice entry holding a negative shown_at, an unknown key, or no since", () => {
+      it("drops it and lists it", () => {
+        const entries = [
+          { severity: "error", since: 1000, shown_at: -1 },
+          { severity: "error", since: 1000, extra: 1 },
+          { severity: "error" },
+          { severity: "error", since: -1 },
+          "error",
+        ];
+        for (const entry of entries) {
+          const raw = { ...RAW_EMPTY, notices: { a: entry, good: VALID } };
+          expect(readThermostatState(raw), JSON.stringify(entry)).toEqual({
+            state: { ...EMPTY_THERMOSTAT_STATE, notices: new Map([["good", VALID_ENTRY]]) },
+            dropped: ["notices.a"],
+          });
+        }
+      });
+    });
+    describe("With notices that is a list or a number", () => {
+      it('gives an empty notices map and dropped ["notices"]', () => {
+        for (const notices of [[VALID], 3]) {
+          expect(readThermostatState({ ...RAW_EMPTY, notices }), JSON.stringify(notices)).toEqual({
+            state: EMPTY_THERMOSTAT_STATE,
+            dropped: ["notices"],
+          });
+        }
+      });
+    });
+    describe("With every notice entry valid", () => {
+      it("gives dropped []", () => {
+        const raw = { ...RAW_EMPTY, notices: { good: VALID } };
+        expect(readThermostatState(raw)?.dropped).toEqual([]);
+      });
+    });
+    describe("With a malformed holds section and a malformed notice entry", () => {
+      it("gives undefined (the state stays unreadable)", () => {
+        const raw = { ...RAW_EMPTY, holds: [], notices: { bad: { severity: "fatal", since: 1 } } };
+        expect(readThermostatState(raw)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("thermostatStateFromRaw", () => {
+    describe("With a malformed notice entry", () => {
+      it("gives the state without that entry", () => {
+        const raw = {
+          ...RAW_EMPTY,
+          holds: { [BUILDER_ROOM]: { since: NOW_MS } },
+          notices: { bad: { severity: "fatal", since: 1000 } },
+        };
+        expect(thermostatStateFromRaw(raw)).toEqual({
+          ...EMPTY_THERMOSTAT_STATE,
+          holds: new Map([[BUILDER_ROOM, { since: NOW_MS, droppedAt: undefined }]]),
+        });
       });
     });
   });

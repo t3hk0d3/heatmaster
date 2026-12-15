@@ -301,6 +301,8 @@ type Seed = Readonly<{
   copy?: readonly ValveRecord[];
   /** The state file: the room states and valve expectations, or one that cannot be read. */
   state?: ThermostatState | "unreadable";
+  /** The text of the state file, written as it is (in place of `state`). */
+  stateFile?: string;
 }>;
 
 function seedFiles(dataDir: string, publicDir: string, seed: Seed): void {
@@ -337,7 +339,9 @@ function seedFiles(dataDir: string, publicDir: string, seed: Seed): void {
     );
     writeFileSync(path.join(dataDir, "pacing.json"), JSON.stringify({ valves }));
   }
-  if (seed.state === "unreadable") {
+  if (seed.stateFile !== undefined) {
+    writeFileSync(path.join(dataDir, "state.json"), seed.stateFile);
+  } else if (seed.state === "unreadable") {
     writeFileSync(path.join(dataDir, "state.json"), "{ not json");
   } else if (seed.state !== undefined) {
     writeFileSync(
@@ -797,7 +801,12 @@ function execRig(
   };
   const thermostatStore: ThermostatStore = {
     load: () =>
-      Promise.resolve({ state: "ok", thermostats: EMPTY_THERMOSTAT_STATE, reason: undefined }),
+      Promise.resolve({
+        state: "ok",
+        thermostats: EMPTY_THERMOSTAT_STATE,
+        reason: undefined,
+        dropped: [],
+      }),
     save: () => step("saveThermostats"),
     reset: () => Promise.resolve(),
   };
@@ -2099,6 +2108,75 @@ describe("runtime", () => {
         await rig.advance(10 * MINUTE);
         expect(sends(rig, A).some((send) => send.kind === "publish")).toBe(true);
         expect(firstThermostatWrite(rig, A)).toBe(-1);
+      });
+    });
+
+    describe("With a state.json holding a malformed notice entry", () => {
+      const GOOD_ID = "valve_silent:valve:gone";
+      const BAD_ID = "sensor_stale:sensor:ha:sensor.gone";
+      const GOOD = { severity: "warning", since: T - HOUR };
+      const CLEAN = { [GOOD_ID]: GOOD };
+      const MALFORMED = { [GOOD_ID]: GOOD, [BAD_ID]: { severity: "fatal", since: T - HOUR } };
+
+      /**
+       * Booted on `heatSeed` with the living room at 15 °C and held at 22 °C by hand, state.json
+       * holding `notices`; valve A in sync, so network a's start hold is over.
+       */
+      async function bootWith(
+        notices: Readonly<Record<string, unknown>>,
+      ): Promise<Rig & { stub: StubHaLink }> {
+        const stub = createStubHaLink();
+        stub.setHeatOutput(HEAT_OUTPUT, "off");
+        haSensor(stub, LIVING_SENSOR, 15, T);
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          rooms: new Map([
+            [
+              "living",
+              {
+                kind: "override",
+                target: 22,
+                preset: undefined,
+                rule: "manual",
+                endsAt: undefined,
+                origin: API,
+                since: T - HOUR,
+              },
+            ],
+          ]),
+        };
+        const stateFile = JSON.stringify({ ...thermostatStateToRaw(state), notices });
+        const rig = await boot({ seed: { ...heatSeed(), stateFile }, ha: stub });
+        await inSync(rig, [A]);
+        return Object.assign(rig, { stub });
+      }
+
+      it('logs "state.json notices dropped" at warn once, with its path', async () => {
+        const rig = await bootWith(MALFORMED);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.logged.filter((line) => line.message === "state.json notices dropped")).toEqual([
+          {
+            level: "warn",
+            message: "state.json notices dropped",
+            data: { paths: [`notices.${BAD_ID}`] },
+          },
+        ]);
+      });
+
+      it("switches heat outputs and follows room overrides as with a clean file", async () => {
+        const clean = await bootWith(CLEAN);
+        const seen = (rig: Rig & { stub: StubHaLink }) => ({
+          switches: rig.stub.switches(),
+          payloads: sends(rig, A).map((send) => send.payload),
+        });
+        const expected = seen(clean);
+        expect(expected.switches).toEqual([{ entityId: HEAT_OUTPUT, on: true }]);
+        expect(expected.payloads).toContainEqual({
+          system_mode: "heat",
+          occupied_heating_setpoint: 22,
+        });
+        await clean.rt.stop();
+        expect(seen(await bootWith(MALFORMED))).toEqual(expected);
       });
     });
 

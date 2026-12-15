@@ -506,6 +506,52 @@ describe("notices", () => {
       });
     });
 
+    describe("With a problem present since before the restart whose entry was dropped", () => {
+      const GRACE_MIN = NOTICE_START_GRACE_MS / MINUTE_MS;
+      /**
+       * Each tick's effects, one tick a minute from the restart at T0 to `to`, as the tick plans
+       * them: the scope from `noticeScope`, no entry for SILENT at the start (it was dropped from
+       * state.json), each delivery confirmed by the next tick.
+       */
+      function afterRestart(to: number): (readonly NoticeEffect[])[] {
+        let state: NoticeState = EMPTY_NOTICES;
+        let outcomes: readonly NoticeOutcome[] = [];
+        const ticks: (readonly NoticeEffect[])[] = [];
+        for (let minute = 0; minute <= to; minute += 1) {
+          const now = T0 + minute * MINUTE_MS;
+          const scope = noticeScope([SILENT], { kind: "unlinked" }, T0, now);
+          const step = plan(state, [SILENT], minute, { scope, outcomes });
+          state = step.state;
+          outcomes = step.effects.map((effect): NoticeOutcome => ({
+            id: effect.id,
+            channel: effect.kind === "noticePush" ? "push" : "show",
+            ok: true,
+            at: now,
+          }));
+          ticks.push(step.effects);
+        }
+        return ticks;
+      }
+
+      it("shows it once after the delay counted from the first tick that sees it", () => {
+        const ticks = afterRestart(GRACE_MIN + 5);
+        expect(ticks.slice(GRACE_MIN, GRACE_MIN + 5).flat()).toEqual([]);
+        expect(ticks[GRACE_MIN + 5]).toEqual([
+          { kind: "noticeShow", id: noticeId(SILENT_ID), problem: SILENT },
+        ]);
+      });
+      it("shows nothing during the start grace", () => {
+        expect(afterRestart(GRACE_MIN - 1).flat()).toEqual([]);
+      });
+      it("shows nothing more on later ticks while it lasts", () => {
+        expect(
+          afterRestart(GRACE_MIN + 60)
+            .slice(GRACE_MIN + 6)
+            .flat(),
+        ).toEqual([]);
+      });
+    });
+
     describe("With enabled false and shown entries", () => {
       const settings: NotificationSettings = { ...PUSH, enabled: false };
       const state = confirmed([SILENT, FROST], PUSH);

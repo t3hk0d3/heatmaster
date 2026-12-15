@@ -222,10 +222,10 @@ describe("ConfigStore", () => {
       });
     });
 
-    describe("With a file whose version is 2 and whose data is empty", () => {
+    describe("With a file whose data is empty", () => {
       it("returns state unreadable and the file is unchanged", async () => {
         const w = world();
-        const text = JSON.stringify({ version: 2, data: {} });
+        const text = JSON.stringify({ data: {} });
         put(w.file("config.json"), text);
         expect((await w.config.load()).state).toBe("unreadable");
         expect(readFileSync(w.file("config.json"), "utf8")).toBe(text);
@@ -245,7 +245,7 @@ describe("ConfigStore", () => {
     describe("With valid JSON that is not a valid config", () => {
       it("returns state unreadable and the file is unchanged", async () => {
         const w = world();
-        const text = JSON.stringify({ version: 1, data: { revision: 1 } });
+        const text = JSON.stringify({ data: { revision: 1 } });
         put(w.file("config.json"), text);
         expect((await w.config.load()).state).toBe("unreadable");
         expect(readFileSync(w.file("config.json"), "utf8")).toBe(text);
@@ -1173,6 +1173,7 @@ describe("stores", () => {
           expect(await store(w).load()).toEqual({
             state: "ok",
             thermostats: EMPTY_THERMOSTAT_STATE,
+            dropped: [],
           });
         });
       });
@@ -1180,7 +1181,11 @@ describe("stores", () => {
         it("ok with that override", async () => {
           const w = world();
           put(stateFile(w), { version: 6, ...thermostatStateToRaw(overrideState()) });
-          expect(await store(w).load()).toEqual({ state: "ok", thermostats: overrideState() });
+          expect(await store(w).load()).toEqual({
+            state: "ok",
+            thermostats: overrideState(),
+            dropped: [],
+          });
         });
       });
       describe("With a version 1 file holding an override", () => {
@@ -1188,7 +1193,11 @@ describe("stores", () => {
           const w = world();
           const { rooms, valves } = thermostatStateToRaw(overrideState());
           put(stateFile(w), { version: 1, rooms, valves });
-          expect(await store(w).load()).toEqual({ state: "ok", thermostats: overrideState() });
+          expect(await store(w).load()).toEqual({
+            state: "ok",
+            thermostats: overrideState(),
+            dropped: [],
+          });
         });
       });
       describe("With a version 2 file holding an opening", () => {
@@ -1288,6 +1297,46 @@ describe("stores", () => {
           expect(loaded.thermostats.notices.size).toBeGreaterThan(0);
         });
       });
+      describe("With state.v6.json edited to hold one malformed notice entry", () => {
+        const BAD_ID = "sensor_stale:sensor:ha:sensor.study_temperature";
+        /** The fixture with BAD_ID's entry of an unknown severity. */
+        function editedV6(): Record<string, unknown> {
+          const fixture = fixtureJson("state.v6.json");
+          const notices = fixture.notices as Record<string, Record<string, unknown>>;
+          return {
+            ...fixture,
+            notices: { ...notices, [BAD_ID]: { ...notices[BAD_ID], severity: "fatal" } },
+          };
+        }
+        /** `notices` without BAD_ID's entry. */
+        function withoutBad<T>(notices: ReadonlyMap<string, T>): Map<string, T> {
+          return new Map([...notices].filter(([id]) => id !== BAD_ID));
+        }
+
+        it("gives state ok, the other sections intact and dropped [notices.<id>]", async () => {
+          const w = world();
+          put(stateFile(w), editedV6());
+          const expected = stateV6Thermostats();
+          expect(await store(w).load()).toEqual({
+            state: "ok",
+            thermostats: { ...expected, notices: withoutBad(expected.notices) },
+            dropped: [`notices.${BAD_ID}`],
+          });
+        });
+        it("saves without the dropped entry on the next save", async () => {
+          const w = world();
+          put(stateFile(w), editedV6());
+          const saving = store(w);
+          const loaded = await saving.load();
+          await saving.save(loaded.thermostats);
+          const fixture = currentFile("state.v6.json");
+          const notices = fixture.notices as Record<string, unknown>;
+          expect(jsonOf(stateFile(w))).toEqual({
+            ...fixture,
+            notices: Object.fromEntries(Object.entries(notices).filter(([id]) => id !== BAD_ID)),
+          });
+        });
+      });
       describe("With bad JSON", () => {
         it("unreadable", async () => {
           const w = world();
@@ -1308,6 +1357,7 @@ describe("stores", () => {
             expect(await store(w).load(), String(version)).toEqual({
               state: "ok",
               thermostats: overrideState(),
+              dropped: [],
             });
           }
         });
@@ -1372,7 +1422,11 @@ describe("stores", () => {
             "heat_outputs",
             "notices",
           ]);
-          expect(await store(w).load()).toEqual({ state: "ok", thermostats: sampleThermostats() });
+          expect(await store(w).load()).toEqual({
+            state: "ok",
+            thermostats: sampleThermostats(),
+            dropped: [],
+          });
         });
       });
       describe("With a state holding a non-finite number", () => {
@@ -1437,7 +1491,11 @@ describe("stores", () => {
         it("a later save succeeds", async () => {
           const { w, reset } = await resetUnreadable();
           await reset.save(overrideState());
-          expect(await store(w).load()).toEqual({ state: "ok", thermostats: overrideState() });
+          expect(await store(w).load()).toEqual({
+            state: "ok",
+            thermostats: overrideState(),
+            dropped: [],
+          });
         });
       });
     });
@@ -1517,7 +1575,12 @@ describe("ConfigStore / LedgerStore / PacingStore / ThermostatStore", () => {
     {
       fixture: "state.v4.json",
       file: (w) => w.file("state.json"),
-      expected: () => ({ state: "ok", thermostats: overrideState(), reason: undefined }),
+      expected: () => ({
+        state: "ok",
+        thermostats: overrideState(),
+        reason: undefined,
+        dropped: [],
+      }),
       load: (w) => createThermostatStore(w.dataDir, w.clock).load(),
       save: async (w, loaded) => {
         const { thermostats } = loaded as { thermostats: ThermostatState };
@@ -1530,7 +1593,12 @@ describe("ConfigStore / LedgerStore / PacingStore / ThermostatStore", () => {
     {
       fixture: "state.v6.json",
       file: (w) => w.file("state.json"),
-      expected: () => ({ state: "ok", thermostats: stateV6Thermostats(), reason: undefined }),
+      expected: () => ({
+        state: "ok",
+        thermostats: stateV6Thermostats(),
+        reason: undefined,
+        dropped: [],
+      }),
       load: (w) => createThermostatStore(w.dataDir, w.clock).load(),
       save: async (w, loaded) => {
         const { thermostats } = loaded as { thermostats: ThermostatState };

@@ -376,6 +376,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "pruneOpenings",
   "pushDue",
   "pushed",
+  "readThermostatState",
   "reconcile",
   "recorded",
   "releaseDesired",

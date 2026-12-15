@@ -1117,6 +1117,34 @@ function mapFromRaw<T>(value: unknown, read: (value: unknown) => T): ReadonlyMap
   return new Map(Object.entries(value).map(([id, item]) => [id, read(item)]));
 }
 
+/** What `read` gives, or undefined when it finds what it reads not well formed. */
+function readOrUndefined<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if (error === MALFORMED) return undefined;
+    throw error;
+  }
+}
+
+/**
+ * The notice entries by problem id, read one by one: an entry that does not read is left out and
+ * its path `notices.<problem id>` listed in `dropped`; a value that is not an object gives no
+ * entry and `dropped` `["notices"]`; a missing one is an empty map.
+ */
+function noticesFromRaw(value: unknown): Readonly<{ notices: NoticeState; dropped: string[] }> {
+  if (value === undefined) return { notices: new Map(), dropped: [] };
+  if (!isRecord(value)) return { notices: new Map(), dropped: ["notices"] };
+  const notices = new Map<string, NoticeEntry>();
+  const dropped: string[] = [];
+  for (const [problemId, item] of Object.entries(value)) {
+    const entry = readOrUndefined(() => noticeFromRaw(item));
+    if (entry === undefined) dropped.push(`notices.${problemId}`);
+    else notices.set(problemId, entry);
+  }
+  return { notices, dropped };
+}
+
 /** The sections of `state.json`, and `version`, which 0.9.0 and before wrote and which is ignored. */
 const STATE_KEYS = [
   "version",
@@ -1131,34 +1159,51 @@ const STATE_KEYS = [
   "notices",
 ];
 
+/** The state `readThermostatState` read, and the paths of what it dropped (`notices.<id>`). */
+export type ThermostatStateRead = Readonly<{ state: ThermostatState; dropped: readonly string[] }>;
+
 /**
  * Reads `{ rooms, valves, windows, season, holds, house, house_holds, heat_outputs, notices }` of
  * `state.json` (S2, H2, D14). A missing section reads as its default: no room held, no valve
  * expectation, no opening, no forced season and no gate, no hold, the house home since 0 for
  * reason untracked (`INITIAL_HOUSE_STATE`), no heat output state and no notice. A `version` key,
- * written by 0.9.0 and before, is ignored whatever it holds. Undefined for anything not well formed:
- * a heat output missing `on`, `since` or `pulse`, a notice missing `severity` or `since` or of an
- * unknown severity, an unknown season, gate state, house mode, reason or force rule, a planned
- * vacation that does not end after it starts, an unknown key, or an instant of an opening, the
- * season, a hold, the house, a heat output or a notice (`since`, `shown_at`, `pushed_at`,
- * `tried_at`) that is not finite or is negative.
+ * written by 0.9.0 and before, is ignored whatever it holds.
+ *
+ * `notices` is read entry by entry: an entry that does not read (a missing `severity` or `since`,
+ * an unknown severity, an unknown key, or an instant `since`, `shown_at`, `pushed_at` or
+ * `tried_at` that is not finite or is negative) is dropped and listed as `notices.<problem id>`;
+ * a `notices` that is not an object is dropped whole, listed as `notices`. `dropped` is empty when
+ * nothing was.
+ *
+ * Undefined for anything else not well formed: a heat output missing `on`, `since` or `pulse`, an
+ * unknown season, gate state, house mode, reason or force rule, a planned vacation that does not
+ * end after it starts, an unknown key, or an instant of an opening, the season, a hold, the house
+ * or a heat output that is not finite or is negative.
+ */
+export function readThermostatState(raw: unknown): ThermostatStateRead | undefined {
+  return readOrUndefined(() => {
+    const doc = objectOf(raw, [], STATE_KEYS);
+    const rooms = mapFromRaw(doc.rooms, thermostatFromRaw);
+    const valves = mapFromRaw(doc.valves, expectationFromRaw);
+    const windows = mapFromRaw(doc.windows, openingFromRaw);
+    const season =
+      doc.season === undefined ? EMPTY_THERMOSTAT_STATE.season : seasonFromRaw(doc.season);
+    const holds = mapFromRaw(doc.holds, holdFromRaw);
+    const house = doc.house === undefined ? INITIAL_HOUSE_STATE : houseFromRaw(doc.house);
+    const houseHolds = mapFromRaw(doc.house_holds, holdFromRaw);
+    const heatOutputs = mapFromRaw(doc.heat_outputs, heatOutputFromRaw);
+    const { notices, dropped } = noticesFromRaw(doc.notices);
+    return {
+      state: { rooms, valves, windows, season, holds, house, houseHolds, heatOutputs, notices },
+      dropped,
+    };
+  });
+}
+
+/**
+ * The state `readThermostatState` reads, without what it dropped: a malformed notice entry is left
+ * out, any other malformed section gives undefined.
  */
 export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefined {
-  try {
-    const doc = objectOf(raw, [], STATE_KEYS);
-    return {
-      rooms: mapFromRaw(doc.rooms, thermostatFromRaw),
-      valves: mapFromRaw(doc.valves, expectationFromRaw),
-      windows: mapFromRaw(doc.windows, openingFromRaw),
-      season: doc.season === undefined ? EMPTY_THERMOSTAT_STATE.season : seasonFromRaw(doc.season),
-      holds: mapFromRaw(doc.holds, holdFromRaw),
-      house: doc.house === undefined ? INITIAL_HOUSE_STATE : houseFromRaw(doc.house),
-      houseHolds: mapFromRaw(doc.house_holds, holdFromRaw),
-      heatOutputs: mapFromRaw(doc.heat_outputs, heatOutputFromRaw),
-      notices: mapFromRaw(doc.notices, noticeFromRaw),
-    };
-  } catch (error) {
-    if (error === MALFORMED) return undefined;
-    throw error;
-  }
+  return readThermostatState(raw)?.state;
 }

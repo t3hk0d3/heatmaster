@@ -2601,6 +2601,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           reason: state.reason,
         });
       }
+      if (state.dropped.length > 0) {
+        // The next state save writes the file without them.
+        log.warn("state.json notices dropped", { paths: state.dropped });
+      }
       started = true;
       stopping = false;
       // The first tick below sees every event that arrives before it begins: none needs a debounce.

@@ -20,9 +20,9 @@ import {
   isLockState,
   ledgerFromRaw,
   ledgerToRaw,
+  readThermostatState,
   storedFromRaw,
   storedToRaw,
-  thermostatStateFromRaw,
   thermostatStateToRaw,
 } from "@heatmaster/core";
 import type {
@@ -81,15 +81,21 @@ export type PacingStore = Readonly<{
 /**
  * The room states and valve expectations of `state.json` (plan 3a, R10). `load` never rejects: no
  * file is an empty state, a file that cannot be read is `unreadable`, and the store then refuses
- * to `save` until `reset` has set the file aside and saved an empty state.
+ * to `save` until `reset` has set the file aside and saved an empty state. A notice entry that
+ * does not read is left out of the state, which the next `save` then writes without it.
  */
 export type ThermostatStore = Readonly<{
-  /** `reason` says why a file is unreadable (its JSON or its content), for the log. */
+  /**
+   * `reason` says why a file is unreadable (its JSON or its content), for the log. `dropped` lists
+   * the paths of the notice entries left out (`notices`, `notices.<problem id>`); it is empty when
+   * none was or the file is unreadable.
+   */
   load(): Promise<
     Readonly<{
       state: "ok" | "unreadable";
       thermostats: ThermostatState;
       reason: string | undefined;
+      dropped: readonly string[];
     }>
   >;
   save(thermostats: ThermostatState): Promise<void>;
@@ -485,22 +491,28 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
       const read = await readJson(file);
       if (read.kind === "missing") {
         locked = false;
-        return { state: "ok", thermostats: EMPTY_THERMOSTAT_STATE, reason: undefined };
+        return {
+          state: "ok",
+          thermostats: EMPTY_THERMOSTAT_STATE,
+          reason: undefined,
+          dropped: [],
+        };
       }
       let reason = read.kind === "unreadable" ? read.reason : "the file holds no valid room state";
       if (read.kind === "ok") {
         try {
-          const thermostats = thermostatStateFromRaw(read.file);
-          if (thermostats !== undefined) {
+          const content = readThermostatState(read.file);
+          if (content !== undefined) {
             locked = false;
-            return { state: "ok", thermostats, reason: undefined };
+            const { state: thermostats, dropped } = content;
+            return { state: "ok", thermostats, reason: undefined, dropped };
           }
         } catch (error) {
           reason = reasonOf(error);
         }
       }
       locked = true;
-      return { state: "unreadable", thermostats: EMPTY_THERMOSTAT_STATE, reason };
+      return { state: "unreadable", thermostats: EMPTY_THERMOSTAT_STATE, reason, dropped: [] };
     },
 
     async save(thermostats) {
