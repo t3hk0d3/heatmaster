@@ -508,6 +508,7 @@ export const ru: Dictionary = {
     "Пределы комнаты {roomId} выходят за диапазон её клапанов, {min}–{max} °C.",
   "error.override_until_invalid":
     "Окончание {until} должно быть позже текущего момента и не дальше самой долгой ручной настройки комнаты.",
+  "error.admin_only": "Это может сделать только администратор Home Assistant.",
   "error.config_missing": "Конфигурации ещё нет.",
   "error.ask_limited": "Клапан {valveId} только что получил запрос. Повторите через минуту.",
   "error.not_started": "Heatmaster ещё не закончил запуск.",

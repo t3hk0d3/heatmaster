@@ -160,6 +160,17 @@ pass "from 172.30.32.2 on port 8099 GET /api/health answers 200 with status ok"
 from "$INGRESS_IP" -fsS "http://$HM_IP:8099/api/state" | docker exec -i hm-main-$SUFFIX jq -e '.links | has("ha") | not' >/dev/null ||
   fail "GET /api/state answers 200 and its links has no ha key"
 pass "GET /api/state answers 200 and its links has no ha key"
+# Requests from 172.30.32.2 are the stand-in Supervisor's: its X-Remote-User-* headers are trusted
+# (the real Supervisor drops a browser's copies), while X-Heatmaster-Listener is always Caddy's.
+from "$INGRESS_IP" -fsS -H 'X-Heatmaster-Listener: password' "http://$HM_IP:8099/api/me" |
+  docker exec -i hm-main-$SUFFIX jq -e '.role == "family"' >/dev/null ||
+  fail "with a forged X-Heatmaster-Listener: password and no user headers, /api/me answers family"
+pass "with a forged X-Heatmaster-Listener: password and no user headers, /api/me answers family"
+from "$INGRESS_IP" -fsS -H 'X-Remote-User-Id: u1' -H 'X-Remote-User-Display-Name: Ann' \
+  -H 'X-Remote-User-Groups: system-users,system-admin' "http://$HM_IP:8099/api/me" |
+  docker exec -i hm-main-$SUFFIX jq -e '.role == "admin" and .name == "Ann"' >/dev/null ||
+  fail "with the Supervisor's groups holding system-admin, /api/me answers admin with the display name"
+pass "with the Supervisor's groups holding system-admin, /api/me answers admin with the display name"
 INDEX="$(from "$INGRESS_IP" -fsS "http://$HM_IP:8099/")"
 echo "$INDEX" | grep -q "<html" || fail "GET / answers the page"
 pass "GET / answers the page"
@@ -211,6 +222,11 @@ code() { from "$OTHER_IP" -s -o /dev/null -w '%{http_code}' "$@"; }
 pass "port 8080 answers 401 without a login and 200 with the right one"
 [ "$(code -u "$UI_LOGIN:wrong-$UI_PASSWORD" "http://$HM_IP:8080/api/health")" = 401 ] || fail "a wrong password answers 401"
 pass "a wrong password answers 401"
+from "$OTHER_IP" -fsS -u "$UI_LOGIN:$UI_PASSWORD" -H 'X-Remote-User-Display-Name: Mallory' \
+  -H 'X-Heatmaster-Listener: ingress' "http://$HM_IP:8080/api/me" |
+  docker exec -i hm-pw-$SUFFIX jq -e '.role == "admin" and (has("name") | not)' >/dev/null ||
+  fail "with a login and a forged X-Remote-User-Display-Name, /api/me answers admin with no name"
+pass "with a login and a forged X-Remote-User-Display-Name, /api/me answers admin with no name"
 stop_hm hm-pw-$SUFFIX
 
 start_hm hm-half-$SUFFIX "$HM_IP" "${hm_env_broker[@]}" -e "UI_USER=$UI_LOGIN"

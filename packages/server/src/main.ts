@@ -3,10 +3,11 @@ import type { FastifyBaseLogger } from "fastify";
 import pkg from "../package.json" with { type: "json" };
 import { buildApi, startApi, type ApiRuntime } from "./api.ts";
 import { systemClock, type Clock } from "./clock.ts";
-import { buildHaLink, type HaLog } from "./ha-link.ts";
+import { buildHaLink, type HaLink, type HaLog } from "./ha-link.ts";
 import { createDiscovery, type Discovery } from "./discovery.ts";
 import { createMqttClient, DEFAULT_TUNING, type MqttClient } from "./mqtt.ts";
 import { loadOptions, OptionsError, redactOptions, type Options } from "./options.ts";
+import { createRoleResolver } from "./roles.ts";
 import { createRuntime, type HeatmasterRuntime, type RuntimeLog } from "./runtime.ts";
 import {
   createConfigStore,
@@ -81,7 +82,7 @@ export async function start(
 ): Promise<Running> {
   let ready = false;
   // Set once the API listens: the API is built before the things it will talk to.
-  const late: { mqtt?: MqttClient; runtime?: HeatmasterRuntime } = {};
+  const late: { mqtt?: MqttClient; runtime?: HeatmasterRuntime; ha?: HaLink | undefined } = {};
   let unsubscribe: (() => void) | undefined;
   const app = buildApi(
     {
@@ -92,6 +93,13 @@ export async function start(
       ready: () => ready,
       mqttFault: () => late.mqtt?.fault(),
       version: pkg.version,
+      // Without a Home Assistant link there is nobody to ask: a user with no groups header is family.
+      roles: createRoleResolver(
+        options.ha === undefined
+          ? undefined
+          : (userId) => late.ha?.userGroups(userId) ?? Promise.resolve(undefined),
+        clock,
+      ),
     },
     logger,
   );
@@ -99,6 +107,8 @@ export async function start(
   const log = runtimeLog(app.log);
   const mqtt = createMqttClient(options.mqtt, clock, DEFAULT_TUNING, log);
   late.mqtt = mqtt;
+  const ha = buildHaLink(options.ha, clock, log);
+  late.ha = ha;
   const runtime = createRuntime({
     configStore: createConfigStore(options.dataDir, clock),
     pacingStore: createPacingStore(options.dataDir),
@@ -109,7 +119,7 @@ export async function start(
       pkg.version,
     ),
     transports: buildTransports(mqtt, options.z2m),
-    ha: buildHaLink(options.ha, clock, log),
+    ha,
     clock,
     processTimeZone: Temporal.Now.timeZoneId(),
     log,

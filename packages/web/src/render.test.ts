@@ -1251,6 +1251,7 @@ describe("render", () => {
           heat_network_armed: { networkId: "a" },
           limits_outside_valves: { roomId: "hall", min: "5", max: "30" },
           override_until_invalid: { until: "2026-11-16T22:00:00Z" },
+          admin_only: {},
           ask_limited: { valveId: ID },
           device_unknown: { deviceId: ID },
           mqtt_refused: { reasonCode: "135" },

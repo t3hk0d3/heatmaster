@@ -32,7 +32,6 @@ describe("packaging files", () => {
           init: false,
           ingress: true,
           ingress_port: 8099,
-          panel_admin: true,
           panel_title: "Heatmaster",
           panel_icon: "mdi:radiator",
           services: ["mqtt:need"],
@@ -56,6 +55,10 @@ describe("packaging files", () => {
 
       it("its version equals the server package's version", () => {
         expect(config.version).toBe(pkg.version);
+      });
+
+      it("has no panel_admin key", () => {
+        expect(config).not.toHaveProperty("panel_admin");
       });
 
       it("has no ports key, no watchdog key and no language option", () => {
@@ -91,6 +94,21 @@ describe("packaging files", () => {
       it("imports /run/heatmaster/caddy/*.caddy", () => {
         expect(caddyfile).toMatch(/^import \/run\/heatmaster\/caddy\/\*\.caddy$/m);
       });
+
+      it("sets X-Heatmaster-Listener ingress on the ingress listener", () => {
+        const start = caddyfile.indexOf("(app) {");
+        const snippet = caddyfile.slice(start, caddyfile.indexOf("\n}\n", start));
+        expect(snippet).toMatch(
+          /reverse_proxy \S+ \{\n\s*header_up X-Heatmaster-Listener \{args\[0\]\}\n\s*\}/,
+        );
+        const ingress = caddyfile.slice(caddyfile.indexOf("http://:8099"));
+        expect(ingress).toMatch(/^\s*import app ingress$/m);
+      });
+
+      it("serves /index.html and /classic.html with Cache-Control no-cache", () => {
+        expect(caddyfile).toMatch(/^\s*@index path \/ \/index\.html \/classic\.html$/m);
+        expect(caddyfile).toMatch(/^\s*header @index Cache-Control no-cache$/m);
+      });
     });
   });
 
@@ -102,6 +120,16 @@ describe("packaging files", () => {
         expect(file).toContain("basic_auth");
         expect(file).toContain("{$UI_USER}");
         expect(file).toContain("{$UI_PASSWORD_HASH}");
+      });
+
+      it("sets X-Heatmaster-Listener password and deletes X-Remote-User-Id, -Name, -Display-Name, -Groups", () => {
+        const file = text(path.join(PACKAGING, "password.caddy"));
+        for (const name of ["Id", "Name", "Display-Name", "Groups"]) {
+          expect(file).toMatch(new RegExp(`^\\s*request_header -X-Remote-User-${name}$`, "m"));
+        }
+        expect(file).toMatch(/^\s*import app password$/m);
+        // The deletes come before the proxy that the snippet holds.
+        expect(file.indexOf("request_header")).toBeLessThan(file.indexOf("import app password"));
       });
     });
   });

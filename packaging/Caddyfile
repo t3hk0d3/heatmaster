@@ -3,15 +3,19 @@
 	persist_config off
 }
 
+# Imported with the listener's name, `ingress` or `password`. The proxy sets X-Heatmaster-Listener
+# to it, replacing whatever a client sent: the server reads the viewer's role from it.
 (app) {
 	handle /api/* {
-		reverse_proxy 127.0.0.1:{$HEATMASTER_PORT:3000}
+		reverse_proxy 127.0.0.1:{$HEATMASTER_PORT:3000} {
+			header_up X-Heatmaster-Listener {args[0]}
+		}
 	}
-	# No single-page fallback: the page has one view and relative asset paths, so a path that
-	# names no file is a 404, not the page.
+	# No single-page fallback: the pages use relative asset paths, so a path that names no file
+	# is a 404, not a page.
 	handle {
 		root * /srv/www
-		@index path / /index.html
+		@index path / /index.html /classic.html
 		header @index Cache-Control no-cache
 		file_server
 	}
@@ -19,11 +23,14 @@
 
 # Home Assistant's ingress. Everything that does not come from the Supervisor's ingress address
 # is aborted before anything else; `route` keeps this literal order. remote_ip, never client_ip.
+# The X-Remote-User-* headers pass through untouched: the Supervisor drops a browser's copies and
+# sets its own, so here they always name the Home Assistant user. Do not strip them, or every
+# ingress user becomes family.
 http://:8099 {
 	route {
 		@other not remote_ip 172.30.32.2
 		abort @other
-		import app
+		import app ingress
 	}
 }
 

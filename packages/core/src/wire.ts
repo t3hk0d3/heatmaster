@@ -455,3 +455,9 @@ export type ApplyRequest = Readonly<{
 }>;
 
 export type EventMessage = Readonly<{ type: "state"; state: StateView }>;
+
+/**
+ * `GET /api/me`: who is looking. `name` is the Home Assistant user's display name, else the user
+ * name; left out when there is none (the password listener).
+ */
+export type MeView = Readonly<{ role: "admin" | "family"; name?: string }>;

@@ -21,6 +21,7 @@ import {
 } from "./api.ts";
 import { HeatmasterError } from "./errors.ts";
 import { createMqttClient } from "./mqtt.ts";
+import { createRoleResolver, type RoleResolver, type Viewer } from "./roles.ts";
 import { API_HOST } from "./options.ts";
 import { createRuntime, type DeviceSnapshot, type Snapshot } from "./runtime.ts";
 import {
@@ -85,6 +86,14 @@ function planOf(revision = 3): ChangePlan {
 }
 
 const DOCUMENT = { settings: { timezone: "Europe/Amsterdam" }, rooms: {} };
+
+const ADMIN: Viewer = { role: "admin", name: undefined };
+const FAMILY: Viewer = { role: "family", name: undefined };
+
+/** A resolver that answers the same viewer for every request. */
+function rolesOf(viewer: Viewer): RoleResolver {
+  return { viewer: () => Promise.resolve(viewer) };
+}
 
 type Stub = Readonly<{
   runtime: ApiRuntime;
@@ -187,7 +196,13 @@ type Rig = Readonly<{
 }>;
 
 async function rig(
-  over: { ready?: boolean; fault?: string | undefined; stub?: Stub } = {},
+  over: {
+    ready?: boolean;
+    fault?: string | undefined;
+    stub?: Stub;
+    viewer?: Viewer;
+    roles?: RoleResolver;
+  } = {},
 ): Promise<Rig> {
   const stubbed = over.stub ?? stub();
   const state = { ready: over.ready ?? true, fault: over.fault };
@@ -196,6 +211,7 @@ async function rig(
     ready: () => state.ready,
     mqttFault: () => state.fault,
     version: "9.9.9",
+    roles: over.roles ?? rolesOf(over.viewer ?? ADMIN),
   };
   const app = buildApi(deps);
   apps.push(app);
@@ -476,6 +492,210 @@ describe("api", () => {
         expect(response.statusCode).toBe(400);
         expect(errorOf(response).code).toBe("body_invalid");
         expect(runtime.calls()).toEqual([]);
+      });
+    });
+  });
+
+  describe("route roles", () => {
+    describe("With every registered route", () => {
+      it("declares a role (the build throws for one without)", async () => {
+        const app = buildApi({
+          runtime: stub().runtime,
+          ready: () => true,
+          mqttFault: () => undefined,
+          version: "t",
+          roles: rolesOf(ADMIN),
+        });
+        apps.push(app);
+        const seen: { route: string; role: unknown }[] = [];
+        app.addHook("onRoute", (route) => {
+          seen.push({ route: `${String(route.method)} ${route.url}`, role: route.config?.role });
+        });
+        await app.ready();
+        expect(seen.length).toBeGreaterThan(20);
+        for (const { route, role } of seen) expect(["admin", "family"], route).toContain(role);
+
+        const bare = buildApi({
+          runtime: stub().runtime,
+          ready: () => true,
+          mqttFault: () => undefined,
+          version: "t",
+          roles: rolesOf(ADMIN),
+        });
+        // eslint-disable-next-line @typescript-eslint/require-await -- an async plugin hands its throw to ready()
+        void bare.register(async (routes) => {
+          routes.get("/api/without-role", () => "x");
+        });
+        await expect(bare.ready()).rejects.toThrow(/role/);
+      });
+    });
+  });
+
+  describe("GET /api/me", () => {
+    describe("With an admin viewer", () => {
+      it("answers { role: admin, name }", async () => {
+        const { app } = await rig({ roles: createRoleResolver(undefined, createManualClock(0)) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": "u1",
+            "x-remote-user-name": "ann",
+            "x-remote-user-display-name": "Ann",
+            "x-remote-user-groups": "system-users,system-admin",
+          },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ role: "admin", name: "Ann" });
+      });
+    });
+
+    describe("With a display name the Supervisor sent as UTF-8", () => {
+      it("answers the name decoded", async () => {
+        const { app } = await rig({ roles: createRoleResolver(undefined, createManualClock(0)) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": "u1",
+            "x-remote-user-display-name": Buffer.from("Игорь", "utf8").toString("latin1"),
+            "x-remote-user-groups": "system-users",
+          },
+        });
+        expect(response.json()).toEqual({ role: "family", name: "Игорь" });
+      });
+    });
+
+    describe("With the password listener", () => {
+      it("answers { role: admin } with no name", async () => {
+        const { app } = await rig({ roles: createRoleResolver(undefined, createManualClock(0)) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: { "x-heatmaster-listener": "password", "x-remote-user-display-name": "Mallory" },
+        });
+        expect(response.json()).toEqual({ role: "admin" });
+      });
+    });
+  });
+
+  describe("an admin route", () => {
+    describe("With a family viewer", () => {
+      it("answers 403 admin_only and calls no runtime method", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/hold", { on: true });
+        expect(response.statusCode).toBe(403);
+        expect(errorOf(response)).toMatchObject({ code: "admin_only", data: {} });
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+
+    describe("With an admin viewer", () => {
+      it("passes (guard)", async () => {
+        const { app, stub: runtime } = await rig({ viewer: ADMIN });
+        const response = await post(app, "/api/hold", { on: true });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.setHold).toHaveBeenCalledWith(true);
+      });
+    });
+  });
+
+  describe("a family route", () => {
+    describe("With a family viewer", () => {
+      it("passes", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/season", { season: "summer" });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.seasonCommand).toHaveBeenCalledWith("summer");
+      });
+    });
+  });
+
+  describe("the role table", () => {
+    /** R1's routes and the family's reads: [method, route, a request that is otherwise valid]. */
+    const FAMILY_ROUTES: readonly (readonly [string, string, string, unknown])[] = [
+      ["GET", "/api/state", "/api/state", undefined],
+      ["GET", "/api/events", "/api/events", undefined],
+      ["GET", "/api/health", "/api/health", undefined],
+      ["GET", "/api/me", "/api/me", undefined],
+      ["POST", "/api/rooms/:id/override", "/api/rooms/living/override", { target: 21 }],
+      ["DELETE", "/api/rooms/:id/override", "/api/rooms/living/override", undefined],
+      ["POST", "/api/rooms/:id/off", "/api/rooms/living/off", {}],
+      ["POST", "/api/season", "/api/season", { season: "summer" }],
+      ["POST", "/api/house/mode", "/api/house/mode", { mode: "away" }],
+      [
+        "POST",
+        "/api/house/vacation",
+        "/api/house/vacation",
+        { from: "2026-12-20T00:00:00Z", until: "2026-12-27T00:00:00Z" },
+      ],
+      ["DELETE", "/api/house/vacation", "/api/house/vacation", undefined],
+    ];
+    const familyRoutes = new Set(FAMILY_ROUTES.map(([method, route]) => `${method} ${route}`));
+
+    /** Every method and route the API registers, HEAD included. */
+    async function registered(): Promise<(readonly [string, string])[]> {
+      const app = buildApi({
+        runtime: stub().runtime,
+        ready: () => true,
+        mqttFault: () => undefined,
+        version: "t",
+        roles: rolesOf(ADMIN),
+      });
+      apps.push(app);
+      const found: (readonly [string, string])[] = [];
+      app.addHook("onRoute", (route) => {
+        const methods = Array.isArray(route.method) ? route.method : [route.method];
+        for (const method of methods) found.push([method, route.url]);
+      });
+      await app.ready();
+      return found;
+    }
+
+    describe("For each route in the R1 list and GET state, events, health, me", () => {
+      it("allows family", async () => {
+        for (const [method, route, url, body] of FAMILY_ROUTES) {
+          const { app } = await rig({ viewer: FAMILY });
+          if (route === "/api/events") {
+            const socket = await app.injectWS(url);
+            sockets.push(socket);
+            continue;
+          }
+          const response =
+            body === undefined
+              ? await app.inject({ method: method as "GET" | "DELETE", url })
+              : await post(app, url, body);
+          expect(response.statusCode, `${method} ${route}`).toBeLessThan(300);
+        }
+      });
+    });
+
+    describe("For every other route", () => {
+      it("answers admin_only to family", async () => {
+        const others = (await registered()).filter(
+          ([method, route]) => !familyRoutes.has(`${method === "HEAD" ? "GET" : method} ${route}`),
+        );
+        expect(others.length).toBeGreaterThan(10);
+        for (const [method, route] of others) {
+          const { app, stub: runtime } = await rig({ viewer: FAMILY });
+          const url = route.replaceAll(":id", "x");
+          const response =
+            method === "GET" || method === "HEAD"
+              ? await app.inject({ method, url })
+              : await app.inject({
+                  method: method as "POST" | "DELETE",
+                  url,
+                  headers: { "content-type": "application/json" },
+                  payload: "{}",
+                });
+          expect(response.statusCode, `${method} ${route}`).toBe(403);
+          if (method !== "HEAD") {
+            expect(errorOf(response), `${method} ${route}`).toMatchObject({ code: "admin_only" });
+          }
+          expect(runtime.calls(), `${method} ${route}`).toEqual([]);
+        }
       });
     });
   });
@@ -1788,6 +2008,7 @@ describe("api", () => {
         ready: () => true,
         mqttFault: () => mqtt.fault(),
         version: "t",
+        roles: rolesOf(ADMIN),
       });
       await app.ready();
       stops.push(() => app.close());

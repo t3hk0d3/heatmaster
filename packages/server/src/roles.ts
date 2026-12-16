@@ -1,0 +1,75 @@
+/**
+ * Who is calling: Caddy marks the listener a request came through (`X-Heatmaster-Listener`,
+ * always its own value), and behind ingress the Supervisor names the Home Assistant user
+ * (`X-Remote-User-*`, after dropping a browser's copies). Anything that is not clearly an admin
+ * is family: the resolver fails closed.
+ */
+
+import type { MeView } from "@heatmaster/core";
+import type { Clock } from "./clock.ts";
+
+export type Role = MeView["role"];
+
+/** `name` is the Home Assistant user's display name, else the user name; none on the password listener. */
+export type Viewer = Readonly<{ role: Role; name: string | undefined }>;
+
+/** The request headers a role is read from; undefined when a header is missing. */
+export type RoleHeaders = Readonly<{
+  listener: string | undefined;
+  userId: string | undefined;
+  userName: string | undefined;
+  displayName: string | undefined;
+  groups: string | undefined;
+}>;
+
+export type RoleResolver = Readonly<{ viewer(headers: RoleHeaders): Promise<Viewer> }>;
+
+/** How long the groups Home Assistant gave for a user are used before it is asked again. */
+export const ROLE_CACHE_MS = 10 * 60 * 1000;
+
+const ADMIN_GROUP = "system-admin";
+
+type Cached = Readonly<{ at: number; groups: Promise<readonly string[] | undefined> }>;
+
+/**
+ * `lookup` asks Home Assistant for a user's groups (`config/auth/list`); undefined when there is
+ * no Home Assistant link. An answer of undefined (link down, user unlisted, refused, timed out) is
+ * family and is not kept, so the next request asks again.
+ */
+export function createRoleResolver(
+  lookup: ((userId: string) => Promise<readonly string[] | undefined>) | undefined,
+  clock: Clock,
+): RoleResolver {
+  const cache = new Map<string, Cached>();
+
+  function groupsOf(userId: string): Promise<readonly string[] | undefined> {
+    if (lookup === undefined) return Promise.resolve(undefined);
+    const now = clock.monoMs();
+    const kept = cache.get(userId);
+    if (kept !== undefined && now - kept.at < ROLE_CACHE_MS) return kept.groups;
+    // Requests that arrive while the question is open share its answer.
+    const groups = lookup(userId).catch(() => undefined);
+    const entry: Cached = { at: now, groups };
+    cache.set(userId, entry);
+    void groups.then((answer) => {
+      if (answer === undefined && cache.get(userId) === entry) cache.delete(userId);
+    });
+    return groups;
+  }
+
+  return {
+    async viewer(headers) {
+      if (headers.listener === "password") return { role: "admin", name: undefined };
+      if (headers.listener !== "ingress") return { role: "family", name: undefined };
+      const name = headers.displayName ?? headers.userName;
+      // A Supervisor older than 2026.10.4, or a user in no group, sends no groups header.
+      const groups =
+        headers.groups !== undefined
+          ? headers.groups.split(",").map((group) => group.trim())
+          : headers.userId !== undefined
+            ? await groupsOf(headers.userId)
+            : undefined;
+      return { role: groups?.includes(ADMIN_GROUP) === true ? "admin" : "family", name };
+    },
+  };
+}
