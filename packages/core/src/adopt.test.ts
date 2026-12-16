@@ -76,6 +76,7 @@ const ROOM: Room = {
   childLockSource: "house",
   heatNetwork: undefined,
   heatRequest: "count",
+  limits: undefined,
 };
 
 // States ------------------------------------------------------------------------------------------
@@ -167,13 +168,15 @@ function valve(options: {
 function input(
   valves: readonly JudgedValve[],
   thermostat: Thermostat = SCHEDULE,
-  options: { limits?: RoomLimits; now?: Temporal.ZonedDateTime } = {},
+  options: { limits?: RoomLimits; overrideLimits?: RoomLimits; now?: Temporal.ZonedDateTime } = {},
 ): AdoptInput {
+  const limits = options.limits ?? ROOM_LIMITS;
   return {
     room: ROOM,
     thermostat,
     valves,
-    limits: options.limits ?? ROOM_LIMITS,
+    limits,
+    overrideLimits: options.overrideLimits ?? limits,
     week: WEEK,
     now: options.now ?? NOW,
   };
@@ -827,6 +830,27 @@ describe("adopt", () => {
             input([valve({ shows: seen("heat", 33) })], SCHEDULE, { limits: { min: 5, max: 30 } }),
           );
           expect(result.thermostat).toEqual(byValve(30));
+        });
+      });
+      describe("With a setpoint of 28 in a room whose override limits are 17–24", () => {
+        it("the override is at 24", () => {
+          const result = adopt(
+            input([valve({ shows: seen("heat", 28) })], SCHEDULE, {
+              overrideLimits: { min: 17, max: 24 },
+            }),
+          );
+          expect(result.thermostat).toEqual(byValve(24));
+        });
+      });
+      describe("With a valve showing heat and no setpoint in a room whose override limits are 17–19", () => {
+        it("an override at the room's target now, held to the valves' range only", () => {
+          const result = adopt(
+            input([valve({ shows: seen("heat", undefined) })], SCHEDULE, {
+              overrideLimits: { min: 17, max: 19 },
+            }),
+          );
+          // The builder day holds 20 from 06:30 to 22:00.
+          expect(result.thermostat).toEqual(byValve(20));
         });
       });
       describe("With a knob set to the value the room is already overridden at, with the same rule", () => {

@@ -1,12 +1,12 @@
 import { ChangeRefused } from "./refusal.ts";
 import { membershipsOf } from "./control/control.ts";
-import { roomVacation, roomWeek } from "./control/rooms.ts";
+import { roomSpecs, roomVacation, roomWeek } from "./control/rooms.ts";
 import type { Effect, World } from "./control/world.ts";
 import type { HeatOutputState } from "./heat-output.ts";
 import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.ts";
 import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
-import type { HaChangeItem, Membership, StoredConfig } from "./ledger.ts";
+import type { HaChangeItem, StoredConfig } from "./ledger.ts";
 import { EMPTY_NOTICES } from "./notices.ts";
 import type { NoticeEntry, NoticeState } from "./notices.ts";
 import {
@@ -23,7 +23,6 @@ import type {
   EndRule,
   ManualChange,
   PresetName,
-  Room,
   RoomEntry,
   Season,
   SeasonOffAction,
@@ -37,13 +36,14 @@ import type { PresenceMemo } from "./presence.ts";
 import { activePoint } from "./schedule.ts";
 import { activeForce, forcedUntil } from "./season.ts";
 import type { ForcedSeason } from "./season.ts";
-import type { ValveMode, ValveSpec } from "./settings.ts";
+import type { ValveMode } from "./settings.ts";
 import {
   SCHEDULE,
   SENT_KEPT,
   clampTarget,
   defaultEnd,
   endsAt,
+  overrideLimits,
   roomLimits,
   sameThermostat,
   sameWanted,
@@ -59,6 +59,7 @@ export {
   defaultEnd,
   ended,
   endsAt,
+  overrideLimits,
   roomLimits,
   sameThermostat,
   sameWanted,
@@ -216,20 +217,13 @@ export type RoomChoice =
 /** The temperatures a room's targets are held in, inclusive. */
 export type RoomLimits = Readonly<{ min: number; max: number }>;
 
-/** The managed valves' specs of a room. */
-function roomSpecs(world: World, room: Room, kinds: ReadonlyMap<string, Membership>): ValveSpec[] {
-  return room.valves.flatMap(({ valveId }) => {
-    const spec = kinds.get(valveId) === "managed" ? world.devices.get(valveId)?.spec : undefined;
-    return spec === undefined ? [] : [spec];
-  });
-}
-
 /**
  * The room's thermostat after the command (R11: whether writes are held does not matter). Returns
  * `[{ kind: "saveThermostats", state }]` with only the room's thermostat replaced, or `[]` when the
  * result equals the current thermostat (R21). When the room's opening holds it and its
  * `manualChange` is `resume_heating`, the same state carries the opening suspended now (W6), even
- * when the thermostat is unchanged (T6-I1). Refuses with `config_unreadable`, then
+ * when the thermostat is unchanged (T6-I1). `set_target` is held to the room's override limits,
+ * `set_preset` and `heat` to the valves' range only (R4). Refuses with `config_unreadable`, then
  * `state_unreadable`, then `room_unknown` for a room that is not resolved, has no plan or has no
  * managed valve with a spec (R12).
  */
@@ -250,7 +244,8 @@ export function thermostatCommand(
   const vacation = room === undefined ? undefined : roomVacation(config, room, state.house, nowMs);
   const week = room === undefined ? undefined : roomWeek(config, room, forced, vacation, world.now);
   const limits = room === undefined ? undefined : roomLimits(roomSpecs(world, room, kinds));
-  if (room === undefined || week === undefined || limits === undefined) {
+  const ownLimits = room === undefined ? undefined : overrideLimits(limits, room.limits);
+  if (room === undefined || week === undefined || limits === undefined || ownLimits === undefined) {
     throw new ChangeRefused("room_unknown", { roomId });
   }
 
@@ -262,9 +257,15 @@ export function thermostatCommand(
     origin,
     since: now.epochMilliseconds,
   });
-  const override = (celsius: number, preset: PresetName | undefined, end: EndChoice): Held => ({
+  // A set target is held to the override limits, a preset or `heat` to the valves' range (R4).
+  const override = (
+    celsius: number,
+    preset: PresetName | undefined,
+    end: EndChoice,
+    bounds: RoomLimits,
+  ): Held => ({
     kind: "override",
-    target: clampTarget(celsius, limits),
+    target: clampTarget(celsius, bounds),
     preset,
     ...held(end),
   });
@@ -272,19 +273,19 @@ export function thermostatCommand(
   let next: Thermostat;
   switch (command.kind) {
     case "set_target":
-      next = override(command.celsius, undefined, command.end ?? defaultEnd(room));
+      next = override(command.celsius, undefined, command.end ?? defaultEnd(room), ownLimits);
       break;
     case "set_preset": {
       const boost: EndChoice = { rule: "timer", durationMs: BOOST_DURATION_MS };
       const end = command.end ?? (command.preset === "boost" ? boost : defaultEnd(room));
-      next = override(effectivePresets(config, room)[command.preset], command.preset, end);
+      next = override(effectivePresets(config, room)[command.preset], command.preset, end, limits);
       break;
     }
     case "heat":
       next =
         current.kind === "override"
           ? current
-          : override(activePoint(week, now).temperature, undefined, defaultEnd(room));
+          : override(activePoint(week, now).temperature, undefined, defaultEnd(room), limits);
       break;
     case "off":
       next = { kind: "off", ...held(command.end ?? defaultEnd(room)) };

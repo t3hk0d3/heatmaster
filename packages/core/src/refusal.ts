@@ -21,7 +21,8 @@ export type ChangeRefusedCode =
   | "vacation_range_invalid"
   | "heat_network_unknown"
   | "heat_network_no_outputs"
-  | "heat_network_armed";
+  | "heat_network_armed"
+  | "limits_outside_valves";
 
 /** A config change, restore or forget that cannot be done. */
 export class ChangeRefused extends Error {

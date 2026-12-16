@@ -32,7 +32,7 @@ import {
   valveSyncReason,
 } from "../status.ts";
 import type { Problem, RoomStatus, ValveStatus } from "../status.ts";
-import { roomLimits } from "../thermostat-rules.ts";
+import { overrideLimits, roomLimits } from "../thermostat-rules.ts";
 import type { ThermostatWanted, ValveExpectation } from "../thermostat.ts";
 import { windowStatus } from "../window-room.ts";
 import type { Trails } from "../window.ts";
@@ -46,6 +46,7 @@ import {
   nextThermostats,
   planRooms,
   roomProblems,
+  roomSpecs,
   seasonStatus,
   seasonView,
   stepHouseMode,
@@ -383,10 +384,6 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       const found = statuses.get(ref.valveId);
       return found === undefined ? [] : [found];
     });
-    const specs = plan.room.valves.flatMap(({ valveId }) => {
-      const spec = kinds.get(valveId) === "managed" ? world.devices.get(valveId)?.spec : undefined;
-      return spec === undefined ? [] : [spec];
-    });
     rooms.set(
       plan.room.id,
       roomStatus(
@@ -397,7 +394,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
         valveStatuses,
         world.now,
         plan.thermostat,
-        roomLimits(specs),
+        overrideLimits(roomLimits(roomSpecs(world, plan.room, kinds)), plan.room.limits),
         windowStatus(
           plan.window.opening,
           plan.window.sense.contacts,

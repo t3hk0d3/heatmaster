@@ -54,6 +54,7 @@ function room(id: string, valveIds: readonly string[]): Room {
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
   };
 }
 

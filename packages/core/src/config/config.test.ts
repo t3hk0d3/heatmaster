@@ -1451,6 +1451,7 @@ describe("validation", () => {
       childLockSource: "house",
       heatNetwork: undefined,
       heatRequest: "count",
+      limits: undefined,
     };
 
     describe("With a room that sets comfort only", () => {
@@ -2850,6 +2851,73 @@ describe("house-mode settings in the config", () => {
     describe("With ignore", () => {
       it("returns undefined", () => {
         expect(absenceCelsius(config, room, { kind: "ignore" }, "away")).toBeUndefined();
+      });
+    });
+  });
+});
+
+describe("config", () => {
+  describe("parseConfig (room limits)", () => {
+    describe("With min_c 17 and max_c 24", () => {
+      it("gives limits { minC: 17, maxC: 24 }", () => {
+        const config = validateConfig(onlyRoom({ limits: { min_c: 17, max_c: 24 } }));
+        expect(config.rooms.get("living_room")?.limits).toEqual({ minC: 17, maxC: 24 });
+      });
+    });
+
+    describe("With min_c 25 and max_c 20", () => {
+      it("reports limits_invalid at rooms.<id>.limits", () => {
+        expectIssue(
+          onlyRoom({ limits: { min_c: 25, max_c: 20 } }),
+          "limits_invalid",
+          "rooms.living_room.limits",
+        );
+      });
+    });
+
+    describe("With max_c 40 or min_c 17.2", () => {
+      it("reports temperature_invalid at the key", () => {
+        expectIssue(
+          onlyRoom({ limits: { min_c: 17, max_c: 40 } }),
+          "temperature_invalid",
+          "rooms.living_room.limits.max_c",
+        );
+        expectIssue(
+          onlyRoom({ limits: { min_c: 17.2, max_c: 24 } }),
+          "temperature_invalid",
+          "rooms.living_room.limits.min_c",
+        );
+      });
+    });
+
+    describe("With an unknown key under limits", () => {
+      it("reports key_unknown", () => {
+        expectIssue(
+          onlyRoom({ limits: { min_c: 17, max_c: 24, step_c: 1 } }),
+          "key_unknown",
+          "rooms.living_room.limits.step_c",
+        );
+      });
+    });
+  });
+
+  describe("configToRaw", () => {
+    describe("With limits", () => {
+      it("round-trips", () => {
+        const config = validateConfig(onlyRoom({ limits: { min_c: 17, max_c: 24 } }));
+        expect(configToRaw(config).rooms?.living_room?.limits).toStrictEqual({
+          min_c: 17,
+          max_c: 24,
+        });
+        expect(validateConfig(configToRaw(config))).toEqual(config);
+      });
+    });
+
+    describe("Without limits", () => {
+      it("writes no limits key", () => {
+        const config = validateConfig(validRaw());
+        expect(config.rooms.get("living_room")?.limits).toBeUndefined();
+        expect(Object.hasOwn(configToRaw(config).rooms?.living_room ?? {}, "limits")).toBe(false);
       });
     });
   });

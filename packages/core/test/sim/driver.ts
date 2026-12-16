@@ -940,6 +940,7 @@ export function simRoom(
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
   };
 }
 

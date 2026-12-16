@@ -56,6 +56,7 @@ const OFFICE_ENTRY: RoomEntry = {
   childLock: undefined,
   heatNetwork: undefined,
   heatRequest: "count",
+  limits: undefined,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -89,6 +90,7 @@ describe("house", () => {
       childLockSource: "house",
       heatNetwork: undefined,
       heatRequest: "count",
+      limits: undefined,
     });
 
     describe("With rooms that each list their own valves", () => {

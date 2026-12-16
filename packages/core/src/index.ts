@@ -71,6 +71,7 @@ export type {
   HouseMode,
   HouseModeSetting,
   HouseModeSettings,
+  OverrideLimits,
   PresenceSettings,
   PresetName,
   Presets,
@@ -126,7 +127,7 @@ export type {
 } from "./config/heat.ts";
 export type { RawAway, RawHouseModes, RawPresence, RawVacation } from "./config/house-modes.ts";
 export type { RawNotifications } from "./config/notifications.ts";
-export type { RawContact, RawRoomEntry, RawSensor } from "./config/rooms.ts";
+export type { RawContact, RawLimits, RawRoomEntry, RawSensor } from "./config/rooms.ts";
 export type {
   RawDayPlan,
   RawDays,
@@ -497,6 +498,7 @@ export {
   ended,
   endsAt,
   houseModeCommand,
+  overrideLimits,
   readThermostatState,
   roomLimits,
   sameThermostat,

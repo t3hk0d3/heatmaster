@@ -1,5 +1,5 @@
 import { NEXT_CHANGE_LEAD_MS } from "./model.ts";
-import type { Room } from "./model.ts";
+import type { OverrideLimits, Room } from "./model.ts";
 import { roundHalfUp } from "./rounding.ts";
 import { segmentAt } from "./schedule.ts";
 import type { ResolvedWeek } from "./schedule.ts";
@@ -37,6 +37,20 @@ export function roomLimits(specs: readonly ValveSpec[]): RoomLimits | undefined 
     min: Math.max(...specs.map((spec) => spec.minTemp)),
     max: Math.min(...specs.map((spec) => spec.maxTemp)),
   };
+}
+
+/**
+ * A room's override limits (R4): the valves' range narrowed by the configured limits. When the two
+ * do not overlap, the valves' range alone; undefined without the valves' range.
+ */
+export function overrideLimits(
+  valves: RoomLimits | undefined,
+  configured: OverrideLimits | undefined,
+): RoomLimits | undefined {
+  if (valves === undefined || configured === undefined) return valves;
+  const min = Math.max(valves.min, configured.minC);
+  const max = Math.min(valves.max, configured.maxC);
+  return min <= max ? { min, max } : valves;
 }
 
 /** Held inside the limits, then rounded half up to 0.5. */

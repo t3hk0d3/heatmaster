@@ -2795,6 +2795,7 @@ describe("control", () => {
           childLock: undefined,
           heatNetwork: undefined,
           heatRequest: "count",
+          limits: undefined,
         });
         const config = {
           ...stored.config,
@@ -5889,6 +5890,7 @@ describe("control", () => {
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
   };
 
   /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
@@ -6037,6 +6039,7 @@ describe("control", () => {
           childLockSource: "house",
           heatNetwork: undefined,
           heatRequest: "count",
+          limits: undefined,
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
         const week = roomWeek(config, room, undefined, undefined, wall("2026-11-30T12:00"));
@@ -8399,6 +8402,7 @@ describe("control", () => {
       childLockSource: "house",
       heatNetwork: spec.heatNetwork,
       heatRequest: spec.heatRequest ?? "count",
+      limits: undefined,
     };
   }
 
@@ -10365,6 +10369,68 @@ describe("control", () => {
       });
       it("drops its entry", () => {
         expect([...result.memory.health.warming.keys()]).toEqual([WARMING_ROOM]);
+      });
+    });
+  });
+
+  // Room override limits (plan 5a, Task 3) -----------------------------------------------------
+
+  /** The world with the builder room's entry limited to `minC`–`maxC`. */
+  function limitedTo(world: World, minC: number, maxC: number): World {
+    const stored = storedOf(world);
+    const rooms = new Map(stored.config.rooms);
+    const entry = rooms.get(BUILDER_ROOM);
+    if (entry === undefined) throw new Error("the builder room has no entry");
+    rooms.set(BUILDER_ROOM, { ...entry, limits: { minC, maxC } });
+    return { ...world, stored: { ...stored, config: { ...stored.config, rooms } } };
+  }
+
+  describe("tick (knob past a limit)", () => {
+    describe("With a valve knob turned to 28 in a room limited to 17–24", () => {
+      const world = hear(limitedTo(equalWorld(), 17, 24), { system_mode: "heat", setpoint: 28 });
+      const first = tick(world);
+      it("adopts an override with target 24 and origin valve", () => {
+        expect(savedState(first).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 24,
+          origin: { source: "valve", valveId: V },
+        });
+      });
+      it("publishes setpoint 24 to that valve after the settle", () => {
+        expect(thermostatWrites(first.effects, V)).toEqual([]);
+        const settled = tick(next(world, first, THERMOSTAT_SETTLE_MS));
+        expect(publishes(thermostatWrites(settled.effects, V))).toEqual([
+          expect.objectContaining({ setpoint: 24 }),
+        ]);
+      });
+    });
+  });
+
+  describe("tick (limits tightened)", () => {
+    describe("With an override at 26 in force and limits 17–24 newly configured", () => {
+      const base = equalWorld();
+      const override = overrideAt(base, MINUTE_MS, { target: 26 });
+      const result = tick(limitedTo(withThermostat(base, override), 17, 24));
+      it("keeps the override with target 24, its origin and endsAt unchanged", () => {
+        expect(stateAfter(result).rooms.get(BUILDER_ROOM)).toEqual({ ...override, target: 24 });
+      });
+    });
+
+    describe("With a Boost override at 28 in force and limits 17–24", () => {
+      const base = equalWorld();
+      const boost = overrideAt(base, MINUTE_MS, { target: 28, preset: "boost" });
+      const world = limitedTo(withThermostat(base, boost), 17, 24);
+      it("keeps the override at 28 (presets are held to the valves' range only)", () => {
+        expect(stateAfter(tick(world)).rooms.get(BUILDER_ROOM)).toEqual(boost);
+      });
+    });
+  });
+
+  describe("roomStatus", () => {
+    describe("With limits 17–24", () => {
+      it("reports limits { min: 17, max: 24 }", () => {
+        const room = tick(limitedTo(equalWorld(), 17, 24)).rooms.get(BUILDER_ROOM);
+        expect(room?.limits).toEqual({ min: 17, max: 24 });
       });
     });
   });

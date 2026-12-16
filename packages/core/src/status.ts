@@ -160,8 +160,9 @@ export type WindowStatus = Readonly<{
  * `nextChangeAt` is an instant in epoch milliseconds. `thermostat` undefined: the state file is
  * unreadable. `target` is the override's target, the schedule's value now on the schedule and
  * while the state is unreadable, and undefined when the room is off. `mode` is the thermostat's
- * (R15), or the valves' while the state is unreadable. `limits` undefined: no managed valve has a
- * spec. `overrideEnd` and `overrideDurationMs` are the room's end settings. `window` undefined: the
+ * (R15), or the valves' while the state is unreadable. `limits` are the room's override limits
+ * (`overrideLimits`, R4): the valves' range narrowed by the entry's limits; undefined: no managed
+ * valve has a spec. `overrideEnd` and `overrideDurationMs` are the room's end settings. `window` undefined: the
  * room has no active opening. `season` undefined: the room is not held by the season (plan 3c).
  * `house` undefined: the room has no house mode (plan 3d). `heating` is false while an opening or
  * the season's hold holds the valves; while the Away hold does, the valves say, as they heat to the

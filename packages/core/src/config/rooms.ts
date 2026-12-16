@@ -10,6 +10,7 @@ import type {
   ContactRef,
   ContactRole,
   EndRule,
+  OverrideLimits,
   RoomEntry,
   RoomPresets,
   Schedule,
@@ -32,6 +33,7 @@ import {
   parseEndRule,
   parseList,
   parseOverrideMinutes,
+  parseTemperature,
   parseText,
   read,
   requiredKey,
@@ -49,6 +51,9 @@ export type RawContact = Readonly<{ ref: string; role: ContactRole }>;
 
 export type RawSensor = Readonly<{ ref: string; weight?: number }>;
 
+/** A room's override limits, in °C. */
+export type RawLimits = Readonly<{ min_c: number; max_c: number }>;
+
 /** A room entry; `schedule` absent: the room follows `default_schedule`. */
 export type RawRoomEntry = Readonly<{
   schedule?: string;
@@ -64,6 +69,7 @@ export type RawRoomEntry = Readonly<{
   child_lock?: ChildLockPolicy;
   heat_network?: string;
   heat_request?: "count" | "ignore";
+  limits?: RawLimits;
 }>;
 
 const HA_ENTITY_PATTERN = /^sensor\.[a-z0-9_]+$/;
@@ -158,6 +164,27 @@ function parseContacts(report: Report, path: string, value: unknown): readonly C
   });
 }
 
+/**
+ * The override limits, or undefined when the key is missing; `limits_invalid` when `min_c` is
+ * above `max_c`.
+ */
+function parseLimits(report: Report, path: string, value: unknown): OverrideLimits | undefined {
+  if (value === undefined) return undefined;
+  const obj = asObject(report, path, value, ["min_c", "max_c"]);
+  const rawMin = requiredKey(report, path, obj, "min_c");
+  const rawMax = requiredKey(report, path, obj, "max_c");
+  const minC =
+    rawMin === undefined ? undefined : parseTemperature(report, at(path, "min_c"), rawMin);
+  const maxC =
+    rawMax === undefined ? undefined : parseTemperature(report, at(path, "max_c"), rawMax);
+  if (minC === undefined || maxC === undefined) return undefined;
+  // A key of the wrong type is reported on its own; its stand-in value is not compared.
+  if (typeof rawMin === "number" && typeof rawMax === "number" && minC > maxC) {
+    report(path, "limits_invalid", "min_c is at most max_c");
+  }
+  return { minC, maxC };
+}
+
 export function parseDefaultSchedule(
   report: Report,
   path: string,
@@ -200,6 +227,7 @@ function parseEntry(
     "child_lock",
     "heat_network",
     "heat_request",
+    "limits",
   ]);
   const rawSchedule = read(obj, "schedule");
   let scheduleId: string | undefined;
@@ -262,6 +290,7 @@ function parseEntry(
         HEAT_REQUEST_MODES,
         "heat_request_unsupported",
       ) ?? "count",
+    limits: parseLimits(report, at(path, "limits"), read(obj, "limits")),
   };
 }
 
@@ -330,5 +359,8 @@ export function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(entry.childLock === undefined ? {} : { child_lock: entry.childLock }),
     ...(entry.heatNetwork === undefined ? {} : { heat_network: entry.heatNetwork }),
     heat_request: entry.heatRequest,
+    ...(entry.limits === undefined
+      ? {}
+      : { limits: { min_c: entry.limits.minC, max_c: entry.limits.maxC } }),
   };
 }

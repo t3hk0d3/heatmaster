@@ -56,6 +56,7 @@ function roomOf(heatNetwork: string | undefined): Room {
     childLockSource: "house",
     heatNetwork,
     heatRequest: "count",
+    limits: undefined,
   } satisfies Room;
   return room;
 }

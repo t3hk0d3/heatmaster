@@ -75,6 +75,7 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     childLock: undefined,
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
   };
 }
 

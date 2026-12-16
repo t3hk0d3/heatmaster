@@ -604,6 +604,8 @@ export const en = {
     "Heat network {networkId} has no outputs, so it cannot be armed.",
   "error.heat_network_armed":
     "Heat network {networkId} is armed: its outputs cannot change and it cannot be removed. Disarm it first.",
+  "error.limits_outside_valves":
+    "The limits of room {roomId} reach past its valves' range, {min}–{max} °C.",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",

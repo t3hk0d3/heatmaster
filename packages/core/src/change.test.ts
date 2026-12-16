@@ -65,6 +65,9 @@ const HA_CHANGE_ITEM: HaChangeItem = {
 
 type Model = "trvzb" | "trv_zbt";
 
+/** Room limits as wide as any temperature may be: 4–35 °C. */
+const WIDE_LIMITS = { min_c: 4, max_c: 35 } as const;
+
 // Builders --------------------------------------------------------------------------------------
 
 function sevenDays(): SettingValues {
@@ -127,6 +130,7 @@ function room(id: string, valveIds: readonly string[], sensors: readonly SensorR
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
   };
 }
 
@@ -604,6 +608,52 @@ describe("change", () => {
         const refused = refusal(() => plan(world, raw, {}, sensorsOf(), infos));
         expect(refused.code).toBe("contact_not_binary");
         expect(refused.data).toEqual({ contact: "ha:binary_sensor.window" });
+      });
+    });
+
+    describe("With limits 4–35 for a room whose valve is a TRV-ZBT (5–30)", () => {
+      it("refuses limits_outside_valves with the room id", () => {
+        const world = current({
+          rooms: [room("living", [V1])],
+          ledger: ledgerOf(record(V1, "trv_zbt")),
+          devices: devicesOf({ [V1]: observedView("trv_zbt") }),
+        });
+        const refused = refusal(() => plan(world, doc({ living: { limits: WIDE_LIMITS } })));
+        expect(refused.code).toBe("limits_outside_valves");
+        expect(refused.data).toEqual({ roomId: "living", min: "5", max: "30" });
+      });
+    });
+
+    describe("With limits 17–24 for that room", () => {
+      it("accepts the change", () => {
+        const world = current({
+          rooms: [room("living", [V1])],
+          ledger: ledgerOf(record(V1, "trv_zbt")),
+          devices: devicesOf({ [V1]: observedView("trv_zbt") }),
+        });
+        const result = plan(world, doc({ living: { limits: { min_c: 17, max_c: 24 } } }));
+        expect(result.stored.config.rooms.get("living")?.limits).toEqual({ minC: 17, maxC: 24 });
+      });
+    });
+
+    describe("With limits 4–35 already stored for that room and only a schedule edit", () => {
+      it("accepts the change", () => {
+        const base = current({
+          rooms: [room("living", [V1])],
+          ledger: ledgerOf(record(V1, "trv_zbt")),
+          devices: devicesOf({ [V1]: observedView("trv_zbt") }),
+        });
+        const stored = storedOf(base);
+        const rooms = new Map(stored.config.rooms);
+        const entry = rooms.get("living");
+        if (entry === undefined) throw new Error("no living entry");
+        rooms.set("living", { ...entry, limits: { minC: 4, maxC: 35 } });
+        const world: World = {
+          ...base,
+          stored: { ...stored, config: { ...stored.config, rooms } },
+        };
+        const result = plan(world, doc({ living: { limits: WIDE_LIMITS } }, { eco: 16 }));
+        expect(result.stored.revision).toBe(2);
       });
     });
 

@@ -318,6 +318,12 @@ export type ValveEntry = Readonly<{
 }>;
 
 /**
+ * The temperatures a room's overrides are held in, in °C, inclusive (`minC <= maxC`). The valves'
+ * range narrows them (`overrideLimits`); presets are not held to them.
+ */
+export type OverrideLimits = Readonly<{ minC: number; maxC: number }>;
+
+/**
  * A config entry for one Home Assistant area (`Config.rooms` is keyed by area id). `scheduleId`
  * undefined: the room follows the default schedule.
  */
@@ -340,6 +346,8 @@ export type RoomEntry = Readonly<{
   heatNetwork: string | undefined;
   /** `count` unless the entry says otherwise. */
   heatRequest: HeatRequestMode;
+  /** Undefined: the overrides are held to the valves' range only. */
+  limits: OverrideLimits | undefined;
 }>;
 
 /**
@@ -372,6 +380,8 @@ export type Room = Readonly<{
   heatNetwork: string | undefined;
   /** The entry's mode, else `count`. */
   heatRequest: HeatRequestMode;
+  /** The entry's override limits; undefined when the entry sets none. */
+  limits: OverrideLimits | undefined;
 }>;
 
 /**

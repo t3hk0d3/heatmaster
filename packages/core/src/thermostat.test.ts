@@ -127,6 +127,7 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
     ...fields,
   };
 }
@@ -240,6 +241,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           childLock: undefined,
           heatNetwork: undefined,
           heatRequest: "count",
+          limits: undefined,
           ...entry,
         },
       ],
@@ -570,6 +572,36 @@ describe("thermostat", () => {
         const [effect] = effects;
         if (effect?.kind !== "saveThermostats") throw new Error("expected a saveThermostats");
         expect(effect.state.windows.get(BUILDER_ROOM)).toBe(opening);
+      });
+    });
+
+    describe("With set_target 28 in a room limited to 17–24", () => {
+      it("saves an override with target 24", () => {
+        const world = roomWorld({ entry: { limits: { minC: 17, maxC: 24 } } });
+        const effects = command(world, { kind: "set_target", celsius: 28, end: undefined });
+        expect(savedRoom(effects)).toMatchObject({ kind: "override", target: 24 });
+      });
+    });
+
+    describe("With set_preset boost (28) in that room", () => {
+      it("saves an override with target 28", () => {
+        const world = roomWorld({
+          entry: { limits: { minC: 17, maxC: 24 }, presets: { ...NO_PRESETS, boost: 28 } },
+        });
+        const effects = command(world, { kind: "set_preset", preset: "boost", end: undefined });
+        expect(savedRoom(effects)).toMatchObject({
+          kind: "override",
+          target: 28,
+          preset: "boost",
+        });
+      });
+    });
+
+    describe("With set_target 21 in that room", () => {
+      it("saves 21 (guard)", () => {
+        const world = roomWorld({ entry: { limits: { minC: 17, maxC: 24 } } });
+        const effects = command(world, { kind: "set_target", celsius: 21, end: undefined });
+        expect(savedRoom(effects)).toMatchObject({ kind: "override", target: 21 });
       });
     });
 

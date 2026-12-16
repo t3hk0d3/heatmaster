@@ -26,6 +26,7 @@ const BASE_ROOM: Room = {
   childLockSource: "house",
   heatNetwork: undefined,
   heatRequest: "count",
+  limits: undefined,
 };
 
 function roomWith(contacts: readonly ContactRef[], temperatureEnabled = false): Room {

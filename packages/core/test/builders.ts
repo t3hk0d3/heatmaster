@@ -50,6 +50,7 @@ import type {
   HeatNetwork,
   HeatOutputDefaults,
   NotificationSettings,
+  OverrideLimits,
   HouseModeSettings,
   QuietHours,
   AreaMembership,
@@ -397,6 +398,14 @@ const roomPresets = fc.record({
   boost: fc.option(halfDegree, { nil: undefined }),
 });
 
+/** Room override limits, `minC` at most `maxC`, or none. */
+const arbLimits: fc.Arbitrary<OverrideLimits | undefined> = fc.option(
+  fc
+    .tuple(halfDegree, halfDegree)
+    .map(([a, b]): OverrideLimits => ({ minC: Math.min(a, b), maxC: Math.max(a, b) })),
+  { nil: undefined },
+);
+
 /** Heat-output defaults with `max_on` at least `min_on`, so a network's own values stay valid. */
 const arbHeatOutputDefaults: fc.Arbitrary<HeatOutputDefaults> = fc.record({
   minRooms: fc.integer({ min: 1, max: 20 }),
@@ -558,6 +567,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               childLock: maybe(childLockPolicy),
               heatNetwork: networkRef,
               heatRequest: fc.constantFrom<"count" | "ignore">("count", "ignore"),
+              limits: arbLimits,
             }),
           ),
         )
@@ -786,6 +796,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         childLock: room.childLockSource === "room" ? room.childLock : undefined,
         heatNetwork: room.heatNetwork,
         heatRequest: room.heatRequest,
+        limits: room.limits,
       },
     ]),
   );
@@ -1000,6 +1011,7 @@ export function makeManaged(
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),
