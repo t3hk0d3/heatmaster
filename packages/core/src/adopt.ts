@@ -58,15 +58,14 @@ export type PersonChange = Readonly<{
 }>;
 
 /**
- * One room's judging: `week` is the room's resolved week, for ends. `limits` is the valves' range
- * and `overrideLimits` the room's override limits (R4, `overrideLimits`).
+ * One room's judging: `week` is the room's resolved week, for ends; `limits` are the room's
+ * override limits (R4, `overrideLimits`).
  */
 export type AdoptInput = Readonly<{
   room: Room;
   thermostat: Thermostat;
   valves: readonly JudgedValve[];
   limits: RoomLimits;
-  overrideLimits: RoomLimits;
   week: ResolvedWeek;
   now: Temporal.ZonedDateTime;
 }>;
@@ -364,8 +363,8 @@ export function adopt(input: AdoptInput): Adoption {
 }
 
 /**
- * The room's target now: an override's target, otherwise the schedule's value held to the valves'
- * range (F3: like the climate entity's `heat`, not to the override limits).
+ * The room's target now: an override's target, otherwise the schedule's value held to the
+ * override limits (R4, like the climate entity's `heat`).
  */
 function targetNow(thermostat: Thermostat, input: AdoptInput): number {
   if (thermostat.kind === "override") return thermostat.target;
@@ -375,8 +374,8 @@ function targetNow(thermostat: Thermostat, input: AdoptInput): number {
 /**
  * The room's state after a person's change, made now from the valve with the room's default end:
  * off; back to the schedule when `auto` was pressed at a valve confirmed in another mode; an
- * override at the shown setpoint held to the override limits; an override at the room's target for
- * `heat` with no setpoint; otherwise the thermostat unchanged.
+ * override at the shown setpoint, or at the room's target for `heat` with no setpoint, held to the
+ * override limits; otherwise the thermostat unchanged.
  */
 export function personThermostat(
   thermostat: Thermostat,
@@ -394,7 +393,7 @@ export function personThermostat(
   if (seen.mode === "off") return { kind: "off", ...held };
   if (seen.mode === "auto" && change.before.mode !== "auto") return SCHEDULE;
   if (seen.setpoint !== undefined) {
-    const target = clampTarget(seen.setpoint, input.overrideLimits);
+    const target = clampTarget(seen.setpoint, input.limits);
     return { kind: "override", target, preset: undefined, ...held };
   }
   if (seen.mode === "heat") {

@@ -10416,6 +10416,58 @@ describe("control", () => {
       });
     });
 
+    describe("With an override at 26 the valve shows, limits 17–24 newly configured, and the valve still at 26 after THERMOSTAT_SETTLE_MS", () => {
+      const base = confirmedAt(withValues(equalWorld(), { system_mode: "heat", setpoint: 26 }), {
+        mode: "heat",
+        setpoint: 26,
+        scheduled: false,
+      });
+      const override = overrideAt(base, HOUR_MS, { target: 26 });
+      const world = limitedTo(withThermostat(base, override), 17, 24);
+      const first = tick(world);
+      const still = hear(next(world, first, THERMOSTAT_SETTLE_MS), {
+        system_mode: "heat",
+        setpoint: 26,
+      });
+      const second = tick(still);
+      it("keeps the override at 24 with its origin and endsAt (the clamp is no person's change)", () => {
+        expect(publishes(thermostatWrites(first.effects, V))).toEqual([
+          expect.objectContaining({ setpoint: 24 }),
+        ]);
+        expect(stateAfter(second).rooms.get(BUILDER_ROOM)).toEqual({ ...override, target: 24 });
+      });
+    });
+
+    describe("With a Boost override at 33 in force and the valves' range narrowed to 5–30 by a TRV-ZBT", () => {
+      const base = pairWorld();
+      const boost = overrideAt(base, MINUTE_MS, { target: 33, preset: "boost" });
+      it("holds the override at 30, its preset, origin and endsAt kept", () => {
+        expect(stateAfter(tick(withThermostat(base, boost))).rooms.get(BUILDER_ROOM)).toEqual({
+          ...boost,
+          target: 30,
+        });
+      });
+    });
+
+    describe("With heat pressed in a room limited to 17–24 whose schedule is at 16", () => {
+      const world = settled(withWeekDay(limitedTo(equalWorld(), 17, 24), points("00:00/16")));
+      const [save] = thermostatCommand(
+        world,
+        BUILDER_ROOM,
+        { kind: "heat" },
+        { source: "climate", valveId: undefined },
+      );
+      if (save?.kind !== "saveThermostats") throw new Error("expected saveThermostats");
+      const commanded = { ...world, thermostats: save.state };
+      const first = tick(commanded);
+      const second = tick(next(commanded, first, THERMOSTAT_SETTLE_MS));
+      it("the target is 17 and stays 17 over two ticks", () => {
+        expect(save.state.rooms.get(BUILDER_ROOM)).toMatchObject({ target: 17 });
+        expect(stateAfter(first).rooms.get(BUILDER_ROOM)).toMatchObject({ target: 17 });
+        expect(stateAfter(second).rooms.get(BUILDER_ROOM)).toMatchObject({ target: 17 });
+      });
+    });
+
     describe("With a Boost override at 28 in force and limits 17–24", () => {
       const base = equalWorld();
       const boost = overrideAt(base, MINUTE_MS, { target: 28, preset: "boost" });

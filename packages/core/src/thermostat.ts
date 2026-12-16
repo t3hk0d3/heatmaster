@@ -222,8 +222,8 @@ export type RoomLimits = Readonly<{ min: number; max: number }>;
  * `[{ kind: "saveThermostats", state }]` with only the room's thermostat replaced, or `[]` when the
  * result equals the current thermostat (R21). When the room's opening holds it and its
  * `manualChange` is `resume_heating`, the same state carries the opening suspended now (W6), even
- * when the thermostat is unchanged (T6-I1). `set_target` is held to the room's override limits,
- * `set_preset` and `heat` to the valves' range only (R4). Refuses with `config_unreadable`, then
+ * when the thermostat is unchanged (T6-I1). `set_target` and `heat` are held to the room's
+ * override limits, `set_preset` to the valves' range only (R4). Refuses with `config_unreadable`, then
  * `state_unreadable`, then `room_unknown` for a room that is not resolved, has no plan or has no
  * managed valve with a spec (R12).
  */
@@ -257,7 +257,7 @@ export function thermostatCommand(
     origin,
     since: now.epochMilliseconds,
   });
-  // A set target is held to the override limits, a preset or `heat` to the valves' range (R4).
+  // A set target and `heat` are held to the override limits, a preset to the valves' range (R4).
   const override = (
     celsius: number,
     preset: PresetName | undefined,
@@ -285,7 +285,7 @@ export function thermostatCommand(
       next =
         current.kind === "override"
           ? current
-          : override(activePoint(week, now).temperature, undefined, defaultEnd(room), limits);
+          : override(activePoint(week, now).temperature, undefined, defaultEnd(room), ownLimits);
       break;
     case "off":
       next = { kind: "off", ...held(command.end ?? defaultEnd(room)) };

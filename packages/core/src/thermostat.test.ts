@@ -488,6 +488,17 @@ describe("thermostat", () => {
           expect(command(world, { kind: "heat" })).toEqual([]);
         });
       });
+      describe("With the room on its schedule at 16 and limited to 17–24", () => {
+        it("an override at 17", () => {
+          const world = roomWorld({
+            entry: { presets: { ...NO_PRESETS, comfort: 16 }, limits: { minC: 17, maxC: 24 } },
+          });
+          expect(savedRoom(command(world, { kind: "heat" }))).toMatchObject({
+            kind: "override",
+            target: 17,
+          });
+        });
+      });
     });
 
     describe("off", () => {

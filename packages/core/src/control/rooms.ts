@@ -718,7 +718,7 @@ function scheduleNoted(
 
 /**
  * Judges every managed valve with a spec of each planned room and adopts a person's change as the
- * room's state (R3–R5), a shown setpoint held to the room's override limits (R4, F3). Returns the
+ * room's state (R3–R5), its target held to the room's override limits (R4). Returns the
  * plans with the adopted thermostats (settling from their start) and each judged valve's judging,
  * with `resend` for a valve whose report, heard after its schedule's last write, shows a point of
  * the week it ran before. Nothing is judged while the state file is unreadable (R10).
@@ -752,9 +752,8 @@ export function judgeRooms(
         heardSince.add(valveId);
       }
     }
-    const limits = roomLimits(judged.map((j) => j.spec));
-    const ownLimits = overrideLimits(limits, plan.room.limits);
-    if (plan.thermostat === undefined || limits === undefined || ownLimits === undefined) {
+    const limits = overrideLimits(roomLimits(judged.map((j) => j.spec)), plan.room.limits);
+    if (plan.thermostat === undefined || limits === undefined) {
       judgedPlans.set(roomId, plan);
       continue;
     }
@@ -763,7 +762,6 @@ export function judgeRooms(
       thermostat: plan.thermostat,
       valves: judged,
       limits,
-      overrideLimits: ownLimits,
       week: plan.week,
       now: world.now,
     });
