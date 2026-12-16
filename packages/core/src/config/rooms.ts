@@ -3,6 +3,7 @@ import {
   contactId,
   HEAT_REQUEST_MODES,
   MANUAL_CHANGES,
+  ROOM_HOUSE_MODES,
   sensorId,
 } from "../model.ts";
 import type {
@@ -12,6 +13,7 @@ import type {
   EndRule,
   OverrideLimits,
   RoomEntry,
+  RoomHouseModes,
   RoomPresets,
   Schedule,
   SensorRef,
@@ -74,6 +76,7 @@ export type RawRoomEntry = Readonly<{
   heat_network?: string;
   heat_request?: "count" | "ignore";
   limits?: RawLimits;
+  house_modes?: RoomHouseModes;
 }>;
 
 const HA_ENTITY_PATTERN = /^sensor\.[a-z0-9_]+$/;
@@ -233,6 +236,7 @@ function parseEntry(
     "heat_network",
     "heat_request",
     "limits",
+    "house_modes",
   ]);
   const rawSchedule = read(obj, "schedule");
   let scheduleId: string | undefined;
@@ -301,6 +305,9 @@ function parseEntry(
       at(path, "override_max_h"),
       read(obj, "override_max_h"),
     ),
+    houseModes:
+      optionalChoice(report, at(path, "house_modes"), read(obj, "house_modes"), ROOM_HOUSE_MODES) ??
+      "follow",
   };
 }
 
@@ -348,7 +355,7 @@ function sensorToRaw(sensor: SensorRef): RawSensor {
 
 /**
  * Leaves out what the entry inherits or does not have (a missing schedule, empty sensors, empty
- * presets, missing override keys and the like); `heat_request`, a default, is always written.
+ * presets, missing override keys and the like); `heat_request` and `house_modes`, defaults, are always written.
  */
 export function entryToRaw(entry: RoomEntry): RawRoomEntry {
   const presets = presetsToRaw(entry.presets);
@@ -375,5 +382,6 @@ export function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(entry.limits === undefined
       ? {}
       : { limits: { min_c: entry.limits.minC, max_c: entry.limits.maxC } }),
+    house_modes: entry.houseModes ?? "follow",
   };
 }

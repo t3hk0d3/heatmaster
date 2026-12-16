@@ -98,6 +98,7 @@ const ROOM: Room = {
   heatRequest: "count",
   limits: undefined,
   overrideMaxMs: undefined,
+  houseModes: "follow",
 };
 
 const DAY = points("00:00/18 06:30/21 22:00/18");

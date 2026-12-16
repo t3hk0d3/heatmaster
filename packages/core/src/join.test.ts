@@ -56,6 +56,7 @@ function room(id: string, valveIds: readonly string[]): Room {
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: undefined,
+    houseModes: "follow",
   };
 }
 

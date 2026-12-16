@@ -28,6 +28,7 @@ const BASE_ROOM: Room = {
   heatRequest: "count",
   limits: undefined,
   overrideMaxMs: undefined,
+  houseModes: "follow",
 };
 
 function roomWith(contacts: readonly ContactRef[], temperatureEnabled = false): Room {

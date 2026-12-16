@@ -2797,6 +2797,7 @@ describe("control", () => {
           heatRequest: "count",
           limits: undefined,
           overrideMaxMs: undefined,
+          houseModes: undefined,
         });
         const config = {
           ...stored.config,
@@ -5893,6 +5894,7 @@ describe("control", () => {
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: undefined,
+    houseModes: "follow",
   };
 
   /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
@@ -6043,6 +6045,7 @@ describe("control", () => {
           heatRequest: "count",
           limits: undefined,
           overrideMaxMs: undefined,
+          houseModes: "follow",
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
         const week = roomWeek(config, room, undefined, undefined, wall("2026-11-30T12:00"));
@@ -8021,6 +8024,56 @@ describe("control", () => {
     return [current, result];
   }
 
+  /** The world with the builder room's `houseModes` set. */
+  function withHouseModes(world: World, houseModes: "follow" | "ignore"): World {
+    return withRooms(world, (rooms) =>
+      rooms.map((room) => (room.id === BUILDER_ROOM ? { ...room, houseModes } : room)),
+    );
+  }
+
+  describe("tick (Away)", () => {
+    describe("With the house Away and a room with house_modes ignore whose schedule says target 15", () => {
+      const world = withHouseModes(
+        goingAway({ away: { kind: "target", target: { kind: "celsius", celsius: 15 } } }),
+        "ignore",
+      );
+      const result = tick(world);
+      it("keeps the room on its week", () => {
+        expect(result.house?.mode).toBe("away");
+        expect(publishes(valveEffects(result, V))).toEqual([]);
+        expect(statusOf(result).target).not.toBe(15);
+      });
+      it("raises no house hold for the room", () => {
+        expect(savedState(result).houseHolds.has(BUILDER_ROOM)).toBe(false);
+      });
+    });
+
+    describe("With the same room on follow", () => {
+      const world = goingAway({
+        away: { kind: "target", target: { kind: "celsius", celsius: 15 } },
+      });
+      const result = tick(world);
+      it("holds the room at 15", () => {
+        expect(publishes(valveEffects(result, V))).toEqual([{ system_mode: "heat", setpoint: 15 }]);
+        expect(savedState(result).houseHolds.has(BUILDER_ROOM)).toBe(true);
+      });
+    });
+  });
+
+  describe("tick (Vacation)", () => {
+    describe("With the house in Vacation and a room with house_modes ignore", () => {
+      const SINCE = msOf("2026-12-15T14:00");
+      const world = withHouseModes(
+        inVacation("2026-12-15T14:30", "2026-12-15T15:30", SINCE),
+        "ignore",
+      );
+      const result = tick(world);
+      it("keeps the room on its week, not the vacation week", () => {
+        expect(statusOf(result).target).toBe(21);
+      });
+    });
+  });
+
   describe("tick — child lock", () => {
     describe("With every level unset, both models, valves showing locked", () => {
       const world = withValues(
@@ -8407,6 +8460,7 @@ describe("control", () => {
       heatRequest: spec.heatRequest ?? "count",
       limits: undefined,
       overrideMaxMs: undefined,
+      houseModes: "follow",
     };
   }
 

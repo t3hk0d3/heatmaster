@@ -280,6 +280,11 @@ export type HeatRequestMode = "count" | "ignore";
 
 export const HEAT_REQUEST_MODES: readonly HeatRequestMode[] = ["count", "ignore"];
 
+/** Whether a room follows the house modes (Away, Vacation) or stays on its week. */
+export type RoomHouseModes = "follow" | "ignore";
+
+export const ROOM_HOUSE_MODES: readonly RoomHouseModes[] = ["follow", "ignore"];
+
 /** When a room calls for heat: how far below target it is, and how long a valve must run. */
 export type HeatDemandSettings = Readonly<{
   /** Degrees below the target at which a room calls for heat. */
@@ -356,6 +361,8 @@ export type RoomEntry = Readonly<{
   limits: OverrideLimits | undefined;
   /** The longest override, in milliseconds; undefined: the house value. */
   overrideMaxMs: number | undefined;
+  /** Undefined: `follow`. */
+  houseModes: RoomHouseModes | undefined;
 }>;
 
 /**
@@ -395,6 +402,8 @@ export type Room = Readonly<{
    * house's; undefined: none (R5).
    */
   overrideMaxMs: number | undefined;
+  /** `ignore`: the room keeps its week in Away and Vacation; `follow` unless the entry says. */
+  houseModes: RoomHouseModes;
 }>;
 
 /**

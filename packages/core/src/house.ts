@@ -304,6 +304,7 @@ export function resolveRooms(
       heatRequest: entry?.heatRequest ?? "count",
       limits: entry?.limits,
       overrideMaxMs: entry?.overrideMaxMs ?? config.settings.overrideMaxMs,
+      houseModes: entry?.houseModes ?? "follow",
     });
   }
   return { rooms, unused };

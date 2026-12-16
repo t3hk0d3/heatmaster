@@ -58,6 +58,7 @@ const OFFICE_ENTRY: RoomEntry = {
   heatRequest: "count",
   limits: undefined,
   overrideMaxMs: undefined,
+  houseModes: undefined,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -93,6 +94,7 @@ describe("house", () => {
       heatRequest: "count",
       limits: undefined,
       overrideMaxMs: undefined,
+      houseModes: "follow",
     });
 
     describe("With rooms that each list their own valves", () => {
@@ -358,6 +360,21 @@ describe("house", () => {
       });
     });
 
+    describe("With an entry houseModes ignore", () => {
+      it("gives the room houseModes ignore", () => {
+        const config = configWith({ office: { ...OFFICE_ENTRY, houseModes: "ignore" } });
+        const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
+        expect(room?.houseModes).toBe("ignore");
+      });
+    });
+
+    describe("With no entry for the area, houseModes", () => {
+      it("gives the room houseModes follow", () => {
+        const room = resolveRooms(configWith({}), makeMembership({ hall: [A] })).rooms[0];
+        expect(room?.houseModes).toBe("follow");
+      });
+    });
+
     describe("With no entry for the area", () => {
       it("gives the room heatRequest count and heatNetwork undefined", () => {
         const room = resolveRooms(configWith({}), makeMembership({ hall: [A] })).rooms[0];
@@ -477,6 +494,7 @@ describe("house", () => {
             childLockSource: "house",
             heatNetwork: undefined,
             heatRequest: "count",
+            houseModes: "follow",
           },
         ]);
       });
@@ -531,6 +549,7 @@ describe("house", () => {
             childLockSource: "house",
             heatNetwork: undefined,
             heatRequest: "count",
+            houseModes: "follow",
           },
         ]);
       });
@@ -677,6 +696,7 @@ describe("house", () => {
             childLockSource: "house",
             heatNetwork: undefined,
             heatRequest: "count",
+            houseModes: "follow",
           },
         ]);
       });

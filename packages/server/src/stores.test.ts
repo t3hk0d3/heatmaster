@@ -160,7 +160,7 @@ function withoutVersion(document: Readonly<Record<string, unknown>>): Record<str
  * house-config.v3.json as the current build writes it: no `version` in the envelope or in the
  * config document, no upgrade report (0.9.0 and before kept one; it is read and dropped), and the
  * defaults the fixture leaves out written: the notification settings and each room's
- * `heat_request`.
+ * `heat_request` and `house_modes`.
  */
 function currentConfigFile(): Record<string, unknown> {
   type Section = Record<string, unknown>;
@@ -171,7 +171,7 @@ function currentConfigFile(): Record<string, unknown> {
   const rooms = Object.fromEntries(
     Object.entries(config.rooms as Section).map(([areaId, entry]) => [
       areaId,
-      { ...(entry as Section), heat_request: "count" },
+      { ...(entry as Section), heat_request: "count", house_modes: "follow" },
     ]),
   );
   const settings = {

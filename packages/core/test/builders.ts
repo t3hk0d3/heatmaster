@@ -576,6 +576,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               heatRequest: fc.constantFrom<"count" | "ignore">("count", "ignore"),
               limits: arbLimits,
               overrideMaxMs: arbOverrideMax,
+              houseModes: fc.constantFrom<"follow" | "ignore">("follow", "ignore"),
             }),
           ),
         )
@@ -806,6 +807,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         heatRequest: room.heatRequest,
         limits: room.limits,
         overrideMaxMs: room.overrideMaxMs,
+        houseModes: room.houseModes,
       },
     ]),
   );
@@ -1022,6 +1024,7 @@ export function makeManaged(
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: undefined,
+    houseModes: "follow",
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

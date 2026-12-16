@@ -77,6 +77,7 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: undefined,
+    houseModes: undefined,
   };
 }
 

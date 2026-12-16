@@ -1233,6 +1233,7 @@ const CONFIG_DOCUMENT: Shape = {
           child_lock: "leaf",
           heat_network: "leaf",
           heat_request: "leaf",
+          house_modes: "leaf",
         },
       },
       keys: (key) => AREA_ID.test(key),

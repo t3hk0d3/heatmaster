@@ -158,6 +158,7 @@ describe("validation", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatRequest: "count",
+          houseModes: "follow",
         });
       });
 
@@ -908,6 +909,7 @@ describe("validation", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatRequest: "count",
+          houseModes: "follow",
         });
       });
 
@@ -949,6 +951,7 @@ describe("validation", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatRequest: "count",
+          houseModes: "follow",
         });
       });
     });
@@ -1285,6 +1288,7 @@ describe("validation", () => {
           override_end: "timer",
           override_duration_min: 45,
           heat_request: "count",
+          house_modes: "follow",
         });
       });
     });
@@ -1412,9 +1416,12 @@ describe("validation", () => {
     });
 
     describe("For a config with an entry that has nothing", () => {
-      it('the entry is written with heat_request "count" only', () => {
+      it('the entry is written with heat_request "count" and house_modes "follow" only', () => {
         const config = validateConfig(withRooms({ hall: {} }));
-        expect(configToRaw(config).rooms?.hall).toStrictEqual({ heat_request: "count" });
+        expect(configToRaw(config).rooms?.hall).toStrictEqual({
+          heat_request: "count",
+          house_modes: "follow",
+        });
       });
     });
 
@@ -1453,6 +1460,7 @@ describe("validation", () => {
       heatRequest: "count",
       limits: undefined,
       overrideMaxMs: undefined,
+      houseModes: "follow",
     };
 
     describe("With a room that sets comfort only", () => {
@@ -1884,6 +1892,33 @@ describe("validation", () => {
       it("sets that entry's heatRequest ignore", () => {
         const result = validateConfig(withRooms({ office: { heat_request: "ignore" } }));
         expect(result.rooms.get("office")?.heatRequest).toBe("ignore");
+      });
+    });
+
+    describe("With a room's house_modes ignore", () => {
+      it("gives that entry houseModes ignore", () => {
+        const result = validateConfig(withRooms({ office: { house_modes: "ignore" } }));
+        expect(result.rooms.get("office")?.houseModes).toBe("ignore");
+      });
+    });
+
+    describe("With a room's house_modes target", () => {
+      it("reports window_value_unsupported at rooms.<id>.house_modes", () => {
+        expectIssue(
+          withRooms({ office: { house_modes: "target" } }),
+          "window_value_unsupported",
+          "rooms.office.house_modes",
+        );
+      });
+    });
+
+    describe("With an entry without house_modes", () => {
+      const config = validateConfig(withRooms({ office: {} }));
+      it("gives follow", () => {
+        expect(config.rooms.get("office")?.houseModes).toBe("follow");
+      });
+      it("configToRaw writes house_modes follow", () => {
+        expect(configToRaw(config).rooms?.office?.house_modes).toBe("follow");
       });
     });
 

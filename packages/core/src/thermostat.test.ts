@@ -131,6 +131,7 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: undefined,
+    houseModes: "follow",
     ...fields,
   };
 }
@@ -246,6 +247,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           heatRequest: "count",
           limits: undefined,
           overrideMaxMs: undefined,
+          houseModes: "follow",
           ...entry,
         },
       ],
@@ -412,6 +414,33 @@ describe("thermostat", () => {
               },
             },
           ]);
+        });
+      });
+      describe("With Vacation and an ignoring room", () => {
+        it("saves the override as in Home (no vacation following)", () => {
+          const house = {
+            ...EMPTY_THERMOSTAT_STATE.house,
+            mode: "vacation" as const,
+            since: NOW_MS - MINUTE_MS,
+            reason: "forced" as const,
+            forced: {
+              mode: "vacation" as const,
+              at: NOW_MS - MINUTE_MS,
+              rule: "cleared" as const,
+              occupied: true,
+            },
+          };
+          const world = roomWorld({
+            entry: { overrideEnd: "next_change", houseModes: "ignore" },
+            thermostats: { ...EMPTY_THERMOSTAT_STATE, house },
+          });
+          const effects = command(world, { kind: "set_target", celsius: 22, end: undefined });
+          expect(savedRoom(effects)).toMatchObject({
+            kind: "override",
+            target: 22,
+            rule: "next_change",
+            endsAt: monday("22:00").epochMilliseconds,
+          });
         });
       });
       describe("With 40 in a room limited to 30", () => {

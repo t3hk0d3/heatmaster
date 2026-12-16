@@ -58,6 +58,7 @@ function roomOf(heatNetwork: string | undefined): Room {
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: config.settings.overrideMaxMs,
+    houseModes: "follow",
   } satisfies Room;
   return room;
 }

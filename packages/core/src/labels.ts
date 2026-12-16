@@ -300,6 +300,7 @@ export const EMPTY_ENTRY: RoomEntry = {
   heatRequest: "count",
   limits: undefined,
   overrideMaxMs: undefined,
+  houseModes: undefined,
 };
 
 /** The schedule id each existing schedule's own label stands for, by label id. */

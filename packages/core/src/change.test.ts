@@ -132,6 +132,7 @@ function room(id: string, valveIds: readonly string[], sensors: readonly SensorR
     heatRequest: "count",
     limits: undefined,
     overrideMaxMs: undefined,
+    houseModes: "follow",
   };
 }
 

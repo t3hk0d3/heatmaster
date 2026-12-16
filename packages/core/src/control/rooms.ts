@@ -157,7 +157,8 @@ export type RoomVacation = Readonly<{ spans: readonly VacationSpan[]; celsius: n
 /**
  * The room's vacation at `nowMs`: the house's vacation spans (`vacationSpans`, H8) at the room's
  * Vacation °C (`absenceCelsius`). Undefined when there is no span, the house state is unreadable,
- * the room's schedule does not exist, or the schedule ignores vacation (H11).
+ * the room's schedule does not exist, the room ignores house modes, or the schedule ignores
+ * vacation (H11).
  */
 export function roomVacation(
   config: Config,
@@ -166,7 +167,9 @@ export function roomVacation(
   nowMs: number,
 ): RoomVacation | undefined {
   const schedule = config.schedules.find((s) => s.id === room.scheduleId);
-  if (house === undefined || schedule === undefined) return undefined;
+  if (house === undefined || schedule === undefined || room.houseModes === "ignore") {
+    return undefined;
+  }
   const setting = houseModeSetting(schedule, "vacation");
   const celsius = absenceCelsius(config, room, setting, "vacation");
   if (celsius === undefined) return undefined;
@@ -333,7 +336,8 @@ function roomHoldReason(config: Config, room: Room, view: SeasonView): HoldReaso
 /**
  * The room's mode before its step (H11): none while the state file is unreadable; otherwise
  * `roomMode` for the house's mode, whether the house is `occupied`, and its schedule's settings,
- * at the mode's target for the room (`absenceCelsius`). The saved house hold comes along.
+ * at the mode's target for the room (`absenceCelsius`). The saved house hold comes along. A room
+ * that ignores house modes has no mode.
  */
 function roomHouse(
   config: Config,
@@ -351,7 +355,9 @@ function roomHouse(
     holdsValves: false,
     status: undefined,
   };
-  if (thermostats === undefined || schedule === undefined) return none;
+  if (thermostats === undefined || schedule === undefined || room.houseModes === "ignore") {
+    return none;
+  }
   const mode = roomMode(
     thermostats.house.mode,
     occupied,
