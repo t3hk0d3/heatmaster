@@ -1,10 +1,11 @@
-import type { StateView } from "@heatmaster/core";
+import type { ApiError, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import "./hm-yaml-editor.ts";
 import { emit } from "./panel-events.ts";
+import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
 /**
@@ -14,6 +15,7 @@ import { base } from "./theme.ts";
 export class HmAdminMenu extends LitElement {
   static override properties = {
     state: { attribute: false },
+    errors: { attribute: false },
     language: { attribute: false },
     menuOpen: { state: true },
     editorOpen: { state: true },
@@ -75,6 +77,7 @@ export class HmAdminMenu extends LitElement {
   ];
 
   declare state: StateView | undefined;
+  declare errors: ReadonlyMap<ActionKey, ApiError>;
   declare language: Language;
   declare menuOpen: boolean;
   declare editorOpen: boolean;
@@ -82,6 +85,7 @@ export class HmAdminMenu extends LitElement {
   constructor() {
     super();
     this.state = undefined;
+    this.errors = new Map();
     this.language = "en";
     this.menuOpen = false;
     this.editorOpen = false;
@@ -146,6 +150,7 @@ export class HmAdminMenu extends LitElement {
         .open=${this.editorOpen}
         .revision=${state?.revision}
         .configState=${state?.configState}
+        .applyError=${this.errors.get("config_apply")}
         .language=${this.language}
       ></hm-yaml-editor>
     `;

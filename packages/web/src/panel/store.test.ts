@@ -1,10 +1,11 @@
-import type { StateView } from "@heatmaster/core";
+import type { ApiError, StateView } from "@heatmaster/core";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ClientMocks } from "../../test/builders.ts";
 import { apiError, fail, fakeClient, ok, stateView } from "../../test/builders.ts";
-import { createStore } from "./store.ts";
+import { createStore, lastError } from "./store.ts";
+import type { ActionKey } from "./store.ts";
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
@@ -71,6 +72,17 @@ describe("store", () => {
         expect(store.snapshot.state?.revision).toBe(9);
       });
     });
+
+    describe("With an event arriving before a failed state answer", () => {
+      it("shows no start error", async () => {
+        const client = fakeClient({ state: vi.fn(() => Promise.resolve(fail("network"))) });
+        const { store, emit } = setup(client);
+        store.start();
+        emit(stateView({ revision: 9 }));
+        await settle();
+        expect(store.snapshot.startError).toBeUndefined();
+      });
+    });
   });
 
   describe("an action", () => {
@@ -100,6 +112,30 @@ describe("store", () => {
         await store.stopWriting();
         await store.stopWriting();
         expect(store.snapshot.errors.has("stop_writing")).toBe(false);
+      });
+    });
+  });
+
+  describe("applyConfig", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under config_apply", async () => {
+        const { store } = setup(
+          fakeClient({ apply: vi.fn(() => Promise.resolve(fail("revision_conflict"))) }),
+        );
+        await store.applyConfig({ yaml: "", expectedRevision: 3, overwriteUnreadable: false });
+        expect(store.snapshot.errors.get("config_apply")).toEqual(apiError("revision_conflict"));
+      });
+    });
+  });
+
+  describe("lastError", () => {
+    describe("With a dialog's error set after a toast's", () => {
+      it("gives the toast's error", () => {
+        const errors = new Map<ActionKey, ApiError>([
+          ["stop_writing", apiError("network")],
+          ["config_apply", apiError("revision_conflict")],
+        ]);
+        expect(lastError(errors)).toEqual({ key: "stop_writing", error: apiError("network") });
       });
     });
   });

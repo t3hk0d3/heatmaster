@@ -15,8 +15,14 @@ import type { Language } from "../i18n.ts";
 export type StoreDeps = Pick<AppDeps, "client" | "connect" | "storage" | "browserLanguages"> &
   Readonly<{ nowMs(): number }>;
 
-/** Names an action, so its last error can be shown beside it and cleared by its next success. */
-export type ActionKey = "stop_writing" | "release_writes";
+/**
+ * Names an action that changes the house, so its last error can be shown beside it and cleared by
+ * its next success.
+ */
+export type ActionKey = "stop_writing" | "release_writes" | "config_apply";
+
+/** The keys whose dialog shows their error itself; the toast leaves them out. */
+export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>(["config_apply"]);
 
 /**
  * What the panel shows. `me` is family until `GET /api/me` answers, and stays family when it
@@ -34,8 +40,9 @@ export type PanelSnapshot = Readonly<{
 }>;
 
 /**
- * The panel's one link to the API. Actions keep their last error under their key; the YAML
- * editor's calls only return their `Result`, which the editor shows itself.
+ * The panel's one link to the API. Every action that changes the house keeps its last error under
+ * its key, until it next succeeds. Reading the config and previewing a change change nothing: they
+ * only return their `Result`, which the editor shows itself. Applying returns its plan as well.
  */
 export type PanelStore = Readonly<{
   readonly snapshot: PanelSnapshot;
@@ -64,11 +71,11 @@ function storedLanguage(storage: StoreDeps["storage"]): string | null {
   }
 }
 
-/** The error the toast shows: the one set last. */
+/** The error the toast shows: the one set last, of the keys no dialog shows. */
 export function lastError(
   errors: ReadonlyMap<ActionKey, ApiError>,
 ): Readonly<{ key: ActionKey; error: ApiError }> | undefined {
-  const last = [...errors].at(-1);
+  const last = [...errors].filter(([key]) => !DIALOG_KEYS.has(key)).at(-1);
   return last === undefined ? undefined : { key: last[0], error: last[1] };
 }
 
@@ -106,7 +113,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     return errors;
   }
 
-  async function act(key: ActionKey, call: () => Promise<Result<void>>): Promise<Result<void>> {
+  async function act<T>(key: ActionKey, call: () => Promise<Result<T>>): Promise<Result<T>> {
     const result = await call();
     if (!halted()) change({ errors: withError(key, result.ok ? undefined : result.error) });
     return result;
@@ -135,8 +142,10 @@ export function createStore(deps: StoreDeps): PanelStore {
       });
       void client.state().then((result) => {
         if (halted()) return;
-        if (!result.ok) change({ startError: result.error });
-        else if (!eventSeen) change({ state: result.value });
+        // A state from the event stream is newer than this answer, and proves the server is up.
+        if (eventSeen) return;
+        if (result.ok) change({ state: result.value });
+        else change({ startError: result.error });
       });
       void client.me().then((result) => {
         if (!halted() && result.ok) change({ me: result.value });
@@ -162,6 +171,6 @@ export function createStore(deps: StoreDeps): PanelStore {
     },
     loadConfig: () => client.config(),
     previewConfig: (request) => client.preview(request),
-    applyConfig: (request) => client.apply(request),
+    applyConfig: (request) => act("config_apply", () => client.apply(request)),
   };
 }

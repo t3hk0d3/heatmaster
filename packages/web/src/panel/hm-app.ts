@@ -1,12 +1,14 @@
 import type { StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
+import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
 import type { Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import "./hm-header.ts";
 import "./hm-status-strip.ts";
+import { emit } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
 import { createStore, lastError } from "./store.ts";
@@ -20,6 +22,12 @@ export type HashPort = Readonly<{
   /** Calls `listener` after every change of the hash; returns the unsubscribe. */
   onChange(listener: () => void): () => void;
 }>;
+
+const NOT_STARTED: Result<never> = {
+  ok: false,
+  status: 0,
+  error: { code: "not_started", message: "", data: {} },
+};
 
 export type PanelDeps = AppDeps & Readonly<{ hash: HashPort; nowMs(): number }>;
 
@@ -127,14 +135,21 @@ export class HmApp extends LitElement {
       this.panel?.store.dismissError(event.detail.key);
     });
     this.addEventListener("hm-load-config", (event) => {
-      void this.panel?.store.loadConfig().then(event.detail.done);
+      void this.call((store) => store.loadConfig()).then(event.detail.done);
     });
     this.addEventListener("hm-preview-config", (event) => {
-      void this.panel?.store.previewConfig(event.detail.request).then(event.detail.done);
+      void this.call((store) => store.previewConfig(event.detail.request)).then(event.detail.done);
     });
     this.addEventListener("hm-apply-config", (event) => {
-      void this.panel?.store.applyConfig(event.detail.request).then(event.detail.done);
+      void this.call((store) => store.applyConfig(event.detail.request)).then(event.detail.done);
     });
+  }
+
+  /** Runs a store call for a `done`; without a store the answer is `not_started`, never dropped. */
+  private call<T>(run: (store: PanelStore) => Promise<Result<T>>): Promise<Result<T>> {
+    const panel = this.panel;
+    if (panel === undefined) return Promise.resolve(NOT_STARTED);
+    return run(panel.store);
   }
 
   override connectedCallback(): void {
@@ -208,7 +223,7 @@ export class HmApp extends LitElement {
       <button
         type="button"
         @click=${() => {
-          this.panel?.store.dismissError(last.key);
+          emit(this, "hm-dismiss-error", { key: last.key });
         }}
       >
         ${t("panel.toast.dismiss")}
@@ -222,7 +237,12 @@ export class HmApp extends LitElement {
     const t = translator(snapshot.language);
     const { state } = snapshot;
     return html`<div class="page">
-        <hm-header .state=${state} .me=${snapshot.me} .language=${snapshot.language}></hm-header>
+        <hm-header
+          .state=${state}
+          .me=${snapshot.me}
+          .errors=${snapshot.errors}
+          .language=${snapshot.language}
+        ></hm-header>
         ${
           state === undefined
             ? nothing
@@ -232,7 +252,11 @@ export class HmApp extends LitElement {
               ></hm-status-strip>`
         }
         <nav aria-label=${t("panel.tabs")}>
-          <a href=${routeHash({ tab: "rooms" })} aria-current="page">${t("panel.tabs.rooms")}</a>
+          <a
+            href=${routeHash({ tab: "rooms" })}
+            aria-current=${this.route.tab === "rooms" ? "page" : nothing}
+            >${t("panel.tabs.rooms")}</a
+          >
         </nav>
         ${
           snapshot.status === "lost"

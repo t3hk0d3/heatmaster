@@ -1,9 +1,10 @@
-import type { ApplyRequest } from "@heatmaster/core";
+import type { ApplyRequest, PlanView } from "@heatmaster/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { configView, ok, planView } from "../../test/builders.ts";
+import { apiError, configView, ok, planView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import "./hm-yaml-editor.ts";
+import type { Done } from "./panel-events.ts";
 
 const en = DICTIONARIES.en;
 
@@ -15,8 +16,13 @@ afterEach(() => {
 });
 
 /** An open editor whose requests are answered as the store would: config at revision 3. */
-async function setup(configState: "ok" | "unreadable" = "ok") {
+async function setup(
+  configState: "ok" | "unreadable" = "ok",
+  options: Readonly<{ holdPreviews?: boolean }> = {},
+) {
   const previews: ApplyRequest[] = [];
+  /** The answers of previews held back, to be given later. */
+  const held: Done<PlanView>[] = [];
   const applies: ApplyRequest[] = [];
   const onLoad = (event: Event): void => {
     (event as HTMLElementEventMap["hm-load-config"]).detail.done(
@@ -26,7 +32,8 @@ async function setup(configState: "ok" | "unreadable" = "ok") {
   const onPreview = (event: Event): void => {
     const { detail } = event as HTMLElementEventMap["hm-preview-config"];
     previews.push(detail.request);
-    detail.done(ok(planView({ revision: 3 })));
+    if (options.holdPreviews === true) held.push(detail.done);
+    else detail.done(ok(planView({ revision: 3 })));
   };
   const onApply = (event: Event): void => {
     const { detail } = event as HTMLElementEventMap["hm-apply-config"];
@@ -61,7 +68,7 @@ async function setup(configState: "ok" | "unreadable" = "ok") {
     find(editor, `button.${action}`).click();
     await settled(editor);
   };
-  return { editor, previews, applies, type, press, cleanup };
+  return { editor, previews, applies, held, type, press, cleanup };
 }
 
 describe("hm-yaml-editor", () => {
@@ -105,6 +112,45 @@ describe("hm-yaml-editor", () => {
       await settled(editor);
       await press("preview");
       expect(previews.at(-1)?.overwriteUnreadable).toBe(true);
+    });
+  });
+
+  describe("An answer to an earlier opening", () => {
+    it("is dropped", async () => {
+      const { editor, held, type, press } = await setup("ok", { holdPreviews: true });
+      await type("version: 2\n");
+      await press("preview");
+      editor.open = false;
+      await settled(editor);
+      editor.open = true;
+      await settled(editor);
+      // The same text again: only the opening tells the old answer from a new one.
+      await type("version: 2\n");
+      held[0]?.(ok(planView({ revision: 3 })));
+      await settled(editor);
+      expect(maybe(editor, ".plan")).toBeUndefined();
+    });
+  });
+
+  describe("Apply's refusal kept in the store", () => {
+    it("is shown in the dialog", async () => {
+      const { editor } = await setup();
+      editor.applyError = apiError("revision_conflict");
+      await settled(editor);
+      expect(deepText(find(editor, ".error"))).toBe(en["error.revision_conflict"]);
+    });
+
+    it("is cleared when the dialog opens", async () => {
+      const dismissed: string[] = [];
+      const listener = (event: Event): void => {
+        dismissed.push((event as HTMLElementEventMap["hm-dismiss-error"]).detail.key);
+      };
+      document.addEventListener("hm-dismiss-error", listener);
+      cleanups.push(() => {
+        document.removeEventListener("hm-dismiss-error", listener);
+      });
+      await setup();
+      expect(dismissed).toEqual(["config_apply"]);
     });
   });
 });

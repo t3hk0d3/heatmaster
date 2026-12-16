@@ -1,10 +1,11 @@
-import type { MeView, ProblemView, Severity, StateView } from "@heatmaster/core";
+import type { ApiError, MeView, ProblemView, Severity, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import "./hm-admin-menu.ts";
 import { emit } from "./panel-events.ts";
+import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
 const SEVERITY_RANK: Readonly<Record<Severity, number>> = { warning: 0, error: 1, critical: 2 };
@@ -33,6 +34,7 @@ export class HmHeader extends LitElement {
   static override properties = {
     state: { attribute: false },
     me: { attribute: false },
+    errors: { attribute: false },
     language: { attribute: false },
   };
 
@@ -62,12 +64,14 @@ export class HmHeader extends LitElement {
 
   declare state: StateView | undefined;
   declare me: MeView;
+  declare errors: ReadonlyMap<ActionKey, ApiError>;
   declare language: Language;
 
   constructor() {
     super();
     this.state = undefined;
     this.me = { role: "family" };
+    this.errors = new Map();
     this.language = "en";
   }
 
@@ -113,7 +117,11 @@ export class HmHeader extends LitElement {
       </button>
       ${
         this.me.role === "admin"
-          ? html`<hm-admin-menu .state=${this.state} .language=${this.language}></hm-admin-menu>`
+          ? html`<hm-admin-menu
+              .state=${this.state}
+              .errors=${this.errors}
+              .language=${this.language}
+            ></hm-admin-menu>`
           : nothing
       }
     `;

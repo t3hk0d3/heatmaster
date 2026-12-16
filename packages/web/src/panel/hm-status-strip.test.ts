@@ -13,7 +13,7 @@ afterEach(() => {
 describe("hm-status-strip", () => {
   describe("render", () => {
     describe("With season winter, house Away forced until 18:00 and one network on", () => {
-      it("shows the three blocks with those values", async () => {
+      it("shows the four blocks with those values", async () => {
         // A forced house mode has an end rule, not an end time: "until presence changes" here.
         const strip = document.createElement("hm-status-strip");
         strip.state = stateView({

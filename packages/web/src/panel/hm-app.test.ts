@@ -1,5 +1,6 @@
-import type { MeView, StateView } from "@heatmaster/core";
+import type { ConfigView, MeView, StateView } from "@heatmaster/core";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ConnectionStatus } from "../events.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
@@ -183,6 +184,50 @@ describe("hm-app", () => {
         find(app, "hm-header", "button.stop").click();
         await settled(app);
         expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+      });
+    });
+  });
+
+  describe("Dismiss in the toast", () => {
+    it("clears the error", async () => {
+      const { app } = await setup({
+        client: fakeClient({ stopWriting: vi.fn(() => Promise.resolve(fail("network"))) }),
+      });
+      find(app, "hm-header", "button.stop").click();
+      await settled(app);
+      find(app, ".toast button").click();
+      await settled(app);
+      expect(maybe(app, ".toast")).toBeUndefined();
+    });
+  });
+
+  describe("tabs", () => {
+    describe("With a room page open", () => {
+      it("does not mark Rooms as the current page", async () => {
+        const { app } = await setup({ state: living, hash: "#/rooms/living" });
+        expect(find(app, "nav a").hasAttribute("aria-current")).toBe(false);
+      });
+    });
+
+    describe("With the Rooms tab open", () => {
+      it("marks Rooms as the current page", async () => {
+        const { app } = await setup({ state: living, hash: "#/rooms" });
+        expect(find(app, "nav a").getAttribute("aria-current")).toBe("page");
+      });
+    });
+  });
+
+  describe("a config call", () => {
+    describe("Without a store", () => {
+      it("answers not_started", async () => {
+        const app = document.createElement("hm-app");
+        document.body.append(app);
+        const answer = await new Promise<Result<ConfigView>>((resolve) => {
+          app.dispatchEvent(
+            new CustomEvent("hm-load-config", { detail: { done: resolve }, bubbles: true }),
+          );
+        });
+        expect(answer.ok ? undefined : answer.error.code).toBe("not_started");
       });
     });
   });

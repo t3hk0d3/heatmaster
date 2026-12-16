@@ -34,6 +34,7 @@ export class HmYamlEditor extends LitElement {
     open: { attribute: false },
     revision: { attribute: false },
     configState: { attribute: false },
+    applyError: { attribute: false },
     language: { attribute: false },
     editor: { state: true },
     busy: { state: true },
@@ -106,6 +107,8 @@ export class HmYamlEditor extends LitElement {
   declare open: boolean;
   declare revision: number | undefined;
   declare configState: ConfigState | undefined;
+  /** The last refusal of Apply (`config_apply` in the store), until an apply succeeds. */
+  declare applyError: ApiError | undefined;
   declare language: Language;
   declare editor: EditorState;
   declare busy: boolean;
@@ -119,6 +122,7 @@ export class HmYamlEditor extends LitElement {
     this.open = false;
     this.revision = undefined;
     this.configState = undefined;
+    this.applyError = undefined;
     this.language = "en";
     this.editor = loaded(NO_CONFIG);
     this.busy = false;
@@ -130,6 +134,8 @@ export class HmYamlEditor extends LitElement {
       this.editor = loaded(NO_CONFIG);
       this.configRead = false;
       this.busy = false;
+      // A refusal from an earlier opening is not this text's.
+      emit(this, "hm-dismiss-error", { key: "config_apply" });
       this.load(true);
     } else if (
       changed.has("revision") &&
@@ -197,7 +203,8 @@ export class HmYamlEditor extends LitElement {
     if (!this.open) return nothing;
     const t = translator(this.language);
     const editor = this.editor;
-    const error: ApiError | undefined = editor.error;
+    // A load or preview refusal is the reducer's; Apply's is also the store's, shown once.
+    const error: ApiError | undefined = editor.error ?? this.applyError;
     return html`
       <div class="backdrop">
         <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="title">
