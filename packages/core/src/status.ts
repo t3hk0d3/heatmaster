@@ -24,8 +24,8 @@ import type { ForcedSeason } from "./season.ts";
 import type { SeasonHoldStatus } from "./season-hold.ts";
 import type { Group, LockState, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
-import { newOverrideEndsAt, overrideEndsAt } from "./thermostat-rules.ts";
-import type { EndChoice, GateState, RoomLimits, Thermostat } from "./thermostat.ts";
+import { overrideEndsAt } from "./thermostat-rules.ts";
+import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
 
 /**
  * `area` is a Home Assistant area by its id; `label` is a Home Assistant label by its id;
@@ -172,9 +172,7 @@ export type WindowStatus = Readonly<{
  * Away °C. `childLock` is the room's policy and `childLockSource` the level that set it.
  * `heatRequest` is the room's call for heat (undefined: none was judged). `usedSensors` are the
  * sensor ids the room's temperature counts (`RoomTemperature.used`); every other sensor of the room
- * is left out (stale, out of range or pending). `nextChangeEndAt` is when an override made now
- * "until the next change" would end, after the room's longest override (`newOverrideEndsAt`, F9);
- * undefined: never.
+ * is left out (stale, out of range or pending).
  */
 export type RoomStatus = Readonly<{
   roomId: string;
@@ -198,7 +196,6 @@ export type RoomStatus = Readonly<{
   valves: readonly ValveStatus[];
   heatRequest: HeatRequest | undefined;
   usedSensors: readonly string[];
-  nextChangeEndAt: number | undefined;
 }>;
 
 /**
@@ -385,12 +382,8 @@ export function roomStatus(
     valves,
     heatRequest,
     usedSensors: temperature.used,
-    nextChangeEndAt: newOverrideEndsAt(NEXT_CHANGE, room, week, now),
   };
 }
-
-/** A change that ends at the next change, with the room's own duration where there is none. */
-const NEXT_CHANGE: EndChoice = { rule: "next_change", durationMs: undefined, until: undefined };
 
 /** The thermostat with its end in force (`overrideEndsAt`); itself when that is its own end. */
 function endInForce(thermostat: Thermostat, room: Room): Thermostat {

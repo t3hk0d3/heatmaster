@@ -503,6 +503,7 @@ export {
   endsAt,
   houseModeCommand,
   newOverrideEndsAt,
+  nextChangeEndAt,
   overrideEndsAt,
   overrideLimits,
   readThermostatState,

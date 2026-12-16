@@ -21,9 +21,11 @@ import {
 } from "./model.ts";
 import type {
   ChildLockPolicy,
+  Config,
   EndRule,
   ManualChange,
   PresetName,
+  Room,
   RoomEntry,
   Season,
   SeasonOffAction,
@@ -35,6 +37,7 @@ import type {
 import { presenceStep } from "./presence.ts";
 import type { PresenceMemo } from "./presence.ts";
 import { activePoint } from "./schedule.ts";
+import type { ResolvedWeek } from "./schedule.ts";
 import { activeForce, forcedUntil } from "./season.ts";
 import type { ForcedSeason } from "./season.ts";
 import type { ValveMode } from "./settings.ts";
@@ -44,6 +47,7 @@ import {
   clampTarget,
   defaultEnd,
   endsAt,
+  newOverrideEndsAt,
   overrideEndsAt,
   overrideLimits,
   roomLimits,
@@ -229,6 +233,41 @@ export type RoomChoice =
 export type RoomLimits = Readonly<{ min: number; max: number }>;
 
 /**
+ * The week a change made at `now` ends by: the room's week (`roomWeek`) under the state's forced
+ * season and the room's vacation, neither while the state is unreadable; undefined when the room
+ * has no week.
+ */
+function commandWeek(
+  config: Config,
+  room: Room,
+  state: ThermostatState | undefined,
+  now: Temporal.ZonedDateTime,
+): ResolvedWeek | undefined {
+  const nowMs = now.epochMilliseconds;
+  const forced = activeForce(state?.season.forced, nowMs);
+  const vacation = roomVacation(config, room, state?.house, nowMs);
+  return roomWeek(config, room, forced, vacation, now);
+}
+
+/** A change that ends at the next change, with the room's own duration where there is none. */
+const NEXT_CHANGE: EndChoice = { rule: "next_change", durationMs: undefined, until: undefined };
+
+/**
+ * When an override made at `now` "until the next change" would end, after the room's longest
+ * override (`newOverrideEndsAt`, F9): the `endsAt` `thermostatCommand` saves for it. Undefined when
+ * the room has no week.
+ */
+export function nextChangeEndAt(
+  config: Config,
+  room: Room,
+  state: ThermostatState | undefined,
+  now: Temporal.ZonedDateTime,
+): number | undefined {
+  const week = commandWeek(config, room, state, now);
+  return week === undefined ? undefined : newOverrideEndsAt(NEXT_CHANGE, room, week, now);
+}
+
+/**
  * The room's thermostat after the command (R11: whether writes are held does not matter). Returns
  * `[{ kind: "saveThermostats", state }]` with only the room's thermostat replaced, or `[]` when the
  * result equals the current thermostat (R21; with an explicit `end`, its `endsAt` must equal too,
@@ -255,9 +294,7 @@ export function thermostatCommand(
   const { rooms, kinds } = membershipsOf(world);
   const room = rooms.find((r) => r.id === roomId);
   const nowMs = world.now.epochMilliseconds;
-  const forced = activeForce(state.season.forced, nowMs);
-  const vacation = room === undefined ? undefined : roomVacation(config, room, state.house, nowMs);
-  const week = room === undefined ? undefined : roomWeek(config, room, forced, vacation, world.now);
+  const week = room === undefined ? undefined : commandWeek(config, room, state, world.now);
   const limits = room === undefined ? undefined : roomLimits(roomSpecs(world, room, kinds));
   const ownLimits = room === undefined ? undefined : overrideLimits(limits, room.limits);
   if (room === undefined || week === undefined || limits === undefined || ownLimits === undefined) {

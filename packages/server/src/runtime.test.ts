@@ -6751,13 +6751,53 @@ describe("runtime", () => {
       });
     });
 
-    describe("With valve A showing temperature_sensor_select remote_source_offline", () => {
-      it("gives its device feedLost true", async () => {
+    describe("With valve A showing temperature_sensor_select remote_temperature", () => {
+      it("gives its device sensorSource external", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
-        rig.say(A, "a-lost", trvzbMessage("a-lost", "remote_source_offline"));
+        rig.say(A, "a-remote", trvzbMessage("a-remote", "remote_temperature"));
         await rig.advance(1000);
         const device = rig.rt.snapshot().devices.find((d) => d.deviceId === A);
-        expect(device?.feedLost).toBe(true);
+        expect(device?.sensorSource).toBe("external");
+      });
+    });
+
+    describe("With valve A showing temperature_sensor_select local_temperature", () => {
+      it("gives its device sensorSource internal", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.say(A, "a-local", trvzbMessage("a-local", "local_temperature"));
+        await rig.advance(1000);
+        const device = rig.rt.snapshot().devices.find((d) => d.deviceId === A);
+        expect(device?.sensorSource).toBe("internal");
+      });
+    });
+
+    describe("With a managed room on its schedule", () => {
+      it("gives the room the nextChangeEndAt a set_target until the next change then saves", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await inSync(rig, [A]);
+        const shown = rig.rt.snapshot().rooms[0]?.nextChangeEndAt;
+        expect(shown).toBeTypeOf("number");
+        await rig.rt.roomCommand(
+          "living",
+          {
+            kind: "set_target",
+            celsius: 22,
+            end: { rule: "next_change", durationMs: undefined, until: undefined },
+          },
+          API,
+        );
+        await rig.advance(TICK_INTERVAL_MS);
+        const saved = rig.rt.snapshot().rooms[0]?.status?.thermostat;
+        expect(saved?.kind === "override" ? saved.endsAt : undefined).toBe(shown);
+      });
+    });
+
+    describe("With a room that is not managed", () => {
+      it("leaves nextChangeEndAt undefined", async () => {
+        const rig = await boot({
+          seed: { config: raw({ schedules: false }), ledger: [record(A)] },
+        });
+        expect(rig.rt.snapshot().rooms[0]?.nextChangeEndAt).toBeUndefined();
       });
     });
   });

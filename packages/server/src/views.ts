@@ -31,6 +31,7 @@ import type {
   RoomView,
   SeasonStatus,
   SeasonView,
+  SensorSource,
   SensorView,
   SettingKey,
   StateView,
@@ -238,10 +239,7 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     maxTemp: status?.limits?.max,
     overrideEnd: status?.overrideEnd,
     overrideDurationMs: status?.overrideDurationMs,
-    nextChangeEndAt:
-      status?.nextChangeEndAt === undefined
-        ? undefined
-        : Temporal.Instant.fromEpochMilliseconds(status.nextChangeEndAt).toString(),
+    nextChangeEndAt: room.nextChangeEndAt,
     limits:
       room.limits === undefined ? undefined : { minC: room.limits.minC, maxC: room.limits.maxC },
     overrideMaxMs: room.overrideMaxMs,
@@ -348,17 +346,18 @@ function pendingView(waiting: Pending, devices: ReadonlyMap<string, DeviceSnapsh
   };
 }
 
-/** `own` while the room has no sensors or the valve reports its fed temperature lost. */
-function readsOf(room: RoomSnapshot, device: DeviceSnapshot | undefined): "external" | "own" {
-  return room.sensors.length === 0 || device?.feedLost === true ? "own" : "external";
-}
+/** What a valve reads from, as its reported sensor source says. */
+const READS: Readonly<Record<SensorSource, "external" | "own">> = {
+  external: "external",
+  internal: "own",
+};
 
 export function stateView(snapshot: Snapshot): StateView {
   const devices = new Map(snapshot.devices.map((device) => [device.deviceId, device]));
-  const roomOf = new Map<string, RoomSnapshot>();
+  const roomOf = new Map<string, string>();
   const statusOf = new Map<string, ValveStatus>();
   for (const room of snapshot.rooms) {
-    for (const valveId of room.valveIds) roomOf.set(valveId, room);
+    for (const valveId of room.valveIds) roomOf.set(valveId, room.roomId);
     for (const valve of room.status?.valves ?? []) statusOf.set(valve.valveId, valve);
   }
 
@@ -368,13 +367,12 @@ export function stateView(snapshot: Snapshot): StateView {
   const valves = [...valveIds].sort().map((valveId) => {
     const device = devices.get(valveId);
     const status = statusOf.get(valveId);
-    const room = roomOf.get(valveId);
     return present<ValveView>({
       valveId,
       name: device?.name ?? valveId,
       modelId: device?.modelId,
       supported: device?.supported ?? false,
-      roomId: room?.roomId,
+      roomId: roomOf.get(valveId),
       membership: Object.hasOwn(snapshot.memberships, valveId)
         ? snapshot.memberships[valveId]
         : undefined,
@@ -391,7 +389,7 @@ export function stateView(snapshot: Snapshot): StateView {
       heatNetworkSource: status?.heatNetworkSource,
       firmware: device?.firmware,
       heardAt: device?.heardAt,
-      reads: room === undefined ? undefined : readsOf(room, device),
+      reads: device?.sensorSource === undefined ? undefined : READS[device.sensorSource],
     });
   });
 

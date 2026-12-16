@@ -827,7 +827,7 @@ describe("api", () => {
               liveness: "unknown",
               observed: false,
               heardAt: undefined,
-              feedLost: undefined,
+              sensorSource: undefined,
             } satisfies DeviceSnapshot,
           ],
         });

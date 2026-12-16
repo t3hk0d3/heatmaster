@@ -288,9 +288,10 @@ export type RoomView = Readonly<{
   overrideDurationMs?: number;
   /**
    * When an override made now "until the next change" would end, after the room's longest
-   * override: an ISO instant; left out when it would not end or the room has no status.
+   * override: the end `POST /api/rooms/:id/override` saves for it, in epoch milliseconds. Left out
+   * while the room is not managed or has no week.
    */
-  nextChangeEndAt?: string;
+  nextChangeEndAt?: number;
   /** The room entry's override limits as configured; left out when it sets none. */
   limits?: Readonly<{ minC: number; maxC: number }>;
   /** The room's longest override in force (its entry's, else the house's); left out for none. */
@@ -352,8 +353,8 @@ export type ValveView = Readonly<{
   /** When the valve was last heard, in epoch milliseconds. */
   heardAt?: number;
   /**
-   * The temperature the valve regulates by: `own` while its room has no sensors or the valve
-   * reports the fed temperature lost, else `external`; left out for a valve in no room.
+   * What the valve says it regulates by: `external` (the temperature Heatmaster feeds it) or `own`
+   * (its own sensor); left out while it has not reported its sensor source.
    */
   reads?: "external" | "own";
 }>;

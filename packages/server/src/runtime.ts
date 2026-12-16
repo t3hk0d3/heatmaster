@@ -36,6 +36,7 @@ import {
   membershipFrom,
   memberships,
   newState,
+  nextChangeEndAt,
   planChange,
   planNotices,
   preview as previewWrites,
@@ -117,6 +118,7 @@ import type {
   ContactInfo,
   SensorReading,
   SensorRef,
+  SensorSource,
   SettingKey,
   StoredConfig,
   ThermostatCommand,
@@ -218,6 +220,12 @@ export type RoomSnapshot = Readonly<{
   overrideMaxMs: number | undefined;
   /** Undefined while the room is not resolved. */
   houseModes: RoomHouseModes | undefined;
+  /**
+   * When an override made at the snapshot's time "until the next change" would end, after the
+   * room's longest override (`nextChangeEndAt` of the core); undefined while the room is not
+   * managed or has no week.
+   */
+  nextChangeEndAt: number | undefined;
   /** The room's merged window settings; undefined while the room is not resolved. */
   window: WindowSettings | undefined;
   /** The room's merged season-off settings; undefined while the room is not resolved. */
@@ -243,8 +251,8 @@ export type DeviceSnapshot = Readonly<{
   liveness: Liveness;
   observed: boolean;
   heardAt: number | undefined;
-  /** The valve reports the temperature it is fed lost; undefined: it has not said. */
-  feedLost: boolean | undefined;
+  /** The temperature source the valve reports it regulates by; undefined: it has not said. */
+  sensorSource: SensorSource | undefined;
 }>;
 
 export type UnassignedValve = Readonly<{
@@ -655,6 +663,12 @@ export async function executeEffects(
     }
   }
   return { error, unsent, unpushed, held, stores };
+}
+
+/** The temperature source a valve's last known values show; undefined: none. */
+function sensorSourceOf(state: DeviceState | undefined): SensorSource | undefined {
+  const source = state?.values.sensor_source;
+  return source === "internal" || source === "external" ? source : undefined;
 }
 
 /** A room status as the snapshot holds it, JSON like the rest: see `RoomStatusSnapshot`. */
@@ -2151,6 +2165,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const resolved = resolveRooms(config, membership);
     const resolvedById = new Map(resolved.rooms.map((room) => [room.id, room]));
     const managed = new Set((roomsOf(configState, stored, house) ?? []).map((room) => room.id));
+    const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone());
     const rooms: RoomSnapshot[] = sorted(membership?.rooms ?? [], ([id]) => id).map(
       ([areaId, area]) => {
         const room = resolvedById.get(areaId);
@@ -2168,6 +2183,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           limits: room?.limits ?? entry?.limits,
           overrideMaxMs: room?.overrideMaxMs,
           houseModes: room?.houseModes,
+          nextChangeEndAt:
+            room === undefined || readable === undefined || !managed.has(areaId)
+              ? undefined
+              : nextChangeEndAt(readable.config, room, thermostats, now),
           window: room?.window,
           seasonOff: room?.seasonOff,
           houseModeChange: room?.houseModeChange,
@@ -2195,7 +2214,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           liveness: deviceLiveness(info.deviceId, nowMs),
           observed: state?.messageAt !== undefined,
           heardAt: state?.heardAt,
-          feedLost: state?.readings.feedLost,
+          sensorSource: sensorSourceOf(state),
         });
       }
     }

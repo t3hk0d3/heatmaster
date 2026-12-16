@@ -312,6 +312,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "newOverrideEndsAt",
   "newState",
   "newValveMemory",
+  "nextChangeEndAt",
   "nextSeasonChange",
   "normalizeDay",
   "notHolding",

@@ -51,7 +51,7 @@ function device(id: string, over: Partial<DeviceSnapshot> = {}): DeviceSnapshot 
     liveness: "live",
     observed: true,
     heardAt: 1000,
-    feedLost: undefined,
+    sensorSource: undefined,
     ...over,
   };
 }
@@ -103,7 +103,6 @@ function status(
     valves,
     heatRequest: undefined,
     usedSensors: [],
-    nextChangeEndAt: undefined,
     ...over,
   } satisfies RoomStatusSnapshot;
 }
@@ -121,6 +120,7 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     limits: undefined,
     overrideMaxMs: undefined,
     houseModes: undefined,
+    nextChangeEndAt: undefined,
     window: undefined,
     seasonOff: undefined,
     houseModeChange: undefined,
@@ -326,7 +326,6 @@ describe("views", () => {
             battery: 88,
             firmware: "1.0",
             heardAt: 1000,
-            reads: "external",
           },
         ]);
       });
@@ -1759,7 +1758,7 @@ describe("views", () => {
       });
     });
 
-    describe("With a stale sensor", () => {
+    describe("With the core leaving the sensor out (not among the used sensors)", () => {
       it("lists it with leftOut true", () => {
         const view = stateView(bedroom({ usedSensors: [] }));
         expect(view.rooms[0]?.sensors[0]?.leftOut).toBe(true);
@@ -1808,7 +1807,7 @@ describe("views", () => {
         });
       });
 
-      it("sends minTemp/maxTemp as the override limits", () => {
+      it("sends minTemp/maxTemp as the override limits (guard)", () => {
         expect(view()).toMatchObject({ minTemp: 17, maxTemp: 24 });
       });
     });
@@ -1822,17 +1821,17 @@ describe("views", () => {
       });
     });
 
-    describe("With a next change end at 18:00 in the room status", () => {
-      it("sends nextChangeEndAt as an ISO instant", () => {
+    describe("With a next change end at 18:00 in the room snapshot", () => {
+      it("sends nextChangeEndAt in epoch milliseconds", () => {
         const end = Date.UTC(2026, 11, 16, 18, 0, 0);
-        const view = stateView(bedroom({ nextChangeEndAt: end })).rooms[0];
-        expect(view?.nextChangeEndAt).toBe("2026-12-16T18:00:00Z");
+        const view = stateView(bedroom({}, { nextChangeEndAt: end })).rooms[0];
+        expect(view?.nextChangeEndAt).toBe(end);
       });
     });
 
     describe("With no next change end", () => {
       it("leaves nextChangeEndAt out", () => {
-        const view = stateView(bedroom({ nextChangeEndAt: undefined })).rooms[0];
+        const view = stateView(bedroom({}, { nextChangeEndAt: undefined })).rooms[0];
         expect(view).toBeDefined();
         expect(Object.hasOwn(view ?? {}, "nextChangeEndAt")).toBe(false);
       });
@@ -1852,21 +1851,23 @@ describe("views", () => {
       });
     });
 
-    describe("With feedLost true", () => {
-      it("sends reads own", () => {
-        expect(valveOf(bedroom(), { feedLost: true })?.reads).toBe("own");
-      });
-    });
-
-    describe("With a room without sensors", () => {
-      it("sends reads own", () => {
-        expect(valveOf(bedroom({}, { sensors: [] }), { feedLost: false })?.reads).toBe("own");
-      });
-    });
-
-    describe("With a room with sensors and feedLost not true", () => {
+    describe("With the valve reporting sensor source external", () => {
       it("sends reads external", () => {
-        expect(valveOf(bedroom(), { feedLost: undefined })?.reads).toBe("external");
+        expect(valveOf(bedroom(), { sensorSource: "external" })?.reads).toBe("external");
+      });
+    });
+
+    describe("With the valve reporting sensor source internal, in a room with sensors", () => {
+      it("sends reads own", () => {
+        expect(valveOf(bedroom(), { sensorSource: "internal" })?.reads).toBe("own");
+      });
+    });
+
+    describe("With a valve that has not reported its sensor source", () => {
+      it("leaves reads out", () => {
+        const view = valveOf(bedroom(), { sensorSource: undefined });
+        expect(view).toBeDefined();
+        expect(Object.hasOwn(view ?? {}, "reads")).toBe(false);
       });
     });
   });

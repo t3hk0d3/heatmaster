@@ -19,6 +19,7 @@ import {
   windowPatchOf,
 } from "../test/builders.ts";
 import { ChangeRefused } from "./refusal.ts";
+import { membershipsOf } from "./control/control.ts";
 import type { Effect, World } from "./control/world.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH } from "./house.ts";
 import { INITIAL_HOUSE_STATE, houseStep } from "./house-mode.ts";
@@ -50,6 +51,7 @@ import {
   ended,
   endsAt,
   houseModeCommand,
+  nextChangeEndAt,
   readThermostatState,
   roomLimits,
   seasonCommand,
@@ -895,6 +897,52 @@ describe("thermostat", () => {
           thermostats: overridden(current),
         });
         expect(command(world, { kind: "set_target", celsius: 22, end: undefined })).toEqual([]);
+      });
+    });
+  });
+
+  describe("nextChangeEndAt", () => {
+    /** `nextChangeEndAt` for the builder's room in `world`, at the world's now. */
+    function endShown(world: World): number | undefined {
+      const config = world.stored?.config;
+      const room = membershipsOf(world).rooms.find((r) => r.id === BUILDER_ROOM);
+      if (config === undefined || room === undefined) throw new Error("expected the room");
+      return nextChangeEndAt(config, room, world.thermostats, world.now);
+    }
+    const nextChange = { rule: "next_change", durationMs: undefined, until: undefined } as const;
+    const savedEnd = (world: World): number | undefined => {
+      const saved = savedRoom(command(world, { kind: "set_target", celsius: 22, end: nextChange }));
+      return saved?.kind === "override" ? saved.endsAt : undefined;
+    };
+
+    describe("With the next set point at 22:00 and no longest override", () => {
+      it("gives 22:00", () => {
+        expect(endShown(roomWorld())).toBe(monday("22:00").epochMilliseconds);
+      });
+
+      it("gives the end a set_target until the next change saves", () => {
+        const world = roomWorld();
+        expect(endShown(world)).toBe(savedEnd(world));
+      });
+    });
+
+    describe("With the next set point at 22:00 and a 2 h longest override", () => {
+      const world = (): World => roomWorld({ entry: { overrideMaxMs: 2 * HOUR_MS } });
+
+      it("gives now plus 2 h", () => {
+        expect(endShown(world())).toBe(NOW_MS + 2 * HOUR_MS);
+      });
+
+      it("gives the end a set_target until the next change saves", () => {
+        expect(endShown(world())).toBe(savedEnd(world()));
+      });
+    });
+
+    describe("With the state unreadable", () => {
+      it("still gives 22:00", () => {
+        expect(endShown(roomWorld({ thermostats: undefined }))).toBe(
+          monday("22:00").epochMilliseconds,
+        );
       });
     });
   });
