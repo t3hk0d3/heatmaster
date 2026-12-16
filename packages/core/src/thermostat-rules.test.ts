@@ -3,7 +3,13 @@ import { makeThermostat, points } from "../test/builders.ts";
 import { simRoom } from "../test/sim/driver.ts";
 import type { Room } from "./model.ts";
 import type { ResolvedWeek } from "./schedule.ts";
-import { ended, endsAt, overrideEndsAt, overrideLimits } from "./thermostat-rules.ts";
+import {
+  ended,
+  endsAt,
+  newOverrideEndsAt,
+  overrideEndsAt,
+  overrideLimits,
+} from "./thermostat-rules.ts";
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -138,6 +144,43 @@ describe("thermostat-rules", () => {
         const end = since + 6 * HOUR_MS;
         const off = makeThermostat({ kind: "off", rule: "timer", endsAt: end, since });
         expect(overrideEndsAt(off, cappedRoom(4 * HOUR_MS))).toBe(end);
+      });
+    });
+  });
+
+  describe("newOverrideEndsAt", () => {
+    const week = resolvedWeek("00:00/17 13:00/20 22:00/17");
+    const now = monday("10:00");
+    const nextChange = { rule: "next_change", durationMs: undefined, until: undefined } as const;
+    const manual = { rule: "manual", durationMs: undefined, until: undefined } as const;
+
+    describe("With next_change 3 h ahead and no cap", () => {
+      it("gives the next change", () => {
+        expect(newOverrideEndsAt(nextChange, cappedRoom(undefined), week, now)).toBe(
+          monday("13:00").epochMilliseconds,
+        );
+      });
+    });
+
+    describe("With next_change 3 h ahead and a 2 h cap", () => {
+      it("gives now plus 2 h", () => {
+        expect(newOverrideEndsAt(nextChange, cappedRoom(2 * HOUR_MS), week, now)).toBe(
+          monday("12:00").epochMilliseconds,
+        );
+      });
+    });
+
+    describe("With rule manual and a 6 h cap", () => {
+      it("gives now plus 6 h", () => {
+        expect(newOverrideEndsAt(manual, cappedRoom(6 * HOUR_MS), week, now)).toBe(
+          monday("16:00").epochMilliseconds,
+        );
+      });
+    });
+
+    describe("With rule manual and no cap", () => {
+      it("gives undefined", () => {
+        expect(newOverrideEndsAt(manual, cappedRoom(undefined), week, now)).toBeUndefined();
       });
     });
   });

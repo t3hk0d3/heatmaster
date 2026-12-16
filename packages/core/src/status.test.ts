@@ -444,6 +444,56 @@ describe("status", () => {
         expect(status([], "fresh", request).heatRequest).toBe(request);
       });
     });
+    describe("With sensor a used and sensor b stale", () => {
+      it("usedSensors is [a]", () => {
+        const temperature: RoomTemperature = {
+          value: 20.4,
+          used: ["ha:sensor.a"],
+          stale: ["ha:sensor.b"],
+          invalid: [],
+          pending: [],
+        };
+        const result = roomStatus(
+          ROOM,
+          WEEK,
+          temperature,
+          "fresh",
+          [],
+          NOW,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+        );
+        expect(result.usedSensors).toEqual(["ha:sensor.a"]);
+      });
+    });
+    describe("With the next set point at 22:00 and no longest override", () => {
+      it("nextChangeEndAt is 22:00", () => {
+        expect(status([]).nextChangeEndAt).toBe(NOW.with({ hour: 22 }).epochMilliseconds);
+      });
+    });
+    describe("With the next set point at 22:00 and a 2 h longest override", () => {
+      it("nextChangeEndAt is now plus 2 h", () => {
+        const result = roomStatus(
+          { ...ROOM, overrideMaxMs: 2 * 60 * 60 * 1000 },
+          WEEK,
+          TEMPERATURE,
+          "fresh",
+          [],
+          NOW,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+        );
+        expect(result.nextChangeEndAt).toBe(NOW.add({ hours: 2 }).epochMilliseconds);
+      });
+    });
   });
 
   describe("problemLinkDown", () => {

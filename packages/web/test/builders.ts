@@ -1,6 +1,7 @@
 import type {
   ApiError,
   ConfigView,
+  ContactView,
   HeatNetworkView,
   HeatRequestView,
   HouseHoldView,
@@ -8,6 +9,7 @@ import type {
   PlanView,
   ProblemView,
   RoomView,
+  SensorView,
   StateView,
   ValveView,
 } from "@heatmaster/core";
@@ -68,6 +70,30 @@ export function roomView(over: Partial<RoomView> = {}): RoomView {
     maxTemp: 30,
     overrideEnd: "next_change",
     overrideDurationMs: 7200000,
+    sensors: [],
+    contacts: [],
+    ...over,
+  };
+}
+
+export function sensorView(over: Partial<SensorView> = {}): SensorView {
+  return {
+    ref: "ha:sensor.living_temperature",
+    name: "Living room temperature",
+    weight: 1,
+    celsius: 21.4,
+    seenAt: 0,
+    leftOut: false,
+    ...over,
+  };
+}
+
+export function contactView(over: Partial<ContactView> = {}): ContactView {
+  return {
+    ref: "ha:binary_sensor.living_window",
+    name: "Living room window",
+    role: "window",
+    open: false,
     ...over,
   };
 }

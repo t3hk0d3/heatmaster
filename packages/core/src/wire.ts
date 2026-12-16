@@ -16,12 +16,14 @@ import type {
   AfterLimit,
   ChildLockPolicy,
   ChildLockSource,
+  ContactRole,
   EndRule,
   ForcedUntil,
   HouseMode,
   ManualChange,
   OutdoorMethod,
   PresetName,
+  RoomHouseModes,
   Season,
   SeasonOffAction,
   ValveDetection,
@@ -227,6 +229,34 @@ export type HeatNetworkView = Readonly<{
 }>;
 
 /**
+ * One of a room's sensors: `ref` is its ref (`ha:<entity id>`), `name` Home Assistant's name of it
+ * (else the ref), `weight` its weight in the room's temperature, `celsius` and `seenAt` (epoch
+ * milliseconds) what is known of it (left out: unknown). `leftOut` says the room's temperature does
+ * not count it: it is stale, out of range or pending, or the room has no status yet.
+ */
+export type SensorView = Readonly<{
+  ref: string;
+  name: string;
+  weight: number;
+  celsius?: number;
+  seenAt?: number;
+  leftOut: boolean;
+}>;
+
+/**
+ * One of a room's contacts: `ref` is its ref (`ha:<entity id>`), `name` Home Assistant's name of it
+ * (else the ref), `role` what it watches, `open` its state and `battery` its device's battery in
+ * percent (each left out: unknown).
+ */
+export type ContactView = Readonly<{
+  ref: string;
+  name: string;
+  role: ContactRole;
+  open?: boolean;
+  battery?: number;
+}>;
+
+/**
  * A room of the membership the page shows: the live one, or the saved one while rooms are frozen or
  * there is no Home Assistant link. `managed` says whether Heatmaster acts on it; `scheduleId` and
  * `scheduleName` are its schedule, left out when the config has none.
@@ -256,6 +286,21 @@ export type RoomView = Readonly<{
   /** The room's end settings for a change that names none. */
   overrideEnd?: EndRule;
   overrideDurationMs?: number;
+  /**
+   * When an override made now "until the next change" would end, after the room's longest
+   * override: an ISO instant; left out when it would not end or the room has no status.
+   */
+  nextChangeEndAt?: string;
+  /** The room entry's override limits as configured; left out when it sets none. */
+  limits?: Readonly<{ minC: number; maxC: number }>;
+  /** The room's longest override in force (its entry's, else the house's); left out for none. */
+  overrideMaxMs?: number;
+  /** Whether the room follows the house modes; left out while the room is not resolved. */
+  houseModes?: RoomHouseModes;
+  /** The room's sensors, in the entry's order. */
+  sensors: readonly SensorView[];
+  /** The room's contacts, in the entry's order; a window's `openContacts` name these refs. */
+  contacts: readonly ContactView[];
   /** Left out when the room has no active opening. */
   window?: WindowView;
   /** Left out while the room is not resolved from a readable config. */
@@ -302,6 +347,15 @@ export type ValveView = Readonly<{
   /** The valve's heat network and where its membership comes from; left out when it has none. */
   heatNetwork?: string;
   heatNetworkSource?: HeatNetworkSource;
+  /** The firmware Zigbee2MQTT reports (`software_build_id`). */
+  firmware?: string;
+  /** When the valve was last heard, in epoch milliseconds. */
+  heardAt?: number;
+  /**
+   * The temperature the valve regulates by: `own` while its room has no sensors or the valve
+   * reports the fed temperature lost, else `external`; left out for a valve in no room.
+   */
+  reads?: "external" | "own";
 }>;
 
 /**

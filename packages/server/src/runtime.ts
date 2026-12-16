@@ -76,6 +76,7 @@ import type {
   Config,
   ConfigState,
   ContactReading,
+  ContactRef,
   Decoded,
   DeviceState,
   DeviceView,
@@ -101,11 +102,13 @@ import type {
   NoticeOutcome,
   NoticeState,
   Origin,
+  OverrideLimits,
   Pending,
   PlannedVacation,
   Problem,
   Room,
   RoomChoice,
+  RoomHouseModes,
   RoomStatus,
   SeasonChoice,
   SeasonOffSettings,
@@ -206,7 +209,15 @@ export type RoomSnapshot = Readonly<{
   scheduleId: string | undefined;
   scheduleName: string | undefined;
   valveIds: readonly string[];
-  sensorIds: readonly string[];
+  /** The room's sensors and contacts, in its entry's order. */
+  sensors: readonly SensorRef[];
+  contacts: readonly ContactRef[];
+  /** The entry's override limits; undefined when it sets none. */
+  limits: OverrideLimits | undefined;
+  /** The room's longest override (the entry's, else the house's); undefined: none or not resolved. */
+  overrideMaxMs: number | undefined;
+  /** Undefined while the room is not resolved. */
+  houseModes: RoomHouseModes | undefined;
   /** The room's merged window settings; undefined while the room is not resolved. */
   window: WindowSettings | undefined;
   /** The room's merged season-off settings; undefined while the room is not resolved. */
@@ -232,6 +243,8 @@ export type DeviceSnapshot = Readonly<{
   liveness: Liveness;
   observed: boolean;
   heardAt: number | undefined;
+  /** The valve reports the temperature it is fed lost; undefined: it has not said. */
+  feedLost: boolean | undefined;
 }>;
 
 export type UnassignedValve = Readonly<{
@@ -253,6 +266,17 @@ export type SensorSnapshot = Readonly<{
   seenAt: number | undefined;
   pending: boolean;
   unobservable: boolean;
+}>;
+
+/**
+ * A configured contact as Home Assistant shows it: `open` undefined while unknown (the link down),
+ * `battery` the percent of its device's battery entity (undefined: none or unknown).
+ */
+export type ContactSnapshot = Readonly<{
+  contactId: string;
+  ref: string;
+  open: boolean | undefined;
+  battery: number | undefined;
 }>;
 
 export type Snapshot = Readonly<{
@@ -282,10 +306,17 @@ export type Snapshot = Readonly<{
   /** The valves that wait to join, as the last tick found them. */
   pending: readonly Pending[];
   sensors: readonly SensorSnapshot[];
+  /** Every configured contact, each once, in the config's order. */
+  contacts: readonly ContactSnapshot[];
   links: Readonly<Record<string, boolean>>;
   transportFaults: Readonly<Record<string, string>>;
   /** Home Assistant's names of the areas that problems name, by area id; JSON like the rest. */
   areaNames: Readonly<Record<string, string>>;
+  /**
+   * Home Assistant's names of the configured sensors and contacts and of the problems' entity
+   * subjects, by entity id (without `ha:`); an entity it does not name is left out.
+   */
+  entityNames: Readonly<Record<string, string>>;
   /** The config's schedules in config order; empty while the config is unreadable. */
   schedules: readonly Readonly<{ id: string; name: string }>[];
   /** The house's season as the last tick found it; undefined before it or with no config. */
@@ -1121,6 +1152,20 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     return readings;
   }
 
+  /**
+   * The battery of every configured contact's device, keyed by contact id; undefined while the
+   * link is not up or the device has no battery entity.
+   */
+  function readContactBatteries(
+    config: Config | undefined,
+  ): ReadonlyMap<string, number | undefined> {
+    const batteries = new Map<string, number | undefined>();
+    for (const entity of config === undefined ? [] : configuredContacts(config)) {
+      batteries.set(`${HA_PREFIX}${entity}`, ha?.contactBattery(entity));
+    }
+    return batteries;
+  }
+
   // ---- rooms from Home Assistant ---------------------------------------------------------------
 
   /** The transport addresses of every listed device that has a valve profile. */
@@ -1423,7 +1468,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       sensors,
       unobservableSensors: unobservable,
       contacts: readContacts(readable?.config),
-      contactBatteries: new Map(),
+      contactBatteries: readContactBatteries(readable?.config),
       memory: inbox.memory,
       buckets,
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),
@@ -2109,8 +2154,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const rooms: RoomSnapshot[] = sorted(membership?.rooms ?? [], ([id]) => id).map(
       ([areaId, area]) => {
         const room = resolvedById.get(areaId);
+        const entry = config.rooms.get(areaId);
         const scheduleId = room?.scheduleId;
-        const sensors = room?.sensors ?? config.rooms.get(areaId)?.sensors ?? [];
         return {
           roomId: areaId,
           name: area.name,
@@ -2118,11 +2163,15 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           scheduleId,
           scheduleName: config.schedules.find((schedule) => schedule.id === scheduleId)?.name,
           valveIds: area.valveIds,
-          sensorIds: sensors.map((sensor) => sensorId(sensor)),
+          sensors: room?.sensors ?? entry?.sensors ?? [],
+          contacts: room?.contacts ?? entry?.contacts ?? [],
+          limits: room?.limits ?? entry?.limits,
+          overrideMaxMs: room?.overrideMaxMs,
+          houseModes: room?.houseModes,
           window: room?.window,
           seasonOff: room?.seasonOff,
           houseModeChange: room?.houseModeChange,
-          childLockSetting: config.rooms.get(areaId)?.childLock,
+          childLockSetting: entry?.childLock,
           status: snapshotStatus(lastTick?.rooms.get(areaId)),
         };
       },
@@ -2146,6 +2195,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           liveness: deviceLiveness(info.deviceId, nowMs),
           observed: state?.messageAt !== undefined,
           heardAt: state?.heardAt,
+          feedLost: state?.readings.feedLost,
         });
       }
     }
@@ -2183,12 +2233,30 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       };
     });
 
+    const contactReadings = readContacts(readable?.config);
+    const contactBatteries = readContactBatteries(readable?.config);
+    const contacts: ContactSnapshot[] = [...contactReadings].map(([ref, reading]) => ({
+      contactId: ref,
+      ref,
+      open: reading.open,
+      battery: contactBatteries.get(ref),
+    }));
+
     const problems = runtimeProblems(house, readable);
     // After every problem is in: the label problems name areas.
     const areaNames: Record<string, string> = {};
     for (const { subject } of problems) {
       const name = subject.kind === "area" ? ha?.areaName(subject.id) : undefined;
       if (name !== undefined) areaNames[subject.id] = name;
+    }
+    const entityNames: Record<string, string> = {};
+    const named = [
+      ...entitiesOf([...refs.map((sensor) => sensor.ref), ...contactReadings.keys()]),
+      ...problems.flatMap(({ subject }) => (subject.kind === "entity" ? [subject.id] : [])),
+    ];
+    for (const entity of named) {
+      const name = ha?.entityName(entity);
+      if (name !== undefined) entityNames[entity] = name;
     }
 
     return {
@@ -2212,9 +2280,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       unassigned,
       pending: lastTick?.pending ?? [],
       sensors,
+      contacts,
       links: linkStates(),
       transportFaults: faults(),
       areaNames,
+      entityNames,
       schedules: config.schedules.map(({ id, name }) => ({ id, name })),
       season: lastTick?.season,
       houseMode: lastTick?.house,

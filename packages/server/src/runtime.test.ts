@@ -151,6 +151,8 @@ type RoomSpec = Readonly<{
   sensors?: readonly string[];
   /** Entity ids of window contacts, listed as `ha:<entity id>`. */
   contacts?: readonly string[];
+  /** Entity ids of inner-door contacts, listed after the window contacts. */
+  innerDoors?: readonly string[];
 }>;
 
 /** Area id to the valves Home Assistant puts in it, in any order. */
@@ -239,13 +241,19 @@ function raw(
           ...(room.sensors === undefined || room.sensors.length === 0
             ? {}
             : { sensors: room.sensors.map((ref) => ({ ref })) }),
-          ...(room.contacts === undefined || room.contacts.length === 0
+          ...((room.contacts ?? []).length + (room.innerDoors ?? []).length === 0
             ? {}
             : {
-                contacts: room.contacts.map((entity) => ({
-                  ref: `ha:${entity}`,
-                  role: "window" as const,
-                })),
+                contacts: [
+                  ...(room.contacts ?? []).map((entity) => ({
+                    ref: `ha:${entity}`,
+                    role: "window" as const,
+                  })),
+                  ...(room.innerDoors ?? []).map((entity) => ({
+                    ref: `ha:${entity}`,
+                    role: "inner_door" as const,
+                  })),
+                ],
               }),
         },
       ]),
@@ -6595,6 +6603,161 @@ describe("runtime", () => {
         expect(rig.rt.snapshot().houseFrozenReason).toBe("not_loaded");
         expect(tickWorlds.at(-1)?.contacts.get(CONTACT_REF)?.open).toBeUndefined();
         expect(savedWindows(rig).living?.ended_at).toBeUndefined();
+      });
+    });
+  });
+
+  describe("tick (contact batteries)", () => {
+    const CONTACT = "binary_sensor.window";
+    const CONTACT_REF = "ha:binary_sensor.window";
+    const batterySeed = (): Seed => ({
+      config: raw({ rooms: [{ valves: [A], contacts: [CONTACT] }] }),
+      ledger: [record(A)],
+    });
+    const batteryLow = (snapshot: Snapshot) =>
+      snapshot.problems.filter(
+        (p) =>
+          p.kind === "contact_battery_low" &&
+          p.subject.kind === "sensor" &&
+          p.subject.id === CONTACT_REF,
+      );
+
+    describe("With a configured contact whose HA device has a battery entity at 15", () => {
+      it("raises contact_battery_low for that contact", async () => {
+        const ha = createStubHaLink();
+        ha.setContactBattery(CONTACT, 15);
+        const rig = await boot({ devices: [trvzb(A)], seed: batterySeed(), ha });
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(tickWorlds.at(-1)?.contactBatteries.get(CONTACT_REF)).toBe(15);
+        expect(batteryLow(rig.rt.snapshot())).toHaveLength(1);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("passes no reading, so the problem clears and is not raised anew", async () => {
+        const ha = createStubHaLink();
+        ha.setContactBattery(CONTACT, 15);
+        const rig = await boot({ devices: [trvzb(A)], seed: batterySeed(), ha });
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(batteryLow(rig.rt.snapshot())).toHaveLength(1);
+        ha.setReady(true);
+        ha.setState("down");
+        await rig.advance(3 * TICK_INTERVAL_MS);
+        const world = tickWorlds.at(-1);
+        expect(world?.contactBatteries.has(CONTACT_REF)).toBe(true);
+        expect(world?.contactBatteries.get(CONTACT_REF)).toBeUndefined();
+        expect(batteryLow(rig.rt.snapshot())).toEqual([]);
+      });
+    });
+  });
+
+  describe("snapshot (rooms)", () => {
+    const WINDOW = "binary_sensor.bedroom_window";
+    const DOOR = "binary_sensor.hall_door";
+
+    describe("With a window contact and an inner_door contact open in HA, the door at 30 %", () => {
+      async function doors(): Promise<Snapshot> {
+        const ha = createStubHaLink();
+        ha.setContact(DOOR, { open: true, changedAt: T, lastOpen: true, lastAt: T });
+        ha.setContact(WINDOW, { open: false, changedAt: T, lastOpen: false, lastAt: T });
+        ha.setContactBattery(DOOR, 30);
+        ha.setEntityName(DOOR, "Hall door");
+        ha.setEntityName(WINDOW, "Bedroom window");
+        const rig = await boot({
+          devices: [trvzb(A)],
+          seed: {
+            config: raw({ rooms: [{ valves: [A], contacts: [WINDOW], innerDoors: [DOOR] }] }),
+            ledger: [record(A)],
+          },
+          ha,
+        });
+        await rig.advance(TICK_INTERVAL_MS);
+        return rig.rt.snapshot();
+      }
+
+      it("gives the room both contacts with their roles", async () => {
+        expect((await doors()).rooms[0]?.contacts).toEqual([
+          { ref: `ha:${WINDOW}`, role: "window" },
+          { ref: `ha:${DOOR}`, role: "inner_door" },
+        ]);
+      });
+
+      it("reads the inner door's state and battery", async () => {
+        expect((await doors()).contacts).toContainEqual({
+          contactId: `ha:${DOOR}`,
+          ref: `ha:${DOOR}`,
+          open: true,
+          battery: 30,
+        });
+      });
+
+      it("names both contacts in entityNames", async () => {
+        expect((await doors()).entityNames).toMatchObject({
+          [DOOR]: "Hall door",
+          [WINDOW]: "Bedroom window",
+        });
+      });
+    });
+
+    describe("With a room sensor HA names Living temperature", () => {
+      it("names it in entityNames and gives the room the sensor with its weight", async () => {
+        const ha = createStubHaLink();
+        haSensor(ha, "sensor.living_t", 21, T);
+        ha.setEntityName("sensor.living_t", "Living temperature");
+        const rig = await boot({
+          seed: managedSeed([A], ["ha:sensor.living_t"]),
+          ha,
+        });
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.entityNames["sensor.living_t"]).toBe("Living temperature");
+        expect(snapshot.rooms[0]?.sensors).toEqual([{ ref: "ha:sensor.living_t", weight: 1 }]);
+      });
+    });
+
+    describe("With an armed network whose output HA names Test heat is unavailable", () => {
+      it("names the problem's entity in entityNames", async () => {
+        const stub = createStubHaLink();
+        stub.setHeatOutput(HEAT_OUTPUT, "unavailable");
+        stub.setEntityName(HEAT_OUTPUT, "Test heat");
+        haSensor(stub, LIVING_SENSOR, 21, T);
+        const rig = await boot({ seed: heatSeed(), ha: stub });
+        await inSync(rig, [A]);
+        await rig.advance(TICK_INTERVAL_MS);
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.problems.map((p) => p.subject)).toContainEqual({
+          kind: "entity",
+          id: HEAT_OUTPUT,
+        });
+        expect(snapshot.entityNames[HEAT_OUTPUT]).toBe("Test heat");
+      });
+    });
+
+    describe("With a room entry with limits 17–24, override_max_h 6 and house_modes ignore", () => {
+      it("gives the room those limits, 6 h as overrideMaxMs and houseModes ignore", async () => {
+        const config = raw();
+        const document = {
+          ...config,
+          rooms: {
+            living: { limits: { min_c: 17, max_c: 24 }, override_max_h: 6, house_modes: "ignore" },
+          },
+        } as RawConfig;
+        housesOf.set(document, DEFAULT_HOUSE);
+        const rig = await boot({ seed: { config: document, ledger: [record(A)] } });
+        expect(rig.rt.snapshot().rooms[0]).toMatchObject({
+          limits: { minC: 17, maxC: 24 },
+          overrideMaxMs: 6 * HOUR,
+          houseModes: "ignore",
+        });
+      });
+    });
+
+    describe("With valve A showing temperature_sensor_select remote_source_offline", () => {
+      it("gives its device feedLost true", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.say(A, "a-lost", trvzbMessage("a-lost", "remote_source_offline"));
+        await rig.advance(1000);
+        const device = rig.rt.snapshot().devices.find((d) => d.deviceId === A);
+        expect(device?.feedLost).toBe(true);
       });
     });
   });

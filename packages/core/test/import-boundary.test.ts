@@ -309,6 +309,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "mirrorLabels",
   "needsAsk",
   "networkTiming",
+  "newOverrideEndsAt",
   "newState",
   "newValveMemory",
   "nextSeasonChange",

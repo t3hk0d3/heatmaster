@@ -103,6 +103,23 @@ export function overrideEndsAt(thermostat: Thermostat, room: Room): number | und
   return thermostat.endsAt === undefined ? capped : Math.min(thermostat.endsAt, capped);
 }
 
+/**
+ * The end in force of an override made at `now` with this choice (R5): its `endsAt`, cut to `now`
+ * plus the room's longest override when that is earlier (or when it has no end). What the room's
+ * end will be once the override is saved, for a page to show before it is made (F9).
+ */
+export function newOverrideEndsAt(
+  choice: EndChoice,
+  room: Room,
+  week: ResolvedWeek,
+  now: Temporal.ZonedDateTime,
+): number | undefined {
+  const end = endsAt(choice, room, week, now);
+  if (room.overrideMaxMs === undefined) return end;
+  const capped = now.epochMilliseconds + room.overrideMaxMs;
+  return end === undefined ? capped : Math.min(end, capped);
+}
+
 /** The thermostat has an end in force (`overrideEndsAt`) and it is not after `nowMs`. */
 export function ended(thermostat: Thermostat, room: Room, nowMs: number): boolean {
   const end = overrideEndsAt(thermostat, room);

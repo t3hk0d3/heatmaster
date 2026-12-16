@@ -61,6 +61,7 @@ export {
   defaultEnd,
   ended,
   endsAt,
+  newOverrideEndsAt,
   overrideEndsAt,
   overrideLimits,
   roomLimits,
