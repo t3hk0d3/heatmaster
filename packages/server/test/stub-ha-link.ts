@@ -432,6 +432,7 @@ export function createStubHaLink(): StubHaLink {
       return [...areaList].sort((a, b) => a.name.localeCompare(b.name));
     },
     contactBattery: (entityId) => (state === "up" ? batteries.get(entityId) : undefined),
+    // The stub knows no valves, so `valve_unknown` is covered only against the real link.
     assignValveArea(valveId, areaId) {
       const error = registryWriteError();
       if (error !== undefined) return Promise.reject(error);

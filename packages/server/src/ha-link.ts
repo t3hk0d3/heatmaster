@@ -223,7 +223,7 @@ export type HaLink = Readonly<{
    */
   assignValveArea(valveId: string, areaId: string): Promise<void>;
   /**
-   * Creates an area (`config/area_registry/create`) and answers its id. Rejects as
+   * Creates an area (`config/area_registry/create`) and answers its id; `areas()` lists it at once. Rejects as
    * `assignValveArea` does, less `valve_unknown`.
    */
   createArea(name: string): Promise<string>;
@@ -1901,6 +1901,11 @@ export function createHaLink(
       const created = await writeRegistry({ type: "config/area_registry/create", name });
       const areaId = isRecord(created) ? text(created.area_id) : undefined;
       if (areaId === undefined) throw new HeatmasterError(WRITE_FAILED, { code: UNKNOWN_ERROR });
+      // Held at once; the reload that `area_registry_updated` queues replaces the map with HA's.
+      areas = new Map(areas).set(areaId, {
+        name: (isRecord(created) ? text(created.name) : undefined) ?? name,
+        labels: [],
+      });
       return areaId;
     },
     snapshot: () => current,

@@ -1902,6 +1902,26 @@ describe("ha-link", () => {
       });
     });
 
+    describe("When it has resolved", () => {
+      it("lists the new area in areas() at once", async () => {
+        const w = await world();
+        const areaId = await w.link.createArea("Guest room");
+        expect(w.link.areas()).toEqual([{ areaId, name: "Guest room" }]);
+      });
+
+      it("lists it once after HA's reload of the area registry", async () => {
+        const w = await world({ probe: true });
+        const before = w.ha.commands().filter((c) => c === "config/area_registry/list").length;
+        const areaId = await w.link.createArea("Guest room");
+        await until(() => {
+          const after = w.ha.commands().filter((c) => c === "config/area_registry/list").length;
+          expect(after).toBeGreaterThan(before);
+        });
+        await w.sync();
+        expect(w.link.areas()).toEqual([{ areaId, name: "Guest room" }]);
+      });
+    });
+
     describe("With HA refusing", () => {
       it("throws ha_write_failed with HA's code", async () => {
         const w = await world();
