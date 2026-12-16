@@ -13,6 +13,8 @@ import type { Clock } from "../src/clock.ts";
 import { HeatmasterError } from "../src/errors.ts";
 import {
   HA_LABEL_TIMEOUT_MS,
+  type HaAreaInfo,
+  type HaEntityInfo,
   type HaEvent,
   type HaHouse,
   type HaLink,
@@ -110,6 +112,23 @@ export type StubHaLink = HaLink &
     failSwitches(code: string | undefined): void;
     /** Runs at every `switchHeatOutput` call, before it answers. */
     onSwitch(run: ((entityId: string, on: boolean) => void) | undefined): void;
+    /** What `userGroups` answers for the user; undefined: not listed. */
+    setUserGroups(userId: string, groups: readonly string[] | undefined): void;
+    /** The entities `entities` filters and sorts from now on. */
+    setEntities(entities: readonly HaEntityInfo[]): void;
+    /** The areas `areas` lists from now on; `createArea` adds to them. */
+    setAreas(areas: readonly HaAreaInfo[]): void;
+    /** What `contactBattery` answers for the entity; undefined: none. */
+    setContactBattery(entityId: string, level: number | undefined): void;
+    /**
+     * From now on `assignValveArea` and `createArea` reject with `ha_write_failed` and this code
+     * (and change nothing); undefined: they succeed.
+     */
+    failRegistryWrites(code: string | undefined): void;
+    /** Every successful `assignValveArea` call, oldest first. */
+    areaAssignments(): readonly Readonly<{ valveId: string; areaId: string }>[];
+    /** The name of every successful `createArea` call, oldest first. */
+    createdAreas(): readonly string[];
   }>;
 
 export type PresenceWatch = Readonly<{
@@ -221,6 +240,25 @@ export function createStubHaLink(): StubHaLink {
   const switches: Readonly<{ entityId: string; on: boolean }>[] = [];
   let switchFailure: string | undefined;
   let onSwitch: ((entityId: string, on: boolean) => void) | undefined;
+  const userGroups = new Map<string, readonly string[]>();
+  let entityList: readonly HaEntityInfo[] = [];
+  let areaList: readonly HaAreaInfo[] = [];
+  const batteries = new Map<string, number>();
+  let registryFailure: string | undefined;
+  const assignments: Readonly<{ valveId: string; areaId: string }>[] = [];
+  const created: string[] = [];
+
+  /** The link-down and refusal behaviour of the real link's registry writes. */
+  function registryWriteError(): HeatmasterError | undefined {
+    if (state !== "up") return new HeatmasterError("ha_link_missing");
+    return registryFailure === undefined
+      ? undefined
+      : new HeatmasterError("ha_write_failed", { code: registryFailure });
+  }
+
+  function requireUp(): void {
+    if (state !== "up") throw new HeatmasterError("ha_link_missing");
+  }
 
   /** Carries the ops out on the snapshot; true when something changed. */
   function carryOut(
@@ -377,6 +415,44 @@ export function createStubHaLink(): StubHaLink {
     notices: () => [...noticeCalls],
     entityName: (entityId) => names.get(entityId),
     areaName: (areaId) => areas.get(areaId),
+    userGroups: (userId) => Promise.resolve(state === "up" ? userGroups.get(userId) : undefined),
+    entities(filter) {
+      requireUp();
+      return entityList
+        .filter(
+          (entity) =>
+            (filter.domain === undefined || entity.entityId.startsWith(`${filter.domain}.`)) &&
+            (filter.deviceClass === undefined ||
+              filter.deviceClass.includes(entity.deviceClass ?? "")),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name) || a.entityId.localeCompare(b.entityId));
+    },
+    areas() {
+      requireUp();
+      return [...areaList].sort((a, b) => a.name.localeCompare(b.name));
+    },
+    contactBattery: (entityId) => (state === "up" ? batteries.get(entityId) : undefined),
+    assignValveArea(valveId, areaId) {
+      const error = registryWriteError();
+      if (error !== undefined) return Promise.reject(error);
+      assignments.push({ valveId, areaId });
+      return Promise.resolve();
+    },
+    createArea(name) {
+      const error = registryWriteError();
+      if (error !== undefined) return Promise.reject(error);
+      created.push(name);
+      const base = name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "");
+      let areaId = base;
+      for (let tries = 2; areaList.some((area) => area.areaId === areaId); tries += 1) {
+        areaId = `${base}_${String(tries)}`;
+      }
+      areaList = [...areaList, { areaId, name }];
+      return Promise.resolve(areaId);
+    },
     snapshot() {
       snapshotReads += 1;
       return snapshot;
@@ -443,6 +519,25 @@ export function createStubHaLink(): StubHaLink {
     onSwitch(run) {
       onSwitch = run;
     },
+    setUserGroups(userId, groups) {
+      if (groups === undefined) userGroups.delete(userId);
+      else userGroups.set(userId, [...groups]);
+    },
+    setEntities(next) {
+      entityList = [...next];
+    },
+    setAreas(next) {
+      areaList = [...next];
+    },
+    setContactBattery(entityId, level) {
+      if (level === undefined) batteries.delete(entityId);
+      else batteries.set(entityId, level);
+    },
+    failRegistryWrites(code) {
+      registryFailure = code;
+    },
+    areaAssignments: () => [...assignments],
+    createdAreas: () => [...created],
     setState(next) {
       state = next;
     },

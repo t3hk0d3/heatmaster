@@ -1586,6 +1586,357 @@ describe("ha-link", () => {
     });
   });
 
+  describe("userGroups", () => {
+    const withUsers = (ha: FakeHa): void => {
+      seed(ha);
+      ha.setUsers([
+        { id: "u-admin", group_ids: ["system-admin", "system-users"] },
+        { id: "u-kid", group_ids: ["system-users"] },
+      ]);
+    };
+
+    describe("With a listed user in system-admin and users", () => {
+      it('answers ["system-admin","system-users"]', async () => {
+        const w = await world({ seed: withUsers });
+        expect(await w.link.userGroups("u-admin")).toEqual(["system-admin", "system-users"]);
+      });
+    });
+
+    describe("With an unlisted user", () => {
+      it("answers undefined", async () => {
+        const w = await world({ seed: withUsers });
+        expect(await w.link.userGroups("u-nobody")).toBeUndefined();
+      });
+    });
+
+    describe("With the command refused or the link down", () => {
+      it("answers undefined when the command is refused", async () => {
+        const w = await world({ seed: withUsers });
+        w.ha.failNext("config/auth/list", "unauthorized");
+        expect(await w.link.userGroups("u-admin")).toBeUndefined();
+      });
+
+      it("answers undefined when the link is down", async () => {
+        const w = await world({ seed: withUsers, start: false });
+        expect(await w.link.userGroups("u-admin")).toBeUndefined();
+      });
+
+      it("answers undefined when Home Assistant gives no answer in time", async () => {
+        const w = await world({ seed: withUsers });
+        w.ha.failNext("stall:config/auth/list");
+        const pending = w.link.userGroups("u-admin");
+        await until(() => {
+          expect(w.ha.commands()).toContain("config/auth/list");
+        });
+        w.clock.advance(HA_LABEL_TIMEOUT_MS);
+        expect(await pending).toBeUndefined();
+      });
+    });
+  });
+
+  describe("entities", () => {
+    const codeOfThrown = (run: () => unknown): unknown => {
+      try {
+        run();
+      } catch (error) {
+        return (error as { code?: unknown }).code;
+      }
+      return undefined;
+    };
+    const none = { domain: undefined, deviceClass: undefined } as const;
+    const room = (ha: FakeHa): void => {
+      ha.setArea({ area_id: "bath", name: "Bathroom" });
+      ha.setArea({ area_id: "hall", name: "Hall" });
+      ha.setDevice({ id: "d-bath", identifiers: [], area_id: "bath" });
+      ha.setDevice({ id: "d-none", identifiers: [] });
+      const temp = { device_class: "temperature" };
+      // Sorted by name: Attic, Bath, Floor, Zeta.
+      ha.setEntity({ entity_id: "sensor.zeta", device_id: "d-bath" });
+      ha.setState("sensor.zeta", "20", { ...temp, friendly_name: "Zeta" }, T);
+      ha.setEntity({ entity_id: "sensor.attic", device_id: "d-none" });
+      ha.setState("sensor.attic", "15", { ...temp, friendly_name: "Attic" }, T);
+      ha.setEntity({ entity_id: "sensor.floor", device_id: "d-bath", area_id: "hall" });
+      ha.setState("sensor.floor", "21.5", { ...temp, friendly_name: "Floor" }, T);
+      ha.setEntity({ entity_id: "sensor.bath", device_id: "d-bath" });
+      ha.setState("sensor.bath", "55", { device_class: "humidity", friendly_name: "Bath" }, T);
+      ha.setEntity({ entity_id: "sensor.off", device_id: "d-bath", disabled_by: "user" });
+      ha.setState("sensor.off", "9", { ...temp, friendly_name: "Aaa disabled" }, T);
+      ha.setEntity({ entity_id: "binary_sensor.window", device_id: "d-bath" });
+      ha.setState(
+        "binary_sensor.window",
+        "off",
+        { device_class: "window", friendly_name: "Win" },
+        T,
+      );
+      ha.setEntity({ entity_id: "binary_sensor.door", device_id: "d-bath" });
+      ha.setState("binary_sensor.door", "off", { device_class: "door", friendly_name: "Dr" }, T);
+    };
+
+    describe("With domain sensor and device class temperature", () => {
+      it("lists only those, sorted by name, with the device's area for an entity without its own", async () => {
+        const w = await world({ seed: room });
+        const found = w.link.entities({ domain: "sensor", deviceClass: ["temperature"] });
+        expect(found).toEqual([
+          {
+            entityId: "sensor.attic",
+            name: "Attic",
+            areaId: undefined,
+            state: "15",
+            deviceClass: "temperature",
+          },
+          {
+            entityId: "sensor.floor",
+            name: "Floor",
+            areaId: "hall",
+            state: "21.5",
+            deviceClass: "temperature",
+          },
+          {
+            entityId: "sensor.zeta",
+            name: "Zeta",
+            areaId: "bath",
+            state: "20",
+            deviceClass: "temperature",
+          },
+        ]);
+      });
+    });
+
+    describe("With several device classes", () => {
+      it("lists the entities of any of them", async () => {
+        const w = await world({ seed: room });
+        const found = w.link.entities({
+          domain: "binary_sensor",
+          deviceClass: ["window", "door", "opening"],
+        });
+        expect(found.map((entity) => entity.entityId)).toEqual([
+          "binary_sensor.door",
+          "binary_sensor.window",
+        ]);
+      });
+    });
+
+    describe("With no domain and no device class", () => {
+      it("lists every enabled entity", async () => {
+        const w = await world({ seed: room });
+        expect(w.link.entities(none).map((entity) => entity.entityId)).toEqual([
+          "sensor.attic",
+          "sensor.bath",
+          "binary_sensor.door",
+          "sensor.floor",
+          "binary_sensor.window",
+          "sensor.zeta",
+        ]);
+      });
+    });
+
+    describe("With a disabled entity", () => {
+      it("leaves it out", async () => {
+        const w = await world({ seed: room });
+        const ids = w.link.entities({ domain: "sensor", deviceClass: undefined });
+        expect(ids.map((entity) => entity.entityId)).not.toContain("sensor.off");
+      });
+    });
+
+    describe("With the link down", () => {
+      it("throws ha_link_missing", async () => {
+        const w = await world({ seed: room, start: false });
+        expect(codeOfThrown(() => w.link.entities(none))).toBe("ha_link_missing");
+      });
+    });
+  });
+
+  describe("areas", () => {
+    const codeOfThrown = (run: () => unknown): unknown => {
+      try {
+        run();
+      } catch (error) {
+        return (error as { code?: unknown }).code;
+      }
+      return undefined;
+    };
+    const rooms = (ha: FakeHa): void => {
+      ha.setArea({ area_id: "hall", name: "Hall" });
+      ha.setArea({ area_id: "bath", name: "Bathroom" });
+    };
+
+    describe("With two areas in Home Assistant", () => {
+      it("lists them sorted by name", async () => {
+        const w = await world({ seed: rooms });
+        expect(w.link.areas()).toEqual([
+          { areaId: "bath", name: "Bathroom" },
+          { areaId: "hall", name: "Hall" },
+        ]);
+      });
+    });
+
+    describe("With the link down", () => {
+      it("throws ha_link_missing", async () => {
+        const w = await world({ seed: rooms, start: false });
+        expect(codeOfThrown(() => w.link.areas())).toBe("ha_link_missing");
+      });
+    });
+  });
+
+  describe("contactBattery", () => {
+    const CONTACT = "binary_sensor.window";
+    const onDevice = (battery: string | undefined) => (ha: FakeHa) => {
+      ha.setDevice({ id: "dw", identifiers: [] });
+      ha.setEntity({ entity_id: CONTACT, device_id: "dw" });
+      ha.setState(CONTACT, "off", { device_class: "window" }, T);
+      if (battery === undefined) return;
+      ha.setEntity({ entity_id: "sensor.window_battery", device_id: "dw" });
+      ha.setState("sensor.window_battery", battery, { device_class: "battery" }, T);
+      // Another device's battery must not be taken.
+      ha.setDevice({ id: "other", identifiers: [] });
+      ha.setEntity({ entity_id: "sensor.other_battery", device_id: "other" });
+      ha.setState("sensor.other_battery", "5", { device_class: "battery" }, T);
+    };
+
+    describe('With a battery entity at "37" on the contact\'s device', () => {
+      it("answers 37", async () => {
+        const w = await world({ seed: onDevice("37") });
+        expect(w.link.contactBattery(CONTACT)).toBe(37);
+      });
+    });
+
+    describe('With a battery entity at "unavailable" or none on the device', () => {
+      it("answers undefined for unavailable", async () => {
+        const w = await world({ seed: onDevice("unavailable") });
+        expect(w.link.contactBattery(CONTACT)).toBeUndefined();
+      });
+
+      it("answers undefined for none", async () => {
+        const w = await world({ seed: onDevice(undefined) });
+        expect(w.link.contactBattery(CONTACT)).toBeUndefined();
+      });
+    });
+
+    describe("With the link down", () => {
+      it("answers undefined", async () => {
+        const w = await world({ seed: onDevice("37"), start: false });
+        expect(w.link.contactBattery(CONTACT)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("assignValveArea", () => {
+    const VALVE = "z2m:0xaaa";
+    const codeOfRejected = async (pending: Promise<unknown>): Promise<unknown> =>
+      ((await rejectionOf(pending)) as { code?: unknown } | undefined)?.code;
+
+    describe("With a valve whose device is known", () => {
+      it("sends device_registry/update with that device id and area id", async () => {
+        const w = await world();
+        await w.link.assignValveArea(VALVE, "bath");
+        expect(w.ha.registryWrites()).toEqual([
+          { type: "config/device_registry/update", device_id: "d1", area_id: "bath" },
+        ]);
+      });
+    });
+
+    describe("With an unknown valve", () => {
+      it("throws valve_unknown", async () => {
+        const w = await world();
+        expect(await codeOfRejected(w.link.assignValveArea("z2m:0xbbb", "bath"))).toBe(
+          "valve_unknown",
+        );
+      });
+
+      it("sends nothing", async () => {
+        const w = await world();
+        await rejectionOf(w.link.assignValveArea("z2m:0xbbb", "bath"));
+        expect(w.ha.registryWrites()).toEqual([]);
+      });
+    });
+
+    describe("With HA refusing", () => {
+      it("throws ha_write_failed with HA's code", async () => {
+        const w = await world();
+        w.ha.failNext("config/device_registry/update", "unauthorized");
+        const error = await rejectionOf(w.link.assignValveArea(VALVE, "bath"));
+        expect(error).toMatchObject({ code: "ha_write_failed", data: { code: "unauthorized" } });
+      });
+    });
+
+    describe("With no answer in time", () => {
+      it("throws ha_write_failed with the code timeout", async () => {
+        const w = await world();
+        w.ha.failNext("stall:config/device_registry/update");
+        const pending = rejectionOf(w.link.assignValveArea(VALVE, "bath"));
+        await until(() => {
+          expect(w.ha.registryWrites()).toHaveLength(1);
+        });
+        w.clock.advance(HA_LABEL_TIMEOUT_MS);
+        expect(await pending).toMatchObject({
+          code: "ha_write_failed",
+          data: { code: "timeout" },
+        });
+      });
+    });
+
+    describe("With the link down", () => {
+      it("throws ha_link_missing", async () => {
+        const w = await world({ start: false });
+        expect(await codeOfRejected(w.link.assignValveArea(VALVE, "bath"))).toBe("ha_link_missing");
+      });
+    });
+  });
+
+  describe("createArea", () => {
+    const codeOfRejected = async (pending: Promise<unknown>): Promise<unknown> =>
+      ((await rejectionOf(pending)) as { code?: unknown } | undefined)?.code;
+
+    describe("With a new name", () => {
+      it("answers the area id HA returns", async () => {
+        const w = await world();
+        expect(await w.link.createArea("Guest room")).toBe("guest_room");
+      });
+
+      it("sends area_registry/create with the name", async () => {
+        const w = await world();
+        await w.link.createArea("Guest room");
+        expect(w.ha.registryWrites()).toEqual([
+          { type: "config/area_registry/create", name: "Guest room" },
+        ]);
+      });
+    });
+
+    describe("With HA refusing", () => {
+      it("throws ha_write_failed with HA's code", async () => {
+        const w = await world();
+        w.ha.failNext("config/area_registry/create", "invalid_info");
+        expect(await rejectionOf(w.link.createArea("Guest room"))).toMatchObject({
+          code: "ha_write_failed",
+          data: { code: "invalid_info" },
+        });
+      });
+    });
+
+    describe("With no answer in time", () => {
+      it("throws ha_write_failed with the code timeout", async () => {
+        const w = await world();
+        w.ha.failNext("stall:config/area_registry/create");
+        const pending = rejectionOf(w.link.createArea("Guest room"));
+        await until(() => {
+          expect(w.ha.registryWrites()).toHaveLength(1);
+        });
+        w.clock.advance(HA_LABEL_TIMEOUT_MS);
+        expect(await pending).toMatchObject({
+          code: "ha_write_failed",
+          data: { code: "timeout" },
+        });
+      });
+    });
+
+    describe("With the link down", () => {
+      it("throws ha_link_missing", async () => {
+        const w = await world({ start: false });
+        expect(await codeOfRejected(w.link.createArea("Guest room"))).toBe("ha_link_missing");
+      });
+    });
+  });
+
   describe("watch with contacts", () => {
     describe("With contacts and sensors configured", () => {
       it("watches both", async () => {
