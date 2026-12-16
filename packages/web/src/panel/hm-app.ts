@@ -1,0 +1,274 @@
+import type { StateView } from "@heatmaster/core";
+import { LitElement, css, html, nothing } from "lit";
+import type { TemplateResult } from "lit";
+import type { AppDeps } from "../app.ts";
+import { translator } from "../i18n.ts";
+import type { Translate } from "../i18n.ts";
+import { errorText } from "../render.ts";
+import "./hm-header.ts";
+import "./hm-status-strip.ts";
+import { parseRoute, routeHash } from "./router.ts";
+import type { Route } from "./router.ts";
+import { createStore, lastError } from "./store.ts";
+import type { PanelSnapshot, PanelStore } from "./store.ts";
+import { base, theme } from "./theme.ts";
+
+/** The page's location hash: `location.hash` and its `hashchange` event in the browser. */
+export type HashPort = Readonly<{
+  get(): string;
+  set(hash: string): void;
+  /** Calls `listener` after every change of the hash; returns the unsubscribe. */
+  onChange(listener: () => void): () => void;
+}>;
+
+export type PanelDeps = AppDeps & Readonly<{ hash: HashPort; nowMs(): number }>;
+
+/** What `hm-app` works with; `mountPanel` sets it before the element is connected. */
+export type PanelHost = Readonly<{
+  store: PanelStore;
+  hash: HashPort;
+  confirm(text: string): boolean;
+}>;
+
+/**
+ * The panel: the header, the status strip, the routed tab and the toast with the last action
+ * error. It is the one element that turns the other elements' `hm-<verb>` events into store
+ * actions. The routed pages (`hm-rooms`, `hm-room-page`) are elements registered by their own
+ * modules; this one renders them by tag name.
+ */
+export class HmApp extends LitElement {
+  static override properties = {
+    panel: { attribute: false },
+    snapshot: { state: true },
+    route: { state: true },
+  };
+
+  static override styles = [
+    theme,
+    base,
+    css`
+      :host {
+        display: block;
+        min-height: 100vh;
+        box-sizing: border-box;
+        background: var(--hm-bg);
+        padding: var(--hm-space-4);
+      }
+      .page {
+        max-width: 1100px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-3);
+      }
+      nav {
+        display: flex;
+        gap: var(--hm-space-5);
+        border-bottom: 1px solid var(--hm-border);
+        overflow-x: auto;
+      }
+      nav a {
+        padding: var(--hm-space-1) 0;
+        color: var(--hm-text-secondary);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      nav a[aria-current="page"] {
+        color: var(--hm-text-primary);
+        font-weight: 500;
+        border-bottom: 2px solid var(--hm-text-primary);
+      }
+      .toast {
+        position: fixed;
+        left: 50%;
+        bottom: var(--hm-space-4);
+        transform: translateX(-50%);
+        width: min(480px, calc(100% - 2 * var(--hm-space-4)));
+        box-sizing: border-box;
+        display: flex;
+        align-items: center;
+        gap: var(--hm-space-3);
+        padding: var(--hm-space-2) var(--hm-space-3);
+        border-radius: var(--hm-radius);
+        background: var(--hm-bg-danger);
+        color: var(--hm-text-danger);
+        box-shadow: var(--hm-shadow);
+      }
+      .toast p {
+        margin: 0;
+        flex: 1;
+      }
+    `,
+  ];
+
+  declare panel: PanelHost | undefined;
+  declare snapshot: PanelSnapshot | undefined;
+  declare route: Route;
+  private unsubscribe: readonly (() => void)[] = [];
+
+  constructor() {
+    super();
+    this.panel = undefined;
+    this.snapshot = undefined;
+    this.route = { tab: "rooms" };
+    this.addEventListener("hm-language", (event) => {
+      this.panel?.store.setLanguage(event.detail.language);
+    });
+    this.addEventListener("hm-navigate", (event) => {
+      this.panel?.hash.set(routeHash(event.detail.route));
+    });
+    this.addEventListener("hm-stop-writing", () => {
+      void this.panel?.store.stopWriting();
+    });
+    this.addEventListener("hm-release-writes", () => {
+      this.releaseWrites();
+    });
+    this.addEventListener("hm-dismiss-error", (event) => {
+      this.panel?.store.dismissError(event.detail.key);
+    });
+    this.addEventListener("hm-load-config", (event) => {
+      void this.panel?.store.loadConfig().then(event.detail.done);
+    });
+    this.addEventListener("hm-preview-config", (event) => {
+      void this.panel?.store.previewConfig(event.detail.request).then(event.detail.done);
+    });
+    this.addEventListener("hm-apply-config", (event) => {
+      void this.panel?.store.applyConfig(event.detail.request).then(event.detail.done);
+    });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    const panel = this.panel;
+    if (panel === undefined) return;
+    const follow = (): void => {
+      this.snapshot = panel.store.snapshot;
+    };
+    const readHash = (): void => {
+      this.route = parseRoute(panel.hash.get());
+    };
+    follow();
+    readHash();
+    this.unsubscribe = [panel.store.subscribe(follow), panel.hash.onChange(readHash)];
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    for (const stop of this.unsubscribe) stop();
+    this.unsubscribe = [];
+  }
+
+  private releaseWrites(): void {
+    const panel = this.panel;
+    const language = this.snapshot?.language ?? "en";
+    if (panel === undefined) return;
+    if (!panel.confirm(translator(language)("header.release_question"))) return;
+    void panel.store.releaseWrites();
+  }
+
+  protected override updated(): void {
+    if (this.snapshot !== undefined) {
+      this.ownerDocument.documentElement.lang = this.snapshot.language;
+    }
+  }
+
+  private rooms(snapshot: PanelSnapshot, state: StateView): TemplateResult {
+    return html`<hm-rooms
+      .state=${state}
+      .me=${snapshot.me}
+      .language=${snapshot.language}
+      .nowMs=${snapshot.nowMs}
+    ></hm-rooms>`;
+  }
+
+  /** The routed tab; a room id the state does not hold shows the Rooms tab with a note. */
+  private page(snapshot: PanelSnapshot, t: Translate): TemplateResult {
+    const state = snapshot.state;
+    if (state === undefined) return html`<p class="note">${t("app.loading")}</p>`;
+    const route = this.route;
+    if (route.tab === "rooms") return this.rooms(snapshot, state);
+    if (!state.rooms.some((room) => room.roomId === route.roomId)) {
+      return html`<p class="note not-found">${t("panel.room_not_found", { id: route.roomId })}</p>
+        ${this.rooms(snapshot, state)}`;
+    }
+    return html`<hm-room-page
+      .roomId=${route.roomId}
+      .state=${state}
+      .me=${snapshot.me}
+      .language=${snapshot.language}
+      .nowMs=${snapshot.nowMs}
+    ></hm-room-page>`;
+  }
+
+  private toast(snapshot: PanelSnapshot, t: Translate): TemplateResult | typeof nothing {
+    const last = lastError(snapshot.errors);
+    if (last === undefined) return nothing;
+    return html`<div class="toast" role="alert">
+      <p>${errorText(last.error, t)}</p>
+      <button
+        type="button"
+        @click=${() => {
+          this.panel?.store.dismissError(last.key);
+        }}
+      >
+        ${t("panel.toast.dismiss")}
+      </button>
+    </div>`;
+  }
+
+  override render(): TemplateResult | typeof nothing {
+    const snapshot = this.snapshot;
+    if (snapshot === undefined) return nothing;
+    const t = translator(snapshot.language);
+    const { state } = snapshot;
+    return html`<div class="page">
+        <hm-header .state=${state} .me=${snapshot.me} .language=${snapshot.language}></hm-header>
+        ${
+          state === undefined
+            ? nothing
+            : html`<hm-status-strip
+                .state=${state}
+                .language=${snapshot.language}
+              ></hm-status-strip>`
+        }
+        <nav aria-label=${t("panel.tabs")}>
+          <a href=${routeHash({ tab: "rooms" })} aria-current="page">${t("panel.tabs.rooms")}</a>
+        </nav>
+        ${
+          snapshot.status === "lost"
+            ? html`<p class="note bad connection" role="status">${t("panel.connection.lost")}</p>`
+            : nothing
+        }
+        ${
+          snapshot.startError === undefined
+            ? nothing
+            : html`<p class="note bad" role="alert">${errorText(snapshot.startError, t)}</p>`
+        }
+        ${this.page(snapshot, t)}
+      </div>
+      ${this.toast(snapshot, t)}`;
+  }
+}
+
+customElements.define("hm-app", HmApp);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hm-app": HmApp;
+  }
+}
+
+/** Builds the store, puts `hm-app` in `root` and starts following the server. */
+export function mountPanel(root: HTMLElement, deps: PanelDeps): Readonly<{ stop(): void }> {
+  const store = createStore(deps);
+  const app = root.ownerDocument.createElement("hm-app");
+  app.panel = { store, hash: deps.hash, confirm: (text) => deps.confirm(text) };
+  root.replaceChildren(app);
+  store.start();
+  return {
+    stop() {
+      app.remove();
+      store.stop();
+    },
+  };
+}

@@ -5,12 +5,13 @@ import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const WEB_DIR = path.resolve(import.meta.dirname, "..");
+const PAGES = ["index.html", "classic.html"] as const;
 
 describe("web package", () => {
   describe("vite build", () => {
-    describe("On the scaffold page", () => {
+    describe("On the panel and the classic page", () => {
       let out = "";
-      let html = "";
+      const html = new Map<string, string>();
 
       beforeAll(async () => {
         out = mkdtempSync(path.join(tmpdir(), "heatmaster-web-"));
@@ -19,23 +20,26 @@ describe("web package", () => {
           logLevel: "silent",
           build: { outDir: out, emptyOutDir: true },
         });
-        html = readFileSync(path.join(out, "index.html"), "utf8");
+        for (const page of PAGES) html.set(page, readFileSync(path.join(out, page), "utf8"));
       });
 
       afterAll(() => {
         rmSync(out, { recursive: true, force: true });
       });
 
-      it("writes index.html into the output folder", () => {
-        expect(html).toContain("<title>Heatmaster</title>");
+      it("emits index.html and classic.html, each with title Heatmaster", () => {
+        for (const page of PAGES)
+          expect(html.get(page), page).toContain("<title>Heatmaster</title>");
       });
 
-      it('every script and stylesheet address in it starts with "./"', () => {
-        const addresses = [
-          ...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]*)"/g),
-        ].map((match) => match[1] ?? "");
-        expect(addresses.length).toBeGreaterThan(0);
-        for (const address of addresses) expect(address.startsWith("./"), address).toBe(true);
+      it('emits them with every script and stylesheet address starting with "./"', () => {
+        for (const page of PAGES) {
+          const addresses = [
+            ...(html.get(page) ?? "").matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]*)"/g),
+          ].map((match) => match[1] ?? "");
+          expect(addresses.length, page).toBeGreaterThan(0);
+          for (const address of addresses) expect(address.startsWith("./"), address).toBe(true);
+        }
       });
     });
   });

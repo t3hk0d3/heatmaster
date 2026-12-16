@@ -9,11 +9,13 @@ import type {
   PlanView,
   ProblemView,
   RoomView,
+  SeasonView,
   SensorView,
   StateView,
   ValveView,
 } from "@heatmaster/core";
-import type { Result } from "../src/api.ts";
+import { vi } from "vitest";
+import type { ApiClient, Result } from "../src/api.ts";
 
 export function stateView(over: Partial<StateView> = {}): StateView {
   return {
@@ -131,6 +133,18 @@ export function configView(over: Partial<ConfigView> = {}): ConfigView {
   return { revision: 3, config: {}, yaml: "version: 1\n", ...over };
 }
 
+export function seasonView(over: Partial<SeasonView> = {}): SeasonView {
+  return {
+    season: "winter",
+    forced: false,
+    heatingAllowed: true,
+    reason: "winter",
+    since: 0,
+    outdoor: { samples: 0, method: "average", windowMs: 24 * 60 * 60 * 1000 },
+    ...over,
+  };
+}
+
 export function apiError(code: string, data: Readonly<Record<string, unknown>> = {}): ApiError {
   return { code, message: `server says ${code}`, data };
 }
@@ -166,6 +180,48 @@ export function heatRequestView(over: Partial<HeatRequestView> = {}): HeatReques
     undecided: false,
     networks: {},
     implausible: [],
+    ...over,
+  };
+}
+
+/** Each client method as a mock; `ClientMocks` lets a test replace some. */
+export type ClientMocks = {
+  [K in keyof ApiClient]: ReturnType<typeof vi.fn<ApiClient[K]>>;
+};
+
+/** A client whose every call succeeds (state, config and me answer with the builders' values). */
+export function fakeClient(over: Partial<ClientMocks> = {}): ClientMocks {
+  const done = (): Promise<Result<undefined>> => Promise.resolve(ok(undefined));
+  return {
+    me: vi.fn<ApiClient["me"]>(() => Promise.resolve(ok({ role: "admin" }))),
+    state: vi.fn<ApiClient["state"]>(() => Promise.resolve(ok(stateView()))),
+    config: vi.fn<ApiClient["config"]>(() => Promise.resolve(ok(configView()))),
+    preview: vi.fn<ApiClient["preview"]>(() => Promise.resolve(ok(planView()))),
+    apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(ok(planView({ revision: 4 })))),
+    hold: vi.fn<ApiClient["hold"]>(done),
+    refresh: vi.fn<ApiClient["refresh"]>(done),
+    restore: vi.fn<ApiClient["restore"]>(done),
+    forget: vi.fn<ApiClient["forget"]>(done),
+    importOriginals: vi.fn<ApiClient["importOriginals"]>(done),
+    acceptOriginals: vi.fn<ApiClient["acceptOriginals"]>(done),
+    resume: vi.fn<ApiClient["resume"]>(done),
+    setVacation: vi.fn<ApiClient["setVacation"]>(done),
+    clearVacation: vi.fn<ApiClient["clearVacation"]>(done),
+    resetThermostats: vi.fn<ApiClient["resetThermostats"]>(done),
+    heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(done),
+    override: vi.fn<ApiClient["override"]>(done),
+    off: vi.fn<ApiClient["off"]>(done),
+    heat: vi.fn<ApiClient["heat"]>(done),
+    roomChoice: vi.fn<ApiClient["roomChoice"]>(done),
+    season: vi.fn<ApiClient["season"]>(done),
+    houseMode: vi.fn<ApiClient["houseMode"]>(done),
+    houseChildLock: vi.fn<ApiClient["houseChildLock"]>(done),
+    stopWriting: vi.fn<ApiClient["stopWriting"]>(done),
+    entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [] }))),
+    areas: vi.fn<ApiClient["areas"]>(() => Promise.resolve(ok({ areas: [] }))),
+    addRoom: vi.fn<ApiClient["addRoom"]>(done),
+    addValve: vi.fn<ApiClient["addValve"]>(done),
+    resync: vi.fn<ApiClient["resync"]>(done),
     ...over,
   };
 }

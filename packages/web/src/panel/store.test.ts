@@ -1,0 +1,106 @@
+import type { StateView } from "@heatmaster/core";
+import { describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "../api.ts";
+import type { AppDeps } from "../app.ts";
+import type { ClientMocks } from "../../test/builders.ts";
+import { apiError, fail, fakeClient, ok, stateView } from "../../test/builders.ts";
+import { createStore } from "./store.ts";
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+}
+
+function setup(client: ClientMocks = fakeClient()) {
+  let handlers: Parameters<AppDeps["connect"]>[0] | undefined;
+  const connect = vi.fn<AppDeps["connect"]>((given) => {
+    handlers = given;
+    return { close: vi.fn() };
+  });
+  const store = createStore({
+    client,
+    connect,
+    storage: { getItem: () => null, setItem: vi.fn() },
+    browserLanguages: ["en-US"],
+    nowMs: () => 1_000,
+  });
+  return {
+    store,
+    client,
+    connect,
+    emit: (state: StateView) => {
+      handlers?.onState(state);
+    },
+  };
+}
+
+describe("store", () => {
+  describe("start", () => {
+    it("asks state and me, and subscribes to events", () => {
+      const { store, client, connect } = setup();
+      store.start();
+      expect(client.state).toHaveBeenCalledTimes(1);
+      expect(client.me).toHaveBeenCalledTimes(1);
+      expect(connect).toHaveBeenCalledTimes(1);
+    });
+
+    describe("With me failing", () => {
+      it("treats the viewer as family", async () => {
+        const { store } = setup(fakeClient({ me: vi.fn(() => Promise.resolve(fail("internal"))) }));
+        store.start();
+        await settle();
+        expect(store.snapshot.me.role).toBe("family");
+      });
+    });
+
+    describe("With an event arriving before the state answer", () => {
+      it("keeps the event's state", async () => {
+        let answer: (value: ReturnType<typeof ok<StateView>>) => void = () => undefined;
+        const client = fakeClient({
+          state: vi.fn(
+            () =>
+              new Promise((resolve) => {
+                answer = resolve;
+              }),
+          ),
+        });
+        const { store, emit } = setup(client);
+        store.start();
+        emit(stateView({ revision: 9 }));
+        answer(ok(stateView({ revision: 8 })));
+        await settle();
+        expect(store.snapshot.state?.revision).toBe(9);
+      });
+    });
+  });
+
+  describe("an action", () => {
+    describe("With a failed Result", () => {
+      it("keeps the error under its actionKey and notifies", async () => {
+        const { store } = setup(
+          fakeClient({ stopWriting: vi.fn(() => Promise.resolve(fail("mqtt_fault"))) }),
+        );
+        store.start();
+        await settle();
+        const listener = vi.fn();
+        store.subscribe(listener);
+        await store.stopWriting();
+        expect(store.snapshot.errors.get("stop_writing")).toEqual(apiError("mqtt_fault"));
+        expect(listener).toHaveBeenCalled();
+      });
+    });
+
+    describe("With success", () => {
+      it("clears that key's error", async () => {
+        const stopWriting = vi
+          .fn<ApiClient["stopWriting"]>()
+          .mockResolvedValueOnce(fail("mqtt_fault"))
+          .mockResolvedValueOnce(ok(undefined));
+        const { store } = setup(fakeClient({ stopWriting }));
+        store.start();
+        await store.stopWriting();
+        await store.stopWriting();
+        expect(store.snapshot.errors.has("stop_writing")).toBe(false);
+      });
+    });
+  });
+});

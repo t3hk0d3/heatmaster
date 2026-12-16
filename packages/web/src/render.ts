@@ -1074,7 +1074,8 @@ function errorKey(error: ApiError): string {
   return typeof error.data.contact === "string" && isTextKey(variant) ? variant : key;
 }
 
-function errorText(error: ApiError, t: Translate): string {
+/** An error in words: its `error.<code>` text with its data, as the classic page shows it. */
+export function errorText(error: ApiError, t: Translate): string {
   const httpStatus = /^http_(\d+)$/.exec(error.code)?.[1];
   if (httpStatus !== undefined) return t("error.http", { status: Number(httpStatus) });
   const key = errorKey(error);

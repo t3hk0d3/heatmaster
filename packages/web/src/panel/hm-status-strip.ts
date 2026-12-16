@@ -1,0 +1,140 @@
+import type { HeatNetworkView, HouseView, SeasonView, StateView } from "@heatmaster/core";
+import { LitElement, css, html } from "lit";
+import type { TemplateResult } from "lit";
+import { translator } from "../i18n.ts";
+import type { Language, Translate } from "../i18n.ts";
+import { base } from "./theme.ts";
+
+type Block = Readonly<{ name: string; title: string; value: string; detail: string }>;
+
+function seasonBlock(season: SeasonView | undefined, t: Translate): Block {
+  const title = t("panel.strip.season");
+  if (season === undefined) return { name: "season", title, value: t("unknown"), detail: "" };
+  return {
+    name: "season",
+    title,
+    value: `${t(`season.${season.season}`)} · ${t(season.forced ? "panel.strip.forced" : "panel.strip.auto")}`,
+    detail: t(season.heatingAllowed ? "panel.strip.heating_allowed" : "panel.strip.heating_off"),
+  };
+}
+
+function houseBlock(house: HouseView | undefined, t: Translate): Block {
+  const title = t("panel.strip.house");
+  if (house === undefined) return { name: "house", title, value: t("unknown"), detail: "" };
+  return {
+    name: "house",
+    title,
+    value: t(`house.mode.${house.mode}`),
+    detail:
+      house.forced && house.forcedRule !== undefined
+        ? t(`panel.strip.forced_rule.${house.forcedRule}`)
+        : t(`house.reason.${house.reason}`),
+  };
+}
+
+function networkName(network: HeatNetworkView, t: Translate): string {
+  return network.implicit ? t("heat.house") : network.name;
+}
+
+/** Heat is wanted while any network is on; the detail names those networks. */
+function demandBlock(networks: readonly HeatNetworkView[] | undefined, t: Translate): Block {
+  const title = t("panel.strip.demand");
+  if (networks === undefined) return { name: "demand", title, value: t("unknown"), detail: "" };
+  const on = networks.filter((network) => network.on);
+  return {
+    name: "demand",
+    title,
+    value: t(on.length > 0 ? "heat.on" : "heat.off"),
+    detail:
+      on.length === 0
+        ? ""
+        : t("panel.strip.networks_on", { names: on.map((n) => networkName(n, t)).join(", ") }),
+  };
+}
+
+/** The outputs as Home Assistant reports them, and how many networks are armed. */
+function outputBlock(networks: readonly HeatNetworkView[] | undefined, t: Translate): Block {
+  const title = t("panel.strip.output");
+  if (networks === undefined) return { name: "output", title, value: t("unknown"), detail: "" };
+  if (networks.length === 0) {
+    return { name: "output", title, value: t("panel.strip.no_networks"), detail: "" };
+  }
+  const outputs = networks.flatMap((network) => network.outputs);
+  const count = (state: "on" | "off"): number =>
+    outputs.filter((output) => output.entityState === state).length;
+  const armed = networks.filter((network) => network.armed).length;
+  return {
+    name: "output",
+    title,
+    value: t("panel.strip.outputs", { on: count("on"), off: count("off") }),
+    detail: t("panel.strip.armed", { armed, dry: networks.length - armed }),
+  };
+}
+
+/**
+ * The house at a glance, on every tab: season, house mode, heat demand and the heat outputs. The
+ * blocks are plain text in 5a; each becomes a link when its tab exists (R7).
+ */
+export class HmStatusStrip extends LitElement {
+  static override properties = {
+    state: { attribute: false },
+    language: { attribute: false },
+  };
+
+  static override styles = [
+    base,
+    css`
+      :host {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: var(--hm-space-3);
+      }
+      section {
+        background: var(--hm-surface-1);
+        border-radius: var(--hm-radius);
+        padding: var(--hm-space-2) var(--hm-space-3);
+      }
+      .value {
+        font-weight: 500;
+        font-size: 15px;
+      }
+    `,
+  ];
+
+  declare state: StateView | undefined;
+  declare language: Language;
+
+  constructor() {
+    super();
+    this.state = undefined;
+    this.language = "en";
+  }
+
+  override render(): TemplateResult {
+    const t = translator(this.language);
+    const state = this.state;
+    const blocks = [
+      seasonBlock(state?.season, t),
+      houseBlock(state?.houseMode, t),
+      demandBlock(state?.heatNetworks, t),
+      outputBlock(state?.heatNetworks, t),
+    ];
+    return html`${blocks.map(
+      (block) => html`
+        <section class=${block.name} aria-label=${block.title}>
+          <div class="muted">${block.title}</div>
+          <div class="value">${block.value}</div>
+          <div class="muted">${block.detail}</div>
+        </section>
+      `,
+    )}`;
+  }
+}
+
+customElements.define("hm-status-strip", HmStatusStrip);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hm-status-strip": HmStatusStrip;
+  }
+}
