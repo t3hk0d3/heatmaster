@@ -610,6 +610,9 @@ export const en = {
   "error.override_until_invalid":
     "The end {until} must be after now and within the room's longest override.",
   "error.admin_only": "Only a Home Assistant administrator can do this.",
+  "error.valve_not_unassigned": "Valve {valveId} is already in a room.",
+  "error.area_unknown": "Home Assistant has no area {areaId}.",
+  "error.ha_write_failed": "Home Assistant did not make the change ({code}).",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",

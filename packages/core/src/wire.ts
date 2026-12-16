@@ -41,6 +41,7 @@ import type {
   SyncState,
   WindowNote,
 } from "./status.ts";
+import type { RoomChoice } from "./thermostat.ts";
 
 /** `message` is English, for logs and `curl`. The web page shows its own text for the `code`. */
 export type ApiError = Readonly<{
@@ -386,8 +387,12 @@ export type StateView = Readonly<{
   heatNetworks?: readonly HeatNetworkView[];
 }>;
 
-/** How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. */
-export type EndRequest = Readonly<{ rule: EndRule; durationMs?: number }>;
+/**
+ * How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. `until` is the end
+ * itself, an ISO instant (with an offset or `Z`), accepted only with the `timer` rule and without
+ * `durationMs` (R6).
+ */
+export type EndRequest = Readonly<{ rule: EndRule; durationMs?: number; until?: string }>;
 
 /** Body of `POST /api/rooms/:id/override`: exactly one of `target` and `preset`. */
 export type OverrideRequest = Readonly<{
@@ -398,6 +403,46 @@ export type OverrideRequest = Readonly<{
 
 /** Body of `POST /api/rooms/:id/off`. */
 export type OffRequest = Readonly<{ end?: EndRequest }>;
+
+/**
+ * Body of `POST /api/rooms/:id/choice`: a `RoomChoice` as JSON. The child lock's `default` is the
+ * entry setting nothing; a `window_limit` without `limitMs` is no limit.
+ */
+export type RoomChoiceRequest =
+  | Exclude<RoomChoice, Readonly<{ kind: "child_lock" | "window_limit" }>>
+  | Readonly<{ kind: "window_limit"; limitMs?: number }>
+  | Readonly<{ kind: "child_lock"; policy: ChildLockPolicy | "default" }>;
+
+/** Body of `POST /api/house/child-lock`. */
+export type HouseChildLockRequest = Readonly<{ policy: ChildLockPolicy }>;
+
+/** One Home Assistant entity for the pickers; `areaId` is its own area, else its device's. */
+export type EntityView = Readonly<{
+  entityId: string;
+  name: string;
+  areaId?: string;
+  areaName?: string;
+  state?: string;
+  deviceClass?: string;
+}>;
+
+/** `GET /api/ha/entities`: sorted by name. */
+export type EntitiesView = Readonly<{ entities: readonly EntityView[] }>;
+
+/** One Home Assistant area. */
+export type AreaView = Readonly<{ areaId: string; name: string }>;
+
+/** `GET /api/ha/areas`: sorted by name. */
+export type AreasView = Readonly<{ areas: readonly AreaView[] }>;
+
+/**
+ * Body of `POST /api/rooms`: the unassigned valve and exactly one of `areaId` (an area Home
+ * Assistant has) and `name` (of an area to create).
+ */
+export type AddRoomRequest = Readonly<{ valveId: string; areaId?: string; name?: string }>;
+
+/** Body of `POST /api/rooms/:id/valves`: the unassigned valve. */
+export type AddValveRequest = Readonly<{ valveId: string }>;
 
 /** `value` is the `describeValue` form, or `null` when the setting could not be read. */
 export type OriginalView = Readonly<{ setting: SettingKey; value: unknown; evidence: Evidence }>;

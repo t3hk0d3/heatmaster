@@ -509,6 +509,9 @@ export const ru: Dictionary = {
   "error.override_until_invalid":
     "Окончание {until} должно быть позже текущего момента и не дальше самой долгой ручной настройки комнаты.",
   "error.admin_only": "Это может сделать только администратор Home Assistant.",
+  "error.valve_not_unassigned": "Клапан {valveId} уже в комнате.",
+  "error.area_unknown": "В Home Assistant нет зоны {areaId}.",
+  "error.ha_write_failed": "Home Assistant не внёс изменение ({code}).",
   "error.config_missing": "Конфигурации ещё нет.",
   "error.ask_limited": "Клапан {valveId} только что получил запрос. Повторите через минуту.",
   "error.not_started": "Heatmaster ещё не закончил запуск.",

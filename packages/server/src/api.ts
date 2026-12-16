@@ -9,17 +9,25 @@
 import websocket from "@fastify/websocket";
 import { ChangeRefused, ConfigError } from "@heatmaster/core";
 import type {
+  AddRoomRequest,
+  AddValveRequest,
   ApiError,
   ApplyRequest,
+  AreasView,
   ConfigView,
   EndChoice,
+  EndRequest,
+  EntitiesView,
   EventMessage,
+  HouseChildLockRequest,
   HouseChoice,
   MeView,
   OffRequest,
   Origin,
   OverrideRequest,
   PlanView,
+  RoomChoice,
+  RoomChoiceRequest,
   SeasonChoice,
   StateView,
   ThermostatCommand,
@@ -73,6 +81,12 @@ export type ApiRuntime = Pick<
   | "seasonCommand"
   | "houseModeCommand"
   | "vacationCommand"
+  | "roomChoice"
+  | "houseChildLock"
+  | "entities"
+  | "areas"
+  | "addRoom"
+  | "addValve"
 >;
 
 export type ApiDeps = Readonly<{
@@ -214,7 +228,10 @@ function roleHeaders(request: FastifyRequest): RoleHeaders {
 
 const NO_FIELDS = { type: "object", additionalProperties: false, properties: {} } as const;
 
-/** 15 to 1440 whole minutes, in milliseconds. */
+/**
+ * `durationMs`: 15 to 1440 whole minutes, in milliseconds. `until` is read as an instant by the
+ * handler, which also holds it to the `timer` rule without `durationMs`.
+ */
 const END_REQUEST = {
   type: "object",
   additionalProperties: false,
@@ -222,8 +239,56 @@ const END_REQUEST = {
   properties: {
     rule: { enum: ["next_change", "timer", "manual"] },
     durationMs: { type: "integer", minimum: 900000, maximum: 86400000, multipleOf: 60000 },
+    until: { type: "string" },
   },
 } as const;
+
+/** One `RoomChoiceRequest` variant: its `kind` and its one field, which `optional` leaves out. */
+function choiceVariant(
+  kind: string,
+  field: string,
+  value: Readonly<Record<string, unknown>>,
+  optional = false,
+): Readonly<Record<string, unknown>> {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: optional ? ["kind"] : ["kind", field],
+    properties: { kind: { const: kind }, [field]: value },
+  };
+}
+
+const MANUAL_CHANGE = { enum: ["resume_heating", "ignore"] } as const;
+const OFF_ACTION = { enum: ["frost_heat", "off"] } as const;
+const ON = { type: "boolean" } as const;
+const CHILD_LOCK = { enum: ["off", "always", "when_away"] } as const;
+
+/** A `RoomChoiceRequest`: the twelve room selects and switches (R1). */
+const ROOM_CHOICE = {
+  oneOf: [
+    choiceVariant("schedule", "scheduleId", { type: "string", minLength: 1 }),
+    choiceVariant("override_end", "rule", { enum: ["next_change", "timer", "manual"] }),
+    choiceVariant("window_enabled", "on", ON),
+    choiceVariant("window_temperature", "on", ON),
+    choiceVariant("window_action", "action", OFF_ACTION),
+    choiceVariant("window_end", "end", { enum: ["fixed", "stopped_falling"] }),
+    // The config's `limit_min`: 10 to 1440 whole minutes. Left out: no limit.
+    choiceVariant(
+      "window_limit",
+      "limitMs",
+      { type: "integer", minimum: 600000, maximum: 86400000, multipleOf: 60000 },
+      true,
+    ),
+    choiceVariant("window_manual_change", "manualChange", MANUAL_CHANGE),
+    choiceVariant("season_off_action", "action", OFF_ACTION),
+    choiceVariant("season_manual_change", "manualChange", MANUAL_CHANGE),
+    choiceVariant("house_manual_change", "manualChange", MANUAL_CHANGE),
+    choiceVariant("child_lock", "policy", { enum: [...CHILD_LOCK.enum, "default"] }),
+  ],
+} as const;
+
+/** A Home Assistant name: lower-case letters, digits and `_`. */
+const HA_NAME = "[a-z0-9_]+";
 
 const SCHEMAS = {
   apply: {
@@ -292,6 +357,39 @@ const SCHEMAS = {
     additionalProperties: false,
     required: ["from", "until"],
     properties: { from: { type: "string" }, until: { type: "string" } },
+  },
+  childLock: {
+    type: "object",
+    additionalProperties: false,
+    required: ["policy"],
+    properties: { policy: CHILD_LOCK },
+  },
+  addRoom: {
+    type: "object",
+    additionalProperties: false,
+    required: ["valveId"],
+    oneOf: [{ required: ["areaId"] }, { required: ["name"] }],
+    properties: {
+      valveId: { type: "string", minLength: 1 },
+      areaId: { type: "string", minLength: 1 },
+      name: { type: "string", minLength: 1, pattern: "\\S" },
+    },
+  },
+  addValve: {
+    type: "object",
+    additionalProperties: false,
+    required: ["valveId"],
+    properties: { valveId: { type: "string", minLength: 1 } },
+  },
+} as const;
+
+/** `device_class` is a comma-separated list: any of them. */
+const ENTITIES_QUERY = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    domain: { type: "string", pattern: `^${HA_NAME}$` },
+    device_class: { type: "string", pattern: `^${HA_NAME}(,${HA_NAME})*$` },
   },
 } as const;
 
@@ -373,18 +471,6 @@ function configOf(body: ApplyRequest): ParsedConfig {
   return { ok: true, config: value as Record<string, unknown> };
 }
 
-/** The end a request names; left out, the room's own end applies. */
-function endChoiceOf(end: OverrideRequest["end"]): EndChoice | undefined {
-  return end === undefined
-    ? undefined
-    : { rule: end.rule, durationMs: end.durationMs, until: undefined };
-}
-
-const API_ORIGIN: Origin = { source: "api", valveId: undefined };
-
-/** Body of `POST /api/house/vacation`: ISO instants, with an offset or `Z`. */
-type VacationRequest = Readonly<{ from: string; until: string }>;
-
 /** An ISO instant (with an offset or `Z`) as epoch milliseconds; undefined when it is none. */
 function instantOf(text: string): number | undefined {
   try {
@@ -393,6 +479,57 @@ function instantOf(text: string): number | undefined {
     return undefined;
   }
 }
+
+type ParsedEnd =
+  Readonly<{ ok: true; end: EndChoice | undefined }> | Readonly<{ ok: false; failure: Failure }>;
+
+function endFailure(message: string): ParsedEnd {
+  return {
+    ok: false,
+    failure: failure(400, "body_invalid", "the end cannot be used", {
+      issues: [{ path: "end.until", message }],
+    }),
+  };
+}
+
+/**
+ * The end a request names; left out, the room's own end applies. `until` (R6) is an instant, with
+ * the `timer` rule and without `durationMs`.
+ */
+function endChoiceOf(end: EndRequest | undefined): ParsedEnd {
+  if (end === undefined) return { ok: true, end: undefined };
+  if (end.until === undefined) {
+    return { ok: true, end: { rule: end.rule, durationMs: end.durationMs, until: undefined } };
+  }
+  if (end.rule !== "timer") return endFailure("needs the rule timer");
+  if (end.durationMs !== undefined) return endFailure("cannot go with durationMs");
+  const until = instantOf(end.until);
+  if (until === undefined) return endFailure("is not an instant");
+  return { ok: true, end: { rule: "timer", durationMs: undefined, until } };
+}
+
+/** The choice a request names: the child lock's `default` and a missing limit are undefined. */
+function roomChoiceOf(request: RoomChoiceRequest): RoomChoice {
+  switch (request.kind) {
+    case "child_lock":
+      return {
+        kind: "child_lock",
+        policy: request.policy === "default" ? undefined : request.policy,
+      };
+    case "window_limit":
+      return { kind: "window_limit", limitMs: request.limitMs };
+    default:
+      return request;
+  }
+}
+
+const API_ORIGIN: Origin = { source: "api", valveId: undefined };
+
+/** Body of `POST /api/house/vacation`: ISO instants, with an offset or `Z`. */
+type VacationRequest = Readonly<{ from: string; until: string }>;
+
+/** Query of `GET /api/ha/entities`. */
+type EntitiesQuery = Readonly<{ domain?: string; device_class?: string }>;
 
 function optionsOf(body: ApplyRequest): ApplyOptions {
   return {
@@ -629,14 +766,16 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       "/api/rooms/:id/override",
       { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: SCHEMAS.override } },
       async (request, reply) => {
-        const { target, preset, end } = request.body;
-        const choice = endChoiceOf(end);
+        const { target, preset } = request.body;
+        const parsed = endChoiceOf(request.body.end);
+        if (!parsed.ok) return send(reply, parsed.failure);
+        const { end } = parsed;
         // The schema lets exactly one of `target` and `preset` through.
         const command: ThermostatCommand | undefined =
           target !== undefined
-            ? { kind: "set_target", celsius: target, end: choice }
+            ? { kind: "set_target", celsius: target, end }
             : preset !== undefined
-              ? { kind: "set_preset", preset, end: choice }
+              ? { kind: "set_preset", preset, end }
               : undefined;
         if (command === undefined) throw new Error("the override schema let neither field through");
         await runtime.roomCommand(request.params.id, command, API_ORIGIN);
@@ -657,8 +796,84 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       "/api/rooms/:id/off",
       { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: SCHEMAS.off } },
       async (request, reply) => {
-        const end = endChoiceOf(request.body.end);
-        await runtime.roomCommand(request.params.id, { kind: "off", end }, API_ORIGIN);
+        const parsed = endChoiceOf(request.body.end);
+        if (!parsed.ok) return send(reply, parsed.failure);
+        await runtime.roomCommand(request.params.id, { kind: "off", end: parsed.end }, API_ORIGIN);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string } }>(
+      "/api/rooms/:id/heat",
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: NO_FIELDS } },
+      async (request, reply) => {
+        await runtime.roomCommand(request.params.id, { kind: "heat" }, API_ORIGIN);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string }; Body: RoomChoiceRequest }>(
+      "/api/rooms/:id/choice",
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: ROOM_CHOICE } },
+      async (request, reply) => {
+        await runtime.roomChoice(request.params.id, roomChoiceOf(request.body));
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Body: HouseChildLockRequest }>(
+      "/api/house/child-lock",
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.childLock } },
+      async (request, reply) => {
+        await runtime.houseChildLock(request.body.policy);
+        return noContent(reply);
+      },
+    );
+
+    // The `stop_writing` button (R1): a hold anyone may start; only an admin may end it.
+    routes.post(
+      "/api/stop-writing",
+      { config: FOR_FAMILY, schema: { body: NO_FIELDS } },
+      async (_request, reply) => {
+        await runtime.setHold(true);
+        return noContent(reply);
+      },
+    );
+
+    routes.get<{ Querystring: EntitiesQuery }>(
+      "/api/ha/entities",
+      { config: FOR_ADMIN, schema: { querystring: ENTITIES_QUERY } },
+      (request): EntitiesView => {
+        const { domain, device_class: classes } = request.query;
+        return {
+          entities: runtime.entities({ domain, deviceClass: classes?.split(",") }),
+        };
+      },
+    );
+
+    routes.get("/api/ha/areas", { config: FOR_ADMIN }, (): AreasView => ({
+      areas: runtime.areas(),
+    }));
+
+    routes.post<{ Body: AddRoomRequest }>(
+      "/api/rooms",
+      { config: FOR_ADMIN, schema: { body: SCHEMAS.addRoom } },
+      async (request, reply) => {
+        const { valveId, areaId, name } = request.body;
+        // The schema lets exactly one of `areaId` and `name` through.
+        const target =
+          areaId !== undefined ? { areaId } : name !== undefined ? { name } : undefined;
+        if (target === undefined) throw new Error("the room schema let neither field through");
+        await runtime.addRoom(target, valveId);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string }; Body: AddValveRequest }>(
+      "/api/rooms/:id/valves",
+      { config: FOR_ADMIN, schema: { params: ROOM_PARAMS, body: SCHEMAS.addValve } },
+      async (request, reply) => {
+        await runtime.addValve(request.params.id, request.body.valveId);
         return noContent(reply);
       },
     );

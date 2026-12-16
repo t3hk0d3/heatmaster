@@ -65,6 +65,8 @@ import {
 } from "@heatmaster/core";
 import type {
   AreaMembership,
+  AreaView,
+  EntityView,
   Language,
   Binding,
   BucketStart,
@@ -124,7 +126,7 @@ import type {
 } from "@heatmaster/core";
 import type { Clock } from "./clock.ts";
 import { HeatmasterError, codeOf, errorText } from "./errors.ts";
-import type { HaEvent, HaLink } from "./ha-link.ts";
+import type { HaEntityFilter, HaEvent, HaLink } from "./ha-link.ts";
 import {
   configuredContacts,
   contactInfos,
@@ -352,6 +354,29 @@ export type HeatmasterRuntime = Readonly<{
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
   /** Saves the house's child-lock policy (`withHouseChildLock`); then a tick. */
   houseChildLock(policy: ChildLockPolicy): Promise<void>;
+  /**
+   * Home Assistant's enabled entities that match the filter, sorted by name, each with its area's
+   * name. Throws `ha_link_missing` without a link or while it is not up.
+   */
+  entities(filter: HaEntityFilter): readonly EntityView[];
+  /** Home Assistant's areas, sorted by name. Throws `ha_link_missing` as `entities` does. */
+  areas(): readonly AreaView[];
+  /**
+   * Puts the device of an unassigned valve in the room's area (a Home Assistant registry write);
+   * the valve joins through the registry event as usual. Refuses with `ha_link_missing`, then
+   * `room_unknown` for a room the snapshot does not list, then `valve_not_unassigned` for a valve
+   * that is not in `snapshot().unassigned`; the link's write errors (`ha_write_failed`,
+   * `valve_unknown`) pass through.
+   */
+  addValve(roomId: string, valveId: string): Promise<void>;
+  /**
+   * Puts the device of an unassigned valve in an area Home Assistant has, or in a new area created
+   * by name; the room appears through the registry event as usual. Refuses with `ha_link_missing`,
+   * then `valve_not_unassigned`, then `area_unknown` for an area Home Assistant does not have. The
+   * link's write errors pass through; when the area was created and the valve's write then fails,
+   * the area stays and the error's data names it as `areaId`.
+   */
+  addRoom(target: Readonly<{ areaId: string } | { name: string }>, valveId: string): Promise<void>;
   /**
    * "Start over" (R10): sets an unreadable `state.json` aside and saves an empty state, so every
    * room follows its schedule and every valve is taken over; then a tick. Refuses with
@@ -902,6 +927,19 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
   function requireStarted(): void {
     if (!started || stopping) throw notStarted();
+  }
+
+  /** The Home Assistant link, while it is up; else `ha_link_missing`. */
+  function requireHaUp(): HaLink {
+    if (ha?.up() !== true) throw new HeatmasterError("ha_link_missing");
+    return ha;
+  }
+
+  /** Refuses with `valve_not_unassigned` a valve that the snapshot does not list as unassigned. */
+  function requireUnassigned(current: Snapshot, valveId: string): void {
+    if (!current.unassigned.some((valve) => valve.valveId === valveId)) {
+      throw new HeatmasterError("valve_not_unassigned", { valveId });
+    }
   }
 
   // ---- what is known --------------------------------------------------------------------------
@@ -2604,6 +2642,61 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
     houseChildLock(policy) {
       return configChoice((current) => withHouseChildLock(current, policy, clock.nowMs()));
+    },
+
+    entities(filter) {
+      const link = requireHaUp();
+      const found = link.entities(filter);
+      const names = new Map(link.areas().map((area) => [area.areaId, area.name]));
+      return found.map(({ entityId, name, areaId, state, deviceClass }) => {
+        const areaName = areaId === undefined ? undefined : names.get(areaId);
+        return {
+          entityId,
+          name,
+          ...(areaId === undefined ? {} : { areaId }),
+          ...(areaName === undefined ? {} : { areaName }),
+          ...(state === undefined ? {} : { state }),
+          ...(deviceClass === undefined ? {} : { deviceClass }),
+        };
+      });
+    },
+
+    areas() {
+      return requireHaUp().areas();
+    },
+
+    async addValve(roomId, valveId) {
+      requireStarted();
+      const link = requireHaUp();
+      const current = makeSnapshot();
+      if (!current.rooms.some((room) => room.roomId === roomId)) {
+        throw new HeatmasterError("room_unknown", { roomId });
+      }
+      requireUnassigned(current, valveId);
+      await link.assignValveArea(valveId, roomId);
+    },
+
+    async addRoom(target, valveId) {
+      requireStarted();
+      const link = requireHaUp();
+      requireUnassigned(makeSnapshot(), valveId);
+      if ("areaId" in target) {
+        const { areaId } = target;
+        if (!link.areas().some((area) => area.areaId === areaId)) {
+          throw new HeatmasterError("area_unknown", { areaId });
+        }
+        await link.assignValveArea(valveId, areaId);
+        return;
+      }
+      const areaId = await link.createArea(target.name);
+      try {
+        await link.assignValveArea(valveId, areaId);
+      } catch (error) {
+        if (error instanceof HeatmasterError) {
+          throw new HeatmasterError(error.code, { ...error.data, areaId });
+        }
+        throw error;
+      }
     },
 
     resetThermostats() {

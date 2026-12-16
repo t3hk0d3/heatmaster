@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apiBase, createClient, eventsUrl } from "./api.ts";
+import { apiBase, createClient, eventsUrl, type ApiClient, type Result } from "./api.ts";
 import { apiError } from "../test/builders.ts";
 
 type Call = Readonly<{ url: string; init: RequestInit | undefined }>;
@@ -203,6 +203,117 @@ describe("api", () => {
         expect(calls.map((c) => [c.url, c.init?.method, c.init?.body])).toEqual([
           ["/api/valves/z2m%3Aa/accept-originals", "POST", "{}"],
         ]);
+      });
+    });
+
+    describe("For each new method", () => {
+      /** [name, the call, method, URL, body]; the body undefined: none is sent. */
+      const rows: readonly (readonly [
+        string,
+        (client: ApiClient) => Promise<Result<unknown>>,
+        string,
+        string,
+        string | undefined,
+      ])[] = [
+        ["me", (c) => c.me(), "GET", "/api/me", undefined],
+        [
+          "override",
+          (c) =>
+            c.override("a b", {
+              target: 21.5,
+              end: { rule: "timer", until: "2026-12-15T18:00:00Z" },
+            }),
+          "POST",
+          "/api/rooms/a%20b/override",
+          '{"target":21.5,"end":{"rule":"timer","until":"2026-12-15T18:00:00Z"}}',
+        ],
+        [
+          "off",
+          (c) => c.off("hall", { end: { rule: "manual" } }),
+          "POST",
+          "/api/rooms/hall/off",
+          '{"end":{"rule":"manual"}}',
+        ],
+        ["heat", (c) => c.heat("hall"), "POST", "/api/rooms/hall/heat", "{}"],
+        [
+          "roomChoice",
+          (c) => c.roomChoice("hall", { kind: "child_lock", policy: "default" }),
+          "POST",
+          "/api/rooms/hall/choice",
+          '{"kind":"child_lock","policy":"default"}',
+        ],
+        ["season", (c) => c.season("summer"), "POST", "/api/season", '{"season":"summer"}'],
+        ["houseMode", (c) => c.houseMode("away"), "POST", "/api/house/mode", '{"mode":"away"}'],
+        [
+          "houseChildLock",
+          (c) => c.houseChildLock("when_away"),
+          "POST",
+          "/api/house/child-lock",
+          '{"policy":"when_away"}',
+        ],
+        ["stopWriting", (c) => c.stopWriting(), "POST", "/api/stop-writing", "{}"],
+        [
+          "entities",
+          (c) => c.entities({ domain: "binary_sensor", deviceClass: ["window", "door"] }),
+          "GET",
+          "/api/ha/entities?domain=binary_sensor&device_class=window%2Cdoor",
+          undefined,
+        ],
+        ["entities (no filter)", (c) => c.entities({}), "GET", "/api/ha/entities", undefined],
+        ["areas", (c) => c.areas(), "GET", "/api/ha/areas", undefined],
+        [
+          "addRoom",
+          (c) => c.addRoom({ valveId: "z2m:0xb2", name: "Study" }),
+          "POST",
+          "/api/rooms",
+          '{"valveId":"z2m:0xb2","name":"Study"}',
+        ],
+        [
+          "addValve",
+          (c) => c.addValve("hall", "z2m:0xb2"),
+          "POST",
+          "/api/rooms/hall/valves",
+          '{"valveId":"z2m:0xb2"}',
+        ],
+        ["resync", (c) => c.resync("hall"), "POST", "/api/resync", '{"roomId":"hall"}'],
+        ["resync (every room)", (c) => c.resync(undefined), "POST", "/api/resync", "{}"],
+      ];
+
+      it("sends the method, path and body of its route", async () => {
+        for (const [name, run, method, url, body] of rows) {
+          const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+          expect((await run(createClient("/api/", fetchFn))).ok, name).toBe(true);
+          expect([calls[0]?.url, calls[0]?.init?.method, calls[0]?.init?.body], name).toEqual([
+            url,
+            method,
+            body,
+          ]);
+        }
+      });
+
+      it("passes an ApiError through as a failed Result", async () => {
+        const error = apiError("ha_link_missing");
+        for (const [name, run] of rows) {
+          const { fetchFn } = fakeFetch(() => json(error, 409));
+          expect(await run(createClient("/api/", fetchFn)), name).toEqual({
+            ok: false,
+            status: 409,
+            error,
+          });
+        }
+      });
+    });
+
+    describe("entities", () => {
+      describe("With an answer 200", () => {
+        it("returns the entity list as ok", async () => {
+          const body = { entities: [{ entityId: "sensor.a", name: "A" }] };
+          const { fetchFn } = fakeFetch(() => json(body));
+          expect(await createClient("/api/", fetchFn).entities({})).toEqual({
+            ok: true,
+            value: body,
+          });
+        });
       });
     });
 

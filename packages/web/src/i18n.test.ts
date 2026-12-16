@@ -152,6 +152,9 @@ describe("i18n", () => {
           "error.limits_outside_valves",
           "error.override_until_invalid",
           "error.admin_only",
+          "error.valve_not_unassigned",
+          "error.area_unknown",
+          "error.ha_write_failed",
           ...["no_area", "area_not_room", "sensor_unknown", "sensor_not_temperature"].map(
             (reason) => `problem.sensor_label_unused.${reason}`,
           ),

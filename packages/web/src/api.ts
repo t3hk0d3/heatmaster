@@ -1,4 +1,20 @@
-import type { ApiError, ApplyRequest, ConfigView, PlanView, StateView } from "@heatmaster/core";
+import type {
+  AddRoomRequest,
+  ApiError,
+  ApplyRequest,
+  AreasView,
+  ChildLockPolicy,
+  ConfigView,
+  EntitiesView,
+  HouseChoice,
+  MeView,
+  OffRequest,
+  OverrideRequest,
+  PlanView,
+  RoomChoiceRequest,
+  SeasonChoice,
+  StateView,
+} from "@heatmaster/core";
 
 export type Result<T> =
   Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; status: number; error: ApiError }>;
@@ -15,7 +31,12 @@ export function eventsUrl(pageUrl: string): string {
   return `${scheme}//${url.host}${apiBase(url.pathname)}events`;
 }
 
+/** What `entities` keeps: a field left out keeps everything; the device classes are any-of. */
+export type EntityFilter = Readonly<{ domain?: string; deviceClass?: readonly string[] }>;
+
 export type ApiClient = Readonly<{
+  /** Who is looking. */
+  me(): Promise<Result<MeView>>;
   state(): Promise<Result<StateView>>;
   config(): Promise<Result<ConfigView>>;
   preview(request: ApplyRequest): Promise<Result<PlanView>>;
@@ -37,6 +58,31 @@ export type ApiClient = Readonly<{
   resetThermostats(): Promise<Result<void>>;
   /** Arms or disarms a heat network; arming makes Heatmaster switch its outputs. */
   heatNetworkArmed(networkId: string, armed: boolean): Promise<Result<void>>;
+  /** Sets a room's target or preset, with its end. */
+  override(roomId: string, request: OverrideRequest): Promise<Result<void>>;
+  /** Turns a room off, with its end. */
+  off(roomId: string, request: OffRequest): Promise<Result<void>>;
+  /** The climate entity's `heat` mode for a room. */
+  heat(roomId: string): Promise<Result<void>>;
+  /** One of the room's selects and switches. */
+  roomChoice(roomId: string, choice: RoomChoiceRequest): Promise<Result<void>>;
+  /** Forces a season, or `auto`. */
+  season(season: SeasonChoice): Promise<Result<void>>;
+  /** Forces a house mode, or `auto`. */
+  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  houseChildLock(policy: ChildLockPolicy): Promise<Result<void>>;
+  /** Holds every write, as the `stop_writing` button does. */
+  stopWriting(): Promise<Result<void>>;
+  /** Home Assistant's entities for a picker (admin). */
+  entities(filter: EntityFilter): Promise<Result<EntitiesView>>;
+  /** Home Assistant's areas (admin). */
+  areas(): Promise<Result<AreasView>>;
+  /** Puts an unassigned valve in an area, or in a new one by name (admin). */
+  addRoom(request: AddRoomRequest): Promise<Result<void>>;
+  /** Puts an unassigned valve in a room's area (admin). */
+  addValve(roomId: string, valveId: string): Promise<Result<void>>;
+  /** Resyncs one room's valves, or every valve with undefined (admin). */
+  resync(roomId: string | undefined): Promise<Result<void>>;
 }>;
 
 function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
@@ -96,6 +142,16 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
 
   const valvePath = (valveId: string, action: string): string =>
     `valves/${encodeURIComponent(valveId)}/${action}`;
+  const roomPath = (roomId: string, action: string): string =>
+    `rooms/${encodeURIComponent(roomId)}/${action}`;
+
+  function entitiesPath(filter: EntityFilter): string {
+    const query = new URLSearchParams();
+    if (filter.domain !== undefined) query.set("domain", filter.domain);
+    if (filter.deviceClass !== undefined) query.set("device_class", filter.deviceClass.join(","));
+    const text = query.toString();
+    return text === "" ? "ha/entities" : `ha/entities?${text}`;
+  }
 
   return {
     state: () => call<StateView>("GET", "state"),
@@ -115,5 +171,19 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     resetThermostats: () => call<undefined>("POST", "thermostats/reset"),
     heatNetworkArmed: (networkId, armed) =>
       call<undefined>("POST", `heat-networks/${encodeURIComponent(networkId)}/armed`, { armed }),
+    me: () => call<MeView>("GET", "me"),
+    override: (roomId, request) => call<undefined>("POST", roomPath(roomId, "override"), request),
+    off: (roomId, request) => call<undefined>("POST", roomPath(roomId, "off"), request),
+    heat: (roomId) => call<undefined>("POST", roomPath(roomId, "heat"), {}),
+    roomChoice: (roomId, choice) => call<undefined>("POST", roomPath(roomId, "choice"), choice),
+    season: (season) => call<undefined>("POST", "season", { season }),
+    houseMode: (mode) => call<undefined>("POST", "house/mode", { mode }),
+    houseChildLock: (policy) => call<undefined>("POST", "house/child-lock", { policy }),
+    stopWriting: () => call<undefined>("POST", "stop-writing", {}),
+    entities: (filter) => call<EntitiesView>("GET", entitiesPath(filter)),
+    areas: () => call<AreasView>("GET", "ha/areas"),
+    addRoom: (request) => call<undefined>("POST", "rooms", request),
+    addValve: (roomId, valveId) => call<undefined>("POST", roomPath(roomId, "valves"), { valveId }),
+    resync: (roomId) => call<undefined>("POST", "resync", roomId === undefined ? {} : { roomId }),
   };
 }
