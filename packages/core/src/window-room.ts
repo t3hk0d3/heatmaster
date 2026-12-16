@@ -1,4 +1,4 @@
-import { sensorId } from "./model.ts";
+import { sensorId, windowContacts } from "./model.ts";
 import type { Room, WindowSettings } from "./model.ts";
 import { problemContactUnavailable, problemWindowOpenTooLong } from "./status.ts";
 import type { Problem, WindowNote, WindowStatus } from "./status.ts";
@@ -36,7 +36,10 @@ const FROZEN_VERDICT: ContactVerdict = {
 export function windowWatched(room: Room): boolean {
   const { window } = room;
   if (!window.enabled) return false;
-  return room.contacts.length > 0 || (window.temperature.enabled && room.sensors.length > 0);
+  return (
+    windowContacts(room.contacts).length > 0 ||
+    (window.temperature.enabled && room.sensors.length > 0)
+  );
 }
 
 /** How long the drop trails are kept: the longest `within` and `still` of the rooms; 0 with none. */
@@ -66,12 +69,13 @@ export function windowSense(
   nowMs: number,
 ): WindowSense {
   const settings = room.window;
+  const watching = windowContacts(room.contacts);
   const verdict =
-    room.contacts.length === 0
+    watching.length === 0
       ? undefined
       : frozen
         ? FROZEN_VERDICT
-        : contactVerdict(room.contacts, contacts, settings, nowMs);
+        : contactVerdict(watching, contacts, settings, nowMs);
   const sensors = room.sensors.map(sensorId);
   const active = opening !== undefined && opening.endedAt === undefined;
   const notBefore = opening?.endedAt ?? opening?.temperatureEndedAt;

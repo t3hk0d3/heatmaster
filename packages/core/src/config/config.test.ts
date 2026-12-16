@@ -2155,9 +2155,36 @@ describe("window settings in the config", () => {
       });
     });
 
+    describe("With a contact without role", () => {
+      it("gives role window", () => {
+        const config = validateConfig(onlyRoom({ contacts: [{ ref: "ha:binary_sensor.door" }] }));
+        expect(config.rooms.get("living_room")?.contacts).toEqual([
+          { ref: "ha:binary_sensor.door", role: "window" },
+        ]);
+      });
+    });
+
+    describe("With role inner_door", () => {
+      it("accepts it", () => {
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "inner_door" }];
+        const config = validateConfig(onlyRoom({ contacts }));
+        expect(config.rooms.get("living_room")?.contacts).toEqual(contacts);
+      });
+    });
+
+    describe('With role "door"', () => {
+      it("reports window_value_unsupported at rooms.<id>.contacts[0].role", () => {
+        expectIssue(
+          onlyRoom({ contacts: [{ ref: "ha:binary_sensor.door", role: "door" }] }),
+          "window_value_unsupported",
+          "rooms.living_room.contacts[0].role",
+        );
+      });
+    });
+
     describe("With a contact listed in two rooms", () => {
       it("accepts it", () => {
-        const contacts = [{ ref: "ha:binary_sensor.door" }];
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "window" }];
         const raw = withRooms({ a: { contacts }, b: { contacts } });
         expect(validateConfig(raw).rooms.get("b")?.contacts).toEqual(contacts);
       });
@@ -2165,6 +2192,24 @@ describe("window settings in the config", () => {
   });
 
   describe("configToRaw", () => {
+    describe("With a contact read without a role", () => {
+      it("writes role window", () => {
+        const config = validateConfig(onlyRoom({ contacts: [{ ref: "ha:binary_sensor.door" }] }));
+        expect(configToRaw(config).rooms?.living_room?.contacts).toStrictEqual([
+          { ref: "ha:binary_sensor.door", role: "window" },
+        ]);
+      });
+    });
+
+    describe("With an inner_door contact", () => {
+      it("writes role inner_door and round-trips", () => {
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "inner_door" }];
+        const config = validateConfig(onlyRoom({ contacts }));
+        expect(configToRaw(config).rooms?.living_room?.contacts).toStrictEqual(contacts);
+        expect(validateConfig(configToRaw(config))).toEqual(config);
+      });
+    });
+
     describe("With a room window patch of end stopped_falling only", () => {
       it("writes only window.temperature.end on the entry", () => {
         const base = validateConfig(validRaw());

@@ -573,7 +573,9 @@ describe("change", () => {
     describe("With a config listing a contact Home Assistant does not have", () => {
       it("refuses with contact_unknown", () => {
         const world = first(devicesOf({ [V1]: observedView() }));
-        const raw = doc({ living: { contacts: [{ ref: "ha:binary_sensor.window" }] } });
+        const raw = doc({
+          living: { contacts: [{ ref: "ha:binary_sensor.window", role: "window" }] },
+        });
         const refused = refusal(() => plan(world, raw));
         expect(refused.code).toBe("contact_unknown");
         expect(refused.data).toEqual({ contact: "ha:binary_sensor.window" });
@@ -583,7 +585,9 @@ describe("change", () => {
     describe("With a config listing a new contact and haLinked false", () => {
       it("refuses with ha_link_missing, naming the contact", () => {
         const world = first(devicesOf({ [V1]: observedView() }));
-        const raw = doc({ living: { contacts: [{ ref: "ha:binary_sensor.window" }] } });
+        const raw = doc({
+          living: { contacts: [{ ref: "ha:binary_sensor.window", role: "window" }] },
+        });
         const refused = refusal(() => plan(world, raw, { haLinked: false }));
         expect(refused.code).toBe("ha_link_missing");
         expect(refused.data).toEqual({ contact: "ha:binary_sensor.window" });
@@ -593,7 +597,9 @@ describe("change", () => {
     describe("With a config listing a contact that is not a binary_sensor", () => {
       it("refuses with contact_not_binary", () => {
         const world = first(devicesOf({ [V1]: observedView() }));
-        const raw = doc({ living: { contacts: [{ ref: "ha:binary_sensor.window" }] } });
+        const raw = doc({
+          living: { contacts: [{ ref: "ha:binary_sensor.window", role: "window" }] },
+        });
         const infos = new Map([["binary_sensor.window", { exists: true, isBinary: false }]]);
         const refused = refusal(() => plan(world, raw, {}, sensorsOf(), infos));
         expect(refused.code).toBe("contact_not_binary");

@@ -1,7 +1,14 @@
-import { contactId, HEAT_REQUEST_MODES, MANUAL_CHANGES, sensorId } from "../model.ts";
+import {
+  CONTACT_ROLES,
+  contactId,
+  HEAT_REQUEST_MODES,
+  MANUAL_CHANGES,
+  sensorId,
+} from "../model.ts";
 import type {
   ChildLockPolicy,
   ContactRef,
+  ContactRole,
   EndRule,
   RoomEntry,
   RoomPresets,
@@ -38,7 +45,7 @@ import type { RawSeasonOff } from "./seasons.ts";
 import { parseWindowPatch, windowPatchToRaw } from "./window.ts";
 import type { RawWindow } from "./window.ts";
 
-export type RawContact = Readonly<{ ref: string }>;
+export type RawContact = Readonly<{ ref: string; role: ContactRole }>;
 
 export type RawSensor = Readonly<{ ref: string; weight?: number }>;
 
@@ -113,7 +120,7 @@ function parseSensors(report: Report, path: string, value: unknown): readonly Se
 }
 
 function parseContact(report: Report, path: string, value: unknown): ContactRef {
-  const obj = asObject(report, path, value, ["ref"]);
+  const obj = asObject(report, path, value, ["ref", "role"]);
   const refPath = at(path, "ref");
   const rawRef = requiredKey(report, path, obj, "ref");
   let ref = "";
@@ -123,7 +130,8 @@ function parseContact(report: Report, path: string, value: unknown): ContactRef 
       report(refPath, "contact_ref_invalid", "a contact is ha:binary_sensor.<id>");
     }
   } else if (rawRef !== undefined) typeInvalid(report, refPath, "a text");
-  return { ref };
+  const role = optionalChoice(report, at(path, "role"), read(obj, "role"), CONTACT_ROLES);
+  return { ref, role: role ?? "window" };
 }
 
 function parseContacts(report: Report, path: string, value: unknown): readonly ContactRef[] {
@@ -292,7 +300,7 @@ export function parseRooms(
 }
 
 function contactToRaw(contact: ContactRef): RawContact {
-  return { ref: contact.ref };
+  return { ref: contact.ref, role: contact.role };
 }
 
 function sensorToRaw(sensor: SensorRef): RawSensor {

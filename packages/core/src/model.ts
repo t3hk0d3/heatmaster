@@ -101,8 +101,13 @@ export type RoomPresets = Readonly<{
 /** `ref` is `ha:<entity id>`: room sensors are read through Home Assistant only. */
 export type SensorRef = Readonly<{ ref: string; weight: number }>;
 
+/** What a contact watches: a window, or an inner door (listed, but it never counts as a window). */
+export type ContactRole = "window" | "inner_door";
+
+export const CONTACT_ROLES: readonly ContactRole[] = ["window", "inner_door"];
+
 /** `ref` is `ha:<binary_sensor entity id>`: `on` is open, `off` is closed. */
-export type ContactRef = Readonly<{ ref: string }>;
+export type ContactRef = Readonly<{ ref: string; role: ContactRole }>;
 
 /** A transport-qualified id, `z2m:<IEEE address>`. */
 export type ValveRef = Readonly<{ valveId: string }>;
@@ -574,6 +579,11 @@ export function sensorId(sensor: SensorRef): string {
 /** The id that identifies a contact everywhere: its ref. */
 export function contactId(contact: ContactRef): string {
   return contact.ref;
+}
+
+/** The contacts that watch a window, in the room's order. */
+export function windowContacts(contacts: readonly ContactRef[]): readonly ContactRef[] {
+  return contacts.filter((contact) => contact.role === "window");
 }
 
 /** The temperature an open window holds the room at: the preset's (the room's own, else the house's) or the number. */

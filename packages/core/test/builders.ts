@@ -9,6 +9,7 @@ import {
   HOUSE_MODES,
   HOUSE_REASONS,
   INITIAL_HOUSE_STATE,
+  CONTACT_ROLES,
   PRESET_NAMES,
   SENT_KEPT,
   TRVZB_THERMOSTAT,
@@ -37,6 +38,7 @@ import type { PresenceInput, PresenceVerdict, TrackerReading } from "../src/pres
 import type {
   Config,
   ContactRef,
+  ContactRole,
   Decoded,
   DeviceState,
   DeviceView,
@@ -192,7 +194,11 @@ const endRule = fc.constantFrom<EndRule>("next_change", "timer", "manual");
 
 const contact: fc.Arbitrary<ContactRef> = fc
   .integer({ min: 0, max: 5 })
-  .map((n) => ({ ref: `ha:binary_sensor.c${String(n)}` }));
+  .chain((n) =>
+    fc
+      .constantFrom<ContactRole>(...CONTACT_ROLES)
+      .map((role) => ({ ref: `ha:binary_sensor.c${String(n)}`, role })),
+  );
 
 const windowTarget = fc.oneof(
   fc

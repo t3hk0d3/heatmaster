@@ -428,7 +428,12 @@ function entityLabels(
     {
       label: WINDOW_SENSOR_LABEL,
       refs: (entry) => entry.contacts.map((contact) => contact.ref),
-      with: (entry, refs) => ({ ...entry, contacts: refs.map((ref) => ({ ref })) }),
+      with: (entry, refs) => ({
+        ...entry,
+        contacts: refs.map(
+          (ref) => entry.contacts.find((contact) => contact.ref === ref) ?? { ref, role: "window" },
+        ),
+      }),
       reason: (entityId, entity) =>
         contactUnusedReason(entityId, entity, rooms, membership, contactInfos),
       added: "contact_added",

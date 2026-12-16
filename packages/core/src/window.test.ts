@@ -35,7 +35,7 @@ function temperatureWith(fields: Partial<TemperatureDetection>): WindowSettings 
 }
 
 function contactsOf(...ids: readonly string[]): readonly ContactRef[] {
-  return ids.map((ref) => ({ ref }));
+  return ids.map((ref) => ({ ref, role: "window" as const }));
 }
 
 /** A contact that has shown `open` since `changedAt`, so its last known state is that one. */

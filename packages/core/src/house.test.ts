@@ -589,7 +589,7 @@ describe("house", () => {
 
     describe("With an entry that lists contacts", () => {
       it("the room lists them", () => {
-        const contacts = [{ ref: "ha:binary_sensor.door" }];
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "window" as const }];
         const config = configWith({ office: { ...OFFICE_ENTRY, contacts } });
         const room = resolveRooms(config, makeMembership({ office: [A] })).rooms[0];
         expect(room?.contacts).toEqual(contacts);

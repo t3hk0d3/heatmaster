@@ -241,7 +241,12 @@ function raw(
             : { sensors: room.sensors.map((ref) => ({ ref })) }),
           ...(room.contacts === undefined || room.contacts.length === 0
             ? {}
-            : { contacts: room.contacts.map((entity) => ({ ref: `ha:${entity}` })) }),
+            : {
+                contacts: room.contacts.map((entity) => ({
+                  ref: `ha:${entity}`,
+                  role: "window" as const,
+                })),
+              }),
         },
       ]),
     ),

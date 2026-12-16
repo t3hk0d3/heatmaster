@@ -4487,7 +4487,11 @@ describe("control", () => {
     return withRooms(world, (rooms) =>
       rooms.map((room) =>
         room.id === BUILDER_ROOM
-          ? { ...room, contacts: [{ ref: CONTACT }], window: { ...room.window, ...settings } }
+          ? {
+              ...room,
+              contacts: [{ ref: CONTACT, role: "window" }],
+              window: { ...room.window, ...settings },
+            }
           : room,
       ),
     );
@@ -8387,7 +8391,7 @@ describe("control", () => {
       presets: NO_PRESETS,
       overrideEnd: DEFAULT_SETTINGS.overrideEnd,
       overrideDurationMs: DEFAULT_SETTINGS.overrideDurationMs,
-      contacts: spec.contact === true ? [{ ref: CONTACT }] : [],
+      contacts: spec.contact === true ? [{ ref: CONTACT, role: "window" }] : [],
       window: DEFAULT_WINDOW_SETTINGS,
       seasonOff: DEFAULT_SEASON_OFF,
       houseModeChange: DEFAULT_SETTINGS.houseModeChange,
@@ -10276,7 +10280,9 @@ describe("control", () => {
     describe("With the window open (Review Focus 5)", () => {
       const base = warmingWorld();
       const world = withOpening(
-        withRooms(base, (rooms) => rooms.map((r) => ({ ...r, contacts: [{ ref: CONTACT }] }))),
+        withRooms(base, (rooms) =>
+          rooms.map((r) => ({ ...r, contacts: [{ ref: CONTACT, role: "window" }] })),
+        ),
         makeOpening({ startedAt: NOW_MS - 10 * MINUTE_MS }),
       );
       const result = tick(withContact(world, contactAt(world, true, 10 * MINUTE_MS)));
