@@ -89,6 +89,7 @@ export type ProblemKind =
   | "valve_temperature_implausible"
   | "notify_service_missing"
   | "valve_battery_low"
+  | "contact_battery_low"
   | "room_not_warming"
   | "valve_off_schedule";
 
@@ -456,6 +457,7 @@ export const PROBLEM_FIXES: Readonly<Record<ProblemKind, FixAction | undefined>>
   valve_temperature_implausible: undefined,
   notify_service_missing: "pick_entity",
   valve_battery_low: undefined,
+  contact_battery_low: undefined,
   room_not_warming: undefined,
   valve_off_schedule: "resync",
 };
@@ -586,6 +588,15 @@ export function problemValveBatteryLow(
   battery: number,
 ): Problem {
   return problem("valve_battery_low", "valve", valveId, level, { battery: String(battery) });
+}
+
+/** A window contact's battery is low: `warning` below 20 %, `error` below 10 %. */
+export function problemContactBatteryLow(
+  contactId: string,
+  level: "warning" | "error",
+  battery: number,
+): Problem {
+  return problem("contact_battery_low", "sensor", contactId, level, { battery: String(battery) });
 }
 
 /**

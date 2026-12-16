@@ -551,6 +551,7 @@ export const en = {
     "Valve {name} belongs to no heat network, so its room's calls for heat reach no heat source",
   "problem.valve_temperature_implausible":
     "Valve {name} reads more than 8 °C below its room's sensor, so its reading and its heating report are ignored",
+  "problem.contact_battery_low": "Window contact {name} has a low battery: {battery} %",
   "problem.valve_battery_low": "Valve {name} has a low battery: {battery} %",
   "problem.room_not_warming":
     "{name} has not warmed up in an hour although its valves are heating: it rose {rise} °C",

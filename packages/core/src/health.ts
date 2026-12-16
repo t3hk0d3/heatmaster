@@ -38,15 +38,17 @@ export type ScheduleMiss = Readonly<{ at: number; expected: number; shown: numbe
  */
 export type Warming = Readonly<{ since: number; startC: number }>;
 
-/** What the checks keep between ticks, by valve id (battery, schedule) and room id (warming). */
+/** What the checks keep between ticks, by valve id (battery, schedule), contact id (contactBattery) and room id (warming). */
 export type HealthMemory = Readonly<{
   battery: ReadonlyMap<string, BatteryLevel>;
+  contactBattery: ReadonlyMap<string, BatteryLevel>;
   schedule: ReadonlyMap<string, ScheduleCheck>;
   warming: ReadonlyMap<string, Warming>;
 }>;
 
 export const EMPTY_HEALTH_MEMORY: HealthMemory = {
   battery: new Map(),
+  contactBattery: new Map(),
   schedule: new Map(),
   warming: new Map(),
 };

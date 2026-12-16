@@ -771,6 +771,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           sensors,
           unobservableSensors: new Set(r.unobservable),
           contacts: new Map(),
+          contactBatteries: new Map(),
           memory,
           buckets: undefined,
           now: BUILDER_NOW,
@@ -2001,6 +2002,84 @@ describe("control", () => {
         });
         expect(result.memory.health.battery.size).toBe(0);
         expect(problemsOf(result, "valve_battery_low")).toEqual([]);
+      });
+    });
+  });
+
+  describe("tick (contact battery)", () => {
+    const CONTACT = "ha:binary_sensor.window";
+    const withContactBattery = (battery: number | undefined, valve = 50): World => ({
+      ...settled(
+        makeManaged({ state: makeState({ values: EQUAL, readings: { battery: valve } }) }),
+      ),
+      contactBatteries: new Map([[CONTACT, battery]]),
+    });
+    describe("With a configured contact at 15 %", () => {
+      it("raises contact_battery_low at warning with battery 15", () => {
+        const found = problemsOf(tick(withContactBattery(15)), "contact_battery_low");
+        expect(found.map((p) => [p.subject, p.severity, p.data])).toEqual([
+          [{ kind: "sensor", id: CONTACT }, "warning", { battery: "15" }],
+        ]);
+      });
+    });
+    describe("With it at 8 %", () => {
+      it("raises it at error", () => {
+        const found = problemsOf(tick(withContactBattery(8)), "contact_battery_low");
+        expect(found.map((p) => p.severity)).toEqual(["error"]);
+      });
+    });
+    describe("With it back at 21 % after a warning", () => {
+      it("keeps the warning", () => {
+        const first = tick(withContactBattery(15));
+        expect(first.memory.health.contactBattery.get(CONTACT)).toBe("warning");
+        const at21 = tick({
+          ...next(withContactBattery(21), first, MINUTE_MS),
+          memory: first.memory,
+        });
+        expect(problemsOf(at21, "contact_battery_low")).toHaveLength(1);
+      });
+    });
+    describe("With it at 22 %", () => {
+      it("clears it", () => {
+        const first = tick(withContactBattery(15));
+        const at22 = tick({
+          ...next(withContactBattery(22), first, MINUTE_MS),
+          memory: first.memory,
+        });
+        expect(problemsOf(at22, "contact_battery_low")).toEqual([]);
+        expect(at22.memory.health.contactBattery.size).toBe(0);
+      });
+    });
+    describe("With no battery reading for the contact", () => {
+      it("raises nothing and keeps its level", () => {
+        const first = tick(withContactBattery(15));
+        const result = tick({
+          ...next(withContactBattery(undefined), first, MINUTE_MS),
+          memory: first.memory,
+        });
+        expect(problemsOf(result, "contact_battery_low")).toEqual([]);
+        expect(result.memory.health.contactBattery.get(CONTACT)).toBe("warning");
+      });
+    });
+    describe("With a contact no longer configured", () => {
+      it("forgets its level", () => {
+        const first = tick(withContactBattery(15));
+        const result = tick({
+          ...next(withContactBattery(15), first, MINUTE_MS),
+          contactBatteries: new Map(),
+          memory: first.memory,
+        });
+        expect(result.memory.health.contactBattery.size).toBe(0);
+        expect(problemsOf(result, "contact_battery_low")).toEqual([]);
+      });
+    });
+    describe("With a valve at 15 % and a contact at 50 %", () => {
+      it("raises valve_battery_low only", () => {
+        const result = tick(withContactBattery(50, 15));
+        expect(problemsOf(result, "valve_battery_low")).toHaveLength(1);
+        expect(problemsOf(result, "contact_battery_low")).toEqual([]);
+        expect(result.memory.health.battery.has(CONTACT)).toBe(false);
+        expect(result.memory.health.contactBattery.size).toBe(0);
       });
     });
   });

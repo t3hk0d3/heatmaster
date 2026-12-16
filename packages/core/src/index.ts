@@ -341,6 +341,7 @@ export {
   SYSTEM_ID,
   problemConfigUnreadable,
   problemFeedLost,
+  problemContactBatteryLow,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,

@@ -1224,6 +1224,7 @@ describe("views", () => {
       valve_temperature_implausible: true,
       notify_service_missing: true,
       valve_battery_low: true,
+      contact_battery_low: true,
       room_not_warming: true,
       valve_off_schedule: true,
     } satisfies Record<ProblemKind, true>) as ProblemKind[];

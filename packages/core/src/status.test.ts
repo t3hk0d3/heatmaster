@@ -11,6 +11,7 @@ import {
   problemFeedLost,
   problemRoomNotWarming,
   problemValveOffSchedule,
+  problemContactBatteryLow,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHeatFailSafe,
@@ -628,6 +629,13 @@ describe("status", () => {
             "warning",
             ["battery"],
           ],
+          [
+            problemContactBatteryLow("ha:binary_sensor.window", "warning", 15),
+            "contact_battery_low",
+            "sensor",
+            "warning",
+            ["battery"],
+          ],
           [problemRoomNotWarming("living", 0.1), "room_not_warming", "room", "warning", ["rise"]],
           [
             problemValveOffSchedule(V1, 20, 17),
@@ -637,7 +645,7 @@ describe("status", () => {
             ["expected", "shown"],
           ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(48);
+        expect(new Set(table.map((row) => row[1])).size).toBe(49);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);

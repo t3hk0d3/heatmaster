@@ -493,6 +493,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       sensors: sensorReadings(),
       unobservableSensors: new Set(),
       contacts: new Map(),
+      contactBatteries: new Map(),
       memory: inbox.memory,
       buckets: undefined,
       now: nowZoned(),

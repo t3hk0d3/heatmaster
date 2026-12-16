@@ -901,6 +901,7 @@ export function makeWorld(
     sensors: new Map(),
     unobservableSensors: new Set(),
     contacts: new Map(),
+    contactBatteries: new Map(),
     memory: EMPTY_MEMORY,
     buckets: undefined,
     now: BUILDER_NOW,

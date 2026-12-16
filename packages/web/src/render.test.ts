@@ -1882,6 +1882,13 @@ describe("render", () => {
         expect(o).toContain("12 %");
       });
     });
+    describe("With contact_battery_low", () => {
+      it("shows the contact name and the battery", () => {
+        const o = out("contact_battery_low", { battery: "12" });
+        expect(o).toContain("Hall valve");
+        expect(o).toContain("12 %");
+      });
+    });
     describe("With valve_off_schedule", () => {
       it("shows the expected and the shown setpoint", () => {
         const o = out("valve_off_schedule", { expected: "21", shown: "17" });

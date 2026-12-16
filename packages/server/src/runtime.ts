@@ -1385,6 +1385,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       sensors,
       unobservableSensors: unobservable,
       contacts: readContacts(readable?.config),
+      contactBatteries: new Map(),
       memory: inbox.memory,
       buckets,
       now: Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone()),

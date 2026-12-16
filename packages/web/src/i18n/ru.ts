@@ -445,6 +445,7 @@ export const ru: Dictionary = {
     "Клапан {name} не входит ни в одну сеть отопления, поэтому запросы тепла его комнаты не доходят до источника тепла",
   "problem.valve_temperature_implausible":
     "Клапан {name} показывает температуру более чем на 8 °C ниже датчика комнаты, поэтому его показания и отчёт о нагреве не учитываются",
+  "problem.contact_battery_low": "У датчика окна {name} низкий заряд батареи: {battery} %",
   "problem.valve_battery_low": "У клапана {name} низкий заряд батареи: {battery} %",
   "problem.room_not_warming":
     "В комнате «{name}» не теплеет уже час, хотя клапаны греют: рост {rise} °C",

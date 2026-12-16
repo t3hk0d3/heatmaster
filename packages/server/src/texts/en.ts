@@ -186,6 +186,10 @@ export const en: ServerTexts = {
       title: "Valve battery low",
       description: "The valve's battery is at {battery} %",
     },
+    contact_battery_low: {
+      title: "Window contact battery low",
+      description: "The contact's battery is at {battery} %",
+    },
     room_not_warming: {
       title: "Room not warming",
       description: "The room rose only {rise} °C in an hour although its valves are heating",
