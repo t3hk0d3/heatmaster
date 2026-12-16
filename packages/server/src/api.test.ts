@@ -90,6 +90,11 @@ const DOCUMENT = { settings: { timezone: "Europe/Amsterdam" }, rooms: {} };
 const ADMIN: Viewer = { role: "admin", name: undefined };
 const FAMILY: Viewer = { role: "family", name: undefined };
 
+/** The real resolver, with Home Assistant listing these users' groups. */
+function resolverListing(users: Readonly<Record<string, readonly string[]>>): RoleResolver {
+  return createRoleResolver((userId) => Promise.resolve(users[userId]), createManualClock(0));
+}
+
 /** A resolver that answers the same viewer for every request. */
 function rolesOf(viewer: Viewer): RoleResolver {
   return { viewer: () => Promise.resolve(viewer) };
@@ -522,6 +527,9 @@ describe("api", () => {
           version: "t",
           roles: rolesOf(ADMIN),
         });
+        // The API's own plugin takes a callback; a throw from its body escapes avvio as an uncaught
+        // exception (the process ends at start), which a test cannot await. An async plugin hands
+        // the same onRoute throw to ready() instead.
         // eslint-disable-next-line @typescript-eslint/require-await -- an async plugin hands its throw to ready()
         void bare.register(async (routes) => {
           routes.get("/api/without-role", () => "x");
@@ -534,7 +542,9 @@ describe("api", () => {
   describe("GET /api/me", () => {
     describe("With an admin viewer", () => {
       it("answers { role: admin, name }", async () => {
-        const { app } = await rig({ roles: createRoleResolver(undefined, createManualClock(0)) });
+        const { app } = await rig({
+          roles: resolverListing({ u1: ["system-users", "system-admin"] }),
+        });
         const response = await app.inject({
           method: "GET",
           url: "/api/me",
@@ -543,11 +553,27 @@ describe("api", () => {
             "x-remote-user-id": "u1",
             "x-remote-user-name": "ann",
             "x-remote-user-display-name": "Ann",
-            "x-remote-user-groups": "system-users,system-admin",
           },
         });
         expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual({ role: "admin", name: "Ann" });
+      });
+    });
+
+    describe("With a forged X-Remote-User-Groups: system-admin and Home Assistant listing the user without it", () => {
+      it("answers { role: family, name }", async () => {
+        const { app } = await rig({ roles: resolverListing({ u1: ["system-users"] }) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": "u1",
+            "x-remote-user-display-name": "Ann",
+            "x-remote-user-groups": "system-admin",
+          },
+        });
+        expect(response.json()).toEqual({ role: "family", name: "Ann" });
       });
     });
 

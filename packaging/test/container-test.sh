@@ -160,17 +160,19 @@ pass "from 172.30.32.2 on port 8099 GET /api/health answers 200 with status ok"
 from "$INGRESS_IP" -fsS "http://$HM_IP:8099/api/state" | docker exec -i hm-main-$SUFFIX jq -e '.links | has("ha") | not' >/dev/null ||
   fail "GET /api/state answers 200 and its links has no ha key"
 pass "GET /api/state answers 200 and its links has no ha key"
-# Requests from 172.30.32.2 are the stand-in Supervisor's: its X-Remote-User-* headers are trusted
-# (the real Supervisor drops a browser's copies), while X-Heatmaster-Listener is always Caddy's.
+# Requests from 172.30.32.2 are the stand-in Supervisor's: its X-Remote-User-Id, -Name and
+# -Display-Name name the user, while X-Heatmaster-Listener is always Caddy's. A groups header is
+# never trusted (an older Supervisor passes a browser's copy through); admin comes only from Home
+# Assistant's user list, and this container has no Home Assistant link.
 from "$INGRESS_IP" -fsS -H 'X-Heatmaster-Listener: password' "http://$HM_IP:8099/api/me" |
   docker exec -i hm-main-$SUFFIX jq -e '.role == "family"' >/dev/null ||
   fail "with a forged X-Heatmaster-Listener: password and no user headers, /api/me answers family"
 pass "with a forged X-Heatmaster-Listener: password and no user headers, /api/me answers family"
 from "$INGRESS_IP" -fsS -H 'X-Remote-User-Id: u1' -H 'X-Remote-User-Display-Name: Ann' \
   -H 'X-Remote-User-Groups: system-users,system-admin' "http://$HM_IP:8099/api/me" |
-  docker exec -i hm-main-$SUFFIX jq -e '.role == "admin" and .name == "Ann"' >/dev/null ||
-  fail "with the Supervisor's groups holding system-admin, /api/me answers admin with the display name"
-pass "with the Supervisor's groups holding system-admin, /api/me answers admin with the display name"
+  docker exec -i hm-main-$SUFFIX jq -e '.role == "family" and .name == "Ann"' >/dev/null ||
+  fail "with groups holding system-admin and no Home Assistant to ask, /api/me answers family with the display name"
+pass "with groups holding system-admin and no Home Assistant to ask, /api/me answers family with the display name"
 INDEX="$(from "$INGRESS_IP" -fsS "http://$HM_IP:8099/")"
 echo "$INDEX" | grep -q "<html" || fail "GET / answers the page"
 pass "GET / answers the page"

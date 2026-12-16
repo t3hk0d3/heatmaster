@@ -1,8 +1,10 @@
 /**
  * Who is calling: Caddy marks the listener a request came through (`X-Heatmaster-Listener`,
- * always its own value), and behind ingress the Supervisor names the Home Assistant user
- * (`X-Remote-User-*`, after dropping a browser's copies). Anything that is not clearly an admin
- * is family: the resolver fails closed.
+ * always its own value). Behind ingress the Supervisor names the Home Assistant user with
+ * `X-Remote-User-Id`, `-Name` and `-Display-Name`, dropping a browser's copies of those three. It
+ * does not drop a browser's `X-Remote-User-Groups` before 2026.10.4, so that header is never
+ * trusted: whether an ingress user is an admin is asked of Home Assistant (`config/auth/list`).
+ * Anything that is not clearly an admin is family: the resolver fails closed.
  */
 
 import type { MeView } from "@heatmaster/core";
@@ -13,7 +15,10 @@ export type Role = MeView["role"];
 /** `name` is the Home Assistant user's display name, else the user name; none on the password listener. */
 export type Viewer = Readonly<{ role: Role; name: string | undefined }>;
 
-/** The request headers a role is read from; undefined when a header is missing. */
+/**
+ * The request headers a role is read from; undefined when a header is missing. `groups` is read
+ * but never grants a role: an older Supervisor passes a browser's copy through.
+ */
 export type RoleHeaders = Readonly<{
   listener: string | undefined;
   userId: string | undefined;
@@ -33,8 +38,8 @@ type Cached = Readonly<{ at: number; groups: Promise<readonly string[] | undefin
 
 /**
  * `lookup` asks Home Assistant for a user's groups (`config/auth/list`); undefined when there is
- * no Home Assistant link. An answer of undefined (link down, user unlisted, refused, timed out) is
- * family and is not kept, so the next request asks again.
+ * no Home Assistant link. An answer of undefined (link down, user unlisted, refused, timed out) or
+ * a rejected lookup is family and is not kept, so the next request asks again.
  */
 export function createRoleResolver(
   lookup: ((userId: string) => Promise<readonly string[] | undefined>) | undefined,
@@ -62,13 +67,8 @@ export function createRoleResolver(
       if (headers.listener === "password") return { role: "admin", name: undefined };
       if (headers.listener !== "ingress") return { role: "family", name: undefined };
       const name = headers.displayName ?? headers.userName;
-      // A Supervisor older than 2026.10.4, or a user in no group, sends no groups header.
-      const groups =
-        headers.groups !== undefined
-          ? headers.groups.split(",").map((group) => group.trim())
-          : headers.userId !== undefined
-            ? await groupsOf(headers.userId)
-            : undefined;
+      // Only Home Assistant's own list decides: `headers.groups` may be a browser's forgery.
+      const groups = headers.userId === undefined ? undefined : await groupsOf(headers.userId);
       return { role: groups?.includes(ADMIN_GROUP) === true ? "admin" : "family", name };
     },
   };

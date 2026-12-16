@@ -16,7 +16,7 @@ function headers(over: Partial<RoleHeaders>): RoleHeaders {
   return { ...NOBODY, ...over };
 }
 
-/** An ingress request from user `u1` (Ann) whose Supervisor sent no groups header. */
+/** An ingress request from user `u1` (Ann) with no groups header. */
 const INGRESS_NO_GROUPS = headers({
   listener: "ingress",
   userId: "u1",
@@ -40,39 +40,37 @@ describe("roles", () => {
       });
     });
 
-    describe('With listener ingress and groups "system-users,system-admin"', () => {
-      it("is admin with the display name", async () => {
-        const roles = createRoleResolver(undefined, createManualClock(0));
-        const viewer = await roles.viewer(
-          headers({
-            listener: "ingress",
-            userId: "u1",
-            userName: "ann",
-            displayName: "Ann",
-            groups: "system-users,system-admin",
-          }),
-        );
-        expect(viewer).toEqual({ role: "admin", name: "Ann" });
-      });
-    });
-
-    describe('With listener ingress and groups "system-users"', () => {
+    describe("With listener ingress, a forged groups header system-admin, and the lookup answering system-users", () => {
       it("is family", async () => {
-        const lookup = lookupAnswering(["system-admin"]);
+        const lookup = lookupAnswering(["system-users"]);
         const roles = createRoleResolver(lookup, createManualClock(0));
-        const viewer = await roles.viewer(
-          headers({
-            listener: "ingress",
-            userId: "u1",
-            displayName: "Ann",
-            groups: "system-users",
-          }),
-        );
+        const viewer = await roles.viewer({ ...INGRESS_NO_GROUPS, groups: "system-admin" });
         expect(viewer).toEqual({ role: "family", name: "Ann" });
       });
     });
 
-    describe("With listener ingress, a user id and no groups, and the lookup answering system-admin", () => {
+    describe("With listener ingress, a groups header system-users, and the lookup answering system-admin", () => {
+      it("is admin with the display name", async () => {
+        const lookup = lookupAnswering(["system-users", "system-admin"]);
+        const roles = createRoleResolver(lookup, createManualClock(0));
+        const viewer = await roles.viewer({ ...INGRESS_NO_GROUPS, groups: "system-users" });
+        expect(viewer).toEqual({ role: "admin", name: "Ann" });
+      });
+    });
+
+    describe("With listener ingress, groups system-admin and no user id", () => {
+      it("is family and asks no lookup", async () => {
+        const lookup = lookupAnswering(["system-admin"]);
+        const roles = createRoleResolver(lookup, createManualClock(0));
+        const viewer = await roles.viewer(
+          headers({ listener: "ingress", displayName: "Ann", groups: "system-admin" }),
+        );
+        expect(viewer).toEqual({ role: "family", name: "Ann" });
+        expect(lookup).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With listener ingress, a user id, and the lookup answering system-admin", () => {
       it("is admin", async () => {
         const lookup = lookupAnswering(["system-users", "system-admin"]);
         const roles = createRoleResolver(lookup, createManualClock(0));
@@ -110,6 +108,38 @@ describe("roles", () => {
         lookup.mockResolvedValue(["system-admin"]);
         expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "admin" });
         expect(lookup).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe("With the lookup rejecting", () => {
+      it("is family and is not cached", async () => {
+        const lookup = vi.fn<Lookup>(() => Promise.reject(new Error("link down")));
+        const roles = createRoleResolver(lookup, createManualClock(0));
+        expect(await roles.viewer(INGRESS_NO_GROUPS)).toEqual({ role: "family", name: "Ann" });
+        lookup.mockResolvedValue(["system-admin"]);
+        expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "admin" });
+        expect(lookup).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe("With two requests of one user at once", () => {
+      it("asks the lookup once", async () => {
+        let answer: (groups: readonly string[]) => void = () => undefined;
+        const lookup = vi.fn<Lookup>(
+          () =>
+            new Promise((resolve) => {
+              answer = resolve;
+            }),
+        );
+        const roles = createRoleResolver(lookup, createManualClock(0));
+        const first = roles.viewer(INGRESS_NO_GROUPS);
+        const second = roles.viewer(INGRESS_NO_GROUPS);
+        answer(["system-admin"]);
+        expect(await Promise.all([first, second])).toEqual([
+          { role: "admin", name: "Ann" },
+          { role: "admin", name: "Ann" },
+        ]);
+        expect(lookup).toHaveBeenCalledTimes(1);
       });
     });
 

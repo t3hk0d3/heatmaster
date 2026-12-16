@@ -172,7 +172,11 @@ const NOBODY: Viewer = { role: "family", name: undefined };
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-/** A header sent once and not empty; a repeated or empty header is missing. */
+/**
+ * A header's text, or undefined when it is missing or empty. Node joins a repeated custom header
+ * into one text with ", ", so a repeated header reaches the resolver joined; Caddy sets
+ * X-Heatmaster-Listener once, so a joined listener name matches no listener and is family.
+ */
 function headerOf(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name];
   return typeof value === "string" && value !== "" ? value : undefined;
