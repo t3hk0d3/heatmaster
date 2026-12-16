@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { overrideLimits } from "./thermostat-rules.ts";
+import { makeThermostat, points } from "../test/builders.ts";
+import { simRoom } from "../test/sim/driver.ts";
+import type { Room } from "./model.ts";
+import type { ResolvedWeek } from "./schedule.ts";
+import { ended, endsAt, overrideEndsAt, overrideLimits } from "./thermostat-rules.ts";
+
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+
+/** A Monday in Amsterdam at the given wall time. */
+function monday(time: string): Temporal.ZonedDateTime {
+  return Temporal.ZonedDateTime.from(`2026-11-16T${time}:00+01:00[Europe/Amsterdam]`);
+}
+
+function resolvedWeek(text: string): ResolvedWeek {
+  const day = points(text);
+  return { mon: day, tue: day, wed: day, thu: day, fri: day, sat: day, sun: day };
+}
+
+/** A room whose longest override is `overrideMaxMs` (undefined: none). */
+function cappedRoom(overrideMaxMs: number | undefined): Room {
+  return { ...simRoom("living", ["z2m:0x00124b0000000001"]), overrideMaxMs };
+}
 
 describe("thermostat-rules", () => {
   describe("overrideLimits", () => {
@@ -39,6 +61,109 @@ describe("thermostat-rules", () => {
     describe("With no valves", () => {
       it("gives undefined", () => {
         expect(overrideLimits(undefined, { minC: 17, maxC: 24 })).toBeUndefined();
+      });
+    });
+  });
+
+  describe("endsAt", () => {
+    const week = resolvedWeek("00:00/17 13:00/20 22:00/17");
+    const now = monday("10:00");
+
+    // F1: the cap is an override's (`overrideEndsAt`), so `endsAt` never applies it.
+    describe("With rule manual and a 12 h cap", () => {
+      it("gives undefined (the cap is applied to overrides only)", () => {
+        const choice = { rule: "manual", durationMs: undefined, until: undefined } as const;
+        expect(endsAt(choice, cappedRoom(12 * HOUR_MS), week, now)).toBeUndefined();
+      });
+    });
+
+    describe("With next_change 3 h ahead and a 12 h cap", () => {
+      it("gives the next change (guard)", () => {
+        const choice = { rule: "next_change", durationMs: undefined, until: undefined } as const;
+        expect(endsAt(choice, cappedRoom(12 * HOUR_MS), week, now)).toBe(
+          monday("13:00").epochMilliseconds,
+        );
+      });
+    });
+
+    describe("With until set", () => {
+      it("gives until", () => {
+        const until = monday("15:30").epochMilliseconds;
+        const choice = { rule: "timer", durationMs: undefined, until } as const;
+        expect(endsAt(choice, cappedRoom(undefined), week, now)).toBe(until);
+      });
+    });
+  });
+
+  describe("overrideEndsAt", () => {
+    const since = monday("10:00").epochMilliseconds;
+
+    describe("With an override since 10:00, endsAt undefined, cap 4 h", () => {
+      it("gives 14:00", () => {
+        const override = makeThermostat({ rule: "manual", endsAt: undefined, since });
+        expect(overrideEndsAt(override, cappedRoom(4 * HOUR_MS))).toBe(
+          monday("14:00").epochMilliseconds,
+        );
+      });
+    });
+
+    describe("With an override since 10:00, rule timer 24 h and a 12 h cap", () => {
+      it("gives 22:00", () => {
+        const override = makeThermostat({ rule: "timer", endsAt: since + 24 * HOUR_MS, since });
+        expect(overrideEndsAt(override, cappedRoom(12 * HOUR_MS))).toBe(
+          monday("22:00").epochMilliseconds,
+        );
+      });
+    });
+
+    describe("With an override since 10:00 ending at 13:00 and a 12 h cap", () => {
+      it("gives 13:00 (guard)", () => {
+        const end = monday("13:00").epochMilliseconds;
+        const override = makeThermostat({ endsAt: end, since });
+        expect(overrideEndsAt(override, cappedRoom(12 * HOUR_MS))).toBe(end);
+      });
+    });
+
+    describe("With an override and no cap", () => {
+      it("gives its own endsAt", () => {
+        const override = makeThermostat({ rule: "manual", endsAt: undefined, since });
+        expect(overrideEndsAt(override, cappedRoom(undefined))).toBeUndefined();
+      });
+    });
+
+    describe("With an off thermostat and cap 4 h", () => {
+      it("gives its own endsAt", () => {
+        const off = makeThermostat({ kind: "off", rule: "manual", endsAt: undefined, since });
+        expect(overrideEndsAt(off, cappedRoom(4 * HOUR_MS))).toBeUndefined();
+      });
+    });
+  });
+
+  describe("ended", () => {
+    const since = monday("10:00").epochMilliseconds;
+
+    describe("With an override since 10:00, endsAt undefined, cap 4 h, at 14:00", () => {
+      it("gives true", () => {
+        const override = makeThermostat({ rule: "manual", endsAt: undefined, since });
+        expect(ended(override, cappedRoom(4 * HOUR_MS), monday("14:00").epochMilliseconds)).toBe(
+          true,
+        );
+      });
+    });
+
+    describe("With that override at 13:59", () => {
+      it("gives false", () => {
+        const override = makeThermostat({ rule: "manual", endsAt: undefined, since });
+        expect(ended(override, cappedRoom(4 * HOUR_MS), monday("13:59").epochMilliseconds)).toBe(
+          false,
+        );
+      });
+    });
+
+    describe("With an off thermostat since 10:00, endsAt undefined, cap 4 h, at 14:00", () => {
+      it("gives false (a room turned off stays off)", () => {
+        const off = makeThermostat({ kind: "off", rule: "manual", endsAt: undefined, since });
+        expect(ended(off, cappedRoom(4 * HOUR_MS), monday("14:00").epochMilliseconds)).toBe(false);
       });
     });
   });

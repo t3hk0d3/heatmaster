@@ -261,9 +261,9 @@ export function sameMembership(
  * default; its sensors and presets are the entry's, none without one; its override end rule,
  * duration and window settings are the entry's, else the house's (also its season-off and
  * house-mode change settings); its contacts are the entry's; its child lock is the first set among
- * the entry, the schedule and the house; its override limits are the entry's. No room when the
- * config has no schedule. `unused` lists the entries that are no room (all of them without a
- * membership).
+ * the entry, the schedule and the house; its override limits are the entry's; its longest override
+ * is the entry's, else the house's. No room when the config has no schedule. `unused` lists the
+ * entries that are no room (all of them without a membership).
  */
 export function resolveRooms(
   config: Config,
@@ -303,6 +303,7 @@ export function resolveRooms(
       heatNetwork: entry?.heatNetwork,
       heatRequest: entry?.heatRequest ?? "count",
       limits: entry?.limits,
+      overrideMaxMs: entry?.overrideMaxMs ?? config.settings.overrideMaxMs,
     });
   }
   return { rooms, unused };

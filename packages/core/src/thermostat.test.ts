@@ -27,6 +27,7 @@ import { FRESH_STORED } from "./ledger.ts";
 import type { HaChangeItem, StoredConfig } from "./ledger.ts";
 import {
   BOOST_DURATION_MS,
+  OVERRIDE_UNTIL_MAX_MS,
   DEFAULT_HOUSE_MODES,
   DEFAULT_SEASON_OFF,
   DEFAULT_WINDOW_SETTINGS,
@@ -70,6 +71,7 @@ import type {
 import { MAX_ROOMS } from "./config/read.ts";
 
 const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 const NOW_MS = BUILDER_NOW.epochMilliseconds;
 const V2 = "z2m:0x00124b0000000002";
 const VALVE_ORIGIN: Origin = { source: "valve", valveId: BUILDER_VALVE };
@@ -128,6 +130,7 @@ function makeRoom(fields: Partial<Room> = {}): Room {
     heatNetwork: undefined,
     heatRequest: "count",
     limits: undefined,
+    overrideMaxMs: undefined,
     ...fields,
   };
 }
@@ -242,6 +245,7 @@ function storedWith(entry: Partial<RoomEntry> = {}): StoredConfig {
           heatNetwork: undefined,
           heatRequest: "count",
           limits: undefined,
+          overrideMaxMs: undefined,
           ...entry,
         },
       ],
@@ -297,7 +301,7 @@ describe("thermostat", () => {
     describe("With next_change at 07:30 and a next point at 09:00", () => {
       it("09:00", () => {
         const at = endsAt(
-          { rule: "next_change", durationMs: undefined },
+          { rule: "next_change", durationMs: undefined, until: undefined },
           makeRoom(),
           week,
           monday("07:30"),
@@ -309,21 +313,31 @@ describe("thermostat", () => {
       it("now + 90 min", () => {
         const room = makeRoom({ overrideDurationMs: 90 * MINUTE_MS });
         const now = monday("07:30");
-        const at = endsAt({ rule: "timer", durationMs: undefined }, room, week, now);
+        const at = endsAt(
+          { rule: "timer", durationMs: undefined, until: undefined },
+          room,
+          week,
+          now,
+        );
         expect(at).toBe(now.epochMilliseconds + 90 * MINUTE_MS);
       });
     });
     describe("With timer and duration 45 min", () => {
       it("now + 45 min", () => {
         const now = monday("07:30");
-        const at = endsAt({ rule: "timer", durationMs: 45 * MINUTE_MS }, makeRoom(), week, now);
+        const at = endsAt(
+          { rule: "timer", durationMs: 45 * MINUTE_MS, until: undefined },
+          makeRoom(),
+          week,
+          now,
+        );
         expect(at).toBe(now.epochMilliseconds + 45 * MINUTE_MS);
       });
     });
     describe("With next_change at 08:55 and points at 09:00 and 12:00", () => {
       it("12:00", () => {
         const at = endsAt(
-          { rule: "next_change", durationMs: undefined },
+          { rule: "next_change", durationMs: undefined, until: undefined },
           makeRoom(),
           week,
           monday("08:55"),
@@ -334,7 +348,7 @@ describe("thermostat", () => {
     describe("With next_change at 08:45 and points at 09:00 and 12:00", () => {
       it("09:00", () => {
         const at = endsAt(
-          { rule: "next_change", durationMs: undefined },
+          { rule: "next_change", durationMs: undefined, until: undefined },
           makeRoom(),
           week,
           monday("08:45"),
@@ -345,7 +359,7 @@ describe("thermostat", () => {
     describe("With manual", () => {
       it("undefined", () => {
         const at = endsAt(
-          { rule: "manual", durationMs: undefined },
+          { rule: "manual", durationMs: undefined, until: undefined },
           makeRoom(),
           week,
           monday("07:30"),
@@ -358,12 +372,14 @@ describe("thermostat", () => {
   describe("ended", () => {
     describe("With endsAt equal to now", () => {
       it("true", () => {
-        expect(ended(makeThermostat({ endsAt: NOW_MS }), NOW_MS)).toBe(true);
+        expect(ended(makeThermostat({ endsAt: NOW_MS }), makeRoom(), NOW_MS)).toBe(true);
       });
     });
     describe("With manual", () => {
       it("false", () => {
-        expect(ended(makeThermostat({ rule: "manual", endsAt: undefined }), NOW_MS)).toBe(false);
+        expect(
+          ended(makeThermostat({ rule: "manual", endsAt: undefined }), makeRoom(), NOW_MS),
+        ).toBe(false);
       });
     });
   });
@@ -433,7 +449,7 @@ describe("thermostat", () => {
           const effects = command(roomWorld(), {
             kind: "set_preset",
             preset: "boost",
-            end: { rule: "manual", durationMs: undefined },
+            end: { rule: "manual", durationMs: undefined, until: undefined },
           });
           const saved = savedRoom(effects);
           expect(saved).toMatchObject({ rule: "manual" });
@@ -661,6 +677,197 @@ describe("thermostat", () => {
           const released = command(roomWorld({ holdWrites: false }), setTarget);
           expect(held).toEqual(released);
         });
+      });
+    });
+  });
+
+  describe("thermostatCommand (until)", () => {
+    /** A set_target 22 command ending at `until`. */
+    function untilCommand(until: number): ThermostatCommand {
+      return {
+        kind: "set_target",
+        celsius: 22,
+        end: { rule: "timer", durationMs: undefined, until },
+      };
+    }
+    const isoOf = (ms: number): string => Temporal.Instant.fromEpochMilliseconds(ms).toString();
+
+    describe("With until 2 h ahead and no cap", () => {
+      it("saves rule timer, endsAt until", () => {
+        // The room's own timer (90 min) differs, so only `until` can give this end.
+        const world = roomWorld({ entry: { overrideDurationMs: 90 * MINUTE_MS } });
+        const until = NOW_MS + 2 * HOUR_MS;
+        expect(savedRoom(command(world, untilCommand(until)))).toMatchObject({
+          kind: "override",
+          target: 22,
+          rule: "timer",
+          endsAt: until,
+        });
+      });
+    });
+
+    describe("With until at or before now", () => {
+      it("refuses override_until_invalid", () => {
+        for (const until of [NOW_MS, NOW_MS - MINUTE_MS]) {
+          const refused = refusal(() => command(roomWorld(), untilCommand(until)));
+          expect([refused.code, refused.data]).toEqual([
+            "override_until_invalid",
+            { until: isoOf(until) },
+          ]);
+        }
+      });
+    });
+
+    describe("With until 13 h ahead and a 12 h cap", () => {
+      it("refuses override_until_invalid", () => {
+        const world = roomWorld({ entry: { overrideMaxMs: 12 * HOUR_MS } });
+        const until = NOW_MS + 13 * HOUR_MS;
+        const refused = refusal(() => command(world, untilCommand(until)));
+        expect([refused.code, refused.data]).toEqual([
+          "override_until_invalid",
+          { until: isoOf(until) },
+        ]);
+      });
+    });
+
+    describe("With until 8 days ahead and no cap", () => {
+      it("refuses override_until_invalid", () => {
+        const until = NOW_MS + 8 * 24 * HOUR_MS;
+        expect(refusal(() => command(roomWorld(), untilCommand(until))).code).toBe(
+          "override_until_invalid",
+        );
+      });
+    });
+
+    describe("With until exactly 12 h ahead and a 12 h cap", () => {
+      it("saves endsAt until (guard: the cap's end is allowed)", () => {
+        const world = roomWorld({ entry: { overrideMaxMs: 12 * HOUR_MS } });
+        const until = NOW_MS + 12 * HOUR_MS;
+        expect(savedRoom(command(world, untilCommand(until)))).toMatchObject({ endsAt: until });
+      });
+    });
+
+    describe("With until exactly OVERRIDE_UNTIL_MAX_MS ahead and no cap", () => {
+      it("saves endsAt until", () => {
+        const until = NOW_MS + OVERRIDE_UNTIL_MAX_MS;
+        expect(savedRoom(command(roomWorld(), untilCommand(until)))).toMatchObject({
+          endsAt: until,
+        });
+      });
+    });
+
+    describe("With rule manual and until 2 h ahead", () => {
+      it("saves rule timer, endsAt until", () => {
+        const until = NOW_MS + 2 * HOUR_MS;
+        const effects = command(roomWorld(), {
+          kind: "set_target",
+          celsius: 22,
+          end: { rule: "manual", durationMs: undefined, until },
+        });
+        expect(savedRoom(effects)).toMatchObject({ rule: "timer", endsAt: until });
+      });
+    });
+
+    describe("With boost and until 3 h ahead", () => {
+      it("saves preset boost, rule timer, endsAt until", () => {
+        const until = NOW_MS + 3 * HOUR_MS;
+        const effects = command(roomWorld(), {
+          kind: "set_preset",
+          preset: "boost",
+          end: { rule: "timer", durationMs: undefined, until },
+        });
+        expect(savedRoom(effects)).toMatchObject({ preset: "boost", rule: "timer", endsAt: until });
+      });
+    });
+
+    describe("With off, until 13 h ahead and a 12 h cap", () => {
+      it("saves off with rule timer, endsAt until (the cap is for overrides only)", () => {
+        const world = roomWorld({ entry: { overrideMaxMs: 12 * HOUR_MS } });
+        const until = NOW_MS + 13 * HOUR_MS;
+        const effects = command(world, {
+          kind: "off",
+          end: { rule: "timer", durationMs: undefined, until },
+        });
+        expect(savedRoom(effects)).toMatchObject({ kind: "off", rule: "timer", endsAt: until });
+      });
+    });
+
+    describe("With off and until 8 days ahead", () => {
+      it("refuses override_until_invalid", () => {
+        const until = NOW_MS + 8 * 24 * HOUR_MS;
+        const effects = (): readonly Effect[] =>
+          command(roomWorld(), {
+            kind: "off",
+            end: { rule: "timer", durationMs: undefined, until },
+          });
+        expect(refusal(effects).code).toBe("override_until_invalid");
+      });
+    });
+  });
+
+  describe("thermostatCommand (longest override)", () => {
+    const capped = (): World => roomWorld({ entry: { overrideMaxMs: 12 * HOUR_MS } });
+
+    describe("With set_target, end manual and a 12 h cap", () => {
+      it("saves rule manual, endsAt now + 12 h", () => {
+        const effects = command(capped(), {
+          kind: "set_target",
+          celsius: 22,
+          end: { rule: "manual", durationMs: undefined, until: undefined },
+        });
+        expect(savedRoom(effects)).toMatchObject({
+          kind: "override",
+          rule: "manual",
+          endsAt: NOW_MS + 12 * HOUR_MS,
+        });
+      });
+    });
+
+    describe("With set_target, end timer 24 h and a 12 h cap", () => {
+      it("saves endsAt now + 12 h", () => {
+        const effects = command(capped(), {
+          kind: "set_target",
+          celsius: 22,
+          end: { rule: "timer", durationMs: 24 * HOUR_MS, until: undefined },
+        });
+        expect(savedRoom(effects)).toMatchObject({ rule: "timer", endsAt: NOW_MS + 12 * HOUR_MS });
+      });
+    });
+
+    describe("With set_preset comfort, end manual and a 12 h cap", () => {
+      it("saves endsAt now + 12 h", () => {
+        const effects = command(capped(), {
+          kind: "set_preset",
+          preset: "comfort",
+          end: { rule: "manual", durationMs: undefined, until: undefined },
+        });
+        expect(savedRoom(effects)).toMatchObject({
+          preset: "comfort",
+          endsAt: NOW_MS + 12 * HOUR_MS,
+        });
+      });
+    });
+
+    describe("With heat, the room's default end manual and a 12 h cap", () => {
+      it("saves endsAt now + 12 h", () => {
+        const world = roomWorld({ entry: { overrideEnd: "manual", overrideMaxMs: 12 * HOUR_MS } });
+        expect(savedRoom(command(world, { kind: "heat" }))).toMatchObject({
+          kind: "override",
+          rule: "manual",
+          endsAt: NOW_MS + 12 * HOUR_MS,
+        });
+      });
+    });
+
+    describe("With off, end manual and a 12 h cap", () => {
+      it("saves off with endsAt undefined (a room turned off stays off)", () => {
+        const effects = command(capped(), {
+          kind: "off",
+          end: { rule: "manual", durationMs: undefined, until: undefined },
+        });
+        const saved = savedRoom(effects);
+        expect(saved).toMatchObject({ kind: "off", rule: "manual" });
+        expect(saved?.kind === "off" && saved.endsAt).toBeUndefined();
       });
     });
   });

@@ -27,6 +27,7 @@ const BASE_ROOM: Room = {
   heatNetwork: undefined,
   heatRequest: "count",
   limits: undefined,
+  overrideMaxMs: undefined,
 };
 
 function roomWith(contacts: readonly ContactRef[], temperatureEnabled = false): Room {

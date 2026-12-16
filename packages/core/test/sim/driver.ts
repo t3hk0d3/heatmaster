@@ -941,6 +941,7 @@ export function simRoom(
     heatNetwork: undefined,
     heatRequest: "count",
     limits: undefined,
+    overrideMaxMs: undefined,
   };
 }
 

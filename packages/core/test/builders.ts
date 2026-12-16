@@ -406,6 +406,12 @@ const arbLimits: fc.Arbitrary<OverrideLimits | undefined> = fc.option(
   { nil: undefined },
 );
 
+/** A longest override of whole hours 1–168, or none. */
+const arbOverrideMax: fc.Arbitrary<number | undefined> = fc.option(
+  fc.integer({ min: 1, max: 168 }).map((h) => h * 60 * 60 * 1000),
+  { nil: undefined },
+);
+
 /** Heat-output defaults with `max_on` at least `min_on`, so a network's own values stay valid. */
 const arbHeatOutputDefaults: fc.Arbitrary<HeatOutputDefaults> = fc.record({
   minRooms: fc.integer({ min: 1, max: 20 }),
@@ -489,6 +495,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         language: fc.constantFrom<Language>(...LANGUAGES),
         overrideEnd: endRule,
         overrideDurationMs: fc.integer({ min: 15, max: 1440 }).map((n) => n * 60_000),
+        overrideMaxMs: arbOverrideMax,
         window: arbWindowSettings,
         seasons: arbSeasonSettings,
         seasonOff: arbSeasonOffSettings,
@@ -568,6 +575,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               heatNetwork: networkRef,
               heatRequest: fc.constantFrom<"count" | "ignore">("count", "ignore"),
               limits: arbLimits,
+              overrideMaxMs: arbOverrideMax,
             }),
           ),
         )
@@ -797,6 +805,7 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         heatNetwork: room.heatNetwork,
         heatRequest: room.heatRequest,
         limits: room.limits,
+        overrideMaxMs: room.overrideMaxMs,
       },
     ]),
   );
@@ -1012,6 +1021,7 @@ export function makeManaged(
     heatNetwork: undefined,
     heatRequest: "count",
     limits: undefined,
+    overrideMaxMs: undefined,
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

@@ -149,6 +149,7 @@ describe("i18n", () => {
           "error.heat_network_no_outputs",
           "error.heat_network_armed",
           "error.limits_outside_valves",
+          "error.override_until_invalid",
           ...["no_area", "area_not_room", "sensor_unknown", "sensor_not_temperature"].map(
             (reason) => `problem.sensor_label_unused.${reason}`,
           ),

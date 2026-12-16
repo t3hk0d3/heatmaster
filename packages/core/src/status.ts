@@ -24,6 +24,7 @@ import type { ForcedSeason } from "./season.ts";
 import type { SeasonHoldStatus } from "./season-hold.ts";
 import type { Group, LockState, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
+import { overrideEndsAt } from "./thermostat-rules.ts";
 import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
 
 /**
@@ -158,12 +159,13 @@ export type WindowStatus = Readonly<{
 
 /**
  * `nextChangeAt` is an instant in epoch milliseconds. `thermostat` undefined: the state file is
- * unreadable. `target` is the override's target, the schedule's value now on the schedule and
- * while the state is unreadable, and undefined when the room is off. `mode` is the thermostat's
- * (R15), or the valves' while the state is unreadable. `limits` are the room's override limits
- * (`overrideLimits`, R4): the valves' range narrowed by the entry's limits; undefined: no managed
- * valve has a spec. `overrideEnd` and `overrideDurationMs` are the room's end settings. `window` undefined: the
- * room has no active opening. `season` undefined: the room is not held by the season (plan 3c).
+ * unreadable; an override's `endsAt` is the end in force, after the room's longest override
+ * (`overrideEndsAt`, R5). `target` is the override's target, the schedule's value now on the
+ * schedule and while the state is unreadable, and undefined when the room is off. `mode` is the
+ * thermostat's (R15), or the valves' while the state is unreadable. `limits` are the room's
+ * override limits (`overrideLimits`, R4): the valves' range narrowed by the entry's limits;
+ * undefined: no managed valve has a spec. `overrideEnd` and `overrideDurationMs` are the room's end
+ * settings. `window` undefined: the room has no active opening. `season` undefined: the room is not held by the season (plan 3c).
  * `house` undefined: the room has no house mode (plan 3d). `heating` is false while an opening or
  * the season's hold holds the valves; while the Away hold does, the valves say, as they heat to the
  * Away °C. `childLock` is the room's policy and `childLockSource` the level that set it.
@@ -364,7 +366,7 @@ export function roomStatus(
       window?.holdsValves === true || season?.holdsValves === true ? false : roomHeating(valves),
     sync: worstSync(valves),
     degraded: fresh === "stale" || fresh === "no_sensors",
-    thermostat,
+    thermostat: thermostat === undefined ? undefined : endInForce(thermostat, room),
     limits,
     overrideEnd: room.overrideEnd,
     overrideDurationMs: room.overrideDurationMs,
@@ -376,6 +378,13 @@ export function roomStatus(
     valves,
     heatRequest,
   };
+}
+
+/** The thermostat with its end in force (`overrideEndsAt`); itself when that is its own end. */
+function endInForce(thermostat: Thermostat, room: Room): Thermostat {
+  if (thermostat.kind === "schedule") return thermostat;
+  const end = overrideEndsAt(thermostat, room);
+  return end === thermostat.endsAt ? thermostat : { ...thermostat, endsAt: end };
 }
 
 /** The room's target: its week's now, an override's, or undefined while the room is off. */

@@ -299,6 +299,7 @@ export const EMPTY_ENTRY: RoomEntry = {
   heatNetwork: undefined,
   heatRequest: "count",
   limits: undefined,
+  overrideMaxMs: undefined,
 };
 
 /** The schedule id each existing schedule's own label stands for, by label id. */

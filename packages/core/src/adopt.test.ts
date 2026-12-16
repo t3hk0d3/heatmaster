@@ -77,6 +77,7 @@ const ROOM: Room = {
   heatNetwork: undefined,
   heatRequest: "count",
   limits: undefined,
+  overrideMaxMs: undefined,
 };
 
 // States ------------------------------------------------------------------------------------------

@@ -57,6 +57,7 @@ const OFFICE_ENTRY: RoomEntry = {
   heatNetwork: undefined,
   heatRequest: "count",
   limits: undefined,
+  overrideMaxMs: undefined,
 };
 
 function storedWith(config: Config): StoredConfig {
@@ -91,6 +92,7 @@ describe("house", () => {
       heatNetwork: undefined,
       heatRequest: "count",
       limits: undefined,
+      overrideMaxMs: undefined,
     });
 
     describe("With rooms that each list their own valves", () => {

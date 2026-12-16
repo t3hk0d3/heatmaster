@@ -606,6 +606,8 @@ export const en = {
     "Heat network {networkId} is armed: its outputs cannot change and it cannot be removed. Disarm it first.",
   "error.limits_outside_valves":
     "The limits of room {roomId} reach past its valves' range, {min}–{max} °C.",
+  "error.override_until_invalid":
+    "The end {until} must be after now and within the room's longest override.",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",

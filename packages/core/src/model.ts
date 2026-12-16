@@ -17,6 +17,12 @@ export const NEXT_CHANGE_LEAD_MS = 10 * 60 * 1000;
 /** How long a `timer` override lasts unless the config says otherwise. */
 export const DEFAULT_OVERRIDE_DURATION_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * How far ahead an override's `until` may be when its room has no longest override (R5); the
+ * longest override itself is at most this long (`override_max_h` 1–168).
+ */
+export const OVERRIDE_UNTIL_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** The accepted `overrideDurationMs` range, inclusive: 15 minutes to 24 hours. */
 export const OVERRIDE_DURATION_RANGE_MS: readonly [number, number] = [
   15 * 60 * 1000,
@@ -348,6 +354,8 @@ export type RoomEntry = Readonly<{
   heatRequest: HeatRequestMode;
   /** Undefined: the overrides are held to the valves' range only. */
   limits: OverrideLimits | undefined;
+  /** The longest override, in milliseconds; undefined: the house value. */
+  overrideMaxMs: number | undefined;
 }>;
 
 /**
@@ -382,6 +390,11 @@ export type Room = Readonly<{
   heatRequest: HeatRequestMode;
   /** The entry's override limits; undefined when the entry sets none. */
   limits: OverrideLimits | undefined;
+  /**
+   * The longest override, in milliseconds, measured from its start: the entry's, else the
+   * house's; undefined: none (R5).
+   */
+  overrideMaxMs: number | undefined;
 }>;
 
 /**
@@ -409,6 +422,8 @@ export type Settings = Readonly<{
   overrideEnd: EndRule;
   /** Milliseconds; how long a `timer` override lasts in a room whose entry does not say. */
   overrideDurationMs: number;
+  /** Milliseconds; the longest override in a room whose entry does not say; undefined: none. */
+  overrideMaxMs: number | undefined;
   /** The house's window settings; a room entry may override each. */
   window: WindowSettings;
   /** The house's season dates and outdoor gate. */
@@ -557,6 +572,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: "en",
   overrideEnd: "next_change",
   overrideDurationMs: DEFAULT_OVERRIDE_DURATION_MS,
+  overrideMaxMs: undefined,
   window: DEFAULT_WINDOW_SETTINGS,
   seasons: DEFAULT_SEASON_SETTINGS,
   seasonOff: DEFAULT_SEASON_OFF,

@@ -59,11 +59,13 @@ export function clampTarget(celsius: number, limits: RoomLimits): number {
 }
 
 /**
- * When a change made at `now` ends: `next_change` at the first set point after
- * `now + NEXT_CHANGE_LEAD_MS` (R8; the timer when there is none), `timer` after the choice's or
- * the room's duration, `manual` never. `week` is the room's week at `now` (`roomWeek`): the
- * composite of the seasons in force on the coming dates (S3), so a change made before midnight
- * ends at a point of the next date's season.
+ * When a change made at `now` ends: at the choice's `until` when it has one (R6), else by its
+ * rule: `next_change` at the first set point after `now + NEXT_CHANGE_LEAD_MS` (R8; the timer
+ * when there is none), `timer` after the choice's or the room's duration, `manual` never. `week`
+ * is the room's week at `now` (`roomWeek`): the composite of the seasons in force on the coming
+ * dates (S3), so a change made before midnight ends at a point of the next date's season. The
+ * room's longest override is not applied here: it is an override's alone (`overrideEndsAt`, R5),
+ * so an off ends by its choice.
  */
 export function endsAt(
   choice: EndChoice,
@@ -71,6 +73,7 @@ export function endsAt(
   week: ResolvedWeek,
   now: Temporal.ZonedDateTime,
 ): number | undefined {
+  if (choice.until !== undefined) return choice.until;
   const timer = now.epochMilliseconds + (choice.durationMs ?? room.overrideDurationMs);
   switch (choice.rule) {
     case "manual":
@@ -82,16 +85,28 @@ export function endsAt(
   }
 }
 
-/** The room's own end rule and duration. */
+/** The room's own end rule and duration, without `until`. */
 export function defaultEnd(room: Room): EndChoice {
-  return { rule: room.overrideEnd, durationMs: room.overrideDurationMs };
+  return { rule: room.overrideEnd, durationMs: room.overrideDurationMs, until: undefined };
 }
 
-/** The thermostat has an end and it is not after `nowMs`. */
-export function ended(thermostat: Thermostat, nowMs: number): boolean {
-  return (
-    thermostat.kind !== "schedule" && thermostat.endsAt !== undefined && thermostat.endsAt <= nowMs
-  );
+/**
+ * The end in force (R5): an override's `endsAt`, cut to its `since` plus the room's longest
+ * override when that is earlier (or when the override has no end); an off's own `endsAt`, as the
+ * cap is for overrides only; undefined on the schedule. Measured from `since`, so a cap lowered
+ * later cuts an override already in force.
+ */
+export function overrideEndsAt(thermostat: Thermostat, room: Room): number | undefined {
+  if (thermostat.kind === "schedule") return undefined;
+  if (thermostat.kind === "off" || room.overrideMaxMs === undefined) return thermostat.endsAt;
+  const capped = thermostat.since + room.overrideMaxMs;
+  return thermostat.endsAt === undefined ? capped : Math.min(thermostat.endsAt, capped);
+}
+
+/** The thermostat has an end in force (`overrideEndsAt`) and it is not after `nowMs`. */
+export function ended(thermostat: Thermostat, room: Room, nowMs: number): boolean {
+  const end = overrideEndsAt(thermostat, room);
+  return end !== undefined && end <= nowMs;
 }
 
 /** Equal in kind, target, preset and rule (R21); `endsAt`, `origin` and `since` are ignored. */

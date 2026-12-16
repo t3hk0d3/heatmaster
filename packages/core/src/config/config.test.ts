@@ -1452,6 +1452,7 @@ describe("validation", () => {
       heatNetwork: undefined,
       heatRequest: "count",
       limits: undefined,
+      overrideMaxMs: undefined,
     };
 
     describe("With a room that sets comfort only", () => {
@@ -2901,7 +2902,80 @@ describe("config", () => {
     });
   });
 
+  describe("parseConfig (override_max_h)", () => {
+    describe("With settings.override_max_h 12 and a room override_max_h 48", () => {
+      it("gives the room overrideMaxMs 48 h and others 12 h", () => {
+        const raw = onlyRoom({ override_max_h: 48 });
+        const config = validateConfig({
+          ...raw,
+          settings: { ...validRaw().settings, override_max_h: 12 },
+        });
+        const membership = new Map([
+          ["living_room", { name: "Living room", valveIds: ["z2m:0x00124b0000000001"] }],
+          ["office", { name: "Office", valveIds: ["z2m:0x00124b0000000002"] }],
+        ]);
+        const rooms = resolveRooms(config, { rooms: membership, ignored: [] }).rooms;
+        const capOf = (id: string): number | undefined =>
+          rooms.find((room) => room.id === id)?.overrideMaxMs;
+        expect(config.settings.overrideMaxMs).toBe(12 * 60 * 60 * 1000);
+        expect(config.rooms.get("living_room")?.overrideMaxMs).toBe(48 * 60 * 60 * 1000);
+        expect([capOf("living_room"), capOf("office")]).toEqual([
+          48 * 60 * 60 * 1000,
+          12 * 60 * 60 * 1000,
+        ]);
+      });
+    });
+
+    describe("With 0 or 169 or 2.5", () => {
+      it.each([0, 169, 2.5])("reports setting_out_of_range at the key (%j)", (value) => {
+        expectIssue(
+          patched(["settings", "override_max_h"], value),
+          "setting_out_of_range",
+          "settings.override_max_h",
+        );
+        expectIssue(
+          onlyRoom({ override_max_h: value }),
+          "setting_out_of_range",
+          "rooms.living_room.override_max_h",
+        );
+      });
+    });
+
+    describe("Without override_max_h", () => {
+      it("gives no cap in settings, entries or rooms", () => {
+        const config = validateConfig(validRaw());
+        expect(config.settings.overrideMaxMs).toBeUndefined();
+        expect(config.rooms.get("living_room")?.overrideMaxMs).toBeUndefined();
+        expect(resolveRoomsOf(config)[0]?.overrideMaxMs).toBeUndefined();
+      });
+    });
+  });
+
   describe("configToRaw", () => {
+    describe("With override_max_h in settings and a room", () => {
+      it("round-trips", () => {
+        const raw = onlyRoom({ override_max_h: 48 });
+        const config = validateConfig({
+          ...raw,
+          settings: { ...validRaw().settings, override_max_h: 12 },
+        });
+        const back = configToRaw(config);
+        expect(back.settings?.override_max_h).toBe(12);
+        expect(back.rooms?.living_room?.override_max_h).toBe(48);
+        expect(validateConfig(back)).toEqual(config);
+      });
+    });
+
+    describe("Without override_max_h", () => {
+      it("writes no override_max_h key in settings or rooms", () => {
+        const back = configToRaw(validateConfig(validRaw()));
+        expect(Object.hasOwn(back.settings ?? {}, "override_max_h")).toBe(false);
+        for (const entry of Object.values(back.rooms ?? {})) {
+          expect(Object.hasOwn(entry, "override_max_h")).toBe(false);
+        }
+      });
+    });
+
     describe("With limits", () => {
       it("round-trips", () => {
         const config = validateConfig(onlyRoom({ limits: { min_c: 17, max_c: 24 } }));

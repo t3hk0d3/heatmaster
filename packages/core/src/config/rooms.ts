@@ -27,11 +27,13 @@ import {
   MAX_CONTACTS,
   MAX_ROOMS,
   MAX_SENSORS,
+  MS_PER_HOUR,
   MS_PER_MINUTE,
   optionalChoice,
   parseChildLock,
   parseEndRule,
   parseList,
+  parseOverrideMax,
   parseOverrideMinutes,
   parseTemperature,
   parseText,
@@ -62,6 +64,8 @@ export type RawRoomEntry = Readonly<{
   override_end?: EndRule;
   /** Whole minutes. */
   override_duration_min?: number;
+  /** Whole hours; absent: the house value. */
+  override_max_h?: number;
   contacts?: readonly RawContact[];
   window?: RawWindow;
   season_off?: RawSeasonOff;
@@ -220,6 +224,7 @@ function parseEntry(
     "presets",
     "override_end",
     "override_duration_min",
+    "override_max_h",
     "contacts",
     "window",
     "season_off",
@@ -291,6 +296,11 @@ function parseEntry(
         "heat_request_unsupported",
       ) ?? "count",
     limits: parseLimits(report, at(path, "limits"), read(obj, "limits")),
+    overrideMaxMs: parseOverrideMax(
+      report,
+      at(path, "override_max_h"),
+      read(obj, "override_max_h"),
+    ),
   };
 }
 
@@ -352,6 +362,9 @@ export function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(entry.overrideDurationMs === undefined
       ? {}
       : { override_duration_min: entry.overrideDurationMs / MS_PER_MINUTE }),
+    ...(entry.overrideMaxMs === undefined
+      ? {}
+      : { override_max_h: entry.overrideMaxMs / MS_PER_HOUR }),
     ...(entry.contacts.length === 0 ? {} : { contacts: entry.contacts.map(contactToRaw) }),
     ...(Object.keys(window).length === 0 ? {} : { window }),
     ...(Object.keys(seasonOff).length === 0 ? {} : { season_off: seasonOff }),

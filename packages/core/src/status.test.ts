@@ -97,6 +97,7 @@ const ROOM: Room = {
   heatNetwork: undefined,
   heatRequest: "count",
   limits: undefined,
+  overrideMaxMs: undefined,
 };
 
 const DAY = points("00:00/18 06:30/21 22:00/18");

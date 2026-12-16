@@ -2796,6 +2796,7 @@ describe("control", () => {
           heatNetwork: undefined,
           heatRequest: "count",
           limits: undefined,
+          overrideMaxMs: undefined,
         });
         const config = {
           ...stored.config,
@@ -5891,6 +5892,7 @@ describe("control", () => {
     heatNetwork: undefined,
     heatRequest: "count",
     limits: undefined,
+    overrideMaxMs: undefined,
   };
 
   /** Each weekday slot holding the day of the season `seasonOfSlot` names, fitted to the spec. */
@@ -6040,6 +6042,7 @@ describe("control", () => {
           heatNetwork: undefined,
           heatRequest: "count",
           limits: undefined,
+          overrideMaxMs: undefined,
         };
         const config = makeConfig({ rooms: [room], schedules: [schedule] });
         const week = roomWeek(config, room, undefined, undefined, wall("2026-11-30T12:00"));
@@ -8403,6 +8406,7 @@ describe("control", () => {
       heatNetwork: spec.heatNetwork,
       heatRequest: spec.heatRequest ?? "count",
       limits: undefined,
+      overrideMaxMs: undefined,
     };
   }
 
@@ -10483,6 +10487,84 @@ describe("control", () => {
       it("reports limits { min: 17, max: 24 }", () => {
         const room = tick(limitedTo(equalWorld(), 17, 24)).rooms.get(BUILDER_ROOM);
         expect(room?.limits).toEqual({ min: 17, max: 24 });
+      });
+    });
+  });
+
+  // Longest override (plan 5a, Task 4) ---------------------------------------------------------
+
+  /** The world with the builder room's entry changed by `fields`. */
+  function withEntry(world: World, fields: Partial<RoomEntry>): World {
+    const stored = storedOf(world);
+    const rooms = new Map(stored.config.rooms);
+    const entry = rooms.get(BUILDER_ROOM);
+    if (entry === undefined) throw new Error("the builder room has no entry");
+    rooms.set(BUILDER_ROOM, { ...entry, ...fields });
+    return { ...world, stored: { ...stored, config: { ...stored.config, rooms } } };
+  }
+
+  describe("tick (cap lowered)", () => {
+    describe("With a manual override since 6 h and the cap newly set to 4 h", () => {
+      const base = equalWorld();
+      const override = overrideAt(base, 6 * HOUR_MS, { rule: "manual", endsAt: undefined });
+      const result = tick(
+        withEntry(withThermostat(base, override), { overrideMaxMs: 4 * HOUR_MS }),
+      );
+      it("ends the override and returns the room to its schedule", () => {
+        expect(savedState(result).rooms.has(BUILDER_ROOM)).toBe(false);
+        expect(result.rooms.get(BUILDER_ROOM)?.thermostat).toEqual({ kind: "schedule" });
+      });
+    });
+
+    describe("With a manual off since 6 h and the cap newly set to 4 h", () => {
+      const base = equalWorld();
+      const off = overrideAt(base, 6 * HOUR_MS, { kind: "off", rule: "manual", endsAt: undefined });
+      const result = tick(withEntry(withThermostat(base, off), { overrideMaxMs: 4 * HOUR_MS }));
+      it("keeps the room off (the cap is for overrides only)", () => {
+        expect(stateAfter(result).rooms.get(BUILDER_ROOM)).toEqual(off);
+      });
+    });
+
+    describe("With a manual override since 1 h and a 4 h cap", () => {
+      const base = equalWorld();
+      const override = overrideAt(base, HOUR_MS, { rule: "manual", endsAt: undefined });
+      const result = tick(
+        withEntry(withThermostat(base, override), { overrideMaxMs: 4 * HOUR_MS }),
+      );
+      it("keeps the override as saved", () => {
+        expect(stateAfter(result).rooms.get(BUILDER_ROOM)).toEqual(override);
+      });
+      it("shows the override ending 4 h after its start in the room's status", () => {
+        expect(result.rooms.get(BUILDER_ROOM)?.thermostat).toEqual({
+          ...override,
+          endsAt: override.kind === "override" ? override.since + 4 * HOUR_MS : undefined,
+        });
+      });
+    });
+  });
+
+  describe("tick (knob)", () => {
+    describe("With a knob change, room rule manual, cap 8 h", () => {
+      const world = withEntry(equalWorld(), { overrideEnd: "manual", overrideMaxMs: 8 * HOUR_MS });
+      const result = tick(hear(world, { system_mode: "heat", setpoint: 23 }));
+      it("adopts an override ending 8 h after the change", () => {
+        expect(savedState(result).rooms.get(BUILDER_ROOM)).toMatchObject({
+          kind: "override",
+          target: 23,
+          rule: "manual",
+          endsAt: nowOf(world) + 8 * HOUR_MS,
+          since: nowOf(world),
+        });
+      });
+    });
+
+    describe("With a knob turned off, room rule manual, cap 8 h", () => {
+      const world = withEntry(equalWorld(), { overrideEnd: "manual", overrideMaxMs: 8 * HOUR_MS });
+      const result = tick(hear(world, { system_mode: "off" }));
+      it("adopts off with endsAt undefined (a room turned off stays off)", () => {
+        const saved = savedState(result).rooms.get(BUILDER_ROOM);
+        expect(saved).toMatchObject({ kind: "off", rule: "manual" });
+        expect(saved?.kind === "off" && saved.endsAt).toBeUndefined();
       });
     });
   });

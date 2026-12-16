@@ -313,7 +313,9 @@ function configOf(body: ApplyRequest): ParsedConfig {
 
 /** The end a request names; left out, the room's own end applies. */
 function endChoiceOf(end: OverrideRequest["end"]): EndChoice | undefined {
-  return end === undefined ? undefined : { rule: end.rule, durationMs: end.durationMs };
+  return end === undefined
+    ? undefined
+    : { rule: end.rule, durationMs: end.durationMs, until: undefined };
 }
 
 const API_ORIGIN: Origin = { source: "api", valveId: undefined };

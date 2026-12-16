@@ -658,7 +658,8 @@ function heldToLimits(
 /**
  * The thermostat state after the tick's own changes (undefined while unreadable), the same object
  * when nothing changed:
- * - an ended override or off of a planned room that holds a managed valve is back on its schedule;
+ * - an ended override or off of a planned room that holds a managed valve is back on its schedule,
+ *   an override also once the room's longest override has passed since its start (`ended`, R5);
  * - an override of a resolved room outside its limits is held to them (`heldToLimits`);
  * - while the house is live and the config readable, a room that is not resolved is dropped (R16);
  * - a forced season that no longer steers the week (`activeForce`, S4) is dropped.
@@ -679,7 +680,7 @@ export function nextThermostats(
   for (const room of resolved) {
     const thermostat = rooms.get(room.id);
     if (thermostat === undefined) continue;
-    if (!ended(thermostat, nowMs)) {
+    if (!ended(thermostat, room, nowMs)) {
       const kept = heldToLimits(thermostat, room, roomLimits(roomSpecs(world, room, kinds)));
       if (kept !== thermostat) {
         rooms.set(room.id, kept);

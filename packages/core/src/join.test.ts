@@ -55,6 +55,7 @@ function room(id: string, valveIds: readonly string[]): Room {
     heatNetwork: undefined,
     heatRequest: "count",
     limits: undefined,
+    overrideMaxMs: undefined,
   };
 }
 
