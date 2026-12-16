@@ -230,15 +230,16 @@ export type RoomLimits = Readonly<{ min: number; max: number }>;
 /**
  * The room's thermostat after the command (R11: whether writes are held does not matter). Returns
  * `[{ kind: "saveThermostats", state }]` with only the room's thermostat replaced, or `[]` when the
- * result equals the current thermostat (R21). When the room's opening holds it and its
- * `manualChange` is `resume_heating`, the same state carries the opening suspended now (W6), even
- * when the thermostat is unchanged (T6-I1). `set_target` and `heat` are held to the room's
+ * result equals the current thermostat (R21; with an explicit `end`, its `endsAt` must equal too,
+ * R6). When the room's opening holds it and its `manualChange` is `resume_heating`, the same
+ * state carries the opening suspended now (W6), even when the thermostat is unchanged (T6-I1). `set_target` and `heat` are held to the room's
  * override limits, `set_preset` to the valves' range only (R4). An override ends at the latest
  * after the room's longest override (`overrideEndsAt`, R5); an off ends by its choice alone. Refuses
  * with `config_unreadable`, then `state_unreadable`, then `room_unknown` for a room that is not
  * resolved, has no plan or has no managed valve with a spec (R12), then `override_until_invalid`
- * (data `{ until }`, an ISO instant) for an end's `until` at or before now, or later than the
- * room's longest override after now (an off's, or without a cap: `OVERRIDE_UNTIL_MAX_MS`; R5, R6).
+ * (data `{ until }`, an ISO instant) for an end's `until` that is not a whole millisecond, at or
+ * before now, or later than the room's longest override after now (an off's, or without a cap:
+ * `OVERRIDE_UNTIL_MAX_MS`; R5, R6).
  */
 export function thermostatCommand(
   world: World,
@@ -322,7 +323,9 @@ export function thermostatCommand(
     opening !== undefined &&
     room.window.manualChange === "resume_heating" &&
     windowHolds(opening, room.window);
-  const same = sameThermostat(next, current);
+  // A command naming its end changes the end too, so its end counts as a change (R6).
+  const explicitEnd = "end" in command && command.end !== undefined;
+  const same = sameThermostat(next, current) && (!explicitEnd || endOf(next) === endOf(current));
   if (same && !suspends) return [];
   let thermostats = state.rooms;
   if (!same) {
@@ -340,16 +343,21 @@ export function thermostatCommand(
   return [{ kind: "saveThermostats", state: { ...state, rooms: thermostats, windows } }];
 }
 
+/** The thermostat's saved end; undefined on the schedule. */
+function endOf(thermostat: Thermostat): number | undefined {
+  return thermostat.kind === "schedule" ? undefined : thermostat.endsAt;
+}
+
 /** The largest epoch milliseconds a `Temporal.Instant` holds. */
 const INSTANT_MAX_MS = 8.64e15;
 
 /**
- * Refuses an end's `until` at or before `nowMs`, after `latestMs`, or not finite, with
+ * Refuses an end's `until` at or before `nowMs`, after `latestMs`, or not a whole number, with
  * `override_until_invalid` and data `{ until }`: an ISO instant, or the number as text when no
  * instant can hold it.
  */
 function untilChecked(until: number, nowMs: number, latestMs: number): void {
-  if (Number.isFinite(until) && until > nowMs && until <= latestMs) return;
+  if (Number.isInteger(until) && until > nowMs && until <= latestMs) return;
   const shown =
     Number.isInteger(until) && Math.abs(until) <= INSTANT_MAX_MS
       ? Temporal.Instant.fromEpochMilliseconds(until).toString()

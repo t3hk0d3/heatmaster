@@ -126,15 +126,18 @@ describe("thermostat-rules", () => {
 
     describe("With an override and no cap", () => {
       it("gives its own endsAt", () => {
-        const override = makeThermostat({ rule: "manual", endsAt: undefined, since });
-        expect(overrideEndsAt(override, cappedRoom(undefined))).toBeUndefined();
+        const end = since + 30 * HOUR_MS;
+        const override = makeThermostat({ rule: "timer", endsAt: end, since });
+        expect(overrideEndsAt(override, cappedRoom(undefined))).toBe(end);
       });
     });
 
     describe("With an off thermostat and cap 4 h", () => {
       it("gives its own endsAt", () => {
-        const off = makeThermostat({ kind: "off", rule: "manual", endsAt: undefined, since });
-        expect(overrideEndsAt(off, cappedRoom(4 * HOUR_MS))).toBeUndefined();
+        // Later than since + cap, so a capped end would differ.
+        const end = since + 6 * HOUR_MS;
+        const off = makeThermostat({ kind: "off", rule: "timer", endsAt: end, since });
+        expect(overrideEndsAt(off, cappedRoom(4 * HOUR_MS))).toBe(end);
       });
     });
   });

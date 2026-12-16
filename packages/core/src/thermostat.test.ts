@@ -792,6 +792,29 @@ describe("thermostat", () => {
       });
     });
 
+    describe("With until 1 h ahead plus half a millisecond (not a whole millisecond)", () => {
+      it("refuses override_until_invalid", () => {
+        const until = NOW_MS + HOUR_MS + 0.5;
+        expect(refusal(() => command(roomWorld(), untilCommand(until))).code).toBe(
+          "override_until_invalid",
+        );
+      });
+    });
+
+    describe("With until 3 h ahead while overridden at 22 with rule timer", () => {
+      it("saves endsAt until", () => {
+        const current = makeThermostat({ target: 22, rule: "timer", endsAt: NOW_MS + HOUR_MS });
+        const world = roomWorld({ thermostats: overridden(current) });
+        const until = NOW_MS + 3 * HOUR_MS;
+        expect(savedRoom(command(world, untilCommand(until)))).toMatchObject({
+          kind: "override",
+          target: 22,
+          rule: "timer",
+          endsAt: until,
+        });
+      });
+    });
+
     describe("With off and until 8 days ahead", () => {
       it("refuses override_until_invalid", () => {
         const until = NOW_MS + 8 * 24 * HOUR_MS;
@@ -801,6 +824,48 @@ describe("thermostat", () => {
             end: { rule: "timer", durationMs: undefined, until },
           });
         expect(refusal(effects).code).toBe("override_until_invalid");
+      });
+    });
+  });
+
+  describe("thermostatCommand (explicit end)", () => {
+    const current = makeThermostat({ target: 22, rule: "timer", endsAt: NOW_MS + HOUR_MS });
+
+    describe("With an explicit end (hours) different from the current end at the same target", () => {
+      it("saves the new endsAt", () => {
+        const world = roomWorld({ thermostats: overridden(current) });
+        const effects = command(world, {
+          kind: "set_target",
+          celsius: 22,
+          end: { rule: "timer", durationMs: 2 * HOUR_MS, until: undefined },
+        });
+        expect(savedRoom(effects)).toMatchObject({
+          target: 22,
+          rule: "timer",
+          endsAt: NOW_MS + 2 * HOUR_MS,
+        });
+      });
+    });
+
+    describe("With an explicit end giving the current end at the same target", () => {
+      it("no effects (guard)", () => {
+        const world = roomWorld({ thermostats: overridden(current) });
+        const effects = command(world, {
+          kind: "set_target",
+          celsius: 22,
+          end: { rule: "timer", durationMs: HOUR_MS, until: undefined },
+        });
+        expect(effects).toEqual([]);
+      });
+    });
+
+    describe("With a command without end at the same target", () => {
+      it("no effects (guard)", () => {
+        const world = roomWorld({
+          entry: { overrideEnd: "timer" },
+          thermostats: overridden(current),
+        });
+        expect(command(world, { kind: "set_target", celsius: 22, end: undefined })).toEqual([]);
       });
     });
   });
