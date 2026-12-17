@@ -7,6 +7,7 @@ import { translator } from "../i18n.ts";
 import type { Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import "./hm-header.ts";
+import "./hm-rooms.ts";
 import "./hm-status-strip.ts";
 import { emit } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
@@ -42,7 +43,7 @@ export type PanelHost = Readonly<{
  * The panel: the header, the status strip, the routed tab and the toast with the last action
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
  * actions. The routed pages (`hm-rooms`, `hm-room-page`) are elements registered by their own
- * modules; this one renders them by tag name.
+ * modules; this one renders them by tag name. `hm-quick-change` is left to the quick change sheet.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -134,6 +135,21 @@ export class HmApp extends LitElement {
     this.addEventListener("hm-dismiss-error", (event) => {
       this.panel?.store.dismissError(event.detail.key);
     });
+    this.addEventListener("hm-open-room", (event) => {
+      this.panel?.hash.set(routeHash({ tab: "room", roomId: event.detail.roomId }));
+    });
+    this.addEventListener("hm-set-rooms-view", (event) => {
+      this.panel?.store.setRoomsView(event.detail.view);
+    });
+    this.addEventListener("hm-set-house-mode", (event) => {
+      void this.panel?.store.houseMode(event.detail.mode);
+    });
+    this.addEventListener("hm-set-vacation", (event) => {
+      void this.panel?.store.setVacation(event.detail.from, event.detail.until);
+    });
+    this.addEventListener("hm-clear-vacation", () => {
+      void this.panel?.store.clearVacation();
+    });
     this.addEventListener("hm-load-config", (event) => {
       void this.call((store) => store.loadConfig()).then(event.detail.done);
     });
@@ -193,6 +209,7 @@ export class HmApp extends LitElement {
       .me=${snapshot.me}
       .language=${snapshot.language}
       .nowMs=${snapshot.nowMs}
+      .view=${snapshot.roomsView}
     ></hm-rooms>`;
   }
 

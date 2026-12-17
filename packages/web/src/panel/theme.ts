@@ -143,3 +143,35 @@ export const base = css`
     color: var(--hm-text-danger);
   }
 `;
+
+/** A room's badge colours (`RoomBadge` in `room-line.ts`), for its card, tile and the legend. */
+export const badges = css`
+  .badge {
+    font-size: 11px;
+    padding: 2px var(--hm-space-2);
+    border-radius: var(--hm-radius);
+    white-space: nowrap;
+    background: var(--hm-surface-1);
+    color: var(--hm-text-secondary);
+  }
+
+  .badge.heating {
+    background: var(--hm-bg-warning);
+    color: var(--hm-text-warning);
+  }
+
+  .badge.override {
+    background: var(--hm-bg-accent);
+    color: var(--hm-text-accent);
+  }
+
+  .badge.problem {
+    background: var(--hm-bg-danger);
+    color: var(--hm-text-danger);
+  }
+
+  .badge.at_target {
+    background: var(--hm-bg-success);
+    color: var(--hm-text-success);
+  }
+`;

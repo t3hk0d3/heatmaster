@@ -11,7 +11,7 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
 }
 
-function setup(client: ClientMocks = fakeClient()) {
+function setup(client: ClientMocks = fakeClient(), stored: string | null = null) {
   let handlers: Parameters<AppDeps["connect"]>[0] | undefined;
   const connect = vi.fn<AppDeps["connect"]>((given) => {
     handlers = given;
@@ -20,7 +20,7 @@ function setup(client: ClientMocks = fakeClient()) {
   const store = createStore({
     client,
     connect,
-    storage: { getItem: () => null, setItem: vi.fn() },
+    storage: { getItem: () => stored, setItem: vi.fn() },
     browserLanguages: ["en-US"],
     nowMs: () => 1_000,
   });
@@ -124,6 +124,58 @@ describe("store", () => {
         );
         await store.applyConfig({ yaml: "", expectedRevision: 3, overwriteUnreadable: false });
         expect(store.snapshot.errors.get("config_apply")).toEqual(apiError("revision_conflict"));
+      });
+    });
+  });
+
+  describe("houseMode", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under house_mode", async () => {
+        const { store } = setup(
+          fakeClient({ houseMode: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
+        );
+        await store.houseMode("away");
+        expect(store.snapshot.errors.get("house_mode")).toEqual(apiError("store_locked"));
+      });
+    });
+  });
+
+  describe("setVacation", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under vacation", async () => {
+        const { store } = setup(
+          fakeClient({ setVacation: vi.fn(() => Promise.resolve(fail("vacation_range_invalid"))) }),
+        );
+        await store.setVacation("2026-12-20T09:00:00.000Z", "2026-12-27T15:00:00.000Z");
+        expect(store.snapshot.errors.get("vacation")).toEqual(apiError("vacation_range_invalid"));
+      });
+    });
+  });
+
+  describe("clearVacation", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under vacation", async () => {
+        const { store } = setup(
+          fakeClient({ clearVacation: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
+        );
+        await store.clearVacation();
+        expect(store.snapshot.errors.get("vacation")).toEqual(apiError("store_locked"));
+      });
+    });
+  });
+
+  describe("roomsView", () => {
+    describe("With tiles stored", () => {
+      it("starts with tiles", () => {
+        const { store } = setup(fakeClient(), "tiles");
+        expect(store.snapshot.roomsView).toBe("tiles");
+      });
+    });
+
+    describe("With something else stored", () => {
+      it("starts with cards", () => {
+        const { store } = setup(fakeClient(), "grid");
+        expect(store.snapshot.roomsView).toBe("cards");
       });
     });
   });

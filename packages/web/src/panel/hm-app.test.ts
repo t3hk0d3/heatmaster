@@ -1,98 +1,30 @@
-import type { ConfigView, MeView, StateView } from "@heatmaster/core";
+import type { ConfigView, StateView } from "@heatmaster/core";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Result } from "../api.ts";
-import type { AppDeps } from "../app.ts";
-import type { ConnectionStatus } from "../events.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
-import type { ClientMocks } from "../../test/builders.ts";
-import { fail, fakeClient, ok, roomView, stateView } from "../../test/builders.ts";
+import { fail, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
-import { mountPanel } from "./hm-app.ts";
-import type { HashPort } from "./hm-app.ts";
+import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import "./hm-app.ts";
+import type { HmRooms } from "./hm-rooms.ts";
 
 const en = DICTIONARIES.en;
 
-/** Stand-ins for the routed pages, which later tasks build. */
+/** A stand-in for the room page, which a later task builds. */
 class StubPage extends HTMLElement {
   state: StateView | undefined;
   roomId = "";
 }
 
 beforeAll(() => {
-  for (const tag of ["hm-rooms", "hm-room-page"]) {
-    if (customElements.get(tag) === undefined) {
-      customElements.define(tag, class extends StubPage {});
-    }
+  if (customElements.get("hm-room-page") === undefined) {
+    customElements.define("hm-room-page", class extends StubPage {});
   }
 });
 
-function fakeHash(initial: string): HashPort {
-  let value = initial;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => value,
-    set: (hash) => {
-      value = hash;
-      for (const listener of listeners) listener();
-    },
-    onChange: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
+afterEach(unmountPanels);
 
-const mounted: (() => void)[] = [];
-
-afterEach(() => {
-  for (const stop of mounted.splice(0)) stop();
-  document.body.replaceChildren();
-});
-
-async function setup(
-  options: Readonly<{ me?: MeView; state?: StateView; hash?: string; client?: ClientMocks }> = {},
-) {
-  const client = fakeClient({
-    me: vi.fn(() => Promise.resolve(ok(options.me ?? { role: "family" }))),
-    state: vi.fn(() => Promise.resolve(ok(options.state ?? stateView()))),
-    ...(options.client === undefined ? {} : { stopWriting: options.client.stopWriting }),
-  });
-  let handlers: Parameters<AppDeps["connect"]>[0] | undefined;
-  const stored = new Map<string, string>();
-  const root = document.createElement("div");
-  document.body.append(root);
-  const panel = mountPanel(root, {
-    client,
-    connect: (given) => {
-      handlers = given;
-      return { close: vi.fn() };
-    },
-    storage: {
-      getItem: (key) => stored.get(key) ?? null,
-      setItem: (key, value) => {
-        stored.set(key, value);
-      },
-    },
-    browserLanguages: ["en-US"],
-    confirm: () => true,
-    hash: fakeHash(options.hash ?? ""),
-    nowMs: () => Date.UTC(2026, 11, 17, 12),
-  });
-  mounted.push(() => {
-    panel.stop();
-  });
-  const app = find(root, "hm-app");
-  await settled(app);
-  return {
-    app,
-    client,
-    stored,
-    status: async (status: ConnectionStatus) => {
-      handlers?.onStatus(status);
-      await settled(app);
-    },
-  };
-}
+const setup = mountTestPanel;
 
 const living = stateView({ rooms: [roomView({ roomId: "living", name: "Living" })] });
 
@@ -149,7 +81,7 @@ describe("hm-app", () => {
         const { app, status } = await setup({ state: living });
         await status("lost");
         expect(deepText(find(app, ".connection"))).toBe(en["panel.connection.lost"]);
-        expect((find(app, "hm-rooms") as StubPage).state).toEqual(living);
+        expect((find(app, "hm-rooms") as HmRooms).state).toEqual(living);
       });
     });
   });
@@ -179,7 +111,7 @@ describe("hm-app", () => {
     describe("With a refused answer", () => {
       it("shows the error's text in the toast", async () => {
         const { app } = await setup({
-          client: fakeClient({ stopWriting: vi.fn(() => Promise.resolve(fail("network"))) }),
+          client: { stopWriting: vi.fn(() => Promise.resolve(fail("network"))) },
         });
         find(app, "hm-header", "button.stop").click();
         await settled(app);
@@ -191,7 +123,7 @@ describe("hm-app", () => {
   describe("Dismiss in the toast", () => {
     it("clears the error", async () => {
       const { app } = await setup({
-        client: fakeClient({ stopWriting: vi.fn(() => Promise.resolve(fail("network"))) }),
+        client: { stopWriting: vi.fn(() => Promise.resolve(fail("network"))) },
       });
       find(app, "hm-header", "button.stop").click();
       await settled(app);
@@ -213,6 +145,18 @@ describe("hm-app", () => {
       it("marks Rooms as the current page", async () => {
         const { app } = await setup({ state: living, hash: "#/rooms" });
         expect(find(app, "nav a").getAttribute("aria-current")).toBe("page");
+      });
+    });
+  });
+
+  describe("open room", () => {
+    describe("On a room card", () => {
+      it("shows the room page for that room", async () => {
+        const { app, hash } = await setup({ state: living });
+        find(app, "hm-rooms", "hm-room-card", ".card").click();
+        await settled(app);
+        expect(hash.get()).toBe("#/rooms/living");
+        expect((find(app, "hm-room-page") as StubPage).roomId).toBe("living");
       });
     });
   });

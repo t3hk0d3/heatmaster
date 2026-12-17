@@ -1,8 +1,8 @@
-import type { ApplyRequest, ConfigView, PlanView } from "@heatmaster/core";
+import type { ApplyRequest, ConfigView, HouseChoice, PlanView } from "@heatmaster/core";
 import type { Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
 import type { Route } from "./router.ts";
-import type { ActionKey } from "./store.ts";
+import type { ActionKey, RoomsView } from "./store.ts";
 
 /** Called by `hm-app` with the outcome of the store action an event asked for. */
 export type Done<T> = (result: Result<T>) => void;
@@ -20,6 +20,15 @@ export interface PanelEvents {
   "hm-load-config": Readonly<{ done: Done<ConfigView> }>;
   "hm-preview-config": Readonly<{ request: ApplyRequest; done: Done<PlanView> }>;
   "hm-apply-config": Readonly<{ request: ApplyRequest; done: Done<PlanView> }>;
+  /** A room card or tile was tapped: open the room's page. */
+  "hm-open-room": Readonly<{ roomId: string }>;
+  /** A room's temperature was tapped: open its quick change. */
+  "hm-quick-change": Readonly<{ roomId: string }>;
+  "hm-set-rooms-view": Readonly<{ view: RoomsView }>;
+  "hm-set-house-mode": Readonly<{ mode: HouseChoice }>;
+  /** Plans a vacation; `from` and `until` are ISO instants. */
+  "hm-set-vacation": Readonly<{ from: string; until: string }>;
+  "hm-clear-vacation": Readonly<Record<string, never>>;
   /** The YAML editor asks its menu to close it (handled by `hm-admin-menu`, not `hm-app`). */
   "hm-close-editor": Readonly<Record<string, never>>;
 }
@@ -34,6 +43,12 @@ declare global {
     "hm-load-config": CustomEvent<PanelEvents["hm-load-config"]>;
     "hm-preview-config": CustomEvent<PanelEvents["hm-preview-config"]>;
     "hm-apply-config": CustomEvent<PanelEvents["hm-apply-config"]>;
+    "hm-open-room": CustomEvent<PanelEvents["hm-open-room"]>;
+    "hm-quick-change": CustomEvent<PanelEvents["hm-quick-change"]>;
+    "hm-set-rooms-view": CustomEvent<PanelEvents["hm-set-rooms-view"]>;
+    "hm-set-house-mode": CustomEvent<PanelEvents["hm-set-house-mode"]>;
+    "hm-set-vacation": CustomEvent<PanelEvents["hm-set-vacation"]>;
+    "hm-clear-vacation": CustomEvent<PanelEvents["hm-clear-vacation"]>;
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
   }
 }

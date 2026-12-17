@@ -2,6 +2,7 @@ import type {
   ApiError,
   ApplyRequest,
   ConfigView,
+  HouseChoice,
   MeView,
   PlanView,
   StateView,
@@ -19,7 +20,13 @@ export type StoreDeps = Pick<AppDeps, "client" | "connect" | "storage" | "browse
  * Names an action that changes the house, so its last error can be shown beside it and cleared by
  * its next success.
  */
-export type ActionKey = "stop_writing" | "release_writes" | "config_apply";
+export type ActionKey =
+  "stop_writing" | "release_writes" | "config_apply" | "house_mode" | "vacation";
+
+/** How the Rooms tab shows the rooms; the choice is kept in browser storage. */
+export type RoomsView = "cards" | "tiles";
+
+export const ROOMS_VIEW_KEY = "heatmaster.roomsView";
 
 /** The keys whose dialog shows their error itself; the toast leaves them out. */
 export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>(["config_apply"]);
@@ -28,12 +35,14 @@ export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>(["config_a
  * What the panel shows. `me` is family until `GET /api/me` answers, and stays family when it
  * fails (fail closed). `startError` is the failure of the first state read, until a state comes.
  * `errors` holds each action's last error, the latest last. `nowMs` is the time of the last change.
+ * `roomsView` is the stored choice, cards when none is stored or storage cannot be read.
  */
 export type PanelSnapshot = Readonly<{
   state: StateView | undefined;
   me: MeView;
   status: ConnectionStatus;
   language: Language;
+  roomsView: RoomsView;
   nowMs: number;
   startError: ApiError | undefined;
   errors: ReadonlyMap<ActionKey, ApiError>;
@@ -53,9 +62,17 @@ export type PanelStore = Readonly<{
   stop(): void;
   /** Keeps the choice in browser storage (a storage that throws is ignored). */
   setLanguage(language: Language): void;
+  /** Keeps the choice in browser storage (a storage that throws is ignored). */
+  setRoomsView(view: RoomsView): void;
   stopWriting(): Promise<Result<void>>;
   releaseWrites(): Promise<Result<void>>;
   dismissError(key: ActionKey): void;
+  /** Forces a house mode, or `auto` (`house_mode`). */
+  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  /** Plans a vacation between two ISO instants (`vacation`). */
+  setVacation(from: string, until: string): Promise<Result<void>>;
+  /** Clears the planned vacation (`vacation`). */
+  clearVacation(): Promise<Result<void>>;
   loadConfig(): Promise<Result<ConfigView>>;
   previewConfig(request: ApplyRequest): Promise<Result<PlanView>>;
   applyConfig(request: ApplyRequest): Promise<Result<PlanView>>;
@@ -63,11 +80,19 @@ export type PanelStore = Readonly<{
 
 const FAMILY: MeView = { role: "family" };
 
-function storedLanguage(storage: StoreDeps["storage"]): string | null {
+function stored(storage: StoreDeps["storage"], key: string): string | null {
   try {
-    return storage.getItem(LANGUAGE_KEY);
+    return storage.getItem(key);
   } catch {
     return null;
+  }
+}
+
+function keep(storage: StoreDeps["storage"], key: string, value: string): void {
+  try {
+    storage.setItem(key, value);
+  } catch {
+    // A storage that cannot be written is ignored; the page still switches.
   }
 }
 
@@ -86,7 +111,8 @@ export function createStore(deps: StoreDeps): PanelStore {
     state: undefined,
     me: FAMILY,
     status: "connecting",
-    language: pickLanguage(storedLanguage(deps.storage), deps.browserLanguages),
+    language: pickLanguage(stored(deps.storage, LANGUAGE_KEY), deps.browserLanguages),
+    roomsView: stored(deps.storage, ROOMS_VIEW_KEY) === "tiles" ? "tiles" : "cards",
     nowMs: deps.nowMs(),
     startError: undefined,
     errors: new Map(),
@@ -157,18 +183,21 @@ export function createStore(deps: StoreDeps): PanelStore {
       listeners.clear();
     },
     setLanguage(language) {
-      try {
-        deps.storage.setItem(LANGUAGE_KEY, language);
-      } catch {
-        // A storage that cannot be written is ignored; the page still switches.
-      }
+      keep(deps.storage, LANGUAGE_KEY, language);
       change({ language });
+    },
+    setRoomsView(view) {
+      keep(deps.storage, ROOMS_VIEW_KEY, view);
+      change({ roomsView: view });
     },
     stopWriting: () => act("stop_writing", () => client.stopWriting()),
     releaseWrites: () => act("release_writes", () => client.hold(false)),
     dismissError(key) {
       if (snapshot.errors.has(key)) change({ errors: withError(key, undefined) });
     },
+    houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
+    setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
+    clearVacation: () => act("vacation", () => client.clearVacation()),
     loadConfig: () => client.config(),
     previewConfig: (request) => client.preview(request),
     applyConfig: (request) => act("config_apply", () => client.apply(request)),

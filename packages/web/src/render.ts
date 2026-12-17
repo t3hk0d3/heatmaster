@@ -886,7 +886,8 @@ const PROBLEM_REASON_PREFIX: Readonly<Record<string, string>> = {
   rooms_frozen: "frozen_reason",
 };
 
-function problemText(problem: ProblemView, state: StateView, t: Translate): string {
+/** A problem as one sentence, its codes and room id put in words. */
+export function problemText(problem: ProblemView, state: StateView, t: Translate): string {
   const key = `problem.${problem.kind}`;
   const params: Record<string, string> = { name: problem.name };
   if (problem.kind === "link_down") params.name = codeText(t, "link", problem.subject.id);
