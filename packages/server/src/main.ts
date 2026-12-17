@@ -99,7 +99,7 @@ export async function start(
       ready: () => ready,
       mqttFault: () => late.mqtt?.fault(),
       version: pkg.version,
-      // Without a Home Assistant link there is nobody to ask: a user with no groups header is family.
+      // Without a Home Assistant link there is nobody to ask: every ingress user is family.
       roles: createRoleResolver(
         options.ha === undefined
           ? undefined

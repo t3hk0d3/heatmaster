@@ -32,14 +32,25 @@ export type RoleResolver = Readonly<{ viewer(headers: RoleHeaders): Promise<View
 /** How long the groups Home Assistant gave for a user are used before it is asked again. */
 export const ROLE_CACHE_MS = 10 * 60 * 1000;
 
+/**
+ * How long a lookup that gave no groups (link down, user unlisted or inactive, refused, timed
+ * out) stands as family, so a slow link does not hold every ingress request up.
+ */
+export const ROLE_FAILURE_CACHE_MS = 30 * 1000;
+
 const ADMIN_GROUP = "system-admin";
 
-type Cached = Readonly<{ at: number; groups: Promise<readonly string[] | undefined> }>;
+type Cached = Readonly<{
+  at: number;
+  keepMs: number;
+  groups: Promise<readonly string[] | undefined>;
+}>;
 
 /**
  * `lookup` asks Home Assistant for a user's groups (`config/auth/list`); undefined when there is
- * no Home Assistant link. An answer of undefined (link down, user unlisted, refused, timed out) or
- * a rejected lookup is family and is not kept, so the next request asks again.
+ * no Home Assistant link. An answer of undefined (link down, user unlisted or inactive, refused,
+ * timed out) or a rejected lookup is family and is kept for ROLE_FAILURE_CACHE_MS from when it came;
+ * only groups Home Assistant gave can make an admin.
  */
 export function createRoleResolver(
   lookup: ((userId: string) => Promise<readonly string[] | undefined>) | undefined,
@@ -51,13 +62,14 @@ export function createRoleResolver(
     if (lookup === undefined) return Promise.resolve(undefined);
     const now = clock.monoMs();
     const kept = cache.get(userId);
-    if (kept !== undefined && now - kept.at < ROLE_CACHE_MS) return kept.groups;
+    if (kept !== undefined && now - kept.at < kept.keepMs) return kept.groups;
     // Requests that arrive while the question is open share its answer.
     const groups = lookup(userId).catch(() => undefined);
-    const entry: Cached = { at: now, groups };
+    const entry: Cached = { at: now, keepMs: ROLE_CACHE_MS, groups };
     cache.set(userId, entry);
     void groups.then((answer) => {
-      if (answer === undefined && cache.get(userId) === entry) cache.delete(userId);
+      if (answer !== undefined || cache.get(userId) !== entry) return;
+      cache.set(userId, { at: clock.monoMs(), keepMs: ROLE_FAILURE_CACHE_MS, groups });
     });
     return groups;
   }

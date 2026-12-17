@@ -28,6 +28,13 @@ export type FakeAreaEntry = Readonly<{
 
 export type FakeLabelEntry = Readonly<{ label_id: string; name: string }>;
 
+/** A user of `config/auth/list`; undefined `is_active` is left out of the answer. */
+export type FakeUser = Readonly<{
+  id: string;
+  group_ids: readonly string[];
+  is_active?: boolean | undefined;
+}>;
+
 export type FakeHa = Readonly<{
   /** For `HaOptions`: the base address, without a path. */
   url: string;
@@ -50,8 +57,11 @@ export type FakeHa = Readonly<{
   setEntity(entry: FakeEntityEntry): void;
   setDevice(entry: FakeDeviceEntry): void;
   setArea(entry: FakeAreaEntry): void;
-  /** Sets the users `config/auth/list` answers with (none at first). */
-  setUsers(users: readonly Readonly<{ id: string; group_ids: readonly string[] }>[]): void;
+  /**
+   * Sets the users `config/auth/list` answers with (none at first). `is_active` is true unless
+   * given; undefined leaves it out of the answer.
+   */
+  setUsers(users: readonly FakeUser[]): void;
   /** Stores a label and sends `label_registry_updated`. */
   setLabel(entry: FakeLabelEntry): void;
   /** Removes a label and sends `label_registry_updated`. */
@@ -183,7 +193,7 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   const devices = new Map<string, FakeDeviceEntry>();
   const areas = new Map<string, FakeAreaEntry>();
   const labels = new Map<string, FakeLabelEntry>();
-  let users: readonly Readonly<{ id: string; group_ids: readonly string[] }>[] = [];
+  let users: readonly FakeUser[] = [];
   const registryWritten: Readonly<Record<string, unknown>>[] = [];
   let notifyServices: readonly string[] = ["persistent_notification"];
   const subscriptions: Subscription[] = [];
@@ -660,7 +670,11 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       emit("area_registry_updated", { action: "update", area_id: entry.area_id });
     },
     setUsers(next) {
-      users = next.map((user) => ({ id: user.id, group_ids: [...user.group_ids] }));
+      users = next.map((user) => ({
+        id: user.id,
+        group_ids: [...user.group_ids],
+        is_active: "is_active" in user ? user.is_active : true,
+      }));
     },
     setLabel(entry) {
       labels.set(entry.label_id, entry);

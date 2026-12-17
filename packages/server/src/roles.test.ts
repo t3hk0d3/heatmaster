@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { createManualClock } from "../test/manual-clock.ts";
-import { ROLE_CACHE_MS, createRoleResolver, type RoleHeaders } from "./roles.ts";
+import {
+  ROLE_CACHE_MS,
+  ROLE_FAILURE_CACHE_MS,
+  createRoleResolver,
+  type RoleHeaders,
+} from "./roles.ts";
 
 type Lookup = (userId: string) => Promise<readonly string[] | undefined>;
 
@@ -100,11 +105,29 @@ describe("roles", () => {
       });
     });
 
-    describe("With the lookup answering undefined", () => {
-      it("is family and is not cached", async () => {
-        const lookup = lookupAnswering(undefined);
-        const roles = createRoleResolver(lookup, createManualClock(0));
+    describe("With the lookup answering undefined (link down, user unlisted or inactive)", () => {
+      it("is family", async () => {
+        const roles = createRoleResolver(lookupAnswering(undefined), createManualClock(0));
         expect(await roles.viewer(INGRESS_NO_GROUPS)).toEqual({ role: "family", name: "Ann" });
+      });
+
+      it("asks no new lookup within 30 s", async () => {
+        const lookup = lookupAnswering(undefined);
+        const clock = createManualClock(0);
+        const roles = createRoleResolver(lookup, clock);
+        await roles.viewer(INGRESS_NO_GROUPS);
+        clock.advance(ROLE_FAILURE_CACHE_MS - 1);
+        lookup.mockResolvedValue(["system-admin"]);
+        expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "family" });
+        expect(lookup).toHaveBeenCalledTimes(1);
+      });
+
+      it("asks again after 30 s", async () => {
+        const lookup = lookupAnswering(undefined);
+        const clock = createManualClock(0);
+        const roles = createRoleResolver(lookup, clock);
+        await roles.viewer(INGRESS_NO_GROUPS);
+        clock.advance(ROLE_FAILURE_CACHE_MS);
         lookup.mockResolvedValue(["system-admin"]);
         expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "admin" });
         expect(lookup).toHaveBeenCalledTimes(2);
@@ -112,13 +135,55 @@ describe("roles", () => {
     });
 
     describe("With the lookup rejecting", () => {
-      it("is family and is not cached", async () => {
+      it("is family", async () => {
         const lookup = vi.fn<Lookup>(() => Promise.reject(new Error("link down")));
         const roles = createRoleResolver(lookup, createManualClock(0));
         expect(await roles.viewer(INGRESS_NO_GROUPS)).toEqual({ role: "family", name: "Ann" });
+      });
+
+      it("asks no new lookup within 30 s", async () => {
+        const lookup = vi.fn<Lookup>(() => Promise.reject(new Error("link down")));
+        const clock = createManualClock(0);
+        const roles = createRoleResolver(lookup, clock);
+        await roles.viewer(INGRESS_NO_GROUPS);
+        clock.advance(ROLE_FAILURE_CACHE_MS - 1);
+        lookup.mockResolvedValue(["system-admin"]);
+        expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "family" });
+        expect(lookup).toHaveBeenCalledTimes(1);
+      });
+
+      it("asks again after 30 s", async () => {
+        const lookup = vi.fn<Lookup>(() => Promise.reject(new Error("link down")));
+        const clock = createManualClock(0);
+        const roles = createRoleResolver(lookup, clock);
+        await roles.viewer(INGRESS_NO_GROUPS);
+        clock.advance(ROLE_FAILURE_CACHE_MS);
         lookup.mockResolvedValue(["system-admin"]);
         expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "admin" });
         expect(lookup).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe("With a lookup answering only after 30 s and failing", () => {
+      it("asks no new lookup within 30 s of the failure", async () => {
+        let fail: () => void = () => undefined;
+        const lookup = lookupAnswering(undefined).mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              fail = () => {
+                resolve(undefined);
+              };
+            }),
+        );
+        const clock = createManualClock(0);
+        const roles = createRoleResolver(lookup, clock);
+        const first = roles.viewer(INGRESS_NO_GROUPS);
+        clock.advance(ROLE_FAILURE_CACHE_MS);
+        fail();
+        await first;
+        clock.advance(ROLE_FAILURE_CACHE_MS - 1);
+        expect(await roles.viewer(INGRESS_NO_GROUPS)).toMatchObject({ role: "family" });
+        expect(lookup).toHaveBeenCalledTimes(1);
       });
     });
 

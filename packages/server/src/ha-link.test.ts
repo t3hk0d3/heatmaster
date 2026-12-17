@@ -1609,6 +1609,30 @@ describe("ha-link", () => {
       });
     });
 
+    describe("With an inactive user in system-admin", () => {
+      it("answers undefined", async () => {
+        const w = await world({
+          seed: (ha) => {
+            seed(ha);
+            ha.setUsers([{ id: "u-gone", group_ids: ["system-admin"], is_active: false }]);
+          },
+        });
+        expect(await w.link.userGroups("u-gone")).toBeUndefined();
+      });
+    });
+
+    describe("With a user Home Assistant lists without is_active", () => {
+      it("answers undefined", async () => {
+        const w = await world({
+          seed: (ha) => {
+            seed(ha);
+            ha.setUsers([{ id: "u-odd", group_ids: ["system-admin"], is_active: undefined }]);
+          },
+        });
+        expect(await w.link.userGroups("u-odd")).toBeUndefined();
+      });
+    });
+
     describe("With the command refused or the link down", () => {
       it("answers undefined when the command is refused", async () => {
         const w = await world({ seed: withUsers });

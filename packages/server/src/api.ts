@@ -211,8 +211,10 @@ function nameOf(request: FastifyRequest, name: string): string | undefined {
 }
 
 /**
- * Caddy always sets `X-Heatmaster-Listener` itself. On the ingress listener the `X-Remote-User-*`
- * headers are the Supervisor's, which drops a browser's copies; the password listener deletes them.
+ * Caddy always sets `X-Heatmaster-Listener` itself. On the ingress listener the Supervisor sets
+ * `X-Remote-User-Id`, `-Name` and `-Display-Name`, dropping a browser's copies; before 2026.10.4 it
+ * passes a browser's `X-Remote-User-Groups` through, so the role never trusts that header (see
+ * roles.ts). The password listener deletes them all.
  */
 function roleHeaders(request: FastifyRequest): RoleHeaders {
   return {

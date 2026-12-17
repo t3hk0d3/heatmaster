@@ -202,7 +202,8 @@ export type HaLink = Readonly<{
   writeLabels(ops: readonly LabelOp[]): Promise<LabelWriteResult>;
   /**
    * The groups of the Home Assistant user (`config/auth/list`); undefined when the link is down,
-   * the user is not listed, or the command fails or gets no answer in HA_LABEL_TIMEOUT_MS.
+   * the user is not listed or not active (`is_active` not true), or the command fails or gets no
+   * answer in HA_LABEL_TIMEOUT_MS.
    */
   userGroups(userId: string): Promise<readonly string[] | undefined>;
   /**
@@ -1838,7 +1839,9 @@ export function createHaLink(
       try {
         const users = await timed(conn.sendMessagePromise<unknown>({ type: "config/auth/list" }));
         for (const user of list(users, "the user list")) {
-          if (isRecord(user) && user.id === userId) return strings(user.group_ids);
+          if (!isRecord(user) || user.id !== userId) continue;
+          // A deactivated user keeps its groups but may not sign in: it has none here.
+          return user.is_active === true ? strings(user.group_ids) : undefined;
         }
       } catch {
         // A refusal and a missing answer both mean the groups are not known.
