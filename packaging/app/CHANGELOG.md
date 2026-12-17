@@ -10,14 +10,14 @@
 - **Two roles.** The password listener (port 8080) is admin. Through the Home Assistant sidebar a user is admin
   only if Home Assistant's user list puts them in `system-admin` (looked up by user id, kept 10 minutes; the
   `X-Remote-User-Groups` header is never trusted). Anyone else, and any user Home Assistant cannot be asked
-  about, is family: they can open the panel, change a room's temperature, the house mode, the season and the
-  child lock, and start "Stop writing"; setup is locked. Roles are fixed for now.
+  about, is family: they can open the panel, change a room's temperature and its room options, the house mode
+  and the vacation range, the season and the child lock, and start "Stop writing"; setup is locked. Roles are fixed for now.
 - **Every user can open the app.** The `panel_admin` option is removed from the app. Supervisor 2026.10.4 or newer
   is required.
 - **New room keys,** all optional: `limits: { min_c, max_c }` (4 to 35, steps of 0.5; holds overrides from every
   source except presets), `override_max_h` (also in `settings`; whole hours 1 to 168; caps overrides, not off),
   `house_modes: follow | ignore` and `contacts[].role: window | inner_door` (an inner door is shown, never
-  opens a window and raises no problem). `house_modes` and `role` are always written to the saved config.
+  opens a window and is never reported unavailable; its battery is still watched). `house_modes` and `role` are always written to the saved config.
 - An override can end at a time: the API's `end` takes `until`, an ISO instant, with the rule `timer`.
 - New problem `contact_battery_low`, with the valves' bands (20 % and 10 %, clearing at 22 % and 12 %).
 - **A downgrade to 0.10.x needs the app's backup restored.** Take a backup before upgrading.

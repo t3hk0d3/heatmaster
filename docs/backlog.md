@@ -241,8 +241,8 @@ Known follow-ups left after 0.9.0.
 - **Core-sent Boost end and the 7-day until limit.** The page copies `BOOST_MS` and `UNTIL_MAX_MS`; send them in the
   view instead.
 - **Preset temperatures on `RoomView`.** The sketch shows "Comfort 20°"; the panel has no value to show.
-- **Room setup for own presets, heat network and heat request.** Not in `RoomView`; admin-only through the config
-  for now.
+- **Family view of own presets, heat network and heat request.** Admins edit them in room setup, but `RoomView`
+  does not carry them, so a family member's read-only room setup does not show them.
 - **Conflict view and Add room.** The conflict view's "Keep theirs / Use mine" and Add room's "Schedule" select are
   in the sketch and not built.
 - **Valve `reads`** shows "external" while the valve reports `remote_source_offline`.

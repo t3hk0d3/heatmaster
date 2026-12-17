@@ -594,7 +594,7 @@ export function problemValveBatteryLow(
   return problem("valve_battery_low", "valve", valveId, level, { battery: String(battery) });
 }
 
-/** A window contact's battery is low: `warning` below 20 %, `error` below 10 %. */
+/** A contact's battery is low, whatever its role: `warning` below 20 %, `error` below 10 %. */
 export function problemContactBatteryLow(
   contactId: string,
   level: "warning" | "error",

@@ -90,8 +90,9 @@ gains new keys, so **a downgrade to 0.7.x needs the app's backup restored**. Tak
 upgrading.
 
 **Who can open the page.** Every Home Assistant user. Administrators set rooms up; everyone else is
-"family": they can see everything and change a room's temperature, the house mode and the child lock,
-while room setup, the YAML editor and other setup parts are locked. An administrator is told by Home
+"family": they can see everything and change a room's temperature and its room options, the house
+mode and the vacation range, the season and the child lock, and start "Stop writing", while room setup,
+the YAML editor and other setup parts are locked. An administrator is told by Home
 Assistant's own user list, never by a header, and a user that Home Assistant does not list or cannot
 be asked about is family. Needs Supervisor 2026.10.4 or newer.
 

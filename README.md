@@ -102,7 +102,8 @@ making them configurable is planned.
 - **The quick change sheet.** Pick a target or a preset, and when it ends (the next schedule change,
   a time span, a time of day, or until cancelled), or turn the room off or resume the schedule.
 - **Room setup** (admin): the override limits, the longest override, whether the room follows the house
-  modes, its sensors and its contacts, picked from Home Assistant's entities.
+  modes, its heat network, whether it counts for the heat request, its own presets, and its sensors and
+  contacts, picked from Home Assistant's entities.
 - **Add room** (admin): pick a Home Assistant area, or create one. **Add valve** (admin) puts a valve
   into a room.
 - **The admin menu** (admin): the YAML editor, releasing a valve's writes, diagnostics and the Classic
@@ -123,7 +124,8 @@ All are optional keys of a room entry in the config; the panel's room setup writ
 - `house_modes`: `follow` (the default) or `ignore`. A room that ignores them stays on its own
   schedule while the house is Away or Vacation. It is always written to the config.
 - `contacts[].role`: `window` (the default) or `inner_door`. An inner door is shown on the room but
-  never opens a window and raises no problem. It is always written.
+  never opens a window and is never reported unavailable; its battery is still watched. It is always
+  written.
 
 ```yaml
 settings:
@@ -144,8 +146,8 @@ rooms:
 
 An override may also end **at a time**: the API takes `"end": {"rule": "timer", "until": "<ISO
 instant>"}` (an instant with `Z` or an offset, and no `durationMs`), and the room runs a timer to it. A
-time that is not after now, or is past the room's longest override, is refused
-(`override_until_invalid`).
+time that is not after now, past the room's longest override, or more than 7 days ahead in a room
+without a longest override, is refused (`override_until_invalid`).
 
 ## Rooms come from Home Assistant
 
@@ -383,8 +385,8 @@ revived. A room whose thermostat is `off` gets no window writes; its opening is 
   `on` is open, `off` is closed, anything else is unknown. Any open contact opens the window; all
   contacts closed closes it. A contact may be listed in more than one room. Names do not tell a window
   from a door, so each listed contact has a `role`: `window` (the default) or `inner_door`. An inner
-  door is shown on the room page, never opens a window and raises no problem; it is for a door you
-  want to see but not act on.
+  door is shown on the room page, never opens a window and is never reported unavailable; its battery
+  is still watched. It is for a door you want to see but not act on.
 - **A fast fall of the temperature**, for a window opened too little for its contact to notice (or a
   room with no contact). Each of the room's temperature sensors is watched on its own, and any one
   can trigger. On a new reading of a fresh sensor, Heatmaster looks at the highest value that sensor
