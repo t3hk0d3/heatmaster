@@ -36,6 +36,8 @@ export type PanelOptions = Readonly<{
   /** A storage whose every call throws, as in a sandboxed frame. */
   storageThrows?: boolean;
   nowMs?: number;
+  /** A clock that may move during the test; it wins over `nowMs`. */
+  clock?: () => number;
 }>;
 
 const mounted: (() => void)[] = [];
@@ -81,7 +83,7 @@ export async function mountTestPanel(options: PanelOptions = {}) {
     browserLanguages: ["en-US"],
     confirm: () => true,
     hash,
-    nowMs: () => options.nowMs ?? Date.UTC(2026, 11, 17, 12),
+    nowMs: () => options.clock?.() ?? options.nowMs ?? Date.UTC(2026, 11, 17, 12),
   });
   mounted.push(() => {
     panel.stop();

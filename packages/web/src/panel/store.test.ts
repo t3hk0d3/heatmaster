@@ -164,6 +164,45 @@ describe("store", () => {
     });
   });
 
+  describe("override", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under quick_change", async () => {
+        const { store, client } = setup(
+          fakeClient({ override: vi.fn(() => Promise.resolve(fail("room_unknown"))) }),
+        );
+        await store.override("living", { target: 21 });
+        expect(client.override).toHaveBeenCalledWith("living", { target: 21 });
+        expect(store.snapshot.errors.get("quick_change")).toEqual(apiError("room_unknown"));
+      });
+    });
+  });
+
+  describe("off", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under quick_change", async () => {
+        const { store, client } = setup(
+          fakeClient({ off: vi.fn(() => Promise.resolve(fail("room_unknown"))) }),
+        );
+        await store.off("living", {});
+        expect(client.off).toHaveBeenCalledWith("living", {});
+        expect(store.snapshot.errors.get("quick_change")).toEqual(apiError("room_unknown"));
+      });
+    });
+  });
+
+  describe("resume", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under quick_change", async () => {
+        const { store, client } = setup(
+          fakeClient({ resume: vi.fn(() => Promise.resolve(fail("room_unknown"))) }),
+        );
+        await store.resume("living");
+        expect(client.resume).toHaveBeenCalledWith("living");
+        expect(store.snapshot.errors.get("quick_change")).toEqual(apiError("room_unknown"));
+      });
+    });
+  });
+
   describe("roomsView", () => {
     describe("With tiles stored", () => {
       it("starts with tiles", () => {

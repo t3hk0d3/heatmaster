@@ -4,6 +4,8 @@ import type {
   ConfigView,
   HouseChoice,
   MeView,
+  OffRequest,
+  OverrideRequest,
   PlanView,
   StateView,
 } from "@heatmaster/core";
@@ -21,7 +23,7 @@ export type StoreDeps = Pick<AppDeps, "client" | "connect" | "storage" | "browse
  * its next success.
  */
 export type ActionKey =
-  "stop_writing" | "release_writes" | "config_apply" | "house_mode" | "vacation";
+  "stop_writing" | "release_writes" | "config_apply" | "house_mode" | "vacation" | "quick_change";
 
 /** How the Rooms tab shows the rooms; the choice is kept in browser storage. */
 export type RoomsView = "cards" | "tiles";
@@ -29,7 +31,10 @@ export type RoomsView = "cards" | "tiles";
 export const ROOMS_VIEW_KEY = "heatmaster.roomsView";
 
 /** The keys whose dialog shows their error itself; the toast leaves them out. */
-export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>(["config_apply"]);
+export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
+  "config_apply",
+  "quick_change",
+]);
 
 /**
  * What the panel shows. `me` is family until `GET /api/me` answers, and stays family when it
@@ -73,6 +78,12 @@ export type PanelStore = Readonly<{
   setVacation(from: string, until: string): Promise<Result<void>>;
   /** Clears the planned vacation (`vacation`). */
   clearVacation(): Promise<Result<void>>;
+  /** Sets a room's target or preset, with its end (`quick_change`). */
+  override(roomId: string, request: OverrideRequest): Promise<Result<void>>;
+  /** Turns a room off, with its end (`quick_change`). */
+  off(roomId: string, request: OffRequest): Promise<Result<void>>;
+  /** Puts a room back on its schedule (`quick_change`). */
+  resume(roomId: string): Promise<Result<void>>;
   loadConfig(): Promise<Result<ConfigView>>;
   previewConfig(request: ApplyRequest): Promise<Result<PlanView>>;
   applyConfig(request: ApplyRequest): Promise<Result<PlanView>>;
@@ -198,6 +209,9 @@ export function createStore(deps: StoreDeps): PanelStore {
     houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
     setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
     clearVacation: () => act("vacation", () => client.clearVacation()),
+    override: (roomId, request) => act("quick_change", () => client.override(roomId, request)),
+    off: (roomId, request) => act("quick_change", () => client.off(roomId, request)),
+    resume: (roomId) => act("quick_change", () => client.resume(roomId)),
     loadConfig: () => client.config(),
     previewConfig: (request) => client.preview(request),
     applyConfig: (request) => act("config_apply", () => client.apply(request)),

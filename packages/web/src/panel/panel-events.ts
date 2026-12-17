@@ -1,4 +1,11 @@
-import type { ApplyRequest, ConfigView, HouseChoice, PlanView } from "@heatmaster/core";
+import type {
+  ApplyRequest,
+  ConfigView,
+  HouseChoice,
+  OffRequest,
+  OverrideRequest,
+  PlanView,
+} from "@heatmaster/core";
 import type { Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
 import type { Route } from "./router.ts";
@@ -29,6 +36,13 @@ export interface PanelEvents {
   /** Plans a vacation; `from` and `until` are ISO instants. */
   "hm-set-vacation": Readonly<{ from: string; until: string }>;
   "hm-clear-vacation": Readonly<Record<string, never>>;
+  /** The quick change saves a target or preset for the room. */
+  "hm-override-room": Readonly<{ roomId: string; request: OverrideRequest }>;
+  /** The quick change turns the room off. */
+  "hm-turn-off-room": Readonly<{ roomId: string; request: OffRequest }>;
+  /** The quick change puts the room back on its schedule. */
+  "hm-resume-room": Readonly<{ roomId: string }>;
+  "hm-close-quick-change": Readonly<Record<string, never>>;
   /** The YAML editor asks its menu to close it (handled by `hm-admin-menu`, not `hm-app`). */
   "hm-close-editor": Readonly<Record<string, never>>;
 }
@@ -49,6 +63,10 @@ declare global {
     "hm-set-house-mode": CustomEvent<PanelEvents["hm-set-house-mode"]>;
     "hm-set-vacation": CustomEvent<PanelEvents["hm-set-vacation"]>;
     "hm-clear-vacation": CustomEvent<PanelEvents["hm-clear-vacation"]>;
+    "hm-override-room": CustomEvent<PanelEvents["hm-override-room"]>;
+    "hm-turn-off-room": CustomEvent<PanelEvents["hm-turn-off-room"]>;
+    "hm-resume-room": CustomEvent<PanelEvents["hm-resume-room"]>;
+    "hm-close-quick-change": CustomEvent<PanelEvents["hm-close-quick-change"]>;
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
   }
 }

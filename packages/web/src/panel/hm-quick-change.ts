@@ -1,0 +1,543 @@
+import type { ApiError, OverrideRequest, PresetName, RoomView } from "@heatmaster/core";
+import { LitElement, css, html, nothing } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
+import { formatClockIn, formatSinceIn } from "../house-time.ts";
+import { translator } from "../i18n.ts";
+import type { Language, Translate } from "../i18n.ts";
+import { errorText, formatTemperature } from "../render.ts";
+import {
+  HOUR_MS,
+  defaultPick,
+  endRequest,
+  fitTarget,
+  nextTimeOfDay,
+  resolvedEnd,
+  stepTarget,
+} from "./end-choice.ts";
+import type { EndPick } from "./end-choice.ts";
+import { emit } from "./panel-events.ts";
+import { base } from "./theme.ts";
+
+type EndKind = EndPick["kind"];
+
+const PRESETS: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
+const END_KINDS: readonly EndKind[] = ["next_change", "hours", "until", "cancel"];
+const HOURS: readonly number[] = Array.from({ length: 24 }, (_, i) => i + 1);
+
+/** How often the shown end follows the clock while the sheet is open. */
+const TICK_MS = 15_000;
+
+/** The target a room's sheet opens with when the room has none. */
+const FALLBACK_TARGET = 20;
+
+/**
+ * The quick change: a sheet for one room with ± target (steps of 0.5 °C, within the room's
+ * limits), the presets, and when the change ends, showing the resolved end before Save. Also
+ * "Turn off" and "Resume schedule". Everything it holds is a draft: it is reset only when the sheet
+ * opens, so a state message never moves the person's target or end pick. A refusal of its calls is
+ * the store's `quick_change` error, shown here (`error`); `hm-app` closes the sheet on success.
+ */
+export class HmQuickChange extends LitElement {
+  static override properties = {
+    open: { attribute: false },
+    room: { attribute: false },
+    timeZone: { attribute: false },
+    error: { attribute: false },
+    language: { attribute: false },
+    clock: { attribute: false },
+    target: { state: true },
+    preset: { state: true },
+    endKind: { state: true },
+    hours: { state: true },
+    untilTime: { state: true },
+    endChanged: { state: true },
+    now: { state: true },
+  };
+
+  static override styles = [
+    base,
+    css`
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.35);
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        z-index: 10;
+      }
+      .sheet {
+        background: var(--hm-surface-2);
+        border: 1px solid var(--hm-border);
+        border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
+        box-shadow: var(--hm-shadow);
+        padding: var(--hm-space-4);
+        width: 420px;
+        max-width: 100%;
+        max-height: 100%;
+        overflow-y: auto;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-2);
+      }
+      @media (min-width: 600px) {
+        .backdrop {
+          align-items: center;
+        }
+        .sheet {
+          border-radius: var(--hm-radius-large);
+        }
+      }
+      .row,
+      .seg {
+        display: flex;
+        align-items: center;
+        gap: var(--hm-space-2);
+        flex-wrap: wrap;
+      }
+      .seg {
+        justify-content: center;
+      }
+      .head .close {
+        margin-left: auto;
+      }
+      h2 {
+        font-size: var(--hm-font-size-title);
+        font-weight: 500;
+        margin: 0;
+      }
+      .stepper {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: var(--hm-space-3) 0 var(--hm-space-1);
+      }
+      .stepper button {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        padding: 0;
+        font-size: 20px;
+      }
+      .value {
+        text-align: center;
+      }
+      .target {
+        font-size: 34px;
+        font-weight: 500;
+        line-height: 1.1;
+      }
+      .section {
+        color: var(--hm-text-secondary);
+        font-size: var(--hm-font-size-small);
+        margin-top: var(--hm-space-1);
+      }
+      button[aria-pressed="true"],
+      .save {
+        background: var(--hm-bg-accent);
+        color: var(--hm-text-accent);
+        border-color: var(--hm-text-accent);
+      }
+      .summary {
+        margin: var(--hm-space-2) 0;
+        padding: var(--hm-space-2) var(--hm-space-3);
+        border-radius: var(--hm-radius);
+        background: var(--hm-surface-1);
+      }
+      .error {
+        margin: 0;
+        color: var(--hm-text-danger);
+      }
+      .actions .save {
+        margin-left: auto;
+      }
+      p {
+        margin: 0;
+      }
+    `,
+  ];
+
+  declare open: boolean;
+  declare room: RoomView | undefined;
+  /** The house's time zone: the end is shown and "until a time" read in it. */
+  declare timeZone: string;
+  /** The last refusal of the sheet's calls (`quick_change` in the store), until one succeeds. */
+  declare error: ApiError | undefined;
+  declare language: Language;
+  /** The panel's clock, in epoch milliseconds. */
+  declare clock: () => number;
+  declare target: number;
+  /** The chosen preset; undefined while the person sets a target. */
+  declare preset: PresetName | undefined;
+  declare endKind: EndKind;
+  declare hours: number;
+  /** The "until a time" field, `HH:MM` in the house zone. */
+  declare untilTime: string;
+  /** Whether the person picked the end; until then it is the one the core gives by default. */
+  declare endChanged: boolean;
+  declare now: number;
+  /** The room the draft was made for. */
+  private draftRoomId: string | undefined = undefined;
+  private ticker: ReturnType<typeof setInterval> | undefined = undefined;
+
+  constructor() {
+    super();
+    this.open = false;
+    this.room = undefined;
+    this.timeZone = "UTC";
+    this.error = undefined;
+    this.language = "en";
+    this.clock = () => Date.now();
+    this.target = FALLBACK_TARGET;
+    this.preset = undefined;
+    this.endKind = "next_change";
+    this.hours = 2;
+    this.untilTime = "";
+    this.endChanged = false;
+    this.now = 0;
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    const room = this.open ? this.room : undefined;
+    if (room === undefined) {
+      this.draftRoomId = undefined;
+      this.stopTicking();
+      return;
+    }
+    if ((changed.has("open") && this.open) || room.roomId !== this.draftRoomId) this.reset(room);
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.stopTicking();
+  }
+
+  /** A new draft from the room, and a clock that keeps the shown end current. */
+  private reset(room: RoomView): void {
+    this.draftRoomId = room.roomId;
+    this.now = this.clock();
+    this.target = fitTarget(room.target ?? room.thermostat?.target ?? FALLBACK_TARGET, room);
+    this.preset = undefined;
+    this.endChanged = false;
+    const hour = Math.ceil(this.now / HOUR_MS) * HOUR_MS;
+    this.untilTime = formatClockIn(hour + HOUR_MS, this.timeZone);
+    this.hours = room.overrideDurationMs === undefined ? 2 : room.overrideDurationMs / HOUR_MS;
+    this.showEnd(defaultPick(room, undefined));
+    // A refusal from an earlier opening is not this draft's.
+    emit(this, "hm-dismiss-error", { key: "quick_change" });
+    this.stopTicking();
+    this.ticker = setInterval(() => {
+      this.now = this.clock();
+    }, TICK_MS);
+  }
+
+  private stopTicking(): void {
+    if (this.ticker !== undefined) clearInterval(this.ticker);
+    this.ticker = undefined;
+  }
+
+  /** Shows a pick the person did not make (the default end of the current choice). */
+  private showEnd(pick: EndPick): void {
+    this.endKind = pick.kind;
+    if (pick.kind === "hours") this.hours = pick.hours;
+  }
+
+  /** The end as picked; undefined while the time field holds no time. */
+  private pick(now: number): EndPick | undefined {
+    switch (this.endKind) {
+      case "hours":
+        return { kind: "hours", hours: this.hours };
+      case "until": {
+        const at = nextTimeOfDay(this.untilTime, now, this.timeZone);
+        return at === undefined ? undefined : { kind: "until", at };
+      }
+      case "next_change":
+      case "cancel":
+        return { kind: this.endKind };
+    }
+  }
+
+  private step(room: RoomView, delta: 1 | -1): void {
+    this.target = stepTarget(this.target, delta, room);
+    if (this.preset !== undefined && !this.endChanged) this.showEnd(defaultPick(room, undefined));
+    this.preset = undefined;
+  }
+
+  private choosePreset(room: RoomView, preset: PresetName): void {
+    this.preset = preset;
+    if (!this.endChanged) this.showEnd(defaultPick(room, preset));
+  }
+
+  private chooseEnd(kind: EndKind): void {
+    this.endKind = kind;
+    this.endChanged = true;
+  }
+
+  private readonly onHours = (event: Event): void => {
+    if (event.target instanceof HTMLSelectElement) {
+      this.hours = Number(event.target.value);
+      this.endChanged = true;
+    }
+  };
+
+  private readonly onUntil = (event: Event): void => {
+    if (event.target instanceof HTMLInputElement) {
+      this.untilTime = event.target.value;
+      this.endChanged = true;
+    }
+  };
+
+  /**
+   * A target always names its end, so the end shown is the one saved. A preset names it only when
+   * the person picked one, so Boost keeps its own duration and the others the room's default.
+   */
+  private save(room: RoomView): void {
+    this.now = this.clock();
+    const pick = this.pick(this.now);
+    if (pick === undefined) return;
+    let request: OverrideRequest;
+    if (this.preset === undefined) request = { target: this.target, end: endRequest(pick) };
+    else if (this.endChanged) request = { preset: this.preset, end: endRequest(pick) };
+    else request = { preset: this.preset };
+    emit(this, "hm-override-room", { roomId: room.roomId, request });
+  }
+
+  /** An off names its end only when the person picked one; else the room's default applies. */
+  private turnOff(room: RoomView): void {
+    this.now = this.clock();
+    const pick = this.endChanged ? this.pick(this.now) : undefined;
+    if (this.endChanged && pick === undefined) return;
+    emit(this, "hm-turn-off-room", {
+      roomId: room.roomId,
+      request: pick === undefined ? {} : { end: endRequest(pick) },
+    });
+  }
+
+  private readonly close = (): void => {
+    emit(this, "hm-close-quick-change", {});
+  };
+
+  private readonly onBackdrop = (event: Event): void => {
+    if (event.target === event.currentTarget) this.close();
+  };
+
+  private hoursText(hours: number): string {
+    return new Intl.NumberFormat(this.language, { maximumFractionDigits: 2 }).format(hours);
+  }
+
+  /** A refusal in words; the `until` of `override_until_invalid` is shown in the house zone. */
+  private errorText(error: ApiError, t: Translate): string {
+    const until = error.data.until;
+    const at = typeof until === "string" ? Date.parse(until) : Number.NaN;
+    if (error.code !== "override_until_invalid" || Number.isNaN(at)) return errorText(error, t);
+    return t("error.override_until_invalid", {
+      until: formatSinceIn(at, this.now, this.timeZone, this.language),
+    });
+  }
+
+  private summary(room: RoomView, pick: EndPick, t: Translate): string {
+    const what =
+      this.preset === undefined
+        ? formatTemperature(this.target, this.language)
+        : t(`panel.preset.${this.preset}`);
+    const end = resolvedEnd(pick, room, this.now);
+    if (end !== undefined) {
+      const at = formatSinceIn(end, this.now, this.timeZone, this.language);
+      return t("panel.quick.summary", { what, end: at });
+    }
+    return t(
+      pick.kind === "next_change" ? "panel.quick.summary_next" : "panel.quick.summary_open",
+      {
+        what,
+      },
+    );
+  }
+
+  private endFields(room: RoomView, t: Translate): TemplateResult | typeof nothing {
+    if (this.endKind === "hours") {
+      const hours = HOURS.includes(this.hours) ? HOURS : [this.hours, ...HOURS];
+      return html`<label class="row">
+        ${t("panel.quick.hours")}
+        <select class="hours" @change=${this.onHours}>
+          ${hours.map(
+            (n) =>
+              html`<option value=${String(n)} ?selected=${n === this.hours}>
+                ${this.hoursText(n)}
+              </option>`,
+          )}
+        </select>
+      </label>`;
+    }
+    if (this.endKind === "until") {
+      const cap = room.overrideMaxMs;
+      return html`<div class="row">
+        <label class="row">
+          ${t("panel.quick.at")}
+          <input type="time" class="until" .value=${live(this.untilTime)} @input=${this.onUntil} />
+        </label>
+        ${
+          cap === undefined
+            ? nothing
+            : html`<span class="muted">
+                ${t("panel.quick.at_most", { hours: this.hoursText(cap / HOUR_MS) })}
+              </span>`
+        }
+      </div>`;
+    }
+    return nothing;
+  }
+
+  private endLabel(kind: EndKind, t: Translate): string {
+    if (kind === "hours") return t("panel.quick.end.hours", { hours: this.hoursText(this.hours) });
+    return t(`panel.quick.end.${kind}`);
+  }
+
+  override render(): TemplateResult | typeof nothing {
+    const room = this.room;
+    if (!this.open || room === undefined) return nothing;
+    const t = translator(this.language);
+    const pick = this.pick(this.now);
+    const { minTemp, maxTemp } = room;
+    return html`
+      <div class="backdrop" @click=${this.onBackdrop}>
+        <div
+          class="sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-label=${t("panel.quick.title", { name: room.name })}
+        >
+          <div class="row head">
+            <h2>${room.name}</h2>
+            <span class="muted">
+              ${t("panel.quick.now", {
+                temperature: formatTemperature(room.currentTemperature, this.language),
+              })}
+            </span>
+            <button type="button" class="close" @click=${this.close}>
+              ${t("panel.quick.close")}
+            </button>
+          </div>
+          <div class="stepper">
+            <button
+              type="button"
+              class="lower"
+              aria-label=${t("panel.quick.lower")}
+              @click=${() => {
+                this.step(room, -1);
+              }}
+            >
+              −
+            </button>
+            <div class="value">
+              <div class="target">
+                ${
+                  this.preset === undefined
+                    ? formatTemperature(this.target, this.language)
+                    : t(`panel.preset.${this.preset}`)
+                }
+              </div>
+              ${
+                minTemp === undefined || maxTemp === undefined
+                  ? nothing
+                  : html`<div class="muted limits">
+                      ${t("panel.quick.limits", {
+                        min: formatTemperature(minTemp, this.language),
+                        max: formatTemperature(maxTemp, this.language),
+                      })}
+                    </div>`
+              }
+            </div>
+            <button
+              type="button"
+              class="raise"
+              aria-label=${t("panel.quick.raise")}
+              @click=${() => {
+                this.step(room, 1);
+              }}
+            >
+              +
+            </button>
+          </div>
+          <div class="seg presets" role="group" aria-label=${t("panel.quick.presets")}>
+            ${PRESETS.map(
+              (preset) =>
+                html`<button
+                  type="button"
+                  data-preset=${preset}
+                  aria-pressed=${this.preset === preset ? "true" : "false"}
+                  @click=${() => {
+                    this.choosePreset(room, preset);
+                  }}
+                >
+                  ${t(`panel.preset.${preset}`)}
+                </button>`,
+            )}
+          </div>
+          <div class="section">${t("panel.quick.ends")}</div>
+          <div class="seg ends" role="group" aria-label=${t("panel.quick.ends")}>
+            ${END_KINDS.map(
+              (kind) =>
+                html`<button
+                  type="button"
+                  data-end=${kind}
+                  aria-pressed=${this.endKind === kind ? "true" : "false"}
+                  @click=${() => {
+                    this.chooseEnd(kind);
+                  }}
+                >
+                  ${this.endLabel(kind, t)}
+                </button>`,
+            )}
+          </div>
+          ${this.endFields(room, t)}
+          ${pick === undefined ? nothing : html`<p class="summary">${this.summary(room, pick, t)}</p>`}
+          ${
+            this.error === undefined
+              ? nothing
+              : html`<p class="error" role="alert">${this.errorText(this.error, t)}</p>`
+          }
+          <div class="row actions">
+            <button
+              type="button"
+              class="off"
+              @click=${() => {
+                this.turnOff(room);
+              }}
+            >
+              ${t("panel.quick.off")}
+            </button>
+            <button
+              type="button"
+              class="resume"
+              @click=${() => {
+                emit(this, "hm-resume-room", { roomId: room.roomId });
+              }}
+            >
+              ${t("panel.quick.resume")}
+            </button>
+            <button
+              type="button"
+              class="save"
+              ?disabled=${pick === undefined}
+              @click=${() => {
+                this.save(room);
+              }}
+            >
+              ${t("panel.quick.save")}
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+}
+
+customElements.define("hm-quick-change", HmQuickChange);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hm-quick-change": HmQuickChange;
+  }
+}
