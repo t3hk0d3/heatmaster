@@ -20,6 +20,21 @@ export const HOUR_MS = 3_600_000;
  */
 export const BOOST_MS = 30 * 60_000;
 
+/**
+ * How far ahead an `until` may be when the room has no longest override: the core's
+ * `OVERRIDE_UNTIL_MAX_MS` (repeated for the same reason as `BOOST_MS`).
+ */
+export const UNTIL_MAX_MS = 7 * 24 * HOUR_MS;
+
+/**
+ * The end a pick resolves to: an instant (`at`); `none` when none is known before Save (until
+ * cancelled without a cap, or the next change when the core sent no `nextChangeEndAt`); or
+ * `too_late` for an `until` the core would refuse, with the longest it allows (`limitMs`).
+ */
+export type ResolvedEnd = Readonly<
+  { kind: "at"; at: number } | { kind: "none" } | { kind: "too_late"; limitMs: number }
+>;
+
 /** A quick change moves the target in steps of this many degrees. */
 export const TARGET_STEP = 0.5;
 
@@ -39,18 +54,33 @@ export function endRequest(pick: EndPick): EndRequest {
 
 /**
  * The end an override saved at `nowMs` with this pick would have, for the sheet to show before
- * Save; undefined: none. "Until the next change" is the core's own `nextChangeEndAt` (it holds
- * the lead before a change and the cap); the other picks are cut to `nowMs` plus the room's
- * longest override.
+ * Save. "Until the next change" is the core's own `nextChangeEndAt` (it holds the lead before a
+ * change and the cap). Hours and "until I cancel" are cut to `nowMs` plus the room's longest
+ * override, as the core cuts them. An `until` is never cut: one past the longest override (or past
+ * `UNTIL_MAX_MS` without one) is `too_late`, as the core refuses it.
  */
-export function resolvedEnd(pick: EndPick, room: RoomView, nowMs: number): number | undefined {
-  if (pick.kind === "next_change") return room.nextChangeEndAt;
-  let end: number | undefined;
-  if (pick.kind === "hours") end = nowMs + pick.hours * HOUR_MS;
-  else if (pick.kind === "until") end = pick.at;
-  if (room.overrideMaxMs === undefined) return end;
-  const capped = nowMs + room.overrideMaxMs;
-  return end === undefined ? capped : Math.min(end, capped);
+export function resolvedEnd(pick: EndPick, room: RoomView, nowMs: number): ResolvedEnd {
+  const cap = room.overrideMaxMs;
+  const capped = (end: number | undefined): ResolvedEnd => {
+    if (cap === undefined) return end === undefined ? { kind: "none" } : { kind: "at", at: end };
+    return { kind: "at", at: Math.min(end ?? Number.POSITIVE_INFINITY, nowMs + cap) };
+  };
+  switch (pick.kind) {
+    case "next_change":
+      return room.nextChangeEndAt === undefined
+        ? { kind: "none" }
+        : { kind: "at", at: room.nextChangeEndAt };
+    case "hours":
+      return capped(nowMs + pick.hours * HOUR_MS);
+    case "cancel":
+      return capped(undefined);
+    case "until": {
+      const limitMs = cap ?? UNTIL_MAX_MS;
+      return pick.at > nowMs + limitMs
+        ? { kind: "too_late", limitMs }
+        : { kind: "at", at: pick.at };
+    }
+  }
 }
 
 /**
@@ -92,6 +122,12 @@ export function nextTimeOfDay(time: string, nowMs: number, timeZone: string): nu
   const [year, month, day] = today.split("-").map(Number) as [number, number, number];
   const tomorrow = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
   return instantOf(`${tomorrow}T${time}`, timeZone);
+}
+
+/** Whether an `until` falls on `nowMs`'s day in the house zone, or on a later one. */
+export function untilDay(at: number, nowMs: number, timeZone: string): "today" | "tomorrow" {
+  const day = (ms: number): string => toLocalField(ms, timeZone).slice(0, 10);
+  return day(at) === day(nowMs) ? "today" : "tomorrow";
 }
 
 function instantOf(field: string, timeZone: string): number | undefined {

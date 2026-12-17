@@ -46,8 +46,8 @@ export type PanelHost = Readonly<{
  * The panel: the header, the status strip, the routed tab and the toast with the last action
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
  * actions. The routed pages (`hm-rooms`, `hm-room-page`) are elements registered by their own
- * modules; this one renders them by tag name. It also holds which room's quick change is open,
- * and closes it when its call succeeds.
+ * modules; this one renders them by tag name. It also holds which room's quick change is open and
+ * whether its call is in flight, and closes it when that call succeeds.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -55,6 +55,7 @@ export class HmApp extends LitElement {
     snapshot: { state: true },
     route: { state: true },
     quickChange: { state: true },
+    quickChangeBusy: { state: true },
   };
 
   static override styles = [
@@ -120,6 +121,8 @@ export class HmApp extends LitElement {
   declare route: Route;
   /** The room whose quick change is open; undefined: none is. */
   declare quickChange: string | undefined;
+  /** Whether a call of the quick change is in flight; another is not sent meanwhile. */
+  declare quickChangeBusy: boolean;
   private unsubscribe: readonly (() => void)[] = [];
 
   constructor() {
@@ -128,6 +131,7 @@ export class HmApp extends LitElement {
     this.snapshot = undefined;
     this.route = { tab: "rooms" };
     this.quickChange = undefined;
+    this.quickChangeBusy = false;
     this.addEventListener("hm-language", (event) => {
       this.panel?.store.setLanguage(event.detail.language);
     });
@@ -147,22 +151,25 @@ export class HmApp extends LitElement {
       this.panel?.hash.set(routeHash({ tab: "room", roomId: event.detail.roomId }));
     });
     this.addEventListener("hm-quick-change", (event) => {
+      if (this.quickChangeBusy) return;
+      // A refusal from an earlier opening is not the new draft's.
+      this.panel?.store.dismissError("quick_change");
       this.quickChange = event.detail.roomId;
     });
     this.addEventListener("hm-close-quick-change", () => {
-      this.quickChange = undefined;
+      if (!this.quickChangeBusy) this.quickChange = undefined;
     });
     this.addEventListener("hm-override-room", (event) => {
       const { roomId, request } = event.detail;
-      this.closeOnSuccess(roomId, this.panel?.store.override(roomId, request));
+      this.quickChangeCall(roomId, (store) => store.override(roomId, request));
     });
     this.addEventListener("hm-turn-off-room", (event) => {
       const { roomId, request } = event.detail;
-      this.closeOnSuccess(roomId, this.panel?.store.off(roomId, request));
+      this.quickChangeCall(roomId, (store) => store.off(roomId, request));
     });
     this.addEventListener("hm-resume-room", (event) => {
       const { roomId } = event.detail;
-      this.closeOnSuccess(roomId, this.panel?.store.resume(roomId));
+      this.quickChangeCall(roomId, (store) => store.resume(roomId));
     });
     this.addEventListener("hm-set-rooms-view", (event) => {
       this.panel?.store.setRoomsView(event.detail.view);
@@ -187,9 +194,16 @@ export class HmApp extends LitElement {
     });
   }
 
-  /** Closes the room's quick change once its call succeeds; a refusal keeps it open. */
-  private closeOnSuccess(roomId: string, pending: Promise<Result<void>> | undefined): void {
-    void pending?.then((result) => {
+  /**
+   * Makes one quick change call at a time: one asked for while another is in flight is dropped.
+   * Success closes the room's sheet; a refusal keeps it open with the store's error.
+   */
+  private quickChangeCall(roomId: string, run: (store: PanelStore) => Promise<Result<void>>): void {
+    const panel = this.panel;
+    if (panel === undefined || this.quickChangeBusy) return;
+    this.quickChangeBusy = true;
+    void run(panel.store).then((result) => {
+      this.quickChangeBusy = false;
       if (result.ok && this.quickChange === roomId) this.quickChange = undefined;
     });
   }
@@ -273,6 +287,7 @@ export class HmApp extends LitElement {
       .room=${room}
       .timeZone=${state.timeZone}
       .error=${snapshot.errors.get("quick_change")}
+      .busy=${this.quickChangeBusy}
       .language=${snapshot.language}
       .clock=${this.clock}
     ></hm-quick-change>`;

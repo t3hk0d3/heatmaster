@@ -1,7 +1,8 @@
 import type { RoomView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { fail, roomView, stateView } from "../../test/builders.ts";
+import type { Result } from "../api.ts";
+import { fail, ok, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
@@ -69,6 +70,10 @@ function summary(what: string, end: string): string {
   return en["panel.quick.summary"].replace("{what}", what).replace("{end}", end);
 }
 
+function disabled(element: HTMLElement): boolean {
+  return (element as HTMLButtonElement).disabled;
+}
+
 describe("hm-quick-change", () => {
   describe("open", () => {
     it("starts from the room's target and its default end rule", async () => {
@@ -81,6 +86,124 @@ describe("hm-quick-change", () => {
     it("shows the resolved end before Save", async () => {
       const { sheet } = await openSheet();
       expect(deepText(sheet(".summary"))).toBe(summary("21.0 °C", "17:00"));
+    });
+
+    describe("With a refusal from an earlier opening", () => {
+      it("shows no error", async () => {
+        const { app, press, isOpen } = await openSheet({
+          client: { override: vi.fn(() => Promise.resolve(fail("room_unknown"))) },
+        });
+        await press("button.save");
+        expect(maybe(app, "hm-quick-change", ".error")).toBeDefined();
+        await press("button.close");
+        find(app, "hm-rooms", "hm-room-card", "button.temperature").click();
+        await settled(app);
+        expect(isOpen()).toBe(true);
+        expect(maybe(app, "hm-quick-change", ".error")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("Until a time", () => {
+    describe("With 18:00 at 13:00", () => {
+      it("says today", async () => {
+        const { sheet, press, choose } = await openSheet();
+        await press('button[data-end="until"]');
+        await choose("input.until", "18:00", "input");
+        expect(deepText(sheet(".until-hint"))).toBe(en["panel.quick.today"]);
+      });
+    });
+
+    describe("With 08:00 at 13:00 and a 24 h cap", () => {
+      it("says tomorrow and at most 24 h", async () => {
+        const { sheet, press, choose } = await openSheet({
+          state: house(living({ overrideMaxMs: 24 * HOUR })),
+        });
+        await press('button[data-end="until"]');
+        await choose("input.until", "08:00", "input");
+        expect(deepText(sheet(".until-hint"))).toBe(
+          `${en["panel.quick.tomorrow"]} · ${en["panel.quick.at_most"].replace("{hours}", "24")}`,
+        );
+      });
+    });
+
+    describe("With 18:00 and a 2 h cap at 13:00", () => {
+      const capped = { state: house(living({ overrideMaxMs: 2 * HOUR })) };
+
+      it("shows the at-most message", async () => {
+        const { sheet, press, choose } = await openSheet(capped);
+        await press('button[data-end="until"]');
+        await choose("input.until", "18:00", "input");
+        expect(deepText(sheet(".too-late"))).toBe(
+          en["panel.quick.too_late"].replace("{hours}", "2"),
+        );
+      });
+
+      it("disables Save and shows no end", async () => {
+        const { app, sheet, press, choose } = await openSheet(capped);
+        await press('button[data-end="until"]');
+        await choose("input.until", "18:00", "input");
+        expect(disabled(sheet("button.save"))).toBe(true);
+        expect(maybe(app, "hm-quick-change", ".summary")).toBeUndefined();
+      });
+
+      it("leaves Turn off enabled (an off is not capped)", async () => {
+        const { sheet, press, choose } = await openSheet(capped);
+        await press('button[data-end="until"]');
+        await choose("input.until", "18:00", "input");
+        expect(disabled(sheet("button.off"))).toBe(false);
+      });
+    });
+
+    describe("With the field emptied", () => {
+      it("disables Save and Turn off", async () => {
+        const { sheet, press, choose } = await openSheet();
+        await press('button[data-end="until"]');
+        await choose("input.until", "", "input");
+        expect(disabled(sheet("button.save"))).toBe(true);
+        expect(disabled(sheet("button.off"))).toBe(true);
+      });
+    });
+  });
+
+  describe("a call in flight", () => {
+    function held() {
+      let answer: (result: Result<void>) => void = () => undefined;
+      const override = vi.fn(
+        () =>
+          new Promise<Result<void>>((resolve) => {
+            answer = resolve;
+          }),
+      );
+      return {
+        override,
+        answer: (result: Result<void>) => {
+          answer(result);
+        },
+      };
+    }
+
+    it("disables Save, Turn off and Close", async () => {
+      const call = held();
+      const { sheet, press } = await openSheet({ client: { override: call.override } });
+      await press("button.save");
+      expect(disabled(sheet("button.save"))).toBe(true);
+      expect(disabled(sheet("button.off"))).toBe(true);
+      expect(disabled(sheet("button.close"))).toBe(true);
+    });
+
+    it("sends one request for a double tap", async () => {
+      const call = held();
+      const { app, client, sheet, isOpen } = await openSheet({
+        client: { override: call.override },
+      });
+      sheet("button.save").click();
+      sheet("button.save").click();
+      await settled(app);
+      expect(client.override).toHaveBeenCalledTimes(1);
+      call.answer(ok(undefined));
+      await settled(app);
+      expect(isOpen()).toBe(false);
     });
   });
 

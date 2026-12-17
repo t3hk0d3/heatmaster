@@ -7,6 +7,7 @@ import {
   nextTimeOfDay,
   resolvedEnd,
   stepTarget,
+  untilDay,
 } from "./end-choice.ts";
 
 const HOUR = 3_600_000;
@@ -22,54 +23,92 @@ describe("end-choice", () => {
     describe("With next_change and nextChangeEndAt 17:10", () => {
       it("gives 17:10", () => {
         const room = roomView({ nextChangeAt: local(17), nextChangeEndAt: local(17, 10) });
-        expect(resolvedEnd({ kind: "next_change" }, room, local(10))).toBe(local(17, 10));
+        expect(resolvedEnd({ kind: "next_change" }, room, local(10))).toEqual({
+          kind: "at",
+          at: local(17, 10),
+        });
       });
     });
 
     describe("With next_change and no nextChangeEndAt", () => {
-      it("gives undefined", () => {
-        expect(resolvedEnd({ kind: "next_change" }, roomView(), local(10))).toBeUndefined();
+      it("gives none", () => {
+        expect(resolvedEnd({ kind: "next_change" }, roomView(), local(10))).toEqual({
+          kind: "none",
+        });
       });
     });
 
     describe("With hours 3 at 10:00", () => {
       it("gives 13:00", () => {
-        expect(resolvedEnd({ kind: "hours", hours: 3 }, roomView(), local(10))).toBe(local(13));
+        expect(resolvedEnd({ kind: "hours", hours: 3 }, roomView(), local(10))).toEqual({
+          kind: "at",
+          at: local(13),
+        });
       });
     });
 
     describe("With hours 12 and overrideMaxMs 6 h at 10:00", () => {
       it("gives 16:00", () => {
         const room = roomView({ overrideMaxMs: 6 * HOUR });
-        expect(resolvedEnd({ kind: "hours", hours: 12 }, room, local(10))).toBe(local(16));
+        expect(resolvedEnd({ kind: "hours", hours: 12 }, room, local(10))).toEqual({
+          kind: "at",
+          at: local(16),
+        });
       });
     });
 
     describe("With until 18:00 at 10:00", () => {
       it("gives 18:00", () => {
-        expect(resolvedEnd({ kind: "until", at: local(18) }, roomView(), local(10))).toBe(
-          local(18),
-        );
+        expect(resolvedEnd({ kind: "until", at: local(18) }, roomView(), local(10))).toEqual({
+          kind: "at",
+          at: local(18),
+        });
+      });
+    });
+
+    describe("With until 16:00 and a 6 h cap at 10:00", () => {
+      it("gives 16:00", () => {
+        const room = roomView({ overrideMaxMs: 6 * HOUR });
+        expect(resolvedEnd({ kind: "until", at: local(16) }, room, local(10))).toEqual({
+          kind: "at",
+          at: local(16),
+        });
       });
     });
 
     describe("With until 18:00 and a 6 h cap at 10:00", () => {
-      it("gives 16:00", () => {
+      it("reports it too late, at most 6 h", () => {
         const room = roomView({ overrideMaxMs: 6 * HOUR });
-        expect(resolvedEnd({ kind: "until", at: local(18) }, room, local(10))).toBe(local(16));
+        expect(resolvedEnd({ kind: "until", at: local(18) }, room, local(10))).toEqual({
+          kind: "too_late",
+          limitMs: 6 * HOUR,
+        });
+      });
+    });
+
+    describe("With until 8 days ahead and no cap", () => {
+      it("reports it too late, at most 7 days", () => {
+        const at = local(10) + 8 * 24 * HOUR;
+        expect(resolvedEnd({ kind: "until", at }, roomView(), local(10))).toEqual({
+          kind: "too_late",
+          limitMs: 7 * 24 * HOUR,
+        });
       });
     });
 
     describe("With cancel and no cap", () => {
-      it("gives undefined", () => {
-        expect(resolvedEnd({ kind: "cancel" }, roomView(), local(10))).toBeUndefined();
+      it("gives none", () => {
+        expect(resolvedEnd({ kind: "cancel" }, roomView(), local(10))).toEqual({ kind: "none" });
       });
     });
 
     describe("With cancel and a 6 h cap at 10:00", () => {
       it("gives 16:00", () => {
         const room = roomView({ overrideMaxMs: 6 * HOUR });
-        expect(resolvedEnd({ kind: "cancel" }, room, local(10))).toBe(local(16));
+        expect(resolvedEnd({ kind: "cancel" }, room, local(10))).toEqual({
+          kind: "at",
+          at: local(16),
+        });
       });
     });
   });
@@ -205,6 +244,20 @@ describe("end-choice", () => {
     describe("With an empty field", () => {
       it("gives undefined", () => {
         expect(nextTimeOfDay("", local(10), ZONE)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("untilDay", () => {
+    describe("With 18:00 at 10:00", () => {
+      it("gives today", () => {
+        expect(untilDay(local(18), local(10), ZONE)).toBe("today");
+      });
+    });
+
+    describe("With 08:00 the next day at 10:00", () => {
+      it("gives tomorrow", () => {
+        expect(untilDay(local(8) + 24 * HOUR, local(10), ZONE)).toBe("tomorrow");
       });
     });
   });

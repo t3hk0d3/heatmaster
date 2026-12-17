@@ -14,8 +14,9 @@ import {
   nextTimeOfDay,
   resolvedEnd,
   stepTarget,
+  untilDay,
 } from "./end-choice.ts";
-import type { EndPick } from "./end-choice.ts";
+import type { EndPick, ResolvedEnd } from "./end-choice.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
 
@@ -36,7 +37,8 @@ const FALLBACK_TARGET = 20;
  * limits), the presets, and when the change ends, showing the resolved end before Save. Also
  * "Turn off" and "Resume schedule". Everything it holds is a draft: it is reset only when the sheet
  * opens, so a state message never moves the person's target or end pick. A refusal of its calls is
- * the store's `quick_change` error, shown here (`error`); `hm-app` closes the sheet on success.
+ * the store's `quick_change` error, shown here (`error`). `hm-app` clears that error when it opens
+ * the sheet, marks a call in flight (`busy`) and closes the sheet on success.
  */
 export class HmQuickChange extends LitElement {
   static override properties = {
@@ -44,6 +46,7 @@ export class HmQuickChange extends LitElement {
     room: { attribute: false },
     timeZone: { attribute: false },
     error: { attribute: false },
+    busy: { attribute: false },
     language: { attribute: false },
     clock: { attribute: false },
     target: { state: true },
@@ -165,6 +168,8 @@ export class HmQuickChange extends LitElement {
   declare timeZone: string;
   /** The last refusal of the sheet's calls (`quick_change` in the store), until one succeeds. */
   declare error: ApiError | undefined;
+  /** Whether one of the sheet's calls is in flight: no other is sent and it cannot be closed. */
+  declare busy: boolean;
   declare language: Language;
   /** The panel's clock, in epoch milliseconds. */
   declare clock: () => number;
@@ -188,6 +193,7 @@ export class HmQuickChange extends LitElement {
     this.room = undefined;
     this.timeZone = "UTC";
     this.error = undefined;
+    this.busy = false;
     this.language = "en";
     this.clock = () => Date.now();
     this.target = FALLBACK_TARGET;
@@ -225,8 +231,6 @@ export class HmQuickChange extends LitElement {
     this.untilTime = formatClockIn(hour + HOUR_MS, this.timeZone);
     this.hours = room.overrideDurationMs === undefined ? 2 : room.overrideDurationMs / HOUR_MS;
     this.showEnd(defaultPick(room, undefined));
-    // A refusal from an earlier opening is not this draft's.
-    emit(this, "hm-dismiss-error", { key: "quick_change" });
     this.stopTicking();
     this.ticker = setInterval(() => {
       this.now = this.clock();
@@ -294,9 +298,10 @@ export class HmQuickChange extends LitElement {
    * the person picked one, so Boost keeps its own duration and the others the room's default.
    */
   private save(room: RoomView): void {
+    if (this.busy) return;
     this.now = this.clock();
     const pick = this.pick(this.now);
-    if (pick === undefined) return;
+    if (pick === undefined || resolvedEnd(pick, room, this.now).kind === "too_late") return;
     let request: OverrideRequest;
     if (this.preset === undefined) request = { target: this.target, end: endRequest(pick) };
     else if (this.endChanged) request = { preset: this.preset, end: endRequest(pick) };
@@ -304,8 +309,12 @@ export class HmQuickChange extends LitElement {
     emit(this, "hm-override-room", { roomId: room.roomId, request });
   }
 
-  /** An off names its end only when the person picked one; else the room's default applies. */
+  /**
+   * An off names its end only when the person picked one; else the room's default applies. An off
+   * is not cut by the longest override, so an `until` the override could not have is fine here.
+   */
   private turnOff(room: RoomView): void {
+    if (this.busy) return;
     this.now = this.clock();
     const pick = this.endChanged ? this.pick(this.now) : undefined;
     if (this.endChanged && pick === undefined) return;
@@ -315,7 +324,12 @@ export class HmQuickChange extends LitElement {
     });
   }
 
+  private resume(room: RoomView): void {
+    if (!this.busy) emit(this, "hm-resume-room", { roomId: room.roomId });
+  }
+
   private readonly close = (): void => {
+    if (this.busy) return;
     emit(this, "hm-close-quick-change", {});
   };
 
@@ -337,22 +351,19 @@ export class HmQuickChange extends LitElement {
     });
   }
 
-  private summary(room: RoomView, pick: EndPick, t: Translate): string {
+  /** What Save does: the target or preset and its resolved end (an off's end is not cut). */
+  private summary(pick: EndPick, end: ResolvedEnd, t: Translate): string {
     const what =
       this.preset === undefined
         ? formatTemperature(this.target, this.language)
         : t(`panel.preset.${this.preset}`);
-    const end = resolvedEnd(pick, room, this.now);
-    if (end !== undefined) {
-      const at = formatSinceIn(end, this.now, this.timeZone, this.language);
+    if (end.kind === "at") {
+      const at = formatSinceIn(end.at, this.now, this.timeZone, this.language);
       return t("panel.quick.summary", { what, end: at });
     }
-    return t(
-      pick.kind === "next_change" ? "panel.quick.summary_next" : "panel.quick.summary_open",
-      {
-        what,
-      },
-    );
+    const key =
+      pick.kind === "next_change" ? "panel.quick.summary_next" : "panel.quick.summary_open";
+    return t(key, { what });
   }
 
   private endFields(room: RoomView, t: Translate): TemplateResult | typeof nothing {
@@ -372,21 +383,38 @@ export class HmQuickChange extends LitElement {
     }
     if (this.endKind === "until") {
       const cap = room.overrideMaxMs;
+      const at = nextTimeOfDay(this.untilTime, this.now, this.timeZone);
+      const hint = [
+        ...(at === undefined ? [] : [t(`panel.quick.${untilDay(at, this.now, this.timeZone)}`)]),
+        ...(cap === undefined
+          ? []
+          : [t("panel.quick.at_most", { hours: this.hoursText(cap / HOUR_MS) })]),
+      ];
       return html`<div class="row">
         <label class="row">
           ${t("panel.quick.at")}
           <input type="time" class="until" .value=${live(this.untilTime)} @input=${this.onUntil} />
         </label>
-        ${
-          cap === undefined
-            ? nothing
-            : html`<span class="muted">
-                ${t("panel.quick.at_most", { hours: this.hoursText(cap / HOUR_MS) })}
-              </span>`
-        }
+        ${hint.length === 0 ? nothing : html`<span class="muted until-hint">${hint.join(" · ")}</span>`}
       </div>`;
     }
     return nothing;
+  }
+
+  /** The resolved end as what Save does, or why Save cannot make it. */
+  private endNote(
+    room: RoomView,
+    pick: EndPick | undefined,
+    t: Translate,
+  ): TemplateResult | typeof nothing {
+    if (pick === undefined) return nothing;
+    const end = resolvedEnd(pick, room, this.now);
+    if (end.kind === "too_late") {
+      return html`<p class="error too-late" role="alert">
+        ${t("panel.quick.too_late", { hours: this.hoursText(end.limitMs / HOUR_MS) })}
+      </p>`;
+    }
+    return html`<p class="summary">${this.summary(pick, end, t)}</p>`;
   }
 
   private endLabel(kind: EndKind, t: Translate): string {
@@ -399,6 +427,7 @@ export class HmQuickChange extends LitElement {
     if (!this.open || room === undefined) return nothing;
     const t = translator(this.language);
     const pick = this.pick(this.now);
+    const tooLate = pick !== undefined && resolvedEnd(pick, room, this.now).kind === "too_late";
     const { minTemp, maxTemp } = room;
     return html`
       <div class="backdrop" @click=${this.onBackdrop}>
@@ -415,7 +444,7 @@ export class HmQuickChange extends LitElement {
                 temperature: formatTemperature(room.currentTemperature, this.language),
               })}
             </span>
-            <button type="button" class="close" @click=${this.close}>
+            <button type="button" class="close" ?disabled=${this.busy} @click=${this.close}>
               ${t("panel.quick.close")}
             </button>
           </div>
@@ -491,8 +520,7 @@ export class HmQuickChange extends LitElement {
                 </button>`,
             )}
           </div>
-          ${this.endFields(room, t)}
-          ${pick === undefined ? nothing : html`<p class="summary">${this.summary(room, pick, t)}</p>`}
+          ${this.endFields(room, t)} ${this.endNote(room, pick, t)}
           ${
             this.error === undefined
               ? nothing
@@ -502,6 +530,7 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="off"
+              ?disabled=${this.busy || pick === undefined}
               @click=${() => {
                 this.turnOff(room);
               }}
@@ -511,8 +540,9 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="resume"
+              ?disabled=${this.busy}
               @click=${() => {
-                emit(this, "hm-resume-room", { roomId: room.roomId });
+                this.resume(room);
               }}
             >
               ${t("panel.quick.resume")}
@@ -520,7 +550,7 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="save"
-              ?disabled=${pick === undefined}
+              ?disabled=${this.busy || pick === undefined || tooLate}
               @click=${() => {
                 this.save(room);
               }}
