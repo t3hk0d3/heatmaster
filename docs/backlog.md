@@ -14,8 +14,8 @@ Known follow-ups left after plans 1 and 2 (0.2.0). None blocks daily use. Each l
   the page does not offer Forget; its snapshot also says `supported: true` next to `valve_unsupported`.
 - **YAML export.** Strings like `0o17` are written unquoted and a YAML 1.2 import reads them as numbers (it fails loudly
   as `config_invalid`). Double-quote every string on export.
-- **Page names.** Problems about sensors, unused entries and `schedule_in_use` show raw ids; the server should send
-  names.
+- **Page names.** Problems about sensor labels, unused entries and `schedule_in_use` may still show raw ids; the server
+  should send names.
 - **Forget transient.** After a stranded valve is forgotten, one tick still sees it in its room as pending
   (`valve_not_observed`) before the membership drops it.
 - **TRVZB timer mode for timed overrides, see M10.** The TRVZB's own timer (`temporary_mode_select: timer`) holds a
@@ -35,8 +35,6 @@ Known follow-ups left after 0.4.0.
 - **P-own exclusion is sticky.** The simulator's P-own leaves out a valve that changed rooms while a write to it was
   unconfirmed, for the rest of the run; a valve removed and re-added to the same room with a write in flight is not
   covered. The behaviour itself is a known limit (README).
-- **Contact friendly names on the page.** `StateView` carries no entity names, so contacts show as entity ids.
-  Send names.
 - **Window writes have no pacing priority** (up to 30 minutes with an empty bucket). Give freeze protection a token first.
 - **Drop rule tuned on one room.** Check other rooms' sensors (0.2 °C steps, only on a change) and adjust defaults.
 - **Notices.** A pre-`try` failure in a notice is swallowed silently; no test for a stalled dismiss, the `stay` text,
@@ -233,6 +231,21 @@ Known follow-ups left after 0.9.0.
   (`heatmaster/system/problems/all`) names the fix code; nothing acts on it yet.
 - **Envelope-level unknown keys are still accepted** (for example `config.json` `{data, extra}`), as before 0.10.
   Decide later whether "readers stay strict" covers the envelopes.
+
+## Web panel (plan 5a, 0.11.0)
+
+- **Configurable roles.** The two roles are fixed (password listener and Home Assistant administrators are admin,
+  everyone else is family). Let the config say who is admin or which routes family may use.
+- **Dev-profile property counterexample on `main`:** `properties.test.ts` "an arrival reaches every valve's mode
+  and setpoint..." fails with seed 1779643787. Predates the panel; propose it as its own fix.
+- **Core-sent Boost end and the 7-day until limit.** The page copies `BOOST_MS` and `UNTIL_MAX_MS`; send them in the
+  view instead.
+- **Preset temperatures on `RoomView`.** The sketch shows "Comfort 20°"; the panel has no value to show.
+- **Room setup for own presets, heat network and heat request.** Not in `RoomView`; admin-only through the config
+  for now.
+- **Conflict view and Add room.** The conflict view's "Keep theirs / Use mine" and Add room's "Schedule" select are
+  in the sketch and not built.
+- **Valve `reads`** shows "external" while the valve reports `remote_source_offline`.
 
 ## Docs
 

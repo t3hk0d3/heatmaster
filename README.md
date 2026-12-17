@@ -15,6 +15,8 @@ is off unless a schedule opts in, and a warm spell in Autumn/Spring turns heatin
 [Seasons](#seasons)). Since 0.7.0 it can hold each room's child lock (see [Child lock](#child-lock)). Since 0.8.0 it decides
 when the house needs heat and can switch one or more heat sources (see
 [Heat demand and heat networks](#heat-demand-and-heat-networks)).
+Since 0.11.0 the page is a panel for the whole household: everyone can read it and change a room's
+temperature, and administrators set the rooms up (see [The web panel](#the-web-panel)).
 Every problem it detects is shown on its page and as Home Assistant entities. It runs as a Home
 Assistant app (add-on) or as a plain container.
 
@@ -27,12 +29,12 @@ page says why.
 
 ## Install as an app
 
-1. Home Assistant with Supervisor 2026.08.0 or newer, and the Mosquitto broker app installed and
+1. Home Assistant with Supervisor 2026.10.4 or newer, and the Mosquitto broker app installed and
    started.
 2. Add this repository to the app store: `https://github.com/t3hk0d3/heatmaster`.
 3. Install Heatmaster and start it.
-4. Open "Heatmaster" in the sidebar. Only administrators can open it: the Supervisor refuses the
-   ingress of an app with `panel_admin` to every other user.
+4. Open "Heatmaster" in the sidebar. Every Home Assistant user can open it; what a user may change
+   depends on their role, see [The web panel](#the-web-panel).
 
 The app takes the broker's address and login from the Supervisor, and reaches Home Assistant
 through the Supervisor's proxy. Its two options, the Zigbee2MQTT base topic and the MQTT discovery
@@ -63,6 +65,87 @@ is refused. The link is also required to manage any room: see
 and Home Assistant refuses label writes from a token whose user is not an administrator. With any
 other token rooms still work, but every label write fails and a problem says so. The app gets an
 administrator's rights from the Supervisor; only a plain container needs this care.
+
+## The web panel
+
+Since 0.11.0 the page is a panel. It is the app's sidebar entry in Home Assistant, and port 8080 of a
+plain container. The earlier page is kept as the **Classic page** (`classic.html`, from the panel's
+admin menu) until the panel has all its tabs; 0.11.0 ships the Rooms tab, and the others follow in
+0.12 to 0.14.
+
+### Who can do what
+
+There are two roles. Every request has one:
+
+- **Admin.** A visitor of the password listener (port 8080, with `UI_USER` and `UI_PASSWORD_HASH`),
+  and a Home Assistant user who is an administrator and opens the panel through the sidebar. The
+  Supervisor tells the app who the user is, but not reliably which group they are in, so the app asks
+  Home Assistant for its user list, finds the user by id, and keeps the answer for 10 minutes. The
+  `X-Remote-User-Groups` header is never trusted.
+- **Family.** Every other Home Assistant user who opens the sidebar entry. Also an administrator when
+  Home Assistant cannot be reached or does not list them: the app fails closed.
+
+A family member can open the panel and see every room, and can change what a household changes day to
+day: a room's temperature (set, boost, off, resume the schedule, its room options), the house mode and
+the vacation range, the season, the house child lock, and "Stop writing" (anyone can start the hold,
+only an admin can end it). The parts that change the setup are admin-only and shown locked: room
+setup, adding a room or a valve, the YAML editor and the config, releasing and forgetting valves,
+arming a heat network, resync, diagnostics and restoring originals. Roles are fixed in 0.11.0;
+making them configurable is planned.
+
+### The Rooms tab
+
+- **Rooms** as cards or tiles, each with its temperature, target, state ("Following the schedule",
+  "Set to 21 °C until 18:00") and its problems. "Set house mode" forces Home, Away or Vacation.
+- **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
+  its sensors, with those that are "left out"; its contacts; its options; and the house child lock.
+- **The quick change sheet.** Pick a target or a preset, and when it ends (the next schedule change,
+  a time span, a time of day, or until cancelled), or turn the room off or resume the schedule.
+- **Room setup** (admin): the override limits, the longest override, whether the room follows the house
+  modes, its sensors and its contacts, picked from Home Assistant's entities.
+- **Add room** (admin): pick a Home Assistant area, or create one. **Add valve** (admin) puts a valve
+  into a room.
+- **The admin menu** (admin): the YAML editor, releasing a valve's writes, diagnostics and the Classic
+  page.
+
+### Room settings added in 0.11.0
+
+All are optional keys of a room entry in the config; the panel's room setup writes them.
+
+- `limits: { min_c, max_c }`: the lowest and highest target an override may have, each 4 to 35 °C in
+  steps of 0.5, with `min_c` at most `max_c` (`limits_invalid` otherwise). A target outside them is held
+  to them, whoever asks: the panel, the room's climate entity or the API. The limits must lie inside the
+  range of the room's valves (`limits_outside_valves` otherwise). Presets are not held to the limits,
+  only to the valves' range, and `heat` in the climate entity uses the limits.
+- `override_max_h`: the longest an override may last, in whole hours from 1 to 168. Also a key of
+  `settings`; a room without one takes the house value, and with neither there is no cap. It caps an
+  override, never `off`, and counts from when the override started.
+- `house_modes`: `follow` (the default) or `ignore`. A room that ignores them stays on its own
+  schedule while the house is Away or Vacation. It is always written to the config.
+- `contacts[].role`: `window` (the default) or `inner_door`. An inner door is shown on the room but
+  never opens a window and raises no problem. It is always written.
+
+```yaml
+settings:
+  override_max_h: 24
+rooms:
+  bedroom:
+    limits:
+      min_c: 16
+      max_c: 24
+    override_max_h: 8
+    house_modes: ignore
+    contacts:
+      - ref: ha:binary_sensor.bedroom_window_contact
+        role: window
+      - ref: ha:binary_sensor.bedroom_door_contact
+        role: inner_door
+```
+
+An override may also end **at a time**: the API takes `"end": {"rule": "timer", "until": "<ISO
+instant>"}` (an instant with `Z` or an offset, and no `durationMs`), and the room runs a timer to it. A
+time that is not after now, or is past the room's longest override, is refused
+(`override_until_invalid`).
 
 ## Rooms come from Home Assistant
 
@@ -152,11 +235,12 @@ those of the config, for the house and per room; an override may name one or giv
   optional `"end": {"rule": "timer", "durationMs": 3600000}`; `DELETE /api/rooms/<id>/override`
   returns the room to its schedule; `POST /api/rooms/<id>/off` turns it off (it takes `end` too).
   `durationMs` is whole minutes in milliseconds, 15 minutes to 24 hours.
-- **The page.** Each room shows its state ("Following the schedule", "Set to 21 °C until the next
-  schedule change", "Off until …"), where the change was made, and a "Resume schedule" button.
+- **The panel** (see [The web panel](#the-web-panel)). Each room shows its state ("Following the
+  schedule", "Set to 21 °C until the next schedule change", "Off until …") and where the change was
+  made. The quick change sheet sets a target or a preset with an end, turns the room off, or resumes
+  the schedule.
 
-A change made in one place shows in all the others. The page can only resume the schedule; it does
-not set a target.
+A change made in one place shows in all the others.
 
 ### The climate entity and the two selects
 
@@ -298,7 +382,9 @@ revived. A room whose thermostat is `off` gets no window writes; its opening is 
 - **Contacts.** A room lists window contacts, which are `binary_sensor` entities of Home Assistant:
   `on` is open, `off` is closed, anything else is unknown. Any open contact opens the window; all
   contacts closed closes it. A contact may be listed in more than one room. Names do not tell a window
-  from a door, so only list the ones you want; an internal door is simply not listed.
+  from a door, so each listed contact has a `role`: `window` (the default) or `inner_door`. An inner
+  door is shown on the room page, never opens a window and raises no problem; it is for a door you
+  want to see but not act on.
 - **A fast fall of the temperature**, for a window opened too little for its contact to notice (or a
   room with no contact). Each of the room's temperature sensors is watched on its own, and any one
   can trigger. On a new reading of a fresh sensor, Heatmaster looks at the highest value that sensor
@@ -425,13 +511,15 @@ rooms:
   bedroom:
     contacts:
       - ref: ha:binary_sensor.bedroom_window_contact
+        role: window
     window:
       temperature:
         drop_c: 0.6
 ```
 
 At most 16 contacts per room. Contacts are set in the config editor, or with the label
-`heatmaster_window_sensor` (see [Labels](#labels)). The page names a contact by its entity id for now.
+`heatmaster_window_sensor` (see [Labels](#labels)); a contact set by the label has the role `window`. The panel names a contact
+by its Home Assistant name.
 
 ### In Home Assistant and on the page
 
@@ -835,6 +923,9 @@ rule. When a window or season hold ends during Away, the room goes to its Away h
 change heats the room as the thermostat says, until its own end rule ends it, and then the mode holds
 again) or `ignore` (the change is put back after the 10 s settle, and the status says it was dropped).
 It mirrors `season_off.manual_change`.
+
+A room may also leave the house modes altogether with `house_modes: ignore` on its entry: it then
+follows its own schedule whatever the house is (see [The web panel](#the-web-panel)).
 
 ### Forcing a mode
 
@@ -1332,6 +1423,8 @@ are not pushed again. A restart of Heatmaster itself shows nothing again.
 - **`valve_battery_low`.** A managed valve's battery below 20 % is a `warning`, below 10 % an `error`. The
   warning clears at 22 %, an error falls to the warning at 12 %, so a reading near the edge does not flap.
   No reading, no problem.
+- **`contact_battery_low`** (0.11.0). The same for the battery of a room's contact, in the same bands
+  (below 20 % a `warning`, below 10 % an `error`; clear at 22 % and 12 %).
 - **`valve_off_schedule`** (`warning`). A TRVZB on its schedule does not show the point that came in
   force, within 5 minutes, at least twice within a day. It tells you the valve's own week or clock is not
   reliable; Heatmaster's correction (see "A TRVZB in `auto` off its week") already moves the valve. It
@@ -1682,6 +1775,19 @@ leave` to keep it as it is.
   The contract is additive: a consumer ignores fields, kinds and fix codes it does not know. The existing
   `heatmaster/system/problems` attributes topic (50 entries and `more`) is unchanged. The MQTT command that
   carries out a fix comes later, with that companion.
+
+## Upgrading to 0.11.0
+
+- **Every Home Assistant user can open the sidebar entry.** Before, only administrators could; the
+  `panel_admin` option is gone from the app. What a user may change depends on the role, see
+  [The web panel](#the-web-panel). **Supervisor 2026.10.4 or newer** is needed.
+- **The page is a panel.** The earlier page stays at `classic.html` (the admin menu has a link) until
+  the panel has all its tabs, in 0.12 to 0.14.
+- **New room keys,** all optional: `limits`, `override_max_h` (also under `settings`), `house_modes`
+  and a `role` on each contact. The saved config writes `house_modes` and each contact's `role` in full,
+  so an older build reads the file with unknown keys and refuses it: **a downgrade to 0.10.x needs the
+  app's backup restored.** Take a backup before upgrading.
+- New problem: `contact_battery_low`.
 
 ## Pending valves
 
