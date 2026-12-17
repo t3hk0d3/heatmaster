@@ -1,24 +1,30 @@
-import type { ContactView, ProblemView } from "@heatmaster/core";
+import type { ContactRole, ContactView, ProblemView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
+import type { SetupContact } from "./config-form.ts";
 import { LOCK_ICON } from "./icons.ts";
+import { emit } from "./panel-events.ts";
 import { badges, base } from "./theme.ts";
 
 const DASH = "–";
 
+const ROLES: readonly ContactRole[] = ["window", "inner_door"];
+
 /**
  * A room's window and door contacts, one row each: name, open or closed, battery and role. An open
  * window carries the window badge; an inner door is only shown, open or not. A battery that has a
- * `contact_battery_low` problem is coloured by its severity. Read-only here; `locked` shows that
- * only an admin may change them.
+ * `contact_battery_low` problem is coloured by its severity. Read-only unless the room setup gives
+ * its `draft`: then the rows are the draft's, each with its role and Remove, and "Add contact" asks
+ * for the picker. `locked` shows that only an admin may change them.
  */
 export class HmRoomContacts extends LitElement {
   static override properties = {
     contacts: { attribute: false },
     problems: { attribute: false },
     locked: { attribute: false },
+    draft: { attribute: false },
     language: { attribute: false },
   };
 
@@ -61,8 +67,15 @@ export class HmRoomContacts extends LitElement {
       .battery.critical {
         color: var(--hm-text-danger);
       }
+      .editing .row {
+        grid-template-columns: minmax(0, 1.4fr) 120px 64px minmax(0, 1.6fr) auto;
+      }
+      .add-row {
+        margin-top: var(--hm-space-2);
+      }
       @media (max-width: 600px) {
-        .row {
+        .row,
+        .editing .row {
           grid-template-columns: 1fr auto auto;
         }
         .role {
@@ -76,6 +89,8 @@ export class HmRoomContacts extends LitElement {
   /** The house's problems; a contact's `contact_battery_low` marks its battery. */
   declare problems: readonly ProblemView[];
   declare locked: boolean;
+  /** The room setup's contacts, while an admin edits them; undefined: read-only. */
+  declare draft: readonly SetupContact[] | undefined;
   declare language: Language;
 
   constructor() {
@@ -83,6 +98,7 @@ export class HmRoomContacts extends LitElement {
     this.contacts = [];
     this.problems = [];
     this.locked = true;
+    this.draft = undefined;
     this.language = "en";
   }
 
@@ -93,28 +109,102 @@ export class HmRoomContacts extends LitElement {
     return low?.severity ?? "muted";
   }
 
-  private row(contact: ContactView, t: Translate): TemplateResult {
+  /** Name, state and battery: what the house knows of the contact. */
+  private live(contact: ContactView, t: Translate): TemplateResult {
     const state =
       contact.open === undefined
         ? DASH
         : t(contact.open ? "panel.contacts.open" : "panel.contacts.closed");
     const windowOpen = contact.open === true && contact.role === "window";
-    return html`<div class="row contact">
-      <span class="name">${contact.name}</span>
+    return html`<span class="name">${contact.name}</span>
       <span class="opening">
         <span class="state">${state}</span>
         ${windowOpen ? html`<span class="badge window">${t("panel.badge.window")}</span>` : nothing}
       </span>
       <span class="battery ${this.batteryClass(contact)}">
         ${contact.battery === undefined ? DASH : t("panel.percent", { n: contact.battery })}
-      </span>
+      </span>`;
+  }
+
+  private row(contact: ContactView, t: Translate): TemplateResult {
+    return html`<div class="row contact">
+      ${this.live(contact, t)}
       <span class="role muted">${t(`panel.contacts.role.${contact.role}`)}</span>
     </div>`;
   }
 
+  private edited(contacts: readonly SetupContact[]): void {
+    emit(this, "hm-edit-contacts", { contacts });
+  }
+
+  /** A row of the draft: a contact the room does not have yet shows its entity id. */
+  private draftRow(
+    entry: SetupContact,
+    draft: readonly SetupContact[],
+    t: Translate,
+  ): TemplateResult {
+    const name = entry.ref.replace(/^ha:/, "");
+    const live = this.contacts.find((contact) => contact.ref === entry.ref) ?? {
+      ref: entry.ref,
+      name,
+      role: entry.role,
+    };
+    const onRole = (event: Event): void => {
+      const select = event.target;
+      if (!(select instanceof HTMLSelectElement)) return;
+      const role = ROLES.find((candidate) => candidate === select.value);
+      if (role === undefined) return;
+      this.edited(draft.map((item) => (item.ref === entry.ref ? { ...item, role } : item)));
+    };
+    return html`<div class="row contact">
+      ${this.live(live, t)}
+      <select
+        class="role"
+        aria-label=${t("panel.contacts.role_of", { name: live.name })}
+        @change=${onRole}
+      >
+        ${ROLES.map(
+          (role) =>
+            html`<option value=${role} ?selected=${role === entry.role}>
+              ${t(`panel.contacts.role.${role}`)}
+            </option>`,
+        )}
+      </select>
+      <button
+        type="button"
+        class="remove"
+        aria-label=${t("panel.contacts.remove", { name: live.name })}
+        @click=${() => {
+          this.edited(draft.filter((item) => item.ref !== entry.ref));
+        }}
+      >
+        ×
+      </button>
+    </div>`;
+  }
+
+  private editing(draft: readonly SetupContact[], t: Translate): TemplateResult {
+    return html`<div class="editing">
+      <h3><span>${t("panel.contacts.title")}</span></h3>
+      ${draft.map((entry) => this.draftRow(entry, draft, t))}
+      <div class="add-row">
+        <button
+          type="button"
+          class="add"
+          @click=${() => {
+            emit(this, "hm-open-picker", { kind: "contact" });
+          }}
+        >
+          + ${t("panel.contacts.add")}
+        </button>
+      </div>
+    </div>`;
+  }
+
   override render(): TemplateResult | typeof nothing {
-    if (this.contacts.length === 0) return nothing;
     const t = translator(this.language);
+    if (this.draft !== undefined) return this.editing(this.draft, t);
+    if (this.contacts.length === 0) return nothing;
     return html`<h3>
         <span>${t("panel.contacts.title")}</span>
         ${

@@ -1,7 +1,9 @@
 import type {
   ApiError,
+  AreaView,
   ConfigView,
   ContactView,
+  EntityView,
   HeatNetworkView,
   HeatRequestView,
   HouseHoldView,
@@ -12,6 +14,7 @@ import type {
   SeasonView,
   SensorView,
   StateView,
+  UnassignedValveView,
   ValveView,
   WindowSettingsView,
 } from "@heatmaster/core";
@@ -129,6 +132,26 @@ export function windowSettingsView(over: Partial<WindowSettingsView> = {}): Wind
 
 export function valveView(over: Partial<ValveView> = {}): ValveView {
   return { valveId: "z2m:0x00124b0012345678", name: "Hall valve", supported: true, ...over };
+}
+
+export function unassignedView(over: Partial<UnassignedValveView> = {}): UnassignedValveView {
+  return {
+    valveId: "z2m:0x00124b00aabbccdd",
+    name: "0x00124b00aabbccdd",
+    observed: true,
+    liveness: "live",
+    values: {},
+    reason: "no_area",
+    ...over,
+  };
+}
+
+export function entityView(over: Partial<EntityView> = {}): EntityView {
+  return { entityId: "sensor.bookshelf", name: "Bookshelf", ...over };
+}
+
+export function areaView(over: Partial<AreaView> = {}): AreaView {
+  return { areaId: "pantry", name: "Pantry", ignored: false, ...over };
 }
 
 export function problemView(over: Partial<ProblemView> = {}): ProblemView {

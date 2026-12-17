@@ -3,8 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ClientMocks } from "../../test/builders.ts";
-import { apiError, fail, fakeClient, ok, stateView } from "../../test/builders.ts";
-import { createStore, lastError, roomChoiceKey } from "./store.ts";
+import {
+  apiError,
+  areaView,
+  configView,
+  entityView,
+  fail,
+  fakeClient,
+  ok,
+  stateView,
+} from "../../test/builders.ts";
+import { createStore, entityListKey, lastError, roomChoiceKey, roomSetupKey } from "./store.ts";
 import type { ActionKey } from "./store.ts";
 
 async function settle(): Promise<void> {
@@ -230,6 +239,100 @@ describe("store", () => {
         await store.houseChildLock("always");
         expect(client.houseChildLock).toHaveBeenCalledWith("always");
         expect(store.snapshot.errors.get("house_child_lock")).toEqual(apiError("store_locked"));
+      });
+    });
+  });
+
+  describe("loadEntities", () => {
+    describe("With an answer", () => {
+      it("keeps the list in the snapshot under its filter", async () => {
+        const entities = [entityView()];
+        const { store, client } = setup(
+          fakeClient({ entities: vi.fn(() => Promise.resolve(ok({ entities }))) }),
+        );
+        const filter = { domain: "sensor", deviceClass: ["temperature"] };
+        store.loadEntities(filter);
+        expect(store.snapshot.entities.get(entityListKey(filter))).toEqual({ kind: "loading" });
+        await settle();
+        expect(client.entities).toHaveBeenCalledWith(filter);
+        expect(store.snapshot.entities.get(entityListKey(filter))).toEqual({
+          kind: "loaded",
+          value: entities,
+        });
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("keeps the failure in the snapshot", async () => {
+        const { store } = setup(
+          fakeClient({ entities: vi.fn(() => Promise.resolve(fail("ha_link_missing"))) }),
+        );
+        store.loadEntities({ domain: "sensor" });
+        await settle();
+        expect(store.snapshot.entities.get(entityListKey({ domain: "sensor" }))).toEqual({
+          kind: "failed",
+          error: apiError("ha_link_missing"),
+        });
+      });
+    });
+  });
+
+  describe("loadAreas", () => {
+    describe("With an answer", () => {
+      it("keeps the areas in the snapshot", async () => {
+        const areas = [areaView()];
+        const { store } = setup(fakeClient({ areas: vi.fn(() => Promise.resolve(ok({ areas }))) }));
+        store.loadAreas();
+        await settle();
+        expect(store.snapshot.areas).toEqual({ kind: "loaded", value: areas });
+      });
+    });
+  });
+
+  describe("saveConfig", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under its key, out of the toast", async () => {
+        const { store } = setup(
+          fakeClient({ apply: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
+        );
+        const key = roomSetupKey("living");
+        const outcome = await store.saveConfig(key, configView(), {
+          paths: [["rooms"]],
+          change: (raw) => raw,
+        });
+        expect(outcome).toEqual({ kind: "refused", error: apiError("store_locked") });
+        expect(store.snapshot.errors.get(key)).toEqual(apiError("store_locked"));
+        expect(lastError(store.snapshot.errors)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("addRoom", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under add_room, out of the toast", async () => {
+        const { store, client } = setup(
+          fakeClient({ addRoom: vi.fn(() => Promise.resolve(fail("valve_not_unassigned"))) }),
+        );
+        await store.addRoom({ valveId: "z2m:0x01", name: "Workshop" });
+        expect(client.addRoom).toHaveBeenCalledWith({ valveId: "z2m:0x01", name: "Workshop" });
+        expect(store.snapshot.errors.get("add_room")).toEqual(apiError("valve_not_unassigned"));
+        expect(lastError(store.snapshot.errors)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("resync", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under resync for the toast", async () => {
+        const { store, client } = setup(
+          fakeClient({ resync: vi.fn(() => Promise.resolve(fail("ha_link_missing"))) }),
+        );
+        await store.resync("living");
+        expect(client.resync).toHaveBeenCalledWith("living");
+        expect(lastError(store.snapshot.errors)).toEqual({
+          key: "resync",
+          error: apiError("ha_link_missing"),
+        });
       });
     });
   });

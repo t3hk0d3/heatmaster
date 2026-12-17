@@ -6951,7 +6951,7 @@ describe("runtime", () => {
     describe("With the HA link up", () => {
       it("lists the matching entities with their area's name", async () => {
         const ha = createStubHaLink();
-        ha.setAreas([{ areaId: "hall", name: "Hall" }]);
+        ha.setAreas([{ areaId: "hall", name: "Hall", ignored: false }]);
         ha.setEntities([
           {
             entityId: "binary_sensor.hall_window",
@@ -7016,9 +7016,9 @@ describe("runtime", () => {
     describe("With the HA link up", () => {
       it("lists Home Assistant's areas", async () => {
         const ha = createStubHaLink();
-        ha.setAreas([{ areaId: "hall", name: "Hall" }]);
+        ha.setAreas([{ areaId: "hall", name: "Hall", ignored: false }]);
         const rig = await boot({ seed: managedSeed([A]), ha });
-        expect(rig.rt.areas()).toEqual([{ areaId: "hall", name: "Hall" }]);
+        expect(rig.rt.areas()).toEqual([{ areaId: "hall", name: "Hall", ignored: false }]);
       });
     });
 
@@ -7038,7 +7038,7 @@ describe("runtime", () => {
       ...house,
       valveAreas: new Map([...house.valveAreas, [B, null]]),
     };
-    ha.setAreas([{ areaId: "living", name: "Area living" }]);
+    ha.setAreas([{ areaId: "living", name: "Area living", ignored: false }]);
     const rig = await boot({
       devices: [trvzb(A), trvzb(B)],
       seed: managedSeed([A]),
@@ -7125,8 +7125,8 @@ describe("runtime", () => {
       it("assigns the valve to that area and creates none", async () => {
         const rig = await withUnassigned();
         rig.ha?.setAreas([
-          { areaId: "living", name: "Area living" },
-          { areaId: "study", name: "Study" },
+          { areaId: "living", name: "Area living", ignored: false },
+          { areaId: "study", name: "Study", ignored: false },
         ]);
         await rig.rt.addRoom({ areaId: "study" }, B);
         expect(rig.ha?.createdAreas()).toEqual([]);
@@ -7185,7 +7185,7 @@ describe("runtime", () => {
           data: { code: "timeout", areaId: "study" },
         });
         expect(ha.createdAreas()).toEqual(["Study"]);
-        expect(ha.areas()).toContainEqual({ areaId: "study", name: "Study" });
+        expect(ha.areas()).toContainEqual({ areaId: "study", name: "Study", ignored: false });
       });
     });
   });

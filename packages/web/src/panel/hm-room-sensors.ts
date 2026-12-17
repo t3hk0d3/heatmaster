@@ -5,7 +5,9 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import { formatAge } from "./age.ts";
+import type { SetupSensor } from "./config-form.ts";
 import { LOCK_ICON } from "./icons.ts";
+import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
 
 const DASH = "–";
@@ -13,13 +15,16 @@ const DASH = "–";
 /**
  * A room's temperature sensors with the room's temperature in the title, one row each: name and
  * entity, value, weight, when it was last seen, and "left out" when the room's temperature does
- * not count it. Read-only here; `locked` shows that only an admin may change them.
+ * not count it. Read-only unless the room setup gives its `draft`: then the rows are the draft's,
+ * each with its weight and Remove, and "Add sensor" asks for the picker. `locked` shows that only
+ * an admin may change them.
  */
 export class HmRoomSensors extends LitElement {
   static override properties = {
     sensors: { attribute: false },
     temperature: { attribute: false },
     locked: { attribute: false },
+    draft: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
   };
@@ -57,6 +62,24 @@ export class HmRoomSensors extends LitElement {
       .left .value {
         color: var(--hm-text-muted);
       }
+      .editing .row {
+        grid-template-columns: minmax(0, 1.5fr) 72px 120px 96px minmax(0, 1fr) auto;
+      }
+      .weight-field {
+        display: flex;
+        align-items: center;
+        gap: var(--hm-space-1);
+      }
+      .weight-field input {
+        width: 4.5em;
+      }
+      .add-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--hm-space-2);
+        margin-top: var(--hm-space-2);
+      }
       @media (max-width: 600px) {
         .row {
           grid-template-columns: 1fr 1fr;
@@ -72,6 +95,8 @@ export class HmRoomSensors extends LitElement {
   /** The room's temperature, shown in the title; undefined: not known. */
   declare temperature: number | undefined;
   declare locked: boolean;
+  /** The room setup's sensors, while an admin edits them; undefined: read-only. */
+  declare draft: readonly SetupSensor[] | undefined;
   declare language: Language;
   declare nowMs: number;
 
@@ -80,6 +105,7 @@ export class HmRoomSensors extends LitElement {
     this.sensors = [];
     this.temperature = undefined;
     this.locked = true;
+    this.draft = undefined;
     this.language = "en";
     this.nowMs = 0;
   }
@@ -107,9 +133,95 @@ export class HmRoomSensors extends LitElement {
     </div>`;
   }
 
+  private edited(sensors: readonly SetupSensor[]): void {
+    emit(this, "hm-edit-sensors", { sensors });
+  }
+
+  /** A row of the draft: the live values of the sensor when the room already counts it. */
+  private draftRow(
+    entry: SetupSensor,
+    draft: readonly SetupSensor[],
+    t: Translate,
+  ): TemplateResult {
+    const live = this.sensors.find((sensor) => sensor.ref === entry.ref);
+    const name = live?.name ?? entry.ref.replace(/^ha:/, "");
+    const onWeight = (event: Event): void => {
+      if (!(event.target instanceof HTMLInputElement)) return;
+      const weight = Number(event.target.value);
+      if (event.target.value === "" || !Number.isFinite(weight)) return;
+      this.edited(draft.map((item) => (item.ref === entry.ref ? { ...item, weight } : item)));
+    };
+    return html`<div class="row sensor ${live?.leftOut === true ? "left" : ""}">
+      <div>
+        <div class="name">${name}</div>
+        <div class="ref muted">${entry.ref.replace(/^ha:/, "")}</div>
+      </div>
+      <span class="value">
+        ${live?.celsius === undefined ? DASH : formatTemperature(live.celsius, this.language)}
+      </span>
+      <label class="weight-field muted">
+        ${t("panel.sensors.weight_label")}
+        <input
+          type="number"
+          class="weight"
+          min="0.5"
+          max="10"
+          step="0.5"
+          .value=${String(entry.weight)}
+          aria-label=${t("panel.sensors.weight_of", { name })}
+          @change=${onWeight}
+        />
+      </label>
+      <span class="age muted">
+        ${live?.seenAt === undefined ? DASH : formatAge(live.seenAt, this.nowMs, this.language)}
+      </span>
+      <span>
+        ${
+          live?.leftOut === true
+            ? html`<span class="left-out chip warning">${t("panel.sensors.left_out")}</span>`
+            : nothing
+        }
+      </span>
+      <button
+        type="button"
+        class="remove"
+        aria-label=${t("panel.sensors.remove", { name })}
+        @click=${() => {
+          this.edited(draft.filter((item) => item.ref !== entry.ref));
+        }}
+      >
+        ×
+      </button>
+    </div>`;
+  }
+
+  private editing(draft: readonly SetupSensor[], t: Translate): TemplateResult {
+    return html`<div class="editing">
+      <h3>
+        <span>
+          ${t("panel.sensors.title")} · ${formatTemperature(this.temperature, this.language)}
+        </span>
+      </h3>
+      ${draft.map((entry) => this.draftRow(entry, draft, t))}
+      <div class="add-row">
+        <button
+          type="button"
+          class="add"
+          @click=${() => {
+            emit(this, "hm-open-picker", { kind: "sensor" });
+          }}
+        >
+          + ${t("panel.sensors.add")}
+        </button>
+        <span class="muted">${t("panel.sensors.label_hint")}</span>
+      </div>
+    </div>`;
+  }
+
   override render(): TemplateResult | typeof nothing {
-    if (this.sensors.length === 0) return nothing;
     const t = translator(this.language);
+    if (this.draft !== undefined) return this.editing(this.draft, t);
+    if (this.sensors.length === 0) return nothing;
     return html`<h3>
         <span>
           ${t("panel.sensors.title")} · ${formatTemperature(this.temperature, this.language)}

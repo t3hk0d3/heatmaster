@@ -1,4 +1,4 @@
-import type { StateView } from "@heatmaster/core";
+import type { ApiError, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import type { Result } from "../api.ts";
@@ -6,6 +6,9 @@ import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
 import type { Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import type { EditOutcome } from "./config-form.ts";
+import "./hm-add-room.ts";
+import "./hm-add-valve.ts";
 import "./hm-header.ts";
 import "./hm-quick-change.ts";
 import "./hm-room-page.ts";
@@ -26,13 +29,15 @@ export type HashPort = Readonly<{
   onChange(listener: () => void): () => void;
 }>;
 
-const NOT_STARTED: Result<never> = {
-  ok: false,
-  status: 0,
-  error: { code: "not_started", message: "", data: {} },
-};
+const NOT_STARTED_ERROR: ApiError = { code: "not_started", message: "", data: {} };
+
+const NOT_STARTED: Result<never> = { ok: false, status: 0, error: NOT_STARTED_ERROR };
 
 export type PanelDeps = AppDeps & Readonly<{ hash: HashPort; nowMs(): number }>;
+
+/** The open Add room or Add valve dialog. */
+export type OpenDialog =
+  Readonly<{ kind: "add_room" }> | Readonly<{ kind: "add_valve"; roomId: string }>;
 
 /** What `hm-app` works with; `mountPanel` sets it before the element is connected. */
 export type PanelHost = Readonly<{
@@ -47,8 +52,8 @@ export type PanelHost = Readonly<{
  * The panel: the header, the status strip, the routed tab and the toast with the last action
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
  * actions. It renders the routed page: the Rooms tab (`hm-rooms`) or a room's page
- * (`hm-room-page`). It also holds which room's quick change is open and whether its call is in
- * flight, and closes it when that call succeeds.
+ * (`hm-room-page`). It also holds which room's quick change is open, and which of Add room and
+ * Add valve is, with whether their calls are in flight, and closes each when its call succeeds.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -57,6 +62,8 @@ export class HmApp extends LitElement {
     route: { state: true },
     quickChange: { state: true },
     quickChangeBusy: { state: true },
+    dialog: { state: true },
+    dialogBusy: { state: true },
   };
 
   static override styles = [
@@ -124,6 +131,9 @@ export class HmApp extends LitElement {
   declare quickChange: string | undefined;
   /** Whether a call of the quick change is in flight; another is not sent meanwhile. */
   declare quickChangeBusy: boolean;
+  declare dialog: OpenDialog | undefined;
+  /** Whether the open dialog's call is in flight; another is not sent meanwhile. */
+  declare dialogBusy: boolean;
   private unsubscribe: readonly (() => void)[] = [];
 
   constructor() {
@@ -133,6 +143,8 @@ export class HmApp extends LitElement {
     this.route = { tab: "rooms" };
     this.quickChange = undefined;
     this.quickChangeBusy = false;
+    this.dialog = undefined;
+    this.dialogBusy = false;
     this.addEventListener("hm-language", (event) => {
       this.panel?.store.setLanguage(event.detail.language);
     });
@@ -198,6 +210,63 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-apply-config", (event) => {
       void this.call((store) => store.applyConfig(event.detail.request)).then(event.detail.done);
+    });
+    this.addEventListener("hm-save-config", (event) => {
+      const { key, base, edit, done } = event.detail;
+      const store = this.panel?.store;
+      const outcome: Promise<EditOutcome> =
+        store === undefined
+          ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR })
+          : store.saveConfig(key, base, edit);
+      void outcome.then(done);
+    });
+    this.addEventListener("hm-load-entities", (event) => {
+      this.panel?.store.loadEntities(event.detail.filter);
+    });
+    this.addEventListener("hm-load-areas", () => {
+      this.panel?.store.loadAreas();
+    });
+    this.addEventListener("hm-resync-room", (event) => {
+      void this.panel?.store.resync(event.detail.roomId);
+    });
+    this.addEventListener("hm-open-add-room", () => {
+      this.openDialog({ kind: "add_room" });
+    });
+    this.addEventListener("hm-open-add-valve", (event) => {
+      this.openDialog({ kind: "add_valve", roomId: event.detail.roomId });
+    });
+    this.addEventListener("hm-close-dialog", () => {
+      if (!this.dialogBusy) this.dialog = undefined;
+    });
+    this.addEventListener("hm-add-room", (event) => {
+      const { request } = event.detail;
+      this.dialogCall((store) => store.addRoom(request));
+    });
+    this.addEventListener("hm-add-valve", (event) => {
+      const { roomId, valveId } = event.detail;
+      this.dialogCall((store) => store.addValve(roomId, valveId));
+    });
+  }
+
+  private openDialog(dialog: OpenDialog): void {
+    if (this.dialogBusy) return;
+    // A refusal from an earlier opening is not the new draft's.
+    this.panel?.store.dismissError(dialog.kind);
+    this.dialog = dialog;
+  }
+
+  /**
+   * Makes one call of the open dialog at a time. Success closes the dialog; a refusal keeps it
+   * open with the store's error.
+   */
+  private dialogCall(run: (store: PanelStore) => Promise<Result<void>>): void {
+    const panel = this.panel;
+    const dialog = this.dialog;
+    if (panel === undefined || dialog === undefined || this.dialogBusy) return;
+    this.dialogBusy = true;
+    void run(panel.store).then((result) => {
+      this.dialogBusy = false;
+      if (result.ok && this.dialog === dialog) this.dialog = undefined;
     });
   }
 
@@ -282,6 +351,7 @@ export class HmApp extends LitElement {
       .state=${state}
       .me=${snapshot.me}
       .errors=${snapshot.errors}
+      .entities=${snapshot.entities}
       .language=${snapshot.language}
       .nowMs=${snapshot.nowMs}
     ></hm-room-page>`;
@@ -299,6 +369,30 @@ export class HmApp extends LitElement {
       .language=${snapshot.language}
       .clock=${this.clock}
     ></hm-quick-change>`;
+  }
+
+  /** Add room and Add valve; each is hidden while it is not the open dialog. */
+  private dialogs(snapshot: PanelSnapshot, state: StateView): TemplateResult {
+    const dialog = this.dialog;
+    const roomId = dialog?.kind === "add_valve" ? dialog.roomId : undefined;
+    const room = state.rooms.find((candidate) => candidate.roomId === roomId);
+    return html`<hm-add-room
+        .open=${dialog?.kind === "add_room"}
+        .areas=${snapshot.areas}
+        .rooms=${state.rooms}
+        .unassigned=${state.unassigned}
+        .error=${snapshot.errors.get("add_room")}
+        .busy=${this.dialogBusy}
+        .language=${snapshot.language}
+      ></hm-add-room>
+      <hm-add-valve
+        .open=${room !== undefined}
+        .room=${room}
+        .unassigned=${state.unassigned}
+        .error=${snapshot.errors.get("add_valve")}
+        .busy=${this.dialogBusy}
+        .language=${snapshot.language}
+      ></hm-add-valve>`;
   }
 
   private readonly clock = (): number => this.panel?.nowMs() ?? Date.now();
@@ -359,7 +453,7 @@ export class HmApp extends LitElement {
         ${this.page(snapshot, t)}
       </div>
       ${state === undefined ? nothing : this.quickChangeSheet(snapshot, state)}
-      ${this.toast(snapshot, t)}`;
+      ${state === undefined ? nothing : this.dialogs(snapshot, state)} ${this.toast(snapshot, t)}`;
   }
 }
 

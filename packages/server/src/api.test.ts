@@ -1813,10 +1813,12 @@ describe("api", () => {
     describe("With the HA link up", () => {
       it("answers the runtime's list", async () => {
         const { app, stub: runtime } = await rig();
-        runtime.areas.mockReturnValue([{ areaId: "hall", name: "Hall" }]);
+        runtime.areas.mockReturnValue([{ areaId: "hall", name: "Hall", ignored: false }]);
         const response = await app.inject({ method: "GET", url: "/api/ha/areas" });
         expect(response.statusCode).toBe(200);
-        expect(response.json()).toEqual({ areas: [{ areaId: "hall", name: "Hall" }] });
+        expect(response.json()).toEqual({
+          areas: [{ areaId: "hall", name: "Hall", ignored: false }],
+        });
       });
     });
 

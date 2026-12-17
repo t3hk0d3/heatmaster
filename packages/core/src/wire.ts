@@ -484,8 +484,8 @@ export type EntityView = Readonly<{
 /** `GET /api/ha/entities`: sorted by name. */
 export type EntitiesView = Readonly<{ entities: readonly EntityView[] }>;
 
-/** One Home Assistant area. */
-export type AreaView = Readonly<{ areaId: string; name: string }>;
+/** One Home Assistant area; `ignored` says it carries the label `heatmaster_ignore`. */
+export type AreaView = Readonly<{ areaId: string; name: string; ignored: boolean }>;
 
 /** `GET /api/ha/areas`: sorted by name. */
 export type AreasView = Readonly<{ areas: readonly AreaView[] }>;
@@ -494,7 +494,9 @@ export type AreasView = Readonly<{ areas: readonly AreaView[] }>;
  * Body of `POST /api/rooms`: the unassigned valve and exactly one of `areaId` (an area Home
  * Assistant has) and `name` (of an area to create).
  */
-export type AddRoomRequest = Readonly<{ valveId: string; areaId?: string; name?: string }>;
+export type AddRoomRequest =
+  | Readonly<{ valveId: string; areaId: string; name?: never }>
+  | Readonly<{ valveId: string; name: string; areaId?: never }>;
 
 /** Body of `POST /api/rooms/:id/valves`: the unassigned valve. */
 export type AddValveRequest = Readonly<{ valveId: string }>;

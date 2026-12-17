@@ -1,0 +1,46 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "../api.ts";
+import { configView, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
+import { find, maybe, settled } from "../../test/dom.ts";
+import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+
+afterEach(unmountPanels);
+
+const SPARE = "z2m:0x00124b00aabbccdd";
+
+async function openAddValve() {
+  const panel = await mountTestPanel({
+    me: { role: "admin" },
+    hash: "#/rooms/living",
+    state: stateView({
+      rooms: [roomView({ roomId: "living", name: "Living room" })],
+      unassigned: [unassignedView({ valveId: SPARE, name: "Spare valve" })],
+    }),
+    client: { config: vi.fn<ApiClient["config"]>(() => Promise.resolve(ok(configView()))) },
+  });
+  find(panel.app, "hm-room-page", "hm-room-setup", "button.add-valve").click();
+  await settled(panel.app);
+  return { ...panel, dialog: find(panel.app, "hm-add-valve") };
+}
+
+describe("hm-add-valve", () => {
+  describe("With an unassigned valve chosen", () => {
+    it("calls addValve with the room id", async () => {
+      const { dialog, client } = await openAddValve();
+      find(dialog, `input.valve[value="${SPARE}"]`).click();
+      await settled(dialog);
+      find(dialog, "button.add").click();
+      await settled(dialog);
+      expect(client.addValve).toHaveBeenCalledWith("living", SPARE);
+    });
+
+    it("closes the dialog", async () => {
+      const { app, dialog } = await openAddValve();
+      find(dialog, `input.valve[value="${SPARE}"]`).click();
+      await settled(dialog);
+      find(dialog, "button.add").click();
+      await settled(dialog);
+      expect(maybe(app, "hm-add-valve", '[role="dialog"]')).toBeUndefined();
+    });
+  });
+});

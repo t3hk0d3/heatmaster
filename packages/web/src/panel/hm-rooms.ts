@@ -297,7 +297,16 @@ export class HmRooms extends LitElement {
       </div>
       ${this.houseOpen ? this.housePanel(t) : nothing} ${this.roomList(state, t)}
       <div class="add">
-        <button type="button" class="add-room" ?disabled=${!admin}>${t("panel.rooms.add")}</button>
+        <button
+          type="button"
+          class="add-room"
+          ?disabled=${!admin}
+          @click=${() => {
+            emit(this, "hm-open-add-room", {});
+          }}
+        >
+          ${t("panel.rooms.add")}
+        </button>
         ${
           admin
             ? html`<span class="muted">${t("panel.rooms.add_hint")}</span>`

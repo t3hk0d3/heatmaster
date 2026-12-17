@@ -1,4 +1,5 @@
 import type {
+  AddRoomRequest,
   ApplyRequest,
   ChildLockPolicy,
   ConfigView,
@@ -8,8 +9,15 @@ import type {
   PlanView,
   RoomChoiceRequest,
 } from "@heatmaster/core";
-import type { Result } from "../api.ts";
+import type { EntityFilter, Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
+import type {
+  ConfigBase,
+  ConfigEdit,
+  EditOutcome,
+  SetupContact,
+  SetupSensor,
+} from "./config-form.ts";
 import type { Route } from "./router.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
 
@@ -18,7 +26,8 @@ export type Done<T> = (result: Result<T>) => void;
 
 /**
  * Every intent an element reports, by event name, with its detail. Elements emit them with
- * `emit`; `hm-app` turns each into a store action (the YAML editor's `done` gets the result).
+ * `emit`; `hm-app` turns each into a store action (the YAML editor's `done` gets the result), but
+ * for the few an element handles for its children, as noted.
  */
 export interface PanelEvents {
   "hm-language": Readonly<{ language: Language }>;
@@ -51,6 +60,37 @@ export interface PanelEvents {
   "hm-house-child-lock": Readonly<{ policy: ChildLockPolicy }>;
   /** The YAML editor asks its menu to close it (handled by `hm-admin-menu`, not `hm-app`). */
   "hm-close-editor": Readonly<Record<string, never>>;
+  /**
+   * A form saves its edit on the base it opened with; `done` gets the outcome (a refusal is also
+   * kept under `key`), and a changed-elsewhere outcome gives the form its new base.
+   */
+  "hm-save-config": Readonly<{
+    key: ActionKey;
+    base: ConfigBase;
+    edit: ConfigEdit;
+    done: (outcome: EditOutcome) => void;
+  }>;
+  /** A picker reads the entities that fit its filter into the store. */
+  "hm-load-entities": Readonly<{ filter: EntityFilter }>;
+  /** Add room reads Home Assistant's areas into the store. */
+  "hm-load-areas": Readonly<Record<string, never>>;
+  "hm-open-add-room": Readonly<Record<string, never>>;
+  "hm-add-room": Readonly<{ request: AddRoomRequest }>;
+  "hm-open-add-valve": Readonly<{ roomId: string }>;
+  "hm-add-valve": Readonly<{ roomId: string; valveId: string }>;
+  /** Closes the open Add room or Add valve dialog. */
+  "hm-close-dialog": Readonly<Record<string, never>>;
+  "hm-resync-room": Readonly<{ roomId: string }>;
+  /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
+  "hm-edit-sensors": Readonly<{ sensors: readonly SetupSensor[] }>;
+  /** The contacts list changes the room setup's contacts (handled by `hm-room-setup`). */
+  "hm-edit-contacts": Readonly<{ contacts: readonly SetupContact[] }>;
+  /** A list asks for the entity picker (handled by `hm-room-setup`). */
+  "hm-open-picker": Readonly<{ kind: "sensor" | "contact" }>;
+  /** The entity picker's pick (handled by `hm-room-setup`). */
+  "hm-pick-entity": Readonly<{ entityId: string }>;
+  /** The entity picker asks to be closed (handled by `hm-room-setup`). */
+  "hm-close-picker": Readonly<Record<string, never>>;
 }
 
 declare global {
@@ -76,6 +116,20 @@ declare global {
     "hm-room-choice": CustomEvent<PanelEvents["hm-room-choice"]>;
     "hm-house-child-lock": CustomEvent<PanelEvents["hm-house-child-lock"]>;
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
+    "hm-save-config": CustomEvent<PanelEvents["hm-save-config"]>;
+    "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
+    "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
+    "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;
+    "hm-add-room": CustomEvent<PanelEvents["hm-add-room"]>;
+    "hm-open-add-valve": CustomEvent<PanelEvents["hm-open-add-valve"]>;
+    "hm-add-valve": CustomEvent<PanelEvents["hm-add-valve"]>;
+    "hm-close-dialog": CustomEvent<PanelEvents["hm-close-dialog"]>;
+    "hm-resync-room": CustomEvent<PanelEvents["hm-resync-room"]>;
+    "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
+    "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;
+    "hm-open-picker": CustomEvent<PanelEvents["hm-open-picker"]>;
+    "hm-pick-entity": CustomEvent<PanelEvents["hm-pick-entity"]>;
+    "hm-close-picker": CustomEvent<PanelEvents["hm-close-picker"]>;
   }
 }
 

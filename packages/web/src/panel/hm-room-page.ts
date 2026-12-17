@@ -1,28 +1,31 @@
-import type { ApiError, MeView, RoomView, StateView, ValveView } from "@heatmaster/core";
+import type {
+  ApiError,
+  EntityView,
+  MeView,
+  RoomView,
+  StateView,
+  ValveView,
+} from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import "./hm-room-choices.ts";
-import "./hm-room-contacts.ts";
-import "./hm-room-sensors.ts";
+import "./hm-room-setup.ts";
 import "./hm-room-valves.ts";
-import { LOCK_ICON } from "./icons.ts";
 import { emit } from "./panel-events.ts";
 import { roomLine } from "./room-line.ts";
 import { routeHash } from "./router.ts";
-import type { ActionKey } from "./store.ts";
+import { roomSetupKey } from "./store.ts";
+import type { ActionKey, Loaded } from "./store.ts";
 import { badges, base } from "./theme.ts";
-
-const DASH = "–";
-const HOUR_MS = 3_600_000;
 
 /**
  * One room's page, as everyone sees it: the header (name, temperature, target, status line and
- * the quick change), the valves, the everyday and window choices, the sensors, the contacts, and
- * the room setup values. Admins change the setup, sensors and contacts elsewhere; here they are
- * read-only, with a lock hint for a family member.
+ * the quick change), the valves, the everyday and window choices, then the room setup
+ * (`hm-room-setup`: sensors, contacts and setup values), which admins change and a family member
+ * sees locked.
  */
 export class HmRoomPage extends LitElement {
   static override properties = {
@@ -30,6 +33,7 @@ export class HmRoomPage extends LitElement {
     state: { attribute: false },
     me: { attribute: false },
     errors: { attribute: false },
+    entities: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
   };
@@ -71,37 +75,12 @@ export class HmRoomPage extends LitElement {
         flex-basis: 100%;
         margin: 0;
       }
-      section,
       hm-room-valves,
-      hm-room-choices,
-      hm-room-sensors,
-      hm-room-contacts {
+      hm-room-choices {
         padding: var(--hm-space-3) var(--hm-space-4);
         background: var(--hm-surface-2);
         border: 1px solid var(--hm-border);
         border-radius: var(--hm-radius-large);
-      }
-      h3 {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: var(--hm-space-2);
-        font-size: var(--hm-font-size);
-        font-weight: 500;
-        margin: 0 0 var(--hm-space-2);
-      }
-      dl {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-        gap: var(--hm-space-3);
-        margin: 0;
-      }
-      dt {
-        font-size: var(--hm-font-size-small);
-        color: var(--hm-text-secondary);
-      }
-      dd {
-        margin: 0;
       }
     `,
   ];
@@ -110,6 +89,8 @@ export class HmRoomPage extends LitElement {
   declare state: StateView | undefined;
   declare me: MeView;
   declare errors: ReadonlyMap<ActionKey, ApiError>;
+  /** The store's entity lists, for the room setup's picker. */
+  declare entities: ReadonlyMap<string, Loaded<readonly EntityView[]>>;
   declare language: Language;
   declare nowMs: number;
 
@@ -119,6 +100,7 @@ export class HmRoomPage extends LitElement {
     this.state = undefined;
     this.me = { role: "family" };
     this.errors = new Map();
+    this.entities = new Map();
     this.language = "en";
     this.nowMs = 0;
   }
@@ -156,53 +138,11 @@ export class HmRoomPage extends LitElement {
     </div>`;
   }
 
-  /** The room setup values; admins change them elsewhere. */
-  private setup(room: RoomView, t: Translate): TemplateResult {
-    const limits =
-      room.limits === undefined
-        ? t("panel.setup.none")
-        : t("panel.setup.limits_value", {
-            min: formatTemperature(room.limits.minC, this.language),
-            max: formatTemperature(room.limits.maxC, this.language),
-          });
-    const longest =
-      room.overrideMaxMs === undefined
-        ? t("panel.setup.no_limit")
-        : t("panel.setup.hours", { n: Math.round(room.overrideMaxMs / HOUR_MS) });
-    const houseModes =
-      room.houseModes === undefined ? DASH : t(`panel.setup.house_modes.${room.houseModes}`);
-    return html`<section class="setup">
-      <h3>
-        <span>${t("panel.setup.title")}</span>
-        ${
-          this.me.role === "admin"
-            ? nothing
-            : html`<span class="lock-hint muted">${LOCK_ICON}${t("panel.locked")}</span>`
-        }
-      </h3>
-      <dl>
-        <div>
-          <dt>${t("panel.setup.limits")}</dt>
-          <dd class="limits">${limits}</dd>
-        </div>
-        <div>
-          <dt>${t("panel.setup.longest")}</dt>
-          <dd class="longest">${longest}</dd>
-        </div>
-        <div>
-          <dt>${t("panel.setup.house_modes")}</dt>
-          <dd class="house-modes">${houseModes}</dd>
-        </div>
-      </dl>
-    </section>`;
-  }
-
   override render(): TemplateResult | typeof nothing {
     const state = this.state;
     const room = state?.rooms.find((candidate) => candidate.roomId === this.roomId);
     if (state === undefined || room === undefined) return nothing;
     const t = translator(this.language);
-    const locked = this.me.role !== "admin";
     const valves = room.valveIds
       .map((id) => state.valves.find((valve) => valve.valveId === id))
       .filter((valve): valve is ValveView => valve !== undefined);
@@ -222,28 +162,15 @@ export class HmRoomPage extends LitElement {
         .errors=${this.errors}
         .language=${this.language}
       ></hm-room-choices>
-      ${
-        room.sensors.length === 0
-          ? nothing
-          : html`<hm-room-sensors
-              .sensors=${room.sensors}
-              .temperature=${room.currentTemperature}
-              .locked=${locked}
-              .language=${this.language}
-              .nowMs=${this.nowMs}
-            ></hm-room-sensors>`
-      }
-      ${
-        room.contacts.length === 0
-          ? nothing
-          : html`<hm-room-contacts
-              .contacts=${room.contacts}
-              .problems=${state.problems}
-              .locked=${locked}
-              .language=${this.language}
-            ></hm-room-contacts>`
-      }
-      ${this.setup(room, t)}`;
+      <hm-room-setup
+        .room=${room}
+        .state=${state}
+        .me=${this.me}
+        .error=${this.errors.get(roomSetupKey(room.roomId))}
+        .entities=${this.entities}
+        .language=${this.language}
+        .nowMs=${this.nowMs}
+      ></hm-room-setup>`;
   }
 }
 

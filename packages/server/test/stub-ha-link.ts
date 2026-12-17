@@ -451,7 +451,7 @@ export function createStubHaLink(): StubHaLink {
       for (let tries = 2; areaList.some((area) => area.areaId === areaId); tries += 1) {
         areaId = `${base}_${String(tries)}`;
       }
-      areaList = [...areaList, { areaId, name }];
+      areaList = [...areaList, { areaId, name, ignored: false }];
       return Promise.resolve(areaId);
     },
     snapshot() {

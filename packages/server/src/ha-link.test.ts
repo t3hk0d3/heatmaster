@@ -1764,9 +1764,20 @@ describe("ha-link", () => {
       it("lists them sorted by name", async () => {
         const w = await world({ seed: rooms });
         expect(w.link.areas()).toEqual([
-          { areaId: "bath", name: "Bathroom" },
-          { areaId: "hall", name: "Hall" },
+          { areaId: "bath", name: "Bathroom", ignored: false },
+          { areaId: "hall", name: "Hall", ignored: false },
         ]);
+      });
+    });
+
+    describe("With an area labelled heatmaster_ignore", () => {
+      it("marks it ignored", async () => {
+        const w = await world({
+          seed: (ha) => {
+            ha.setArea({ area_id: "garage", name: "Garage", labels: ["heatmaster_ignore"] });
+          },
+        });
+        expect(w.link.areas()).toEqual([{ areaId: "garage", name: "Garage", ignored: true }]);
       });
     });
 
@@ -1906,7 +1917,7 @@ describe("ha-link", () => {
       it("lists the new area in areas() at once", async () => {
         const w = await world();
         const areaId = await w.link.createArea("Guest room");
-        expect(w.link.areas()).toEqual([{ areaId, name: "Guest room" }]);
+        expect(w.link.areas()).toEqual([{ areaId, name: "Guest room", ignored: false }]);
       });
 
       it("lists it once after HA's reload of the area registry", async () => {
@@ -1918,7 +1929,7 @@ describe("ha-link", () => {
           expect(after).toBeGreaterThan(before);
         });
         await w.sync();
-        expect(w.link.areas()).toEqual([{ areaId, name: "Guest room" }]);
+        expect(w.link.areas()).toEqual([{ areaId, name: "Guest room", ignored: false }]);
       });
     });
 

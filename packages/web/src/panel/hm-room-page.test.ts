@@ -138,7 +138,7 @@ describe("hm-room-page", () => {
 
       it("marks the sensor left out", async () => {
         const { app } = await openPage();
-        const rows = findAll(app, "hm-room-page", "hm-room-sensors", ".sensor");
+        const rows = findAll(app, "hm-room-page", "hm-room-setup", "hm-room-sensors", ".sensor");
         const marks = rows.map((row) => {
           const mark = maybe(row, ".left-out");
           return mark === undefined ? undefined : deepText(mark);
@@ -148,7 +148,7 @@ describe("hm-room-page", () => {
 
       it("shows the inner door open without a window badge", async () => {
         const { app } = await openPage();
-        const row = find(app, "hm-room-page", "hm-room-contacts", ".contact");
+        const row = find(app, "hm-room-page", "hm-room-setup", "hm-room-contacts", ".contact");
         expect(deepText(find(row, ".state"))).toBe(en["panel.contacts.open"]);
         expect(maybe(row, ".badge")).toBeUndefined();
       });

@@ -25,7 +25,7 @@ import type {
   SensorInfo,
   TrackerReading,
 } from "@heatmaster/core";
-import { trackerHome } from "@heatmaster/core";
+import { IGNORE_LABEL, trackerHome } from "@heatmaster/core";
 import {
   createConnection,
   createLongLivedTokenAuth,
@@ -70,7 +70,8 @@ export type HaEntityFilter = Readonly<{
   domain: string | undefined;
   deviceClass: readonly string[] | undefined;
 }>;
-export type HaAreaInfo = Readonly<{ areaId: string; name: string }>;
+/** `ignored`: the area carries the label `heatmaster_ignore`. */
+export type HaAreaInfo = Readonly<{ areaId: string; name: string; ignored: boolean }>;
 
 export type HaEvent =
   | Readonly<{ kind: "link_up" }>
@@ -1871,7 +1872,11 @@ export function createHaLink(
     areas() {
       if (state !== "up") throw new HeatmasterError(LINK_MISSING);
       return [...areas]
-        .map(([areaId, area]) => ({ areaId, name: area.name }))
+        .map(([areaId, area]) => ({
+          areaId,
+          name: area.name,
+          ignored: area.labels.includes(IGNORE_LABEL),
+        }))
         .sort((a, b) => a.name.localeCompare(b.name) || a.areaId.localeCompare(b.areaId));
     },
     contactBattery(entityId) {

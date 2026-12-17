@@ -859,12 +859,10 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       "/api/rooms",
       { config: FOR_ADMIN, schema: { body: SCHEMAS.addRoom } },
       async (request, reply) => {
-        const { valveId, areaId, name } = request.body;
+        const body = request.body;
         // The schema lets exactly one of `areaId` and `name` through.
-        const target =
-          areaId !== undefined ? { areaId } : name !== undefined ? { name } : undefined;
-        if (target === undefined) throw new Error("the room schema let neither field through");
-        await runtime.addRoom(target, valveId);
+        const target = body.areaId !== undefined ? { areaId: body.areaId } : { name: body.name };
+        await runtime.addRoom(target, body.valveId);
         return noContent(reply);
       },
     );
