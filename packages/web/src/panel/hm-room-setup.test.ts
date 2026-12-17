@@ -261,5 +261,49 @@ describe("hm-room-setup", () => {
         expect(client.config).toHaveBeenCalledTimes(1);
       });
     });
+
+    describe("With 24. typed against a saved 24 and a new revision", () => {
+      it("keeps 24. in the input", async () => {
+        const at24 = {
+          rooms: { living: { ...CONFIG.rooms.living, limits: { min_c: 16, max_c: 24 } } },
+        };
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(ok(configView({ revision: 3, config: at24 })))
+          .mockResolvedValue(ok(configView({ revision: 4, config: at24 })));
+        const { setup, push } = await openSetup(ADMIN, { config });
+        type(find(setup, "input.max"), "24.");
+        await settled(setup);
+        await push(house({ revision: 4, rooms: [living({ currentTemperature: 19.8 })] }));
+        expect((find(setup, "input.max") as HTMLInputElement).value).toBe("24.");
+      });
+    });
+  });
+
+  describe("save in flight", () => {
+    describe("With a save not yet answered", () => {
+      it("disables the sensors' and contacts' controls", async () => {
+        let answer: (result: Awaited<ReturnType<ApiClient["apply"]>>) => void = () => undefined;
+        const { setup } = await openSetup(ADMIN, {
+          apply: vi.fn<ApiClient["apply"]>(
+            () =>
+              new Promise((resolve) => {
+                answer = resolve;
+              }),
+          ),
+        });
+        type(find(setup, "input.max"), "24");
+        await settled(setup);
+        await save(setup);
+        const controls = [
+          ...findAll(setup, "hm-room-sensors", "input, button"),
+          ...findAll(setup, "hm-room-contacts", "select, button"),
+        ];
+        expect(controls.length).toBeGreaterThanOrEqual(6);
+        expect(controls.every((control) => (control as HTMLInputElement).disabled)).toBe(true);
+        answer(fail("revision_conflict", { expected: "3", actual: "4" }));
+        await settled(setup);
+      });
+    });
   });
 });

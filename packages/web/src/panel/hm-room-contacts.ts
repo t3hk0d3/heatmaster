@@ -17,7 +17,8 @@ const ROLES: readonly ContactRole[] = ["window", "inner_door"];
  * window carries the window badge; an inner door is only shown, open or not. A battery that has a
  * `contact_battery_low` problem is coloured by its severity. Read-only unless the room setup gives
  * its `draft`: then the rows are the draft's, each with its role and Remove, and "Add contact" asks
- * for the picker. `locked` shows that only an admin may change them.
+ * for the picker. `locked` shows that only an admin may change them; with a draft it disables its
+ * controls (a save in flight).
  */
 export class HmRoomContacts extends LitElement {
   static override properties = {
@@ -161,6 +162,7 @@ export class HmRoomContacts extends LitElement {
       <select
         class="role"
         aria-label=${t("panel.contacts.role_of", { name: live.name })}
+        ?disabled=${this.locked}
         @change=${onRole}
       >
         ${ROLES.map(
@@ -174,6 +176,7 @@ export class HmRoomContacts extends LitElement {
         type="button"
         class="remove"
         aria-label=${t("panel.contacts.remove", { name: live.name })}
+        ?disabled=${this.locked}
         @click=${() => {
           this.edited(draft.filter((item) => item.ref !== entry.ref));
         }}
@@ -191,6 +194,7 @@ export class HmRoomContacts extends LitElement {
         <button
           type="button"
           class="add"
+          ?disabled=${this.locked}
           @click=${() => {
             emit(this, "hm-open-picker", { kind: "contact" });
           }}

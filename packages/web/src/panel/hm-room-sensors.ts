@@ -17,7 +17,7 @@ const DASH = "–";
  * entity, value, weight, when it was last seen, and "left out" when the room's temperature does
  * not count it. Read-only unless the room setup gives its `draft`: then the rows are the draft's,
  * each with its weight and Remove, and "Add sensor" asks for the picker. `locked` shows that only
- * an admin may change them.
+ * an admin may change them; with a draft it disables its controls (a save in flight).
  */
 export class HmRoomSensors extends LitElement {
   static override properties = {
@@ -169,6 +169,7 @@ export class HmRoomSensors extends LitElement {
           step="0.5"
           .value=${String(entry.weight)}
           aria-label=${t("panel.sensors.weight_of", { name })}
+          ?disabled=${this.locked}
           @change=${onWeight}
         />
       </label>
@@ -186,6 +187,7 @@ export class HmRoomSensors extends LitElement {
         type="button"
         class="remove"
         aria-label=${t("panel.sensors.remove", { name })}
+        ?disabled=${this.locked}
         @click=${() => {
           this.edited(draft.filter((item) => item.ref !== entry.ref));
         }}
@@ -207,6 +209,7 @@ export class HmRoomSensors extends LitElement {
         <button
           type="button"
           class="add"
+          ?disabled=${this.locked}
           @click=${() => {
             emit(this, "hm-open-picker", { kind: "sensor" });
           }}

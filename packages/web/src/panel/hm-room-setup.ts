@@ -50,7 +50,8 @@ type PickerKind = keyof typeof PICKERS;
  * and the setup values the room view carries, each control disabled with the lock hint.
  *
  * The form's base is the config read when the room's setup is shown; it is read again on a new
- * revision only while the form holds no change, so a state message never resets a typed value.
+ * revision only while the form holds no draft, so a state message never resets a typed value.
+ * While a save is in flight every control is disabled, the sensors and contacts included.
  * A save sends only the changed fields (`saveEdit`): a conflict on other fields reapplies them, a
  * conflict on these shows the new values with "Changed elsewhere". A refusal is the store's
  * `room_setup:<roomId>` error (`error`), shown beside the fields it names.
@@ -243,13 +244,17 @@ export class HmRoomSetup extends LitElement {
       this.base !== undefined &&
       revision !== undefined &&
       revision !== this.base.revision &&
-      !this.dirty()
+      this.draft === undefined
     ) {
       this.load();
     }
   }
 
-  /** Reads the config; the answer becomes the base unless the form holds a change by then. */
+  /**
+   * Reads the config; the answer becomes the base unless the form holds a draft by then. A draft
+   * counts even when its parsed values equal the base (`24.` against 24): reloading would clear it
+   * and rewrite the half-typed input.
+   */
   private load(): void {
     this.reads += 1;
     const read = this.reads;
@@ -262,7 +267,7 @@ export class HmRoomSetup extends LitElement {
           if (this.base === undefined) this.loadError = result.error;
           return;
         }
-        if (this.base !== undefined && this.dirty()) return;
+        if (this.base !== undefined && this.draft !== undefined) return;
         this.base = { revision: result.value.revision, config: result.value.config };
         this.loadError = undefined;
         this.draft = undefined;
@@ -617,7 +622,7 @@ export class HmRoomSetup extends LitElement {
           ? html`<hm-room-sensors
               .sensors=${room.sensors}
               .temperature=${room.currentTemperature}
-              .locked=${!admin}
+              .locked=${!admin || this.busy}
               .draft=${form?.sensors}
               .language=${this.language}
               .nowMs=${this.nowMs}
@@ -630,7 +635,7 @@ export class HmRoomSetup extends LitElement {
           ? html`<hm-room-contacts
               .contacts=${room.contacts}
               .problems=${state.problems}
-              .locked=${!admin}
+              .locked=${!admin || this.busy}
               .draft=${form?.contacts}
               .language=${this.language}
             ></hm-room-contacts>`
