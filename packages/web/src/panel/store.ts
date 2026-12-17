@@ -1,12 +1,14 @@
 import type {
   ApiError,
   ApplyRequest,
+  ChildLockPolicy,
   ConfigView,
   HouseChoice,
   MeView,
   OffRequest,
   OverrideRequest,
   PlanView,
+  RoomChoiceRequest,
   StateView,
 } from "@heatmaster/core";
 import type { Result } from "../api.ts";
@@ -18,12 +20,29 @@ import type { Language } from "../i18n.ts";
 export type StoreDeps = Pick<AppDeps, "client" | "connect" | "storage" | "browserLanguages"> &
   Readonly<{ nowMs(): number }>;
 
+/** One of a room's choices (its Home Assistant selects and switches). */
+export type RoomChoiceKind = RoomChoiceRequest["kind"];
+
+/** The key of one room's choice of one kind (see `roomChoiceKey`). */
+export type RoomChoiceKey = `room_choice:${string}:${RoomChoiceKind}`;
+
 /**
  * Names an action that changes the house, so its last error can be shown beside it and cleared by
- * its next success.
+ * its next success. Each choice of each room has its own key.
  */
 export type ActionKey =
-  "stop_writing" | "release_writes" | "config_apply" | "house_mode" | "vacation" | "quick_change";
+  | "stop_writing"
+  | "release_writes"
+  | "config_apply"
+  | "house_mode"
+  | "vacation"
+  | "quick_change"
+  | "house_child_lock"
+  | RoomChoiceKey;
+
+export function roomChoiceKey(roomId: string, kind: RoomChoiceKind): RoomChoiceKey {
+  return `room_choice:${roomId}:${kind}`;
+}
 
 /** How the Rooms tab shows the rooms; the choice is kept in browser storage. */
 export type RoomsView = "cards" | "tiles";
@@ -35,6 +54,14 @@ export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
   "config_apply",
   "quick_change",
 ]);
+
+/**
+ * Whether the key's error is shown where the action was made (its dialog, or beside its control on
+ * the room page), so the toast leaves it out.
+ */
+export function shownInPlace(key: ActionKey): boolean {
+  return DIALOG_KEYS.has(key) || key === "house_child_lock" || key.startsWith("room_choice:");
+}
 
 /**
  * What the panel shows. `me` is family until `GET /api/me` answers, and stays family when it
@@ -84,6 +111,10 @@ export type PanelStore = Readonly<{
   off(roomId: string, request: OffRequest): Promise<Result<void>>;
   /** Puts a room back on its schedule (`quick_change`). */
   resume(roomId: string): Promise<Result<void>>;
+  /** Makes one of a room's choices (`roomChoiceKey(roomId, choice.kind)`). */
+  roomChoice(roomId: string, choice: RoomChoiceRequest): Promise<Result<void>>;
+  /** Sets the house's child-lock policy (`house_child_lock`). */
+  houseChildLock(policy: ChildLockPolicy): Promise<Result<void>>;
   loadConfig(): Promise<Result<ConfigView>>;
   previewConfig(request: ApplyRequest): Promise<Result<PlanView>>;
   applyConfig(request: ApplyRequest): Promise<Result<PlanView>>;
@@ -107,11 +138,11 @@ function keep(storage: StoreDeps["storage"], key: string, value: string): void {
   }
 }
 
-/** The error the toast shows: the one set last, of the keys no dialog shows. */
+/** The error the toast shows: the one set last, of the keys not shown in place. */
 export function lastError(
   errors: ReadonlyMap<ActionKey, ApiError>,
 ): Readonly<{ key: ActionKey; error: ApiError }> | undefined {
-  const last = [...errors].filter(([key]) => !DIALOG_KEYS.has(key)).at(-1);
+  const last = [...errors].filter(([key]) => !shownInPlace(key)).at(-1);
   return last === undefined ? undefined : { key: last[0], error: last[1] };
 }
 
@@ -212,6 +243,9 @@ export function createStore(deps: StoreDeps): PanelStore {
     override: (roomId, request) => act("quick_change", () => client.override(roomId, request)),
     off: (roomId, request) => act("quick_change", () => client.off(roomId, request)),
     resume: (roomId) => act("quick_change", () => client.resume(roomId)),
+    roomChoice: (roomId, choice) =>
+      act(roomChoiceKey(roomId, choice.kind), () => client.roomChoice(roomId, choice)),
+    houseChildLock: (policy) => act("house_child_lock", () => client.houseChildLock(policy)),
     loadConfig: () => client.config(),
     previewConfig: (request) => client.preview(request),
     applyConfig: (request) => act("config_apply", () => client.apply(request)),

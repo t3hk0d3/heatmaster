@@ -4,7 +4,7 @@ import type { ApiClient } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ClientMocks } from "../../test/builders.ts";
 import { apiError, fail, fakeClient, ok, stateView } from "../../test/builders.ts";
-import { createStore, lastError } from "./store.ts";
+import { createStore, lastError, roomChoiceKey } from "./store.ts";
 import type { ActionKey } from "./store.ts";
 
 async function settle(): Promise<void> {
@@ -203,6 +203,37 @@ describe("store", () => {
     });
   });
 
+  describe("roomChoice", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under the room's key for that choice", async () => {
+        const { store, client } = setup(
+          fakeClient({ roomChoice: vi.fn(() => Promise.resolve(fail("schedule_unknown"))) }),
+        );
+        await store.roomChoice("living", { kind: "schedule", scheduleId: "work" });
+        expect(client.roomChoice).toHaveBeenCalledWith("living", {
+          kind: "schedule",
+          scheduleId: "work",
+        });
+        expect(store.snapshot.errors.get(roomChoiceKey("living", "schedule"))).toEqual(
+          apiError("schedule_unknown"),
+        );
+      });
+    });
+  });
+
+  describe("houseChildLock", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under house_child_lock", async () => {
+        const { store, client } = setup(
+          fakeClient({ houseChildLock: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
+        );
+        await store.houseChildLock("always");
+        expect(client.houseChildLock).toHaveBeenCalledWith("always");
+        expect(store.snapshot.errors.get("house_child_lock")).toEqual(apiError("store_locked"));
+      });
+    });
+  });
+
   describe("roomsView", () => {
     describe("With tiles stored", () => {
       it("starts with tiles", () => {
@@ -225,6 +256,17 @@ describe("store", () => {
         const errors = new Map<ActionKey, ApiError>([
           ["stop_writing", apiError("network")],
           ["config_apply", apiError("revision_conflict")],
+        ]);
+        expect(lastError(errors)).toEqual({ key: "stop_writing", error: apiError("network") });
+      });
+    });
+
+    describe("With a room choice's and the house child lock's errors set after a toast's", () => {
+      it("gives the toast's error", () => {
+        const errors = new Map<ActionKey, ApiError>([
+          ["stop_writing", apiError("network")],
+          [roomChoiceKey("living", "schedule"), apiError("schedule_unknown")],
+          ["house_child_lock", apiError("store_locked")],
         ]);
         expect(lastError(errors)).toEqual({ key: "stop_writing", error: apiError("network") });
       });

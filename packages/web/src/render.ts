@@ -411,7 +411,7 @@ function formatSince(at: number, nowMs: number, language: Language): string {
 }
 
 /** A limit as "2 h" or "30 min". */
-function formatLimit(ms: number, t: Translate): string {
+export function formatLimit(ms: number, t: Translate): string {
   const minutes = Math.round(ms / 60_000);
   return minutes % 60 === 0
     ? t("room.window.hours", { n: String(minutes / 60) })

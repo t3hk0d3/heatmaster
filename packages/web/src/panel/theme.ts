@@ -142,6 +142,20 @@ export const base = css`
     background: var(--hm-bg-danger);
     color: var(--hm-text-danger);
   }
+
+  .lock-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--hm-space-1);
+  }
+
+  .lock-hint svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+  }
 `;
 
 /** A room's badge colours (`RoomBadge` in `room-line.ts`), for its card, tile and the legend. */

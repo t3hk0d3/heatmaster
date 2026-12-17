@@ -1,0 +1,232 @@
+import type { RoomView, StateView } from "@heatmaster/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient, Result } from "../api.ts";
+import { DICTIONARIES, translator } from "../i18n.ts";
+import { errorText, formatTemperature } from "../render.ts";
+import {
+  apiError,
+  contactView,
+  fail,
+  roomView,
+  sensorView,
+  stateView,
+  valveView,
+} from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+
+const en = DICTIONARIES.en;
+const NOW = Date.UTC(2026, 11, 17, 12);
+const MINUTE = 60_000;
+
+afterEach(unmountPanels);
+
+function living(over: Partial<RoomView> = {}): RoomView {
+  return roomView({
+    roomId: "living",
+    name: "Living room",
+    currentTemperature: 19.6,
+    target: 20,
+    scheduleId: "home",
+    scheduleName: "Home",
+    valveIds: ["z2m:0x01", "z2m:0x02"],
+    sensors: [
+      sensorView({ ref: "ha:sensor.sofa", name: "Sofa corner", celsius: 19.4, seenAt: NOW }),
+      sensorView({
+        ref: "ha:sensor.shelf",
+        name: "Shelf sensor",
+        celsius: 18.1,
+        seenAt: NOW - 180 * MINUTE,
+        leftOut: true,
+      }),
+    ],
+    contacts: [
+      contactView({
+        ref: "ha:binary_sensor.hall_door",
+        name: "Hallway door",
+        role: "inner_door",
+        open: true,
+      }),
+    ],
+    overrideEnd: "next_change",
+    houseModeChange: "resume_heating",
+    childLock: "always",
+    childLockSource: "room",
+    childLockSetting: "always",
+    ...over,
+  });
+}
+
+function house(room: RoomView = living()): StateView {
+  return stateView({
+    rooms: [room],
+    schedules: [
+      { id: "home", name: "Home" },
+      { id: "work", name: "Work" },
+    ],
+    childLock: "off",
+    valves: [
+      valveView({
+        valveId: "z2m:0x01",
+        name: "By the window",
+        roomId: "living",
+        modelId: "TRV-ZBT",
+        firmware: "1.1.0",
+        battery: 78,
+        mode: "auto",
+        reads: "external",
+        heardAt: NOW - 4 * MINUTE,
+        sync: "in_sync",
+      }),
+      valveView({
+        valveId: "z2m:0x02",
+        name: "Vertical radiator",
+        roomId: "living",
+        modelId: "TRVZB",
+        firmware: "1.4.4",
+        battery: 41,
+        mode: "auto",
+        reads: "own",
+        heardAt: NOW - MINUTE,
+        sync: "pending",
+        syncReason: "waiting_for_budget",
+      }),
+    ],
+  });
+}
+
+async function openPage(roomChoice?: ApiClient["roomChoice"]) {
+  return mountTestPanel({
+    state: house(),
+    hash: "#/rooms/living",
+    nowMs: NOW,
+    client: roomChoice === undefined ? {} : { roomChoice: vi.fn(roomChoice) },
+  });
+}
+
+function choice(app: HTMLElement, key: string): HTMLSelectElement {
+  return find(
+    app,
+    "hm-room-page",
+    "hm-room-choices",
+    `.choice[data-key="${key}"] select`,
+  ) as HTMLSelectElement;
+}
+
+function pick(select: HTMLSelectElement, value: string): void {
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+}
+
+describe("hm-room-page", () => {
+  describe("render", () => {
+    describe("With a room of two valves, one sensor left out and an inner door open", () => {
+      it("lists both valves with firmware, reads, last heard and sync reason", async () => {
+        const { app } = await openPage();
+        const rows = findAll(app, "hm-room-page", "hm-room-valves", ".valve");
+        expect(rows).toHaveLength(2);
+        const [first, second] = rows.map((row) => deepText(row));
+        expect(first).toContain("By the window");
+        expect(first).toContain(en["panel.valves.firmware"].replace("{version}", "1.1.0"));
+        expect(first).toContain(en["panel.valves.reads.external"]);
+        expect(first).toContain(en["panel.age.minutes"].replace("{n}", "4"));
+        expect(second).toContain(en["panel.valves.firmware"].replace("{version}", "1.4.4"));
+        expect(second).toContain(en["panel.valves.reads.own"]);
+        expect(second).toContain(en["panel.age.minutes"].replace("{n}", "1"));
+        expect(second).toContain(en["sync_reason.waiting_for_budget"]);
+      });
+
+      it("marks the sensor left out", async () => {
+        const { app } = await openPage();
+        const rows = findAll(app, "hm-room-page", "hm-room-sensors", ".sensor");
+        const marks = rows.map((row) => {
+          const mark = maybe(row, ".left-out");
+          return mark === undefined ? undefined : deepText(mark);
+        });
+        expect(marks).toEqual([undefined, en["panel.sensors.left_out"]]);
+      });
+
+      it("shows the inner door open without a window badge", async () => {
+        const { app } = await openPage();
+        const row = find(app, "hm-room-page", "hm-room-contacts", ".contact");
+        expect(deepText(find(row, ".state"))).toBe(en["panel.contacts.open"]);
+        expect(maybe(row, ".badge")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("choices (family)", () => {
+    describe('With the schedule changed to "work"', () => {
+      it("calls roomChoice { kind: schedule, scheduleId: work }", async () => {
+        const { app, client } = await openPage();
+        pick(choice(app, "schedule"), "work");
+        await settled(app);
+        expect(client.roomChoice).toHaveBeenCalledWith("living", {
+          kind: "schedule",
+          scheduleId: "work",
+        });
+      });
+    });
+
+    describe("With change while away set to ignore", () => {
+      it("calls roomChoice { kind: house_manual_change, manualChange: ignore }", async () => {
+        const { app, client } = await openPage();
+        pick(choice(app, "house_manual_change"), "ignore");
+        await settled(app);
+        expect(client.roomChoice).toHaveBeenCalledWith("living", {
+          kind: "house_manual_change",
+          manualChange: "ignore",
+        });
+      });
+    });
+
+    describe("With child lock set to Default", () => {
+      it("calls roomChoice { kind: child_lock, policy: default }", async () => {
+        const { app, client } = await openPage();
+        pick(choice(app, "child_lock"), "default");
+        await settled(app);
+        expect(client.roomChoice).toHaveBeenCalledWith("living", {
+          kind: "child_lock",
+          policy: "default",
+        });
+      });
+    });
+
+    describe("With a refusal", () => {
+      it("shows the error beside that control and restores the shown value", async () => {
+        const { app } = await openPage(() => Promise.resolve(fail("store_locked")));
+        pick(choice(app, "schedule"), "work");
+        await settled(app);
+        const error = find(
+          app,
+          "hm-room-page",
+          "hm-room-choices",
+          '.choice[data-key="schedule"] .choice-error',
+        );
+        expect(deepText(error)).toBe(errorText(apiError("store_locked"), translator("en")));
+        expect(choice(app, "schedule").value).toBe("home");
+        expect(maybe(app, ".toast")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("live update", () => {
+    describe("With an open select and a state message", () => {
+      it("keeps the select open with the person's pending choice", async () => {
+        const { app, push } = await openPage(() => new Promise<Result<void>>(() => undefined));
+        const select = choice(app, "schedule");
+        select.focus();
+        pick(select, "work");
+        await settled(app);
+        await push(house(living({ currentTemperature: 19.8 })));
+        expect(deepText(find(app, "hm-room-page", ".temperature"))).toBe(
+          formatTemperature(19.8, "en"),
+        );
+        expect(choice(app, "schedule")).toBe(select);
+        expect(select.getRootNode()).toBeInstanceOf(ShadowRoot);
+        expect((select.getRootNode() as ShadowRoot).activeElement).toBe(select);
+        expect(select.value).toBe("work");
+      });
+    });
+  });
+});

@@ -8,6 +8,7 @@ import type { Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import "./hm-header.ts";
 import "./hm-quick-change.ts";
+import "./hm-room-page.ts";
 import "./hm-rooms.ts";
 import "./hm-status-strip.ts";
 import { emit } from "./panel-events.ts";
@@ -45,9 +46,9 @@ export type PanelHost = Readonly<{
 /**
  * The panel: the header, the status strip, the routed tab and the toast with the last action
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
- * actions. The routed pages (`hm-rooms`, `hm-room-page`) are elements registered by their own
- * modules; this one renders them by tag name. It also holds which room's quick change is open and
- * whether its call is in flight, and closes it when that call succeeds.
+ * actions. It renders the routed page: the Rooms tab (`hm-rooms`) or a room's page
+ * (`hm-room-page`). It also holds which room's quick change is open and whether its call is in
+ * flight, and closes it when that call succeeds.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -183,6 +184,12 @@ export class HmApp extends LitElement {
     this.addEventListener("hm-clear-vacation", () => {
       void this.panel?.store.clearVacation();
     });
+    this.addEventListener("hm-room-choice", (event) => {
+      void this.panel?.store.roomChoice(event.detail.roomId, event.detail.choice);
+    });
+    this.addEventListener("hm-house-child-lock", (event) => {
+      void this.panel?.store.houseChildLock(event.detail.policy);
+    });
     this.addEventListener("hm-load-config", (event) => {
       void this.call((store) => store.loadConfig()).then(event.detail.done);
     });
@@ -274,6 +281,7 @@ export class HmApp extends LitElement {
       .roomId=${route.roomId}
       .state=${state}
       .me=${snapshot.me}
+      .errors=${snapshot.errors}
       .language=${snapshot.language}
       .nowMs=${snapshot.nowMs}
     ></hm-room-page>`;

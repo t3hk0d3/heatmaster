@@ -8,6 +8,7 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import "./hm-room-card.ts";
 import "./hm-room-tile.ts";
+import { LOCK_ICON } from "./icons.ts";
 import { emit } from "./panel-events.ts";
 import type { RoomBadge } from "./room-line.ts";
 import type { RoomsView } from "./store.ts";
@@ -27,10 +28,6 @@ const LEGEND: readonly RoomBadge[] = [
 
 /** The vacation fields as typed (`datetime-local` values in the house zone). */
 type VacationDraft = Readonly<{ from: string; until: string }>;
-
-const LOCK_ICON = html`<svg viewBox="0 0 24 24" aria-hidden="true">
-  <path d="M6 11h12v9H6z M8.5 11V8a3.5 3.5 0 0 1 7 0v3" />
-</svg>`;
 
 /**
  * The Rooms tab: a toolbar with Set house mode (everyone) and the cards or tiles switch, the rooms
@@ -108,18 +105,6 @@ export class HmRooms extends LitElement {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
         gap: var(--hm-space-2);
-      }
-      .lock-hint {
-        display: inline-flex;
-        align-items: center;
-        gap: var(--hm-space-1);
-      }
-      .lock-hint svg {
-        width: 14px;
-        height: 14px;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.8;
       }
     `,
   ];

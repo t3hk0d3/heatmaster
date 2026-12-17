@@ -13,6 +13,7 @@ import type {
   SensorView,
   StateView,
   ValveView,
+  WindowSettingsView,
 } from "@heatmaster/core";
 import { vi } from "vitest";
 import type { ApiClient, Result } from "../src/api.ts";
@@ -96,6 +97,32 @@ export function contactView(over: Partial<ContactView> = {}): ContactView {
     name: "Living room window",
     role: "window",
     open: false,
+    ...over,
+  };
+}
+
+export function windowSettingsView(over: Partial<WindowSettingsView> = {}): WindowSettingsView {
+  return {
+    enabled: true,
+    action: "frost_heat",
+    target: { kind: "preset", preset: "frost" },
+    openDebounceMs: 0,
+    closeDebounceMs: 0,
+    contactUnavailableMs: 0,
+    temperature: {
+      enabled: false,
+      dropC: 1,
+      withinMs: 0,
+      end: "fixed",
+      fixedMs: 0,
+      stillMs: 0,
+      rejoinMs: 0,
+    },
+    limitMs: 60 * 60_000,
+    afterLimit: "heat",
+    notify: false,
+    manualChange: "resume_heating",
+    valveDetection: "leave",
     ...over,
   };
 }

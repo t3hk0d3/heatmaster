@@ -1,10 +1,12 @@
 import type {
   ApplyRequest,
+  ChildLockPolicy,
   ConfigView,
   HouseChoice,
   OffRequest,
   OverrideRequest,
   PlanView,
+  RoomChoiceRequest,
 } from "@heatmaster/core";
 import type { Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
@@ -43,6 +45,10 @@ export interface PanelEvents {
   /** The quick change puts the room back on its schedule. */
   "hm-resume-room": Readonly<{ roomId: string }>;
   "hm-close-quick-change": Readonly<Record<string, never>>;
+  /** The room page makes one of the room's choices. */
+  "hm-room-choice": Readonly<{ roomId: string; choice: RoomChoiceRequest }>;
+  /** The room page sets the house's child-lock policy. */
+  "hm-house-child-lock": Readonly<{ policy: ChildLockPolicy }>;
   /** The YAML editor asks its menu to close it (handled by `hm-admin-menu`, not `hm-app`). */
   "hm-close-editor": Readonly<Record<string, never>>;
 }
@@ -67,6 +73,8 @@ declare global {
     "hm-turn-off-room": CustomEvent<PanelEvents["hm-turn-off-room"]>;
     "hm-resume-room": CustomEvent<PanelEvents["hm-resume-room"]>;
     "hm-close-quick-change": CustomEvent<PanelEvents["hm-close-quick-change"]>;
+    "hm-room-choice": CustomEvent<PanelEvents["hm-room-choice"]>;
+    "hm-house-child-lock": CustomEvent<PanelEvents["hm-house-child-lock"]>;
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
   }
 }

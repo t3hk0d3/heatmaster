@@ -1,26 +1,15 @@
-import type { ConfigView, StateView } from "@heatmaster/core";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { ConfigView } from "@heatmaster/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
 import { fail, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import "./hm-app.ts";
+import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
 
 const en = DICTIONARIES.en;
-
-/** A stand-in for the room page, which a later task builds. */
-class StubPage extends HTMLElement {
-  state: StateView | undefined;
-  roomId = "";
-}
-
-beforeAll(() => {
-  if (customElements.get("hm-room-page") === undefined) {
-    customElements.define("hm-room-page", class extends StubPage {});
-  }
-});
 
 afterEach(unmountPanels);
 
@@ -61,7 +50,7 @@ describe("hm-app", () => {
     describe("With hash #/rooms/living", () => {
       it("shows the room page for living", async () => {
         const { app } = await setup({ state: living, hash: "#/rooms/living" });
-        expect((find(app, "hm-room-page") as StubPage).roomId).toBe("living");
+        expect((find(app, "hm-room-page") as HmRoomPage).roomId).toBe("living");
       });
     });
 
@@ -156,7 +145,7 @@ describe("hm-app", () => {
         find(app, "hm-rooms", "hm-room-card", ".card").click();
         await settled(app);
         expect(hash.get()).toBe("#/rooms/living");
-        expect((find(app, "hm-room-page") as StubPage).roomId).toBe("living");
+        expect((find(app, "hm-room-page") as HmRoomPage).roomId).toBe("living");
       });
     });
   });

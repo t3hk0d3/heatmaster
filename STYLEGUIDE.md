@@ -194,7 +194,9 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   names and detail types are listed in one map (`panel-events.ts`).
 - An action that changes the house has an `ActionKey`. The store keeps its last error in the
   snapshot under that key until the action next succeeds; the toast shows the latest one. A dialog
-  reads its own key's error to stay open on a refusal, and its key is not shown in the toast.
+  reads its own key's error to stay open on a refusal, and its key is not shown in the toast. A
+  control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
+  left out of the toast.
 - `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:
   the config text, a plan, or the form base a conflict check needs. `hm-app` calls it with the
   store's `Result`; it is called even when the call cannot be made.
