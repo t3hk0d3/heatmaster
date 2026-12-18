@@ -53,9 +53,17 @@ import {
 import type { HouseStatus, Problem, SeasonStatus } from "../status.ts";
 import { aggregate, freshness } from "../temperature.ts";
 import type { Freshness, RoomTemperature } from "../temperature.ts";
-import { SCHEDULE, THERMOSTAT_SETTLE_MS, ended, roomLimits } from "../thermostat-rules.ts";
+import {
+  SCHEDULE,
+  THERMOSTAT_SETTLE_MS,
+  clampTarget,
+  ended,
+  overrideLimits,
+  roomLimits,
+} from "../thermostat-rules.ts";
 import type {
   GateState,
+  RoomLimits,
   SeasonHold,
   Thermostat,
   ThermostatState,
@@ -149,7 +157,8 @@ export type RoomVacation = Readonly<{ spans: readonly VacationSpan[]; celsius: n
 /**
  * The room's vacation at `nowMs`: the house's vacation spans (`vacationSpans`, H8) at the room's
  * Vacation °C (`absenceCelsius`). Undefined when there is no span, the house state is unreadable,
- * the room's schedule does not exist, or the schedule ignores vacation (H11).
+ * the room's schedule does not exist, the room ignores house modes, or the schedule ignores
+ * vacation (H11).
  */
 export function roomVacation(
   config: Config,
@@ -158,7 +167,9 @@ export function roomVacation(
   nowMs: number,
 ): RoomVacation | undefined {
   const schedule = config.schedules.find((s) => s.id === room.scheduleId);
-  if (house === undefined || schedule === undefined) return undefined;
+  if (house === undefined || schedule === undefined || room.houseModes === "ignore") {
+    return undefined;
+  }
   const setting = houseModeSetting(schedule, "vacation");
   const celsius = absenceCelsius(config, room, setting, "vacation");
   if (celsius === undefined) return undefined;
@@ -325,7 +336,8 @@ function roomHoldReason(config: Config, room: Room, view: SeasonView): HoldReaso
 /**
  * The room's mode before its step (H11): none while the state file is unreadable; otherwise
  * `roomMode` for the house's mode, whether the house is `occupied`, and its schedule's settings,
- * at the mode's target for the room (`absenceCelsius`). The saved house hold comes along.
+ * at the mode's target for the room (`absenceCelsius`). The saved house hold comes along. A room
+ * that ignores house modes has no mode.
  */
 function roomHouse(
   config: Config,
@@ -343,7 +355,9 @@ function roomHouse(
     holdsValves: false,
     status: undefined,
   };
-  if (thermostats === undefined || schedule === undefined) return none;
+  if (thermostats === undefined || schedule === undefined || room.houseModes === "ignore") {
+    return none;
+  }
   const mode = roomMode(
     thermostats.house.mode,
     occupied,
@@ -617,10 +631,42 @@ export function stepRooms(
   return stepHouse(stepSeasons(stepWindows(plans, before, nowMs), before, nowMs), before, nowMs);
 }
 
+/** The specs of the room's managed valves that have one. */
+export function roomSpecs(
+  world: World,
+  room: Room,
+  kinds: ReadonlyMap<string, Membership>,
+): readonly ValveSpec[] {
+  return room.valves.flatMap(({ valveId }) => {
+    const spec = kinds.get(valveId) === "managed" ? world.devices.get(valveId)?.spec : undefined;
+    return spec === undefined ? [] : [spec];
+  });
+}
+
+/**
+ * The override held to its limits (R4, F2): an override without a preset to the room's override
+ * limits, one with a preset to the valves' range only; its rule, end, origin and start are kept.
+ * The thermostat itself when it is no override, already inside, or the room has no valves' range.
+ */
+function heldToLimits(
+  thermostat: Thermostat,
+  room: Room,
+  valves: RoomLimits | undefined,
+): Thermostat {
+  if (thermostat.kind !== "override") return thermostat;
+  const limits = thermostat.preset === undefined ? overrideLimits(valves, room.limits) : valves;
+  if (limits === undefined) return thermostat;
+  const { target } = thermostat;
+  if (target >= limits.min && target <= limits.max) return thermostat;
+  return { ...thermostat, target: clampTarget(target, limits) };
+}
+
 /**
  * The thermostat state after the tick's own changes (undefined while unreadable), the same object
  * when nothing changed:
- * - an ended override or off of a planned room that holds a managed valve is back on its schedule;
+ * - an ended override or off of a planned room that holds a managed valve is back on its schedule,
+ *   an override also once the room's longest override has passed since its start (`ended`, R5);
+ * - an override of a resolved room outside its limits is held to them (`heldToLimits`);
  * - while the house is live and the config readable, a room that is not resolved is dropped (R16);
  * - a forced season that no longer steers the week (`activeForce`, S4) is dropped.
  */
@@ -636,9 +682,18 @@ export function nextThermostats(
   const forced = activeForce(state.season.forced, nowMs);
   const season = forced === state.season.forced ? state.season : { ...state.season, forced };
   const rooms = new Map(state.rooms);
+  let held = false;
   for (const room of resolved) {
     const thermostat = rooms.get(room.id);
-    if (thermostat === undefined || !ended(thermostat, nowMs)) continue;
+    if (thermostat === undefined) continue;
+    if (!ended(thermostat, room, nowMs)) {
+      const kept = heldToLimits(thermostat, room, roomLimits(roomSpecs(world, room, kinds)));
+      if (kept !== thermostat) {
+        rooms.set(room.id, kept);
+        held = true;
+      }
+      continue;
+    }
     const vacation =
       config === undefined ? undefined : roomVacation(config, room, state.house, nowMs);
     const planned =
@@ -650,7 +705,7 @@ export function nextThermostats(
     const ids = new Set(resolved.map((room) => room.id));
     for (const roomId of [...rooms.keys()]) if (!ids.has(roomId)) rooms.delete(roomId);
   }
-  if (rooms.size === state.rooms.size && season === state.season) return state;
+  if (!held && rooms.size === state.rooms.size && season === state.season) return state;
   return { ...state, rooms, season };
 }
 
@@ -670,10 +725,10 @@ function scheduleNoted(
 
 /**
  * Judges every managed valve with a spec of each planned room and adopts a person's change as the
- * room's state (R3–R5). Returns the plans with the adopted thermostats (settling from their start)
- * and each judged valve's judging, with `resend` for a valve whose report, heard after its
- * schedule's last write, shows a point of the week it ran before. Nothing is judged while the
- * state file is unreadable (R10).
+ * room's state (R3–R5), its target held to the room's override limits (R4). Returns the
+ * plans with the adopted thermostats (settling from their start) and each judged valve's judging,
+ * with `resend` for a valve whose report, heard after its schedule's last write, shows a point of
+ * the week it ran before. Nothing is judged while the state file is unreadable (R10).
  */
 export function judgeRooms(
   world: World,
@@ -704,7 +759,7 @@ export function judgeRooms(
         heardSince.add(valveId);
       }
     }
-    const limits = roomLimits(judged.map((j) => j.spec));
+    const limits = overrideLimits(roomLimits(judged.map((j) => j.spec)), plan.room.limits);
     if (plan.thermostat === undefined || limits === undefined) {
       judgedPlans.set(roomId, plan);
       continue;

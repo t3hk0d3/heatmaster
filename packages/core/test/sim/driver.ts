@@ -493,6 +493,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       sensors: sensorReadings(),
       unobservableSensors: new Set(),
       contacts: new Map(),
+      contactBatteries: new Map(),
       memory: inbox.memory,
       buckets: undefined,
       now: nowZoned(),
@@ -940,6 +941,9 @@ export function simRoom(
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
+    overrideMaxMs: undefined,
+    houseModes: "follow",
   };
 }
 

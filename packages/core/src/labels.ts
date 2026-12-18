@@ -298,6 +298,9 @@ export const EMPTY_ENTRY: RoomEntry = {
   childLock: undefined,
   heatNetwork: undefined,
   heatRequest: "count",
+  limits: undefined,
+  overrideMaxMs: undefined,
+  houseModes: undefined,
 };
 
 /** The schedule id each existing schedule's own label stands for, by label id. */
@@ -428,7 +431,12 @@ function entityLabels(
     {
       label: WINDOW_SENSOR_LABEL,
       refs: (entry) => entry.contacts.map((contact) => contact.ref),
-      with: (entry, refs) => ({ ...entry, contacts: refs.map((ref) => ({ ref })) }),
+      with: (entry, refs) => ({
+        ...entry,
+        contacts: refs.map(
+          (ref) => entry.contacts.find((contact) => contact.ref === ref) ?? { ref, role: "window" },
+        ),
+      }),
       reason: (entityId, entity) =>
         contactUnusedReason(entityId, entity, rooms, membership, contactInfos),
       added: "contact_added",

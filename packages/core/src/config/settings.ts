@@ -16,11 +16,13 @@ import type { RawNotifications } from "./notifications.ts";
 import {
   asObject,
   at,
+  MS_PER_HOUR,
   MS_PER_MINUTE,
   optionalChoice,
   optionalTenths,
   parseChildLock,
   parseEndRule,
+  parseOverrideMax,
   parseOverrideMinutes,
   parseText,
   parseWholeMinutes,
@@ -47,6 +49,8 @@ export type RawSettings = Readonly<{
   override_end?: EndRule;
   /** Whole minutes. */
   override_duration_min?: number;
+  /** Whole hours; absent: no longest override. */
+  override_max_h?: number;
   window?: RawWindow;
   seasons?: RawSeasons;
   season_off?: RawSeasonOff;
@@ -80,6 +84,7 @@ export function parseSettings(report: Report, path: string, value: unknown): Set
     "language",
     "override_end",
     "override_duration_min",
+    "override_max_h",
     "window",
     "seasons",
     "season_off",
@@ -135,6 +140,11 @@ export function parseSettings(report: Report, path: string, value: unknown): Set
     at(path, "override_duration_min"),
     read(obj, "override_duration_min"),
   );
+  const overrideMaxMs = parseOverrideMax(
+    report,
+    at(path, "override_max_h"),
+    read(obj, "override_max_h"),
+  );
   const window = mergeWindow(
     DEFAULT_WINDOW_SETTINGS,
     parseWindowPatch(report, at(path, "window"), read(obj, "window")),
@@ -184,6 +194,7 @@ export function parseSettings(report: Report, path: string, value: unknown): Set
       overrideMinutes === undefined
         ? DEFAULT_SETTINGS.overrideDurationMs
         : overrideMinutes * MS_PER_MINUTE,
+    overrideMaxMs,
     window,
     seasons,
     seasonOff,
@@ -208,6 +219,9 @@ export function settingsToRaw(settings: Settings): RawSettings {
     language: settings.language,
     override_end: settings.overrideEnd,
     override_duration_min: settings.overrideDurationMs / MS_PER_MINUTE,
+    ...(settings.overrideMaxMs === undefined
+      ? {}
+      : { override_max_h: settings.overrideMaxMs / MS_PER_HOUR }),
     window: windowToRaw(settings.window),
     seasons: seasonsToRaw(settings.seasons),
     season_off: seasonOffToRaw(settings.seasonOff),

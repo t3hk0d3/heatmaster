@@ -1,35 +1,54 @@
 /**
  * The HTTP API: how the web page and a person with `curl` reach the runtime. It decides nothing.
  * A handler checks the shape of the request, calls one runtime method and turns the result into
- * JSON. Who may call is decided by Caddy; the server listens on the loopback address only.
+ * JSON. The server listens on the loopback address only, behind Caddy. Every route declares the
+ * role it needs; the role of a request comes from the headers Caddy and the Supervisor set
+ * (`roles.ts`), and a family request to an admin route is refused before its body is read.
  */
 
 import websocket from "@fastify/websocket";
 import { ChangeRefused, ConfigError } from "@heatmaster/core";
 import type {
+  AddRoomRequest,
+  AddValveRequest,
   ApiError,
   ApplyRequest,
+  AreasView,
   ConfigView,
   EndChoice,
+  EndRequest,
+  EntitiesView,
   EventMessage,
+  HouseChildLockRequest,
   HouseChoice,
+  MeView,
   OffRequest,
   Origin,
   OverrideRequest,
   PlanView,
+  RoomChoice,
+  RoomChoiceRequest,
   SeasonChoice,
   StateView,
   ThermostatCommand,
 } from "@heatmaster/core";
 import Fastify from "fastify";
-import type { FastifyInstance, FastifyReply } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AddressInfo } from "node:net";
 import type { WebSocket } from "ws";
 import { type Document, isScalar, parseDocument, stringify, visit } from "yaml";
 import { HeatmasterError } from "./errors.ts";
 import { API_HOST } from "./options.ts";
+import type { Role, RoleHeaders, RoleResolver, Viewer } from "./roles.ts";
 import type { ApplyOptions, HeatmasterRuntime, Snapshot } from "./runtime.ts";
 import { planView, stateView } from "./views.ts";
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** The role a route needs. A route without one is refused when it is registered. */
+    role: Role | undefined;
+  }
+}
 
 /** A socket with more than this waiting to be sent is closed (code 1013). */
 export const EVENTS_BUFFER_LIMIT = 1024 * 1024;
@@ -62,6 +81,12 @@ export type ApiRuntime = Pick<
   | "seasonCommand"
   | "houseModeCommand"
   | "vacationCommand"
+  | "roomChoice"
+  | "houseChildLock"
+  | "entities"
+  | "areas"
+  | "addRoom"
+  | "addValve"
 >;
 
 export type ApiDeps = Readonly<{
@@ -72,6 +97,8 @@ export type ApiDeps = Readonly<{
   mqttFault: () => string | undefined;
   /** The server package's version, for the health route. */
   version: string;
+  /** Turns a request's headers into who is calling. */
+  roles: RoleResolver;
 }>;
 
 // ---- errors --------------------------------------------------------------------------------------
@@ -148,11 +175,65 @@ function send(reply: FastifyReply, result: Failure): FastifyReply {
   return reply.code(result.status).send(result.body);
 }
 
+// ---- roles ---------------------------------------------------------------------------------------
+
+/** Route `config` for what every viewer may do: R1's routes and the family's reads. */
+const FOR_FAMILY = { role: "family" } as const;
+/** Route `config` for everything else. */
+const FOR_ADMIN = { role: "admin" } as const;
+
+const NOBODY: Viewer = { role: "family", name: undefined };
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/**
+ * A header's text, or undefined when it is missing or empty. Node joins a repeated custom header
+ * into one text with ", ", so a repeated header reaches the resolver joined; Caddy sets
+ * X-Heatmaster-Listener once, so a joined listener name matches no listener and is family.
+ */
+function headerOf(request: FastifyRequest, name: string): string | undefined {
+  const value = request.headers[name];
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/**
+ * Node reads a header's bytes as Latin-1, and the Supervisor sends a user's names as UTF-8: the
+ * bytes are read again as UTF-8, or kept as they came when they are not UTF-8.
+ */
+function nameOf(request: FastifyRequest, name: string): string | undefined {
+  const value = headerOf(request, name);
+  if (value === undefined) return undefined;
+  try {
+    return UTF8.decode(Buffer.from(value, "latin1"));
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Caddy always sets `X-Heatmaster-Listener` itself. On the ingress listener the Supervisor sets
+ * `X-Remote-User-Id`, `-Name` and `-Display-Name`, dropping a browser's copies; before 2026.10.4 it
+ * passes a browser's `X-Remote-User-Groups` through, so the role never trusts that header (see
+ * roles.ts). The password listener deletes them all.
+ */
+function roleHeaders(request: FastifyRequest): RoleHeaders {
+  return {
+    listener: headerOf(request, "x-heatmaster-listener"),
+    userId: headerOf(request, "x-remote-user-id"),
+    userName: nameOf(request, "x-remote-user-name"),
+    displayName: nameOf(request, "x-remote-user-display-name"),
+    groups: headerOf(request, "x-remote-user-groups"),
+  };
+}
+
 // ---- schemas -------------------------------------------------------------------------------------
 
 const NO_FIELDS = { type: "object", additionalProperties: false, properties: {} } as const;
 
-/** 15 to 1440 whole minutes, in milliseconds. */
+/**
+ * `durationMs`: 15 to 1440 whole minutes, in milliseconds. `until` is read as an instant by the
+ * handler, which also holds it to the `timer` rule without `durationMs`.
+ */
 const END_REQUEST = {
   type: "object",
   additionalProperties: false,
@@ -160,8 +241,56 @@ const END_REQUEST = {
   properties: {
     rule: { enum: ["next_change", "timer", "manual"] },
     durationMs: { type: "integer", minimum: 900000, maximum: 86400000, multipleOf: 60000 },
+    until: { type: "string" },
   },
 } as const;
+
+/** One `RoomChoiceRequest` variant: its `kind` and its one field, which `optional` leaves out. */
+function choiceVariant(
+  kind: string,
+  field: string,
+  value: Readonly<Record<string, unknown>>,
+  optional = false,
+): Readonly<Record<string, unknown>> {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: optional ? ["kind"] : ["kind", field],
+    properties: { kind: { const: kind }, [field]: value },
+  };
+}
+
+const MANUAL_CHANGE = { enum: ["resume_heating", "ignore"] } as const;
+const OFF_ACTION = { enum: ["frost_heat", "off"] } as const;
+const ON = { type: "boolean" } as const;
+const CHILD_LOCK = { enum: ["off", "always", "when_away"] } as const;
+
+/** A `RoomChoiceRequest`: the twelve room selects and switches (R1). */
+const ROOM_CHOICE = {
+  oneOf: [
+    choiceVariant("schedule", "scheduleId", { type: "string", minLength: 1 }),
+    choiceVariant("override_end", "rule", { enum: ["next_change", "timer", "manual"] }),
+    choiceVariant("window_enabled", "on", ON),
+    choiceVariant("window_temperature", "on", ON),
+    choiceVariant("window_action", "action", OFF_ACTION),
+    choiceVariant("window_end", "end", { enum: ["fixed", "stopped_falling"] }),
+    // The config's `limit_min`: 10 to 1440 whole minutes. Left out: no limit.
+    choiceVariant(
+      "window_limit",
+      "limitMs",
+      { type: "integer", minimum: 600000, maximum: 86400000, multipleOf: 60000 },
+      true,
+    ),
+    choiceVariant("window_manual_change", "manualChange", MANUAL_CHANGE),
+    choiceVariant("season_off_action", "action", OFF_ACTION),
+    choiceVariant("season_manual_change", "manualChange", MANUAL_CHANGE),
+    choiceVariant("house_manual_change", "manualChange", MANUAL_CHANGE),
+    choiceVariant("child_lock", "policy", { enum: [...CHILD_LOCK.enum, "default"] }),
+  ],
+} as const;
+
+/** A Home Assistant name: lower-case letters, digits and `_`. */
+const HA_NAME = "[a-z0-9_]+";
 
 const SCHEMAS = {
   apply: {
@@ -230,6 +359,39 @@ const SCHEMAS = {
     additionalProperties: false,
     required: ["from", "until"],
     properties: { from: { type: "string" }, until: { type: "string" } },
+  },
+  childLock: {
+    type: "object",
+    additionalProperties: false,
+    required: ["policy"],
+    properties: { policy: CHILD_LOCK },
+  },
+  addRoom: {
+    type: "object",
+    additionalProperties: false,
+    required: ["valveId"],
+    oneOf: [{ required: ["areaId"] }, { required: ["name"] }],
+    properties: {
+      valveId: { type: "string", minLength: 1 },
+      areaId: { type: "string", minLength: 1 },
+      name: { type: "string", minLength: 1, pattern: "\\S" },
+    },
+  },
+  addValve: {
+    type: "object",
+    additionalProperties: false,
+    required: ["valveId"],
+    properties: { valveId: { type: "string", minLength: 1 } },
+  },
+} as const;
+
+/** `device_class` is a comma-separated list: any of them. */
+const ENTITIES_QUERY = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    domain: { type: "string", pattern: `^${HA_NAME}$` },
+    device_class: { type: "string", pattern: `^${HA_NAME}(,${HA_NAME})*$` },
   },
 } as const;
 
@@ -311,16 +473,6 @@ function configOf(body: ApplyRequest): ParsedConfig {
   return { ok: true, config: value as Record<string, unknown> };
 }
 
-/** The end a request names; left out, the room's own end applies. */
-function endChoiceOf(end: OverrideRequest["end"]): EndChoice | undefined {
-  return end === undefined ? undefined : { rule: end.rule, durationMs: end.durationMs };
-}
-
-const API_ORIGIN: Origin = { source: "api", valveId: undefined };
-
-/** Body of `POST /api/house/vacation`: ISO instants, with an offset or `Z`. */
-type VacationRequest = Readonly<{ from: string; until: string }>;
-
 /** An ISO instant (with an offset or `Z`) as epoch milliseconds; undefined when it is none. */
 function instantOf(text: string): number | undefined {
   try {
@@ -329,6 +481,57 @@ function instantOf(text: string): number | undefined {
     return undefined;
   }
 }
+
+type ParsedEnd =
+  Readonly<{ ok: true; end: EndChoice | undefined }> | Readonly<{ ok: false; failure: Failure }>;
+
+function endFailure(message: string): ParsedEnd {
+  return {
+    ok: false,
+    failure: failure(400, "body_invalid", "the end cannot be used", {
+      issues: [{ path: "end.until", message }],
+    }),
+  };
+}
+
+/**
+ * The end a request names; left out, the room's own end applies. `until` (R6) is an instant, with
+ * the `timer` rule and without `durationMs`.
+ */
+function endChoiceOf(end: EndRequest | undefined): ParsedEnd {
+  if (end === undefined) return { ok: true, end: undefined };
+  if (end.until === undefined) {
+    return { ok: true, end: { rule: end.rule, durationMs: end.durationMs, until: undefined } };
+  }
+  if (end.rule !== "timer") return endFailure("needs the rule timer");
+  if (end.durationMs !== undefined) return endFailure("cannot go with durationMs");
+  const until = instantOf(end.until);
+  if (until === undefined) return endFailure("is not an instant");
+  return { ok: true, end: { rule: "timer", durationMs: undefined, until } };
+}
+
+/** The choice a request names: the child lock's `default` and a missing limit are undefined. */
+function roomChoiceOf(request: RoomChoiceRequest): RoomChoice {
+  switch (request.kind) {
+    case "child_lock":
+      return {
+        kind: "child_lock",
+        policy: request.policy === "default" ? undefined : request.policy,
+      };
+    case "window_limit":
+      return { kind: "window_limit", limitMs: request.limitMs };
+    default:
+      return request;
+  }
+}
+
+const API_ORIGIN: Origin = { source: "api", valveId: undefined };
+
+/** Body of `POST /api/house/vacation`: ISO instants, with an offset or `Z`. */
+type VacationRequest = Readonly<{ from: string; until: string }>;
+
+/** Query of `GET /api/ha/entities`. */
+type EntitiesQuery = Readonly<{ domain?: string; device_class?: string }>;
 
 function optionsOf(body: ApplyRequest): ApplyOptions {
   return {
@@ -407,6 +610,24 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     send(reply, failure(503, "not_ready", "Heatmaster is still starting"));
   });
 
+  const viewers = new WeakMap<FastifyRequest, Viewer>();
+
+  app.addHook("onRequest", async (request, reply) => {
+    // A path with no route answers 404 to everyone.
+    if (request.is404) return undefined;
+    const viewer = await deps.roles.viewer(roleHeaders(request));
+    viewers.set(request, viewer);
+    if (viewer.role === "admin" || request.routeOptions.config.role === "family") return undefined;
+    return send(reply, failure(403, "admin_only", "only an admin may do this"));
+  });
+
+  app.addHook("onRoute", (route) => {
+    const role = route.config?.role;
+    if (role !== "admin" && role !== "family") {
+      throw new Error(`the route ${String(route.method)} ${route.url} declares no role`);
+    }
+  });
+
   app.addHook("onSend", (_request, reply, payload, done) => {
     void reply.header("cache-control", "no-store");
     done(null, payload);
@@ -433,7 +654,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
   void app.register((routes, _options, registered) => {
     const noContent = (reply: FastifyReply): FastifyReply => reply.code(204).send();
 
-    routes.get("/api/health", (_request, reply) => {
+    routes.get("/api/health", { config: FOR_FAMILY }, (_request, reply) => {
       const fault = deps.mqttFault();
       if (fault !== undefined) {
         return send(
@@ -444,9 +665,16 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       return reply.send({ status: "ok", version: deps.version });
     });
 
-    routes.get("/api/state", (): StateView => stateView(runtime.snapshot()));
+    routes.get("/api/state", { config: FOR_FAMILY }, (): StateView =>
+      stateView(runtime.snapshot()),
+    );
 
-    routes.get("/api/events", { websocket: true }, (socket) => {
+    routes.get("/api/me", { config: FOR_FAMILY }, (request): MeView => {
+      const { role, name } = viewers.get(request) ?? NOBODY;
+      return name === undefined ? { role } : { role, name };
+    });
+
+    routes.get("/api/events", { config: FOR_FAMILY, websocket: true }, (socket) => {
       sockets.add(socket);
       unsubscribe ??= runtime.subscribe(broadcast);
       socket.on("close", () => {
@@ -462,7 +690,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       socket.send(message(runtime.snapshot()));
     });
 
-    routes.get("/api/config", (): ConfigView => {
+    routes.get("/api/config", { config: FOR_ADMIN }, (): ConfigView => {
       const { revision, config } = runtime.exportConfig();
       return { revision, config, yaml: stringify(config, { version: "1.1" }) };
     });
@@ -470,7 +698,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     for (const applied of [false, true]) {
       routes.post<{ Body: ApplyRequest }>(
         applied ? "/api/config" : "/api/config/preview",
-        { schema: { body: SCHEMAS.apply } },
+        { config: FOR_ADMIN, schema: { body: SCHEMAS.apply } },
         async (request, reply): Promise<PlanView | FastifyReply> => {
           const parsed = configOf(request.body);
           if (!parsed.ok) return send(reply, parsed.failure);
@@ -485,7 +713,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Body: { on: boolean } }>(
       "/api/hold",
-      { schema: { body: SCHEMAS.hold } },
+      { config: FOR_ADMIN, schema: { body: SCHEMAS.hold } },
       async (request, reply) => {
         await runtime.setHold(request.body.on);
         return noContent(reply);
@@ -494,7 +722,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Params: { id: string }; Body: { armed: boolean } }>(
       "/api/heat-networks/:id/armed",
-      { schema: { params: NETWORK_PARAMS, body: SCHEMAS.heatNetworkArmed } },
+      { config: FOR_ADMIN, schema: { params: NETWORK_PARAMS, body: SCHEMAS.heatNetworkArmed } },
       async (request, reply) => {
         await runtime.setHeatNetworkArmed(request.params.id, request.body.armed);
         return noContent(reply);
@@ -503,7 +731,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Body: { roomId?: string } }>(
       "/api/resync",
-      { schema: { body: SCHEMAS.resync } },
+      { config: FOR_ADMIN, schema: { body: SCHEMAS.resync } },
       async (request, reply) => {
         await runtime.resync(request.body.roomId);
         return noContent(reply);
@@ -519,7 +747,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     for (const [action, run] of Object.entries(valveActions)) {
       routes.post<{ Params: { id: string } }>(
         `/api/valves/:id/${action}`,
-        { schema: { body: NO_FIELDS, params: VALVE_PARAMS } },
+        { config: FOR_ADMIN, schema: { body: NO_FIELDS, params: VALVE_PARAMS } },
         async (request, reply) => {
           await run(request.params.id);
           return noContent(reply);
@@ -529,7 +757,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Body: { acceptEmpty?: boolean } }>(
       "/api/originals/import",
-      { schema: { body: SCHEMAS.importOriginals } },
+      { config: FOR_ADMIN, schema: { body: SCHEMAS.importOriginals } },
       async (request, reply) => {
         await runtime.importOriginals(request.body.acceptEmpty ?? false);
         return noContent(reply);
@@ -538,16 +766,18 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Params: { id: string }; Body: OverrideRequest }>(
       "/api/rooms/:id/override",
-      { schema: { params: ROOM_PARAMS, body: SCHEMAS.override } },
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: SCHEMAS.override } },
       async (request, reply) => {
-        const { target, preset, end } = request.body;
-        const choice = endChoiceOf(end);
+        const { target, preset } = request.body;
+        const parsed = endChoiceOf(request.body.end);
+        if (!parsed.ok) return send(reply, parsed.failure);
+        const { end } = parsed;
         // The schema lets exactly one of `target` and `preset` through.
         const command: ThermostatCommand | undefined =
           target !== undefined
-            ? { kind: "set_target", celsius: target, end: choice }
+            ? { kind: "set_target", celsius: target, end }
             : preset !== undefined
-              ? { kind: "set_preset", preset, end: choice }
+              ? { kind: "set_preset", preset, end }
               : undefined;
         if (command === undefined) throw new Error("the override schema let neither field through");
         await runtime.roomCommand(request.params.id, command, API_ORIGIN);
@@ -557,7 +787,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.delete<{ Params: { id: string } }>(
       "/api/rooms/:id/override",
-      { schema: { params: ROOM_PARAMS } },
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS } },
       async (request, reply) => {
         await runtime.roomCommand(request.params.id, { kind: "resume" }, API_ORIGIN);
         return noContent(reply);
@@ -566,17 +796,91 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Params: { id: string }; Body: OffRequest }>(
       "/api/rooms/:id/off",
-      { schema: { params: ROOM_PARAMS, body: SCHEMAS.off } },
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: SCHEMAS.off } },
       async (request, reply) => {
-        const end = endChoiceOf(request.body.end);
-        await runtime.roomCommand(request.params.id, { kind: "off", end }, API_ORIGIN);
+        const parsed = endChoiceOf(request.body.end);
+        if (!parsed.ok) return send(reply, parsed.failure);
+        await runtime.roomCommand(request.params.id, { kind: "off", end: parsed.end }, API_ORIGIN);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string } }>(
+      "/api/rooms/:id/heat",
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: NO_FIELDS } },
+      async (request, reply) => {
+        await runtime.roomCommand(request.params.id, { kind: "heat" }, API_ORIGIN);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string }; Body: RoomChoiceRequest }>(
+      "/api/rooms/:id/choice",
+      { config: FOR_FAMILY, schema: { params: ROOM_PARAMS, body: ROOM_CHOICE } },
+      async (request, reply) => {
+        await runtime.roomChoice(request.params.id, roomChoiceOf(request.body));
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Body: HouseChildLockRequest }>(
+      "/api/house/child-lock",
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.childLock } },
+      async (request, reply) => {
+        await runtime.houseChildLock(request.body.policy);
+        return noContent(reply);
+      },
+    );
+
+    // The `stop_writing` button (R1): a hold anyone may start; only an admin may end it.
+    routes.post(
+      "/api/stop-writing",
+      { config: FOR_FAMILY, schema: { body: NO_FIELDS } },
+      async (_request, reply) => {
+        await runtime.setHold(true);
+        return noContent(reply);
+      },
+    );
+
+    routes.get<{ Querystring: EntitiesQuery }>(
+      "/api/ha/entities",
+      { config: FOR_ADMIN, schema: { querystring: ENTITIES_QUERY } },
+      (request): EntitiesView => {
+        const { domain, device_class: classes } = request.query;
+        return {
+          entities: runtime.entities({ domain, deviceClass: classes?.split(",") }),
+        };
+      },
+    );
+
+    routes.get("/api/ha/areas", { config: FOR_ADMIN }, (): AreasView => ({
+      areas: runtime.areas(),
+    }));
+
+    routes.post<{ Body: AddRoomRequest }>(
+      "/api/rooms",
+      { config: FOR_ADMIN, schema: { body: SCHEMAS.addRoom } },
+      async (request, reply) => {
+        const body = request.body;
+        // The schema lets exactly one of `areaId` and `name` through.
+        const target = body.areaId !== undefined ? { areaId: body.areaId } : { name: body.name };
+        await runtime.addRoom(target, body.valveId);
+        return noContent(reply);
+      },
+    );
+
+    routes.post<{ Params: { id: string }; Body: AddValveRequest }>(
+      "/api/rooms/:id/valves",
+      { config: FOR_ADMIN, schema: { params: ROOM_PARAMS, body: SCHEMAS.addValve } },
+      async (request, reply) => {
+        await runtime.addValve(request.params.id, request.body.valveId);
         return noContent(reply);
       },
     );
 
     routes.post<{ Body: { season: SeasonChoice } }>(
       "/api/season",
-      { schema: { body: SCHEMAS.season } },
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.season } },
       async (request, reply) => {
         await runtime.seasonCommand(request.body.season);
         return noContent(reply);
@@ -585,7 +889,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Body: { mode: HouseChoice } }>(
       "/api/house/mode",
-      { schema: { body: SCHEMAS.houseMode } },
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.houseMode } },
       async (request, reply) => {
         await runtime.houseModeCommand(request.body.mode);
         return noContent(reply);
@@ -594,7 +898,7 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.post<{ Body: VacationRequest }>(
       "/api/house/vacation",
-      { schema: { body: SCHEMAS.vacation } },
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.vacation } },
       async (request, reply) => {
         const from = instantOf(request.body.from);
         const until = instantOf(request.body.until);
@@ -614,17 +918,17 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       },
     );
 
-    routes.delete("/api/house/vacation", async (_request, reply) => {
+    routes.delete("/api/house/vacation", { config: FOR_FAMILY }, async (_request, reply) => {
       await runtime.vacationCommand(undefined);
       return noContent(reply);
     });
 
-    routes.post("/api/thermostats/reset", async (_request, reply) => {
+    routes.post("/api/thermostats/reset", { config: FOR_ADMIN }, async (_request, reply) => {
       await runtime.resetThermostats();
       return noContent(reply);
     });
 
-    routes.get("/api/diagnostics", () => runtime.diagnostics());
+    routes.get("/api/diagnostics", { config: FOR_ADMIN }, () => runtime.diagnostics());
 
     registered();
   });

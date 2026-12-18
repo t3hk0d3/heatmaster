@@ -11,6 +11,7 @@ import {
   problemFeedLost,
   problemRoomNotWarming,
   problemValveOffSchedule,
+  problemContactBatteryLow,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHeatFailSafe,
@@ -96,6 +97,9 @@ const ROOM: Room = {
   childLockSource: "house",
   heatNetwork: undefined,
   heatRequest: "count",
+  limits: undefined,
+  overrideMaxMs: undefined,
+  houseModes: "follow",
 };
 
 const DAY = points("00:00/18 06:30/21 22:00/18");
@@ -440,6 +444,32 @@ describe("status", () => {
         expect(status([], "fresh", request).heatRequest).toBe(request);
       });
     });
+    describe("With sensor a used and sensor b stale", () => {
+      it("usedSensors is [a]", () => {
+        const temperature: RoomTemperature = {
+          value: 20.4,
+          used: ["ha:sensor.a"],
+          stale: ["ha:sensor.b"],
+          invalid: [],
+          pending: [],
+        };
+        const result = roomStatus(
+          ROOM,
+          WEEK,
+          temperature,
+          "fresh",
+          [],
+          NOW,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+        );
+        expect(result.usedSensors).toEqual(["ha:sensor.a"]);
+      });
+    });
   });
 
   describe("problemLinkDown", () => {
@@ -625,6 +655,13 @@ describe("status", () => {
             "warning",
             ["battery"],
           ],
+          [
+            problemContactBatteryLow("ha:binary_sensor.window", "warning", 15),
+            "contact_battery_low",
+            "sensor",
+            "warning",
+            ["battery"],
+          ],
           [problemRoomNotWarming("living", 0.1), "room_not_warming", "room", "warning", ["rise"]],
           [
             problemValveOffSchedule(V1, 20, 17),
@@ -634,7 +671,7 @@ describe("status", () => {
             ["expected", "shown"],
           ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(48);
+        expect(new Set(table.map((row) => row[1])).size).toBe(49);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);

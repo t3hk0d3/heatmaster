@@ -9,6 +9,7 @@ import {
   HOUSE_MODES,
   HOUSE_REASONS,
   INITIAL_HOUSE_STATE,
+  CONTACT_ROLES,
   PRESET_NAMES,
   SENT_KEPT,
   TRVZB_THERMOSTAT,
@@ -37,6 +38,7 @@ import type { PresenceInput, PresenceVerdict, TrackerReading } from "../src/pres
 import type {
   Config,
   ContactRef,
+  ContactRole,
   Decoded,
   DeviceState,
   DeviceView,
@@ -48,6 +50,7 @@ import type {
   HeatNetwork,
   HeatOutputDefaults,
   NotificationSettings,
+  OverrideLimits,
   HouseModeSettings,
   QuietHours,
   AreaMembership,
@@ -192,7 +195,11 @@ const endRule = fc.constantFrom<EndRule>("next_change", "timer", "manual");
 
 const contact: fc.Arbitrary<ContactRef> = fc
   .integer({ min: 0, max: 5 })
-  .map((n) => ({ ref: `ha:binary_sensor.c${String(n)}` }));
+  .chain((n) =>
+    fc
+      .constantFrom<ContactRole>(...CONTACT_ROLES)
+      .map((role) => ({ ref: `ha:binary_sensor.c${String(n)}`, role })),
+  );
 
 const windowTarget = fc.oneof(
   fc
@@ -391,6 +398,20 @@ const roomPresets = fc.record({
   boost: fc.option(halfDegree, { nil: undefined }),
 });
 
+/** Room override limits, `minC` at most `maxC`, or none. */
+const arbLimits: fc.Arbitrary<OverrideLimits | undefined> = fc.option(
+  fc
+    .tuple(halfDegree, halfDegree)
+    .map(([a, b]): OverrideLimits => ({ minC: Math.min(a, b), maxC: Math.max(a, b) })),
+  { nil: undefined },
+);
+
+/** A longest override of whole hours 1–168, or none. */
+const arbOverrideMax: fc.Arbitrary<number | undefined> = fc.option(
+  fc.integer({ min: 1, max: 168 }).map((h) => h * 60 * 60 * 1000),
+  { nil: undefined },
+);
+
 /** Heat-output defaults with `max_on` at least `min_on`, so a network's own values stay valid. */
 const arbHeatOutputDefaults: fc.Arbitrary<HeatOutputDefaults> = fc.record({
   minRooms: fc.integer({ min: 1, max: 20 }),
@@ -474,6 +495,7 @@ export const arbConfig: fc.Arbitrary<Config> = fc
         language: fc.constantFrom<Language>(...LANGUAGES),
         overrideEnd: endRule,
         overrideDurationMs: fc.integer({ min: 15, max: 1440 }).map((n) => n * 60_000),
+        overrideMaxMs: arbOverrideMax,
         window: arbWindowSettings,
         seasons: arbSeasonSettings,
         seasonOff: arbSeasonOffSettings,
@@ -552,6 +574,9 @@ export const arbConfig: fc.Arbitrary<Config> = fc
               childLock: maybe(childLockPolicy),
               heatNetwork: networkRef,
               heatRequest: fc.constantFrom<"count" | "ignore">("count", "ignore"),
+              limits: arbLimits,
+              overrideMaxMs: arbOverrideMax,
+              houseModes: fc.constantFrom<"follow" | "ignore">("follow", "ignore"),
             }),
           ),
         )
@@ -780,6 +805,9 @@ export function entriesOf(rooms: readonly Room[]): ReadonlyMap<string, RoomEntry
         childLock: room.childLockSource === "room" ? room.childLock : undefined,
         heatNetwork: room.heatNetwork,
         heatRequest: room.heatRequest,
+        limits: room.limits,
+        overrideMaxMs: room.overrideMaxMs,
+        houseModes: room.houseModes,
       },
     ]),
   );
@@ -873,6 +901,7 @@ export function makeWorld(
     sensors: new Map(),
     unobservableSensors: new Set(),
     contacts: new Map(),
+    contactBatteries: new Map(),
     memory: EMPTY_MEMORY,
     buckets: undefined,
     now: BUILDER_NOW,
@@ -994,6 +1023,9 @@ export function makeManaged(
     childLockSource: "house",
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
+    overrideMaxMs: undefined,
+    houseModes: "follow",
   };
   const config = makeConfig({
     ...(options.holdWrites === undefined ? {} : { holdWrites: options.holdWrites }),

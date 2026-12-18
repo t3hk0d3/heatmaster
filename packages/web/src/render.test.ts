@@ -1249,6 +1249,12 @@ describe("render", () => {
           heat_network_unknown: { networkId: "a" },
           heat_network_no_outputs: { networkId: "a" },
           heat_network_armed: { networkId: "a" },
+          limits_outside_valves: { roomId: "hall", min: "5", max: "30" },
+          override_until_invalid: { until: "2026-11-16T22:00:00Z" },
+          admin_only: {},
+          valve_not_unassigned: { valveId: ID },
+          area_unknown: { areaId: "attic" },
+          ha_write_failed: { code: "timeout", areaId: "study" },
           ask_limited: { valveId: ID },
           device_unknown: { deviceId: ID },
           mqtt_refused: { reasonCode: "135" },
@@ -1876,6 +1882,13 @@ describe("render", () => {
     describe("With valve_battery_low", () => {
       it("shows the valve name and the battery", () => {
         const o = out("valve_battery_low", { battery: "12" });
+        expect(o).toContain("Hall valve");
+        expect(o).toContain("12 %");
+      });
+    });
+    describe("With contact_battery_low", () => {
+      it("shows the contact name and the battery", () => {
+        const o = out("contact_battery_low", { battery: "12" });
         expect(o).toContain("Hall valve");
         expect(o).toContain("12 %");
       });

@@ -3,13 +3,16 @@
 import {
   IMPLICIT_HEAT_NETWORK,
   PROBLEM_FIXES,
+  contactId,
   describeValue,
   findProfile,
   groupOf,
   problemId,
+  sensorId,
 } from "@heatmaster/core";
 import type {
   ChangePlan,
+  ContactView,
   Evidence,
   HaChange,
   HaChangeView,
@@ -28,6 +31,8 @@ import type {
   RoomView,
   SeasonStatus,
   SeasonView,
+  SensorSource,
+  SensorView,
   SettingKey,
   StateView,
   Thermostat,
@@ -45,6 +50,21 @@ import { TEXTS } from "./texts/texts.ts";
 /** An object without the keys whose value is undefined: in the wire shapes a left-out key is unknown. */
 function present<T extends object>(fields: { [K in keyof T]: T[K] | undefined }): T {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
+}
+
+const HA_PREFIX = "ha:";
+
+/** Home Assistant's name of an entity (an id without `ha:`), when the snapshot holds one. */
+function entityName(snapshot: Snapshot, entityId: string): string | undefined {
+  return Object.hasOwn(snapshot.entityNames, entityId) ? snapshot.entityNames[entityId] : undefined;
+}
+
+/** The name of a sensor or contact ref: Home Assistant's name of its entity, else the ref. */
+function refName(snapshot: Snapshot, ref: string): string {
+  return (
+    (ref.startsWith(HA_PREFIX) ? entityName(snapshot, ref.slice(HA_PREFIX.length)) : undefined) ??
+    ref
+  );
 }
 
 function byId<T>(id: (item: T) => string): (a: T, b: T) => number {
@@ -154,13 +174,48 @@ function heatNetworkView(
   };
 }
 
+function sensorViews(room: RoomSnapshot, snapshot: Snapshot): SensorView[] {
+  const used = new Set(room.status?.usedSensors ?? []);
+  return room.sensors.map((sensor) => {
+    const id = sensorId(sensor);
+    const known = snapshot.sensors.find((candidate) => candidate.sensorId === id);
+    return present<SensorView>({
+      ref: sensor.ref,
+      name: known?.name ?? refName(snapshot, sensor.ref),
+      weight: sensor.weight,
+      celsius: known?.celsius,
+      seenAt: known?.seenAt,
+      leftOut: !used.has(id),
+    });
+  });
+}
+
+function contactViews(room: RoomSnapshot, snapshot: Snapshot): ContactView[] {
+  return room.contacts.map((contact) => {
+    const id = contactId(contact);
+    const known = snapshot.contacts.find((candidate) => candidate.contactId === id);
+    return present<ContactView>({
+      ref: contact.ref,
+      name: refName(snapshot, contact.ref),
+      role: contact.role,
+      open: known?.open,
+      battery: known?.battery,
+    });
+  });
+}
+
 function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
   const status = room.status;
   const concerns = (problem: Snapshot["problems"][number]): boolean => {
     const { kind, id } = problem.subject;
     if (kind === "room") return id === room.roomId;
     if (kind === "valve") return room.valveIds.includes(id);
-    if (kind === "sensor") return room.sensorIds.includes(id);
+    if (kind === "sensor") {
+      return (
+        room.sensors.some((sensor) => sensorId(sensor) === id) ||
+        room.contacts.some((contact) => contactId(contact) === id)
+      );
+    }
     return false;
   };
   return present<RoomView>({
@@ -184,6 +239,13 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     maxTemp: status?.limits?.max,
     overrideEnd: status?.overrideEnd,
     overrideDurationMs: status?.overrideDurationMs,
+    nextChangeEndAt: room.nextChangeEndAt,
+    limits:
+      room.limits === undefined ? undefined : { minC: room.limits.minC, maxC: room.limits.maxC },
+    overrideMaxMs: room.overrideMaxMs,
+    houseModes: room.houseModes,
+    sensors: sensorViews(room, snapshot),
+    contacts: contactViews(room, snapshot),
     window: status?.window,
     windowSettings: room.window === undefined ? undefined : windowSettingsView(room.window),
     season: status?.season,
@@ -210,7 +272,9 @@ function problemName(
     case "valve":
       return devices.get(id)?.name ?? id;
     case "sensor":
-      return snapshot.sensors.find((sensor) => sensor.sensorId === id)?.name ?? id;
+      return (
+        snapshot.sensors.find((sensor) => sensor.sensorId === id)?.name ?? refName(snapshot, id)
+      );
     case "area":
       return (
         snapshot.rooms.find((room) => room.roomId === id)?.name ?? snapshot.areaNames[id] ?? id
@@ -219,10 +283,10 @@ function problemName(
       const network = snapshot.heat?.find((candidate) => candidate.networkId === id);
       return network === undefined ? id : heatNetworkName(network, snapshot.language);
     }
-    // The snapshot holds no Home Assistant entity names: an entity is named by its id.
+    case "entity":
+      return entityName(snapshot, id) ?? id;
     case "label":
     case "system":
-    case "entity":
       return id;
   }
 }
@@ -282,6 +346,12 @@ function pendingView(waiting: Pending, devices: ReadonlyMap<string, DeviceSnapsh
   };
 }
 
+/** What a valve reads from, as its reported sensor source says. */
+const READS: Readonly<Record<SensorSource, "external" | "own">> = {
+  external: "external",
+  internal: "own",
+};
+
 export function stateView(snapshot: Snapshot): StateView {
   const devices = new Map(snapshot.devices.map((device) => [device.deviceId, device]));
   const roomOf = new Map<string, string>();
@@ -317,6 +387,9 @@ export function stateView(snapshot: Snapshot): StateView {
       childLock: status?.childLock,
       heatNetwork: status?.heatNetwork,
       heatNetworkSource: status?.heatNetworkSource,
+      firmware: device?.firmware,
+      heardAt: device?.heardAt,
+      reads: device?.sensorSource === undefined ? undefined : READS[device.sensorSource],
     });
   });
 

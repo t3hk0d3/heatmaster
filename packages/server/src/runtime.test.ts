@@ -151,6 +151,8 @@ type RoomSpec = Readonly<{
   sensors?: readonly string[];
   /** Entity ids of window contacts, listed as `ha:<entity id>`. */
   contacts?: readonly string[];
+  /** Entity ids of inner-door contacts, listed after the window contacts. */
+  innerDoors?: readonly string[];
 }>;
 
 /** Area id to the valves Home Assistant puts in it, in any order. */
@@ -239,9 +241,20 @@ function raw(
           ...(room.sensors === undefined || room.sensors.length === 0
             ? {}
             : { sensors: room.sensors.map((ref) => ({ ref })) }),
-          ...(room.contacts === undefined || room.contacts.length === 0
+          ...((room.contacts ?? []).length + (room.innerDoors ?? []).length === 0
             ? {}
-            : { contacts: room.contacts.map((entity) => ({ ref: `ha:${entity}` })) }),
+            : {
+                contacts: [
+                  ...(room.contacts ?? []).map((entity) => ({
+                    ref: `ha:${entity}`,
+                    role: "window" as const,
+                  })),
+                  ...(room.innerDoors ?? []).map((entity) => ({
+                    ref: `ha:${entity}`,
+                    role: "inner_door" as const,
+                  })),
+                ],
+              }),
         },
       ]),
     ),
@@ -6594,6 +6607,201 @@ describe("runtime", () => {
     });
   });
 
+  describe("tick (contact batteries)", () => {
+    const CONTACT = "binary_sensor.window";
+    const CONTACT_REF = "ha:binary_sensor.window";
+    const batterySeed = (): Seed => ({
+      config: raw({ rooms: [{ valves: [A], contacts: [CONTACT] }] }),
+      ledger: [record(A)],
+    });
+    const batteryLow = (snapshot: Snapshot) =>
+      snapshot.problems.filter(
+        (p) =>
+          p.kind === "contact_battery_low" &&
+          p.subject.kind === "sensor" &&
+          p.subject.id === CONTACT_REF,
+      );
+
+    describe("With a configured contact whose HA device has a battery entity at 15", () => {
+      it("raises contact_battery_low for that contact", async () => {
+        const ha = createStubHaLink();
+        ha.setContactBattery(CONTACT, 15);
+        const rig = await boot({ devices: [trvzb(A)], seed: batterySeed(), ha });
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(tickWorlds.at(-1)?.contactBatteries.get(CONTACT_REF)).toBe(15);
+        expect(batteryLow(rig.rt.snapshot())).toHaveLength(1);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("passes no reading, so the problem clears and is not raised anew", async () => {
+        const ha = createStubHaLink();
+        ha.setContactBattery(CONTACT, 15);
+        const rig = await boot({ devices: [trvzb(A)], seed: batterySeed(), ha });
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(batteryLow(rig.rt.snapshot())).toHaveLength(1);
+        ha.setReady(true);
+        ha.setState("down");
+        await rig.advance(3 * TICK_INTERVAL_MS);
+        const world = tickWorlds.at(-1);
+        expect(world?.contactBatteries.has(CONTACT_REF)).toBe(true);
+        expect(world?.contactBatteries.get(CONTACT_REF)).toBeUndefined();
+        expect(batteryLow(rig.rt.snapshot())).toEqual([]);
+      });
+    });
+  });
+
+  describe("snapshot (rooms)", () => {
+    const WINDOW = "binary_sensor.bedroom_window";
+    const DOOR = "binary_sensor.hall_door";
+
+    describe("With a window contact and an inner_door contact open in HA, the door at 30 %", () => {
+      async function doors(): Promise<Snapshot> {
+        const ha = createStubHaLink();
+        ha.setContact(DOOR, { open: true, changedAt: T, lastOpen: true, lastAt: T });
+        ha.setContact(WINDOW, { open: false, changedAt: T, lastOpen: false, lastAt: T });
+        ha.setContactBattery(DOOR, 30);
+        ha.setEntityName(DOOR, "Hall door");
+        ha.setEntityName(WINDOW, "Bedroom window");
+        const rig = await boot({
+          devices: [trvzb(A)],
+          seed: {
+            config: raw({ rooms: [{ valves: [A], contacts: [WINDOW], innerDoors: [DOOR] }] }),
+            ledger: [record(A)],
+          },
+          ha,
+        });
+        await rig.advance(TICK_INTERVAL_MS);
+        return rig.rt.snapshot();
+      }
+
+      it("gives the room both contacts with their roles", async () => {
+        expect((await doors()).rooms[0]?.contacts).toEqual([
+          { ref: `ha:${WINDOW}`, role: "window" },
+          { ref: `ha:${DOOR}`, role: "inner_door" },
+        ]);
+      });
+
+      it("reads the inner door's state and battery", async () => {
+        expect((await doors()).contacts).toContainEqual({
+          contactId: `ha:${DOOR}`,
+          ref: `ha:${DOOR}`,
+          open: true,
+          battery: 30,
+        });
+      });
+
+      it("names both contacts in entityNames", async () => {
+        expect((await doors()).entityNames).toMatchObject({
+          [DOOR]: "Hall door",
+          [WINDOW]: "Bedroom window",
+        });
+      });
+    });
+
+    describe("With a room sensor HA names Living temperature", () => {
+      it("names it in entityNames and gives the room the sensor with its weight", async () => {
+        const ha = createStubHaLink();
+        haSensor(ha, "sensor.living_t", 21, T);
+        ha.setEntityName("sensor.living_t", "Living temperature");
+        const rig = await boot({
+          seed: managedSeed([A], ["ha:sensor.living_t"]),
+          ha,
+        });
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.entityNames["sensor.living_t"]).toBe("Living temperature");
+        expect(snapshot.rooms[0]?.sensors).toEqual([{ ref: "ha:sensor.living_t", weight: 1 }]);
+      });
+    });
+
+    describe("With an armed network whose output HA names Test heat is unavailable", () => {
+      it("names the problem's entity in entityNames", async () => {
+        const stub = createStubHaLink();
+        stub.setHeatOutput(HEAT_OUTPUT, "unavailable");
+        stub.setEntityName(HEAT_OUTPUT, "Test heat");
+        haSensor(stub, LIVING_SENSOR, 21, T);
+        const rig = await boot({ seed: heatSeed(), ha: stub });
+        await inSync(rig, [A]);
+        await rig.advance(TICK_INTERVAL_MS);
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.problems.map((p) => p.subject)).toContainEqual({
+          kind: "entity",
+          id: HEAT_OUTPUT,
+        });
+        expect(snapshot.entityNames[HEAT_OUTPUT]).toBe("Test heat");
+      });
+    });
+
+    describe("With a room entry with limits 17–24, override_max_h 6 and house_modes ignore", () => {
+      it("gives the room those limits, 6 h as overrideMaxMs and houseModes ignore", async () => {
+        const config = raw();
+        const document = {
+          ...config,
+          rooms: {
+            living: { limits: { min_c: 17, max_c: 24 }, override_max_h: 6, house_modes: "ignore" },
+          },
+        } as RawConfig;
+        housesOf.set(document, DEFAULT_HOUSE);
+        const rig = await boot({ seed: { config: document, ledger: [record(A)] } });
+        expect(rig.rt.snapshot().rooms[0]).toMatchObject({
+          limits: { minC: 17, maxC: 24 },
+          overrideMaxMs: 6 * HOUR,
+          houseModes: "ignore",
+        });
+      });
+    });
+
+    describe("With valve A showing temperature_sensor_select remote_temperature", () => {
+      it("gives its device sensorSource external", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.say(A, "a-remote", trvzbMessage("a-remote", "remote_temperature"));
+        await rig.advance(1000);
+        const device = rig.rt.snapshot().devices.find((d) => d.deviceId === A);
+        expect(device?.sensorSource).toBe("external");
+      });
+    });
+
+    describe("With valve A showing temperature_sensor_select local_temperature", () => {
+      it("gives its device sensorSource internal", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.say(A, "a-local", trvzbMessage("a-local", "local_temperature"));
+        await rig.advance(1000);
+        const device = rig.rt.snapshot().devices.find((d) => d.deviceId === A);
+        expect(device?.sensorSource).toBe("internal");
+      });
+    });
+
+    describe("With a managed room on its schedule", () => {
+      it("gives the room the nextChangeEndAt a set_target until the next change then saves", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await inSync(rig, [A]);
+        const shown = rig.rt.snapshot().rooms[0]?.nextChangeEndAt;
+        expect(shown).toBeTypeOf("number");
+        await rig.rt.roomCommand(
+          "living",
+          {
+            kind: "set_target",
+            celsius: 22,
+            end: { rule: "next_change", durationMs: undefined, until: undefined },
+          },
+          API,
+        );
+        await rig.advance(TICK_INTERVAL_MS);
+        const saved = rig.rt.snapshot().rooms[0]?.status?.thermostat;
+        expect(saved?.kind === "override" ? saved.endsAt : undefined).toBe(shown);
+      });
+    });
+
+    describe("With a room that is not managed", () => {
+      it("leaves nextChangeEndAt undefined", async () => {
+        const rig = await boot({
+          seed: { config: raw({ schedules: false }), ledger: [record(A)] },
+        });
+        expect(rig.rt.snapshot().rooms[0]?.nextChangeEndAt).toBeUndefined();
+      });
+    });
+  });
+
   describe("roomCommand", () => {
     describe("With set_target 22 for a managed room", () => {
       async function overridden(): Promise<Rig> {
@@ -6735,6 +6943,249 @@ describe("runtime", () => {
         const error = await rejectionOf(rig.rt.houseChildLock("always"));
         expect(error).toBeInstanceOf(ChangeRefused);
         expect(codeOf(error)).toBe("config_unreadable");
+      });
+    });
+  });
+
+  describe("entities", () => {
+    describe("With the HA link up", () => {
+      it("lists the matching entities with their area's name", async () => {
+        const ha = createStubHaLink();
+        ha.setAreas([{ areaId: "hall", name: "Hall", ignored: false }]);
+        ha.setEntities([
+          {
+            entityId: "binary_sensor.hall_window",
+            name: "Hall window",
+            areaId: "hall",
+            state: "off",
+            deviceClass: "window",
+          },
+          {
+            entityId: "binary_sensor.motion",
+            name: "Motion",
+            areaId: undefined,
+            state: undefined,
+            deviceClass: "motion",
+          },
+          {
+            entityId: "sensor.hall",
+            name: "Hall temperature",
+            areaId: "hall",
+            state: "20.5",
+            deviceClass: "temperature",
+          },
+        ]);
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        expect(
+          rig.rt.entities({ domain: "binary_sensor", deviceClass: ["window", "motion"] }),
+        ).toEqual([
+          {
+            entityId: "binary_sensor.hall_window",
+            name: "Hall window",
+            areaId: "hall",
+            areaName: "Hall",
+            state: "off",
+            deviceClass: "window",
+          },
+          { entityId: "binary_sensor.motion", name: "Motion", deviceClass: "motion" },
+        ]);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("throws ha_link_missing", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.ha?.setState("down");
+        expect(() => rig.rt.entities({ domain: undefined, deviceClass: undefined })).toThrow(
+          expect.objectContaining({ code: "ha_link_missing" }),
+        );
+      });
+    });
+
+    describe("With no HA link", () => {
+      it("throws ha_link_missing", async () => {
+        const rig = await boot({ seed: managedSeed([A]), ha: null });
+        expect(() => rig.rt.entities({ domain: undefined, deviceClass: undefined })).toThrow(
+          expect.objectContaining({ code: "ha_link_missing" }),
+        );
+      });
+    });
+  });
+
+  describe("areas", () => {
+    describe("With the HA link up", () => {
+      it("lists Home Assistant's areas", async () => {
+        const ha = createStubHaLink();
+        ha.setAreas([{ areaId: "hall", name: "Hall", ignored: false }]);
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        expect(rig.rt.areas()).toEqual([{ areaId: "hall", name: "Hall", ignored: false }]);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("throws ha_link_missing", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.ha?.setState("down");
+        expect(() => rig.rt.areas()).toThrow(expect.objectContaining({ code: "ha_link_missing" }));
+      });
+    });
+  });
+
+  /** Valve A managed in `living`; valve B listed, followed, and in no area. */
+  async function withUnassigned(ha = createStubHaLink()): Promise<Rig> {
+    const house = haSnapshot({ living: [A] });
+    const snapshot: HaSnapshot = {
+      ...house,
+      valveAreas: new Map([...house.valveAreas, [B, null]]),
+    };
+    ha.setAreas([{ areaId: "living", name: "Area living", ignored: false }]);
+    const rig = await boot({
+      devices: [trvzb(A), trvzb(B)],
+      seed: managedSeed([A]),
+      snapshot,
+      ha,
+    });
+    expect(rig.rt.snapshot().unassigned.map((u) => u.valveId)).toEqual([B]);
+    return rig;
+  }
+
+  describe("addValve", () => {
+    describe("With an unassigned valve and a room", () => {
+      it("assigns the valve's device to the room's area", async () => {
+        const rig = await withUnassigned();
+        await rig.rt.addValve("living", B);
+        expect(rig.ha?.areaAssignments()).toEqual([{ valveId: B, areaId: "living" }]);
+      });
+    });
+
+    describe("With a valve that is already in a room", () => {
+      it("refuses valve_not_unassigned and writes nothing", async () => {
+        const rig = await withUnassigned();
+        const error = await rejectionOf(rig.rt.addValve("living", A));
+        expect(error).toMatchObject({ code: "valve_not_unassigned", data: { valveId: A } });
+        expect(rig.ha?.areaAssignments()).toEqual([]);
+      });
+    });
+
+    describe("With a room that does not exist", () => {
+      it("refuses room_unknown and writes nothing", async () => {
+        const rig = await withUnassigned();
+        const error = await rejectionOf(rig.rt.addValve("attic", B));
+        expect(error).toMatchObject({ code: "room_unknown", data: { roomId: "attic" } });
+        expect(rig.ha?.areaAssignments()).toEqual([]);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("refuses ha_link_missing and writes nothing", async () => {
+        const rig = await withUnassigned();
+        rig.ha?.setState("down");
+        const error = await rejectionOf(rig.rt.addValve("living", B));
+        expect(codeOf(error)).toBe("ha_link_missing");
+        expect(rig.ha?.areaAssignments()).toEqual([]);
+      });
+    });
+
+    describe("With Home Assistant refusing the write", () => {
+      it("throws ha_write_failed with its code", async () => {
+        const rig = await withUnassigned();
+        rig.ha?.failRegistryWrites("not_found");
+        const error = await rejectionOf(rig.rt.addValve("living", B));
+        expect(error).toMatchObject({ code: "ha_write_failed", data: { code: "not_found" } });
+      });
+    });
+  });
+
+  describe("addRoom", () => {
+    describe("With a name", () => {
+      it("creates the area, then assigns the valve to it", async () => {
+        const ha = createStubHaLink();
+        const order: string[] = [];
+        const create = ha.createArea.bind(ha);
+        const assign = ha.assignValveArea.bind(ha);
+        const rig = await withUnassigned({
+          ...ha,
+          createArea: (name) => {
+            order.push(`create ${name}`);
+            return create(name);
+          },
+          assignValveArea: (valveId, areaId) => {
+            order.push(`assign ${valveId} ${areaId}`);
+            return assign(valveId, areaId);
+          },
+        });
+        await rig.rt.addRoom({ name: "Study" }, B);
+        expect(order).toEqual(["create Study", `assign ${B} study`]);
+        expect(ha.createdAreas()).toEqual(["Study"]);
+        expect(ha.areaAssignments()).toEqual([{ valveId: B, areaId: "study" }]);
+      });
+    });
+
+    describe("With an areaId HA has", () => {
+      it("assigns the valve to that area and creates none", async () => {
+        const rig = await withUnassigned();
+        rig.ha?.setAreas([
+          { areaId: "living", name: "Area living", ignored: false },
+          { areaId: "study", name: "Study", ignored: false },
+        ]);
+        await rig.rt.addRoom({ areaId: "study" }, B);
+        expect(rig.ha?.createdAreas()).toEqual([]);
+        expect(rig.ha?.areaAssignments()).toEqual([{ valveId: B, areaId: "study" }]);
+      });
+    });
+
+    describe("With an areaId HA does not have", () => {
+      it("refuses area_unknown", async () => {
+        const rig = await withUnassigned();
+        const error = await rejectionOf(rig.rt.addRoom({ areaId: "attic" }, B));
+        expect(error).toMatchObject({ code: "area_unknown", data: { areaId: "attic" } });
+        expect(rig.ha?.areaAssignments()).toEqual([]);
+      });
+    });
+
+    describe("With a valve that is already in a room", () => {
+      it("refuses valve_not_unassigned and writes nothing", async () => {
+        const rig = await withUnassigned();
+        const error = await rejectionOf(rig.rt.addRoom({ name: "Study" }, A));
+        expect(error).toMatchObject({ code: "valve_not_unassigned", data: { valveId: A } });
+        expect(rig.ha?.createdAreas()).toEqual([]);
+        expect(rig.ha?.areaAssignments()).toEqual([]);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("refuses ha_link_missing and writes nothing", async () => {
+        const rig = await withUnassigned();
+        rig.ha?.setState("down");
+        const error = await rejectionOf(rig.rt.addRoom({ name: "Study" }, B));
+        expect(codeOf(error)).toBe("ha_link_missing");
+        expect(rig.ha?.createdAreas()).toEqual([]);
+      });
+    });
+
+    describe("With no HA link", () => {
+      it("refuses ha_link_missing", async () => {
+        const rig = await boot({ devices: [trvzb(A), trvzb(B)], seed: managedSeed([A]), ha: null });
+        const error = await rejectionOf(rig.rt.addRoom({ name: "Study" }, B));
+        expect(codeOf(error)).toBe("ha_link_missing");
+      });
+    });
+
+    describe("With the area created but the assignment refused", () => {
+      it("throws ha_write_failed and leaves the created area (reported in the error data as areaId)", async () => {
+        const ha = createStubHaLink();
+        const rig = await withUnassigned({
+          ...ha,
+          assignValveArea: () =>
+            Promise.reject(new HeatmasterError("ha_write_failed", { code: "timeout" })),
+        });
+        const error = await rejectionOf(rig.rt.addRoom({ name: "Study" }, B));
+        expect(error).toMatchObject({
+          code: "ha_write_failed",
+          data: { code: "timeout", areaId: "study" },
+        });
+        expect(ha.createdAreas()).toEqual(["Study"]);
+        expect(ha.areas()).toContainEqual({ areaId: "study", name: "Study", ignored: false });
       });
     });
   });

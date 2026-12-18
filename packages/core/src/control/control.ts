@@ -32,12 +32,18 @@ import {
   valveSyncReason,
 } from "../status.ts";
 import type { Problem, RoomStatus, ValveStatus } from "../status.ts";
-import { roomLimits } from "../thermostat-rules.ts";
+import { overrideLimits, roomLimits } from "../thermostat-rules.ts";
 import type { ThermostatWanted, ValveExpectation } from "../thermostat.ts";
 import { windowStatus } from "../window-room.ts";
 import type { Trails } from "../window.ts";
 import { orderEffects } from "./effects.ts";
-import { stepBatteries, stepSchedule, stepWarming, systemProblems } from "./health.ts";
+import {
+  stepBatteries,
+  stepContactBatteries,
+  stepSchedule,
+  stepWarming,
+  systemProblems,
+} from "./health.ts";
 import { stepHeat } from "./heat.ts";
 import {
   committed,
@@ -46,6 +52,7 @@ import {
   nextThermostats,
   planRooms,
   roomProblems,
+  roomSpecs,
   seasonStatus,
   seasonView,
   stepHouseMode,
@@ -383,10 +390,6 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       const found = statuses.get(ref.valveId);
       return found === undefined ? [] : [found];
     });
-    const specs = plan.room.valves.flatMap(({ valveId }) => {
-      const spec = kinds.get(valveId) === "managed" ? world.devices.get(valveId)?.spec : undefined;
-      return spec === undefined ? [] : [spec];
-    });
     rooms.set(
       plan.room.id,
       roomStatus(
@@ -397,7 +400,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
         valveStatuses,
         world.now,
         plan.thermostat,
-        roomLimits(specs),
+        overrideLimits(roomLimits(roomSpecs(world, plan.room, kinds)), plan.room.limits),
         windowStatus(
           plan.window.opening,
           plan.window.sense.contacts,
@@ -440,6 +443,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
           heat.heatOutputs ?? expired.heatOutputs,
         );
   const batteryStepped = stepBatteries(world, kinds);
+  const contactBatteryStepped = stepContactBatteries(world);
   const warmingStepped = stepWarming(world, plans, kinds, statuses, heat.networks);
   const scheduleStepped = stepSchedule(world, sights);
   const problemList = unique([
@@ -449,6 +453,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     ...heat.problems,
     ...valveProblems,
     ...batteryStepped.problems,
+    ...contactBatteryStepped.problems,
     ...warmingStepped.problems,
     ...scheduleStepped.problems,
   ]);
@@ -496,6 +501,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       health: {
         ...world.memory.health,
         battery: batteryStepped.memory,
+        contactBattery: contactBatteryStepped.memory,
         schedule: scheduleStepped.memory,
         warming: warmingStepped.memory,
       },

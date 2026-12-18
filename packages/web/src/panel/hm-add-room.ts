@@ -1,0 +1,209 @@
+import type {
+  AddRoomRequest,
+  ApiError,
+  AreaView,
+  RoomView,
+  UnassignedValveView,
+} from "@heatmaster/core";
+import { LitElement, html, nothing } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
+import { live } from "lit/directives/live.js";
+import { translator } from "../i18n.ts";
+import type { Language, Translate } from "../i18n.ts";
+import { errorText } from "../render.ts";
+import { dialogError, dialogStyles, valveChoices } from "./hm-add-valve.ts";
+import { emit } from "./panel-events.ts";
+import type { Loaded } from "./store.ts";
+import { base } from "./theme.ts";
+
+/** The area pick that creates a new area by name. */
+const NEW_AREA = "";
+
+/**
+ * Add room: picks a Home Assistant area that holds no room and is not ignored, or a name for a
+ * new one, and a valve outside any room, which moves into it. Opening it asks the store for the
+ * areas (`hm-load-areas`). The picks are a draft, reset when the dialog opens. A refusal is the
+ * store's `add_room` error, shown here; one that names an area this call created switches the
+ * pick to that area, so a retry does not create a second one. `hm-app` marks the call in flight
+ * (`busy`) and closes the dialog on success.
+ */
+export class HmAddRoom extends LitElement {
+  static override properties = {
+    open: { attribute: false },
+    areas: { attribute: false },
+    rooms: { attribute: false },
+    unassigned: { attribute: false },
+    error: { attribute: false },
+    busy: { attribute: false },
+    language: { attribute: false },
+    areaId: { state: true },
+    name: { state: true },
+    valveId: { state: true },
+  };
+
+  static override styles = [base, dialogStyles];
+
+  declare open: boolean;
+  /** The store's Home Assistant areas; undefined until asked for. */
+  declare areas: Loaded<readonly AreaView[]> | undefined;
+  declare rooms: readonly RoomView[];
+  declare unassigned: readonly UnassignedValveView[];
+  /** The last refusal of Add room (`add_room` in the store), until it succeeds. */
+  declare error: ApiError | undefined;
+  declare busy: boolean;
+  declare language: Language;
+  /** The picked area; `NEW_AREA`: a new one named `name`. */
+  declare areaId: string;
+  declare name: string;
+  declare valveId: string | undefined;
+
+  constructor() {
+    super();
+    this.open = false;
+    this.areas = undefined;
+    this.rooms = [];
+    this.unassigned = [];
+    this.error = undefined;
+    this.busy = false;
+    this.language = "en";
+    this.areaId = NEW_AREA;
+    this.name = "";
+    this.valveId = undefined;
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("open") && this.open) {
+      this.areaId = NEW_AREA;
+      this.name = "";
+      this.valveId = undefined;
+      emit(this, "hm-load-areas", {});
+      return;
+    }
+    const created = this.error?.data.areaId;
+    if (changed.has("error") && this.open && typeof created === "string") {
+      this.areaId = created;
+      emit(this, "hm-load-areas", {});
+    }
+  }
+
+  /** The areas that may take a room: not ignored and holding no room yet. */
+  private free(areas: readonly AreaView[]): readonly AreaView[] {
+    const taken = new Set(this.rooms.map((room) => room.roomId));
+    return areas.filter((area) => !area.ignored && !taken.has(area.areaId));
+  }
+
+  private request(): AddRoomRequest | undefined {
+    const valveId = this.valveId;
+    if (valveId === undefined) return undefined;
+    if (this.areaId !== NEW_AREA) return { valveId, areaId: this.areaId };
+    const name = this.name.trim();
+    return name === "" ? undefined : { valveId, name };
+  }
+
+  private readonly add = (): void => {
+    const request = this.request();
+    if (this.busy || request === undefined) return;
+    emit(this, "hm-add-room", { request });
+  };
+
+  private readonly close = (): void => {
+    if (!this.busy) emit(this, "hm-close-dialog", {});
+  };
+
+  private readonly onArea = (event: Event): void => {
+    if (event.target instanceof HTMLSelectElement) this.areaId = event.target.value;
+  };
+
+  private readonly onName = (event: Event): void => {
+    if (event.target instanceof HTMLInputElement) this.name = event.target.value;
+  };
+
+  private areaField(t: Translate): TemplateResult {
+    const areas = this.areas;
+    if (areas?.kind === "failed") {
+      return areas.error.code === "ha_link_missing"
+        ? html`<p class="note bad link-down" role="alert">${t("panel.add_room.link_down")}</p>`
+        : html`<p class="note bad" role="alert">${errorText(areas.error, t)}</p>`;
+    }
+    const free = areas?.kind === "loaded" ? this.free(areas.value) : [];
+    // An area this dialog created is picked even before the list shows it.
+    const options =
+      this.areaId === NEW_AREA || free.some((area) => area.areaId === this.areaId)
+        ? free
+        : [{ areaId: this.areaId, name: this.areaId, ignored: false }, ...free];
+    return html`<label class="field">
+        ${t("panel.add_room.area")}
+        <select class="area" @change=${this.onArea}>
+          <option value=${NEW_AREA} ?selected=${this.areaId === NEW_AREA}>
+            ${t("panel.add_room.new_area")}
+          </option>
+          ${options.map(
+            (area) =>
+              html`<option value=${area.areaId} ?selected=${area.areaId === this.areaId}>
+                ${area.name}
+              </option>`,
+          )}
+        </select>
+      </label>
+      ${
+        this.areaId === NEW_AREA
+          ? html`<label class="field">
+              ${t("panel.add_room.name")}
+              <input type="text" class="name" .value=${live(this.name)} @input=${this.onName} />
+            </label>`
+          : nothing
+      }`;
+  }
+
+  override render(): TemplateResult | typeof nothing {
+    if (!this.open) return nothing;
+    const t = translator(this.language);
+    const title = t("panel.add_room.title");
+    return html`<div class="backdrop">
+      <div class="dialog" role="dialog" aria-modal="true" aria-label=${title}>
+        <div class="row head">
+          <h2>${title}</h2>
+          <button type="button" class="close" ?disabled=${this.busy} @click=${this.close}>
+            ${t("panel.add.close")}
+          </button>
+        </div>
+        ${this.areaField(t)}
+        <div class="section">${t("panel.add.valve")}</div>
+        ${valveChoices(
+          this.unassigned,
+          this.valveId,
+          (valveId) => {
+            this.valveId = valveId;
+          },
+          t,
+        )}
+        ${
+          this.error === undefined
+            ? nothing
+            : html`<p class="error" role="alert">${dialogError(this.error, t)}</p>`
+        }
+        <div class="row actions">
+          <span class="muted">
+            ${t(this.areaId === NEW_AREA ? "panel.add_room.hint_new" : "panel.add_room.hint_area")}
+          </span>
+          <button
+            type="button"
+            class="add"
+            ?disabled=${this.busy || this.request() === undefined}
+            @click=${this.add}
+          >
+            ${t("panel.add_room.add")}
+          </button>
+        </div>
+      </div>
+    </div>`;
+  }
+}
+
+customElements.define("hm-add-room", HmAddRoom);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hm-add-room": HmAddRoom;
+  }
+}

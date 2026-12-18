@@ -1,6 +1,9 @@
 import type {
   ApiError,
+  AreaView,
   ConfigView,
+  ContactView,
+  EntityView,
   HeatNetworkView,
   HeatRequestView,
   HouseHoldView,
@@ -8,10 +11,15 @@ import type {
   PlanView,
   ProblemView,
   RoomView,
+  SeasonView,
+  SensorView,
   StateView,
+  UnassignedValveView,
   ValveView,
+  WindowSettingsView,
 } from "@heatmaster/core";
-import type { Result } from "../src/api.ts";
+import { vi } from "vitest";
+import type { ApiClient, Result } from "../src/api.ts";
 
 export function stateView(over: Partial<StateView> = {}): StateView {
   return {
@@ -68,12 +76,82 @@ export function roomView(over: Partial<RoomView> = {}): RoomView {
     maxTemp: 30,
     overrideEnd: "next_change",
     overrideDurationMs: 7200000,
+    sensors: [],
+    contacts: [],
+    ...over,
+  };
+}
+
+export function sensorView(over: Partial<SensorView> = {}): SensorView {
+  return {
+    ref: "ha:sensor.living_temperature",
+    name: "Living room temperature",
+    weight: 1,
+    celsius: 21.4,
+    seenAt: 0,
+    leftOut: false,
+    ...over,
+  };
+}
+
+export function contactView(over: Partial<ContactView> = {}): ContactView {
+  return {
+    ref: "ha:binary_sensor.living_window",
+    name: "Living room window",
+    role: "window",
+    open: false,
+    ...over,
+  };
+}
+
+export function windowSettingsView(over: Partial<WindowSettingsView> = {}): WindowSettingsView {
+  return {
+    enabled: true,
+    action: "frost_heat",
+    target: { kind: "preset", preset: "frost" },
+    openDebounceMs: 0,
+    closeDebounceMs: 0,
+    contactUnavailableMs: 0,
+    temperature: {
+      enabled: false,
+      dropC: 1,
+      withinMs: 0,
+      end: "fixed",
+      fixedMs: 0,
+      stillMs: 0,
+      rejoinMs: 0,
+    },
+    limitMs: 60 * 60_000,
+    afterLimit: "heat",
+    notify: false,
+    manualChange: "resume_heating",
+    valveDetection: "leave",
     ...over,
   };
 }
 
 export function valveView(over: Partial<ValveView> = {}): ValveView {
   return { valveId: "z2m:0x00124b0012345678", name: "Hall valve", supported: true, ...over };
+}
+
+export function unassignedView(over: Partial<UnassignedValveView> = {}): UnassignedValveView {
+  return {
+    valveId: "z2m:0x00124b00aabbccdd",
+    name: "0x00124b00aabbccdd",
+    observed: true,
+    liveness: "live",
+    values: {},
+    reason: "no_area",
+    ...over,
+  };
+}
+
+export function entityView(over: Partial<EntityView> = {}): EntityView {
+  return { entityId: "sensor.bookshelf", name: "Bookshelf", ...over };
+}
+
+export function areaView(over: Partial<AreaView> = {}): AreaView {
+  return { areaId: "pantry", name: "Pantry", ignored: false, ...over };
 }
 
 export function problemView(over: Partial<ProblemView> = {}): ProblemView {
@@ -103,6 +181,18 @@ export function planView(over: Partial<PlanView> = {}): PlanView {
 
 export function configView(over: Partial<ConfigView> = {}): ConfigView {
   return { revision: 3, config: {}, yaml: "version: 1\n", ...over };
+}
+
+export function seasonView(over: Partial<SeasonView> = {}): SeasonView {
+  return {
+    season: "winter",
+    forced: false,
+    heatingAllowed: true,
+    reason: "winter",
+    since: 0,
+    outdoor: { samples: 0, method: "average", windowMs: 24 * 60 * 60 * 1000 },
+    ...over,
+  };
 }
 
 export function apiError(code: string, data: Readonly<Record<string, unknown>> = {}): ApiError {
@@ -140,6 +230,48 @@ export function heatRequestView(over: Partial<HeatRequestView> = {}): HeatReques
     undecided: false,
     networks: {},
     implausible: [],
+    ...over,
+  };
+}
+
+/** Each client method as a mock; `ClientMocks` lets a test replace some. */
+export type ClientMocks = {
+  [K in keyof ApiClient]: ReturnType<typeof vi.fn<ApiClient[K]>>;
+};
+
+/** A client whose every call succeeds (state, config and me answer with the builders' values). */
+export function fakeClient(over: Partial<ClientMocks> = {}): ClientMocks {
+  const done = (): Promise<Result<undefined>> => Promise.resolve(ok(undefined));
+  return {
+    me: vi.fn<ApiClient["me"]>(() => Promise.resolve(ok({ role: "admin" }))),
+    state: vi.fn<ApiClient["state"]>(() => Promise.resolve(ok(stateView()))),
+    config: vi.fn<ApiClient["config"]>(() => Promise.resolve(ok(configView()))),
+    preview: vi.fn<ApiClient["preview"]>(() => Promise.resolve(ok(planView()))),
+    apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(ok(planView({ revision: 4 })))),
+    hold: vi.fn<ApiClient["hold"]>(done),
+    refresh: vi.fn<ApiClient["refresh"]>(done),
+    restore: vi.fn<ApiClient["restore"]>(done),
+    forget: vi.fn<ApiClient["forget"]>(done),
+    importOriginals: vi.fn<ApiClient["importOriginals"]>(done),
+    acceptOriginals: vi.fn<ApiClient["acceptOriginals"]>(done),
+    resume: vi.fn<ApiClient["resume"]>(done),
+    setVacation: vi.fn<ApiClient["setVacation"]>(done),
+    clearVacation: vi.fn<ApiClient["clearVacation"]>(done),
+    resetThermostats: vi.fn<ApiClient["resetThermostats"]>(done),
+    heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(done),
+    override: vi.fn<ApiClient["override"]>(done),
+    off: vi.fn<ApiClient["off"]>(done),
+    heat: vi.fn<ApiClient["heat"]>(done),
+    roomChoice: vi.fn<ApiClient["roomChoice"]>(done),
+    season: vi.fn<ApiClient["season"]>(done),
+    houseMode: vi.fn<ApiClient["houseMode"]>(done),
+    houseChildLock: vi.fn<ApiClient["houseChildLock"]>(done),
+    stopWriting: vi.fn<ApiClient["stopWriting"]>(done),
+    entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [] }))),
+    areas: vi.fn<ApiClient["areas"]>(() => Promise.resolve(ok({ areas: [] }))),
+    addRoom: vi.fn<ApiClient["addRoom"]>(done),
+    addValve: vi.fn<ApiClient["addValve"]>(done),
+    resync: vi.fn<ApiClient["resync"]>(done),
     ...over,
   };
 }

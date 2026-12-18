@@ -79,6 +79,8 @@ export type World = Readonly<{
   sensors: ReadonlyMap<string, SensorReading>;
   unobservableSensors: ReadonlySet<string>;
   contacts: ReadonlyMap<string, ContactReading>;
+  /** The battery percent of each configured contact, keyed by contact id; undefined: none reported. */
+  contactBatteries: ReadonlyMap<string, number | undefined>;
   memory: Memory;
   buckets: BucketStart | undefined;
   now: Temporal.ZonedDateTime;

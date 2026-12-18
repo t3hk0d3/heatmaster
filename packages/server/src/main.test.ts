@@ -573,10 +573,11 @@ describe("main (runtime)", () => {
           false,
         );
         live.push(() => running.stop());
+        // As through Caddy's password listener: an admin.
         const post = (route: string): Promise<Response> =>
           fetch(`http://127.0.0.1:${String(port)}${route}`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: { "content-type": "application/json", "x-heatmaster-listener": "password" },
             body: "{}",
           });
         const refused = await post("/api/valves/z2m:0xa1/accept-originals");
@@ -620,6 +621,27 @@ describe("main (runtime)", () => {
           expect(running.runtime.snapshot().links.ha).toBe(true);
         }, WAIT);
         expect(JSON.stringify(running.runtime.diagnostics())).not.toContain("test-token");
+      });
+    });
+
+    describe("With ha set and an ingress request whose Supervisor sent no groups header", () => {
+      it("GET /api/me answers the role from Home Assistant's user list", async () => {
+        const fake = await startFakeZ2m();
+        live.push(() => fake.stop());
+        const ha = await startFakeHa();
+        live.push(() => ha.stop());
+        ha.setUsers([{ id: "u1", group_ids: ["system-users", "system-admin"] }]);
+        const port = await freePort();
+        const dirs = { dataDir: temporaryFolder(), publicDir: temporaryFolder() };
+        const running = await start(liveOptions(port, fake, ha, dirs), createManualClock(T), false);
+        live.push(() => running.stop());
+        await vi.waitFor(() => {
+          expect(running.runtime.snapshot().links.ha).toBe(true);
+        }, WAIT);
+        const response = await fetch(`http://127.0.0.1:${String(port)}/api/me`, {
+          headers: { "x-heatmaster-listener": "ingress", "x-remote-user-id": "u1" },
+        });
+        expect(await response.json()).toEqual({ role: "admin" });
       });
     });
   });
@@ -1233,6 +1255,7 @@ const CONFIG_DOCUMENT: Shape = {
           child_lock: "leaf",
           heat_network: "leaf",
           heat_request: "leaf",
+          house_modes: "leaf",
         },
       },
       keys: (key) => AREA_ID.test(key),

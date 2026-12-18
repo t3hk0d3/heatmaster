@@ -83,7 +83,7 @@ export function formatDateTimeIn(at: number, timeZone: string, language: Languag
   return `${String(f.day)} ${month} ${formatClockIn(at, timeZone)}`;
 }
 
-/** A past time: its time of day on `nowMs`'s day (house zone), else its date and time. */
+/** A time: its time of day on `nowMs`'s day (house zone), else its date and time. */
 export function formatSinceIn(
   at: number,
   nowMs: number,

@@ -8,8 +8,10 @@ import type { Capture, Pending } from "./join.ts";
 import { FRESH_STORED, memberships, withoutRecord } from "./ledger.ts";
 import type { Ledger, Membership, StoredConfig } from "./ledger.ts";
 import { contactId, sensorId } from "./model.ts";
-import type { Config, ContactRef, HeatNetwork, SensorRef } from "./model.ts";
+import type { Config, ContactRef, HeatNetwork, OverrideLimits, SensorRef } from "./model.ts";
 import { ChangeRefused } from "./refusal.ts";
+import type { ValveSpec } from "./settings.ts";
+import { roomLimits } from "./thermostat-rules.ts";
 import { validateConfig } from "./config/config.ts";
 
 /** `haLinked`: a Home Assistant link is configured and has loaded its data at least once. */
@@ -114,6 +116,36 @@ function checkSensors(
   }
 }
 
+function sameLimits(a: OverrideLimits | undefined, b: OverrideLimits | undefined): boolean {
+  return a?.minC === b?.minC && a?.maxC === b?.maxC;
+}
+
+/**
+ * Refuses with `limits_outside_valves`, on the first entry in document order, when limits that are
+ * new or changed reach past the range of the valves its area holds (those with a spec, joined or
+ * not); `min` and `max` are that range. Limits kept from `before` are not checked again: a valve
+ * that joins later narrows them in the tick instead (`overrideLimits`).
+ */
+function checkLimits(world: World, config: Config, before: Config | undefined): void {
+  const areas = world.house.kind === "unlinked" ? undefined : world.house.membership?.rooms;
+  for (const [roomId, entry] of config.rooms) {
+    const limits = entry.limits;
+    if (limits === undefined || sameLimits(limits, before?.rooms.get(roomId)?.limits)) continue;
+    const specs = (areas?.get(roomId)?.valveIds ?? []).flatMap((valveId): ValveSpec[] => {
+      const spec = world.devices.get(valveId)?.spec;
+      return spec === undefined ? [] : [spec];
+    });
+    const range = roomLimits(specs);
+    if (range !== undefined && (limits.minC < range.min || limits.maxC > range.max)) {
+      throw new ChangeRefused("limits_outside_valves", {
+        roomId,
+        min: String(range.min),
+        max: String(range.max),
+      });
+    }
+  }
+}
+
 /** The two networks' outputs are the same, in any order: each entity with the same `invert`. */
 function sameOutputs(before: HeatNetwork, after: HeatNetwork): boolean {
   if (before.outputs.length !== after.outputs.length) return false;
@@ -188,6 +220,7 @@ export function planChange(
   checkArmedNetworks(config, old?.config);
   checkSensors(config, old?.config, options.haLinked, sensors);
   checkContacts(config, old?.config, options.haLinked, contacts);
+  checkLimits(world, config, old?.config);
   const inUse = roomsOf(world.configState, world.stored, world.house)?.[0];
   if (config.schedules.length === 0 && inUse !== undefined) {
     throw new ChangeRefused("schedule_in_use", { roomId: inUse.id });

@@ -411,7 +411,7 @@ function formatSince(at: number, nowMs: number, language: Language): string {
 }
 
 /** A limit as "2 h" or "30 min". */
-function formatLimit(ms: number, t: Translate): string {
+export function formatLimit(ms: number, t: Translate): string {
   const minutes = Math.round(ms / 60_000);
   return minutes % 60 === 0
     ? t("room.window.hours", { n: String(minutes / 60) })
@@ -886,7 +886,8 @@ const PROBLEM_REASON_PREFIX: Readonly<Record<string, string>> = {
   rooms_frozen: "frozen_reason",
 };
 
-function problemText(problem: ProblemView, state: StateView, t: Translate): string {
+/** A problem as one sentence, its codes and room id put in words. */
+export function problemText(problem: ProblemView, state: StateView, t: Translate): string {
   const key = `problem.${problem.kind}`;
   const params: Record<string, string> = { name: problem.name };
   if (problem.kind === "link_down") params.name = codeText(t, "link", problem.subject.id);
@@ -1074,7 +1075,8 @@ function errorKey(error: ApiError): string {
   return typeof error.data.contact === "string" && isTextKey(variant) ? variant : key;
 }
 
-function errorText(error: ApiError, t: Translate): string {
+/** An error in words: its `error.<code>` text with its data, as the classic page shows it. */
+export function errorText(error: ApiError, t: Translate): string {
   const httpStatus = /^http_(\d+)$/.exec(error.code)?.[1];
   if (httpStatus !== undefined) return t("error.http", { status: Number(httpStatus) });
   const key = errorKey(error);

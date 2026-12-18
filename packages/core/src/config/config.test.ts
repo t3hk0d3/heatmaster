@@ -158,6 +158,7 @@ describe("validation", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatRequest: "count",
+          houseModes: "follow",
         });
       });
 
@@ -908,6 +909,7 @@ describe("validation", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatRequest: "count",
+          houseModes: "follow",
         });
       });
 
@@ -949,6 +951,7 @@ describe("validation", () => {
           houseModeChange: undefined,
           childLock: undefined,
           heatRequest: "count",
+          houseModes: "follow",
         });
       });
     });
@@ -1285,6 +1288,7 @@ describe("validation", () => {
           override_end: "timer",
           override_duration_min: 45,
           heat_request: "count",
+          house_modes: "follow",
         });
       });
     });
@@ -1412,9 +1416,12 @@ describe("validation", () => {
     });
 
     describe("For a config with an entry that has nothing", () => {
-      it('the entry is written with heat_request "count" only', () => {
+      it('the entry is written with heat_request "count" and house_modes "follow" only', () => {
         const config = validateConfig(withRooms({ hall: {} }));
-        expect(configToRaw(config).rooms?.hall).toStrictEqual({ heat_request: "count" });
+        expect(configToRaw(config).rooms?.hall).toStrictEqual({
+          heat_request: "count",
+          house_modes: "follow",
+        });
       });
     });
 
@@ -1451,6 +1458,9 @@ describe("validation", () => {
       childLockSource: "house",
       heatNetwork: undefined,
       heatRequest: "count",
+      limits: undefined,
+      overrideMaxMs: undefined,
+      houseModes: "follow",
     };
 
     describe("With a room that sets comfort only", () => {
@@ -1885,6 +1895,33 @@ describe("validation", () => {
       });
     });
 
+    describe("With a room's house_modes ignore", () => {
+      it("gives that entry houseModes ignore", () => {
+        const result = validateConfig(withRooms({ office: { house_modes: "ignore" } }));
+        expect(result.rooms.get("office")?.houseModes).toBe("ignore");
+      });
+    });
+
+    describe("With a room's house_modes target", () => {
+      it("reports window_value_unsupported at rooms.<id>.house_modes", () => {
+        expectIssue(
+          withRooms({ office: { house_modes: "target" } }),
+          "window_value_unsupported",
+          "rooms.office.house_modes",
+        );
+      });
+    });
+
+    describe("With an entry without house_modes", () => {
+      const config = validateConfig(withRooms({ office: {} }));
+      it("gives follow", () => {
+        expect(config.rooms.get("office")?.houseModes).toBe("follow");
+      });
+      it("configToRaw writes house_modes follow", () => {
+        expect(configToRaw(config).rooms?.office?.house_modes).toBe("follow");
+      });
+    });
+
     describe('With a room\'s heat_request "skip"', () => {
       it("throws ConfigError with heat_request_unsupported at that key", () => {
         expectIssue(
@@ -2155,9 +2192,36 @@ describe("window settings in the config", () => {
       });
     });
 
+    describe("With a contact without role", () => {
+      it("gives role window", () => {
+        const config = validateConfig(onlyRoom({ contacts: [{ ref: "ha:binary_sensor.door" }] }));
+        expect(config.rooms.get("living_room")?.contacts).toEqual([
+          { ref: "ha:binary_sensor.door", role: "window" },
+        ]);
+      });
+    });
+
+    describe("With role inner_door", () => {
+      it("accepts it", () => {
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "inner_door" }];
+        const config = validateConfig(onlyRoom({ contacts }));
+        expect(config.rooms.get("living_room")?.contacts).toEqual(contacts);
+      });
+    });
+
+    describe('With role "door"', () => {
+      it("reports window_value_unsupported at rooms.<id>.contacts[0].role", () => {
+        expectIssue(
+          onlyRoom({ contacts: [{ ref: "ha:binary_sensor.door", role: "door" }] }),
+          "window_value_unsupported",
+          "rooms.living_room.contacts[0].role",
+        );
+      });
+    });
+
     describe("With a contact listed in two rooms", () => {
       it("accepts it", () => {
-        const contacts = [{ ref: "ha:binary_sensor.door" }];
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "window" }];
         const raw = withRooms({ a: { contacts }, b: { contacts } });
         expect(validateConfig(raw).rooms.get("b")?.contacts).toEqual(contacts);
       });
@@ -2165,6 +2229,24 @@ describe("window settings in the config", () => {
   });
 
   describe("configToRaw", () => {
+    describe("With a contact read without a role", () => {
+      it("writes role window", () => {
+        const config = validateConfig(onlyRoom({ contacts: [{ ref: "ha:binary_sensor.door" }] }));
+        expect(configToRaw(config).rooms?.living_room?.contacts).toStrictEqual([
+          { ref: "ha:binary_sensor.door", role: "window" },
+        ]);
+      });
+    });
+
+    describe("With an inner_door contact", () => {
+      it("writes role inner_door and round-trips", () => {
+        const contacts = [{ ref: "ha:binary_sensor.door", role: "inner_door" }];
+        const config = validateConfig(onlyRoom({ contacts }));
+        expect(configToRaw(config).rooms?.living_room?.contacts).toStrictEqual(contacts);
+        expect(validateConfig(configToRaw(config))).toEqual(config);
+      });
+    });
+
     describe("With a room window patch of end stopped_falling only", () => {
       it("writes only window.temperature.end on the entry", () => {
         const base = validateConfig(validRaw());
@@ -2805,6 +2887,146 @@ describe("house-mode settings in the config", () => {
     describe("With ignore", () => {
       it("returns undefined", () => {
         expect(absenceCelsius(config, room, { kind: "ignore" }, "away")).toBeUndefined();
+      });
+    });
+  });
+});
+
+describe("config", () => {
+  describe("parseConfig (room limits)", () => {
+    describe("With min_c 17 and max_c 24", () => {
+      it("gives limits { minC: 17, maxC: 24 }", () => {
+        const config = validateConfig(onlyRoom({ limits: { min_c: 17, max_c: 24 } }));
+        expect(config.rooms.get("living_room")?.limits).toEqual({ minC: 17, maxC: 24 });
+      });
+    });
+
+    describe("With min_c 25 and max_c 20", () => {
+      it("reports limits_invalid at rooms.<id>.limits", () => {
+        expectIssue(
+          onlyRoom({ limits: { min_c: 25, max_c: 20 } }),
+          "limits_invalid",
+          "rooms.living_room.limits",
+        );
+      });
+    });
+
+    describe("With max_c 40 or min_c 17.2", () => {
+      it("reports temperature_invalid at the key", () => {
+        expectIssue(
+          onlyRoom({ limits: { min_c: 17, max_c: 40 } }),
+          "temperature_invalid",
+          "rooms.living_room.limits.max_c",
+        );
+        expectIssue(
+          onlyRoom({ limits: { min_c: 17.2, max_c: 24 } }),
+          "temperature_invalid",
+          "rooms.living_room.limits.min_c",
+        );
+      });
+    });
+
+    describe("With an unknown key under limits", () => {
+      it("reports key_unknown", () => {
+        expectIssue(
+          onlyRoom({ limits: { min_c: 17, max_c: 24, step_c: 1 } }),
+          "key_unknown",
+          "rooms.living_room.limits.step_c",
+        );
+      });
+    });
+  });
+
+  describe("parseConfig (override_max_h)", () => {
+    describe("With settings.override_max_h 12 and a room override_max_h 48", () => {
+      it("gives the room overrideMaxMs 48 h and others 12 h", () => {
+        const raw = onlyRoom({ override_max_h: 48 });
+        const config = validateConfig({
+          ...raw,
+          settings: { ...validRaw().settings, override_max_h: 12 },
+        });
+        const membership = new Map([
+          ["living_room", { name: "Living room", valveIds: ["z2m:0x00124b0000000001"] }],
+          ["office", { name: "Office", valveIds: ["z2m:0x00124b0000000002"] }],
+        ]);
+        const rooms = resolveRooms(config, { rooms: membership, ignored: [] }).rooms;
+        const capOf = (id: string): number | undefined =>
+          rooms.find((room) => room.id === id)?.overrideMaxMs;
+        expect(config.settings.overrideMaxMs).toBe(12 * 60 * 60 * 1000);
+        expect(config.rooms.get("living_room")?.overrideMaxMs).toBe(48 * 60 * 60 * 1000);
+        expect([capOf("living_room"), capOf("office")]).toEqual([
+          48 * 60 * 60 * 1000,
+          12 * 60 * 60 * 1000,
+        ]);
+      });
+    });
+
+    describe("With 0 or 169 or 2.5", () => {
+      it.each([0, 169, 2.5])("reports setting_out_of_range at the key (%j)", (value) => {
+        expectIssue(
+          patched(["settings", "override_max_h"], value),
+          "setting_out_of_range",
+          "settings.override_max_h",
+        );
+        expectIssue(
+          onlyRoom({ override_max_h: value }),
+          "setting_out_of_range",
+          "rooms.living_room.override_max_h",
+        );
+      });
+    });
+
+    describe("Without override_max_h", () => {
+      it("gives no cap in settings, entries or rooms", () => {
+        const config = validateConfig(validRaw());
+        expect(config.settings.overrideMaxMs).toBeUndefined();
+        expect(config.rooms.get("living_room")?.overrideMaxMs).toBeUndefined();
+        expect(resolveRoomsOf(config)[0]?.overrideMaxMs).toBeUndefined();
+      });
+    });
+  });
+
+  describe("configToRaw", () => {
+    describe("With override_max_h in settings and a room", () => {
+      it("round-trips", () => {
+        const raw = onlyRoom({ override_max_h: 48 });
+        const config = validateConfig({
+          ...raw,
+          settings: { ...validRaw().settings, override_max_h: 12 },
+        });
+        const back = configToRaw(config);
+        expect(back.settings?.override_max_h).toBe(12);
+        expect(back.rooms?.living_room?.override_max_h).toBe(48);
+        expect(validateConfig(back)).toEqual(config);
+      });
+    });
+
+    describe("Without override_max_h", () => {
+      it("writes no override_max_h key in settings or rooms", () => {
+        const back = configToRaw(validateConfig(validRaw()));
+        expect(Object.hasOwn(back.settings ?? {}, "override_max_h")).toBe(false);
+        for (const entry of Object.values(back.rooms ?? {})) {
+          expect(Object.hasOwn(entry, "override_max_h")).toBe(false);
+        }
+      });
+    });
+
+    describe("With limits", () => {
+      it("round-trips", () => {
+        const config = validateConfig(onlyRoom({ limits: { min_c: 17, max_c: 24 } }));
+        expect(configToRaw(config).rooms?.living_room?.limits).toStrictEqual({
+          min_c: 17,
+          max_c: 24,
+        });
+        expect(validateConfig(configToRaw(config))).toEqual(config);
+      });
+    });
+
+    describe("Without limits", () => {
+      it("writes no limits key", () => {
+        const config = validateConfig(validRaw());
+        expect(config.rooms.get("living_room")?.limits).toBeUndefined();
+        expect(Object.hasOwn(configToRaw(config).rooms?.living_room ?? {}, "limits")).toBe(false);
       });
     });
   });

@@ -3172,7 +3172,7 @@ function previewHolds(change: Change): void {
     presets: { ...base.presets, comfort: change.comfort, frost: change.frost },
   };
   if (change.overridden) {
-    const end = { rule: "manual", durationMs: undefined } as const;
+    const end = { rule: "manual", durationMs: undefined, until: undefined } as const;
     sim.command("a", { kind: "set_target", celsius: 22, end });
     untilQuiet(sim);
   }

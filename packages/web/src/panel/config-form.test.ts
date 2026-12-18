@@ -1,0 +1,261 @@
+import type { ApplyRequest, ConfigView } from "@heatmaster/core";
+import { describe, expect, it, vi } from "vitest";
+import type { Result } from "../api.ts";
+import { DICTIONARIES, translator } from "../i18n.ts";
+import { apiError, configView, fail, fakeClient, ok, planView } from "../../test/builders.ts";
+import { placeRefusal, roomEdit, roomForm, saveEdit } from "./config-form.ts";
+import type { ConfigEdit, RawDocument } from "./config-form.ts";
+
+const en = DICTIONARIES.en;
+const t = translator("en");
+
+const CONFLICT = fail("revision_conflict", { expected: "7", actual: "8" });
+
+/** The room `living` with limits and house modes, at revision 7. */
+const BASE: ConfigView = configView({
+  revision: 7,
+  config: {
+    rooms: { living: { limits: { min_c: 16, max_c: 24 }, house_modes: "follow" } },
+  },
+});
+
+/** An edit of `rooms.living.limits` only. */
+const LIMITS_EDIT: ConfigEdit = roomEdit("living", roomForm(BASE.config, "living"), {
+  ...roomForm(BASE.config, "living"),
+  minC: "17",
+  maxC: "24",
+});
+
+function living(config: RawDocument): Readonly<Record<string, unknown>> {
+  const rooms = config.rooms as Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  return rooms.living ?? {};
+}
+
+function sentConfig(apply: ReturnType<typeof vi.fn>, call: number): RawDocument {
+  const request = apply.mock.calls[call]?.[0] as ApplyRequest;
+  return request.config ?? {};
+}
+
+function client(applies: readonly Result<ReturnType<typeof planView>>[], fresh: ConfigView) {
+  const apply = vi.fn();
+  for (const answer of applies) apply.mockResolvedValueOnce(answer);
+  return fakeClient({ apply, config: vi.fn(() => Promise.resolve(ok(fresh))) });
+}
+
+describe("config-form", () => {
+  describe("saveEdit", () => {
+    describe("With no conflict", () => {
+      it("applies the changed document with the read revision", async () => {
+        const api = client([ok(planView({ revision: 8 }))], BASE);
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(api.apply).toHaveBeenCalledTimes(1);
+        const request = api.apply.mock.calls[0]?.[0];
+        expect(request?.expectedRevision).toBe(7);
+        expect(living(request?.config ?? {}).limits).toEqual({ min_c: 17, max_c: 24 });
+        expect(outcome).toEqual({
+          kind: "saved",
+          revision: 8,
+          config: request?.config,
+        });
+      });
+
+      it("does not read the config again: the base is the one the form opened with", async () => {
+        const api = client([ok(planView({ revision: 8 }))], BASE);
+        await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(api.config).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With a conflict on an untouched path (Review Focus 3)", () => {
+      it("reapplies once on the fresh document and keeps the other edit", async () => {
+        // Another admin set house modes to ignore; this form changed only the limits.
+        const fresh = configView({
+          revision: 8,
+          config: {
+            rooms: { living: { limits: { min_c: 16, max_c: 24 }, house_modes: "ignore" } },
+          },
+        });
+        const api = client([CONFLICT, ok(planView({ revision: 9 }))], fresh);
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(api.apply).toHaveBeenCalledTimes(2);
+        expect(api.apply.mock.calls[1]?.[0].expectedRevision).toBe(8);
+        expect(living(sentConfig(api.apply, 1))).toEqual({
+          limits: { min_c: 17, max_c: 24 },
+          house_modes: "ignore",
+        });
+        expect(outcome.kind).toBe("saved");
+      });
+    });
+
+    describe("With a conflict on a touched path", () => {
+      it("gives changed_elsewhere with the fresh document and applies nothing more", async () => {
+        const fresh = configView({
+          revision: 8,
+          config: {
+            rooms: { living: { limits: { min_c: 18, max_c: 22 }, house_modes: "follow" } },
+          },
+        });
+        const api = client([CONFLICT], fresh);
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(outcome).toEqual({
+          kind: "changed_elsewhere",
+          current: { revision: 8, config: fresh.config },
+        });
+        expect(api.apply).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("With two conflicts in a row", () => {
+      it("gives changed_elsewhere", async () => {
+        const fresh = configView({ revision: 8, config: BASE.config });
+        const api = client([CONFLICT, CONFLICT], fresh);
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(outcome).toEqual({
+          kind: "changed_elsewhere",
+          current: { revision: 8, config: fresh.config },
+        });
+        expect(api.apply).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe("With a ConfigError", () => {
+      it("gives refused with its issues", async () => {
+        const issues = [
+          { path: "rooms.living.limits", code: "limits_invalid", message: "min_c ≤ max_c" },
+        ];
+        const api = client(
+          [{ ok: false, status: 400, error: apiError("config_invalid", { issues }) }],
+          BASE,
+        );
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(outcome).toEqual({ kind: "refused", error: apiError("config_invalid", { issues }) });
+      });
+    });
+
+    describe("With a conflict and the fresh read failing", () => {
+      it("gives refused with the read's error", async () => {
+        const api = fakeClient({
+          apply: vi.fn(() => Promise.resolve(CONFLICT)),
+          config: vi.fn(() => Promise.resolve(fail("network"))),
+        });
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(outcome).toEqual({ kind: "refused", error: apiError("network") });
+      });
+    });
+  });
+
+  describe("roomForm", () => {
+    describe("With a room the config has no entry for", () => {
+      it("gives the defaults", () => {
+        expect(roomForm({}, "attic")).toEqual({
+          sensors: [],
+          contacts: [],
+          minC: "",
+          maxC: "",
+          overrideMaxH: "",
+          houseModes: "follow",
+          heatNetwork: "",
+          heatRequest: "count",
+          presets: { comfort: "", eco: "", frost: "", boost: "" },
+        });
+      });
+    });
+
+    describe("With a sensor without a weight", () => {
+      it("gives it weight 1", () => {
+        const form = roomForm(
+          { rooms: { living: { sensors: [{ ref: "ha:sensor.a" }] } } },
+          "living",
+        );
+        expect(form.sensors).toEqual([{ ref: "ha:sensor.a", weight: 1 }]);
+      });
+    });
+  });
+
+  describe("roomEdit", () => {
+    describe("With only the limits changed", () => {
+      it("names only the limits path", () => {
+        expect(LIMITS_EDIT.paths).toEqual([["rooms", "living", "limits"]]);
+      });
+
+      it("leaves the rest of the document as it is", () => {
+        const raw = { settings: { language: "en" }, rooms: { living: { house_modes: "ignore" } } };
+        const changed = LIMITS_EDIT.change(raw);
+        expect(changed.settings).toBe(raw.settings);
+        expect(living(changed)).toEqual({
+          house_modes: "ignore",
+          limits: { min_c: 17, max_c: 24 },
+        });
+      });
+    });
+
+    describe("With both limits emptied", () => {
+      it("removes the limits key", () => {
+        const from = roomForm(BASE.config, "living");
+        const edit = roomEdit("living", from, { ...from, minC: "", maxC: " " });
+        expect(living(edit.change(BASE.config))).toEqual({ house_modes: "follow" });
+      });
+    });
+
+    describe("With a limit typed with a comma", () => {
+      it("saves it as a number", () => {
+        const from = roomForm(BASE.config, "living");
+        const edit = roomEdit("living", from, { ...from, minC: "17,5" });
+        expect(living(edit.change(BASE.config)).limits).toEqual({ min_c: 17.5, max_c: 24 });
+      });
+    });
+
+    describe("With a limit that is not a number", () => {
+      it("sends the text, for the server to refuse beside the field", () => {
+        const from = roomForm(BASE.config, "living");
+        const edit = roomEdit("living", from, { ...from, maxC: "warm" });
+        expect(living(edit.change(BASE.config)).limits).toEqual({ min_c: 16, max_c: "warm" });
+      });
+    });
+
+    describe("With the longest override set back to the house value", () => {
+      it("removes override_max_h", () => {
+        const config = { rooms: { living: { override_max_h: 4 } } };
+        const from = roomForm(config, "living");
+        const edit = roomEdit("living", from, { ...from, overrideMaxH: "" });
+        expect(edit.paths).toEqual([["rooms", "living", "override_max_h"]]);
+        expect(living(edit.change(config))).toEqual({});
+      });
+    });
+  });
+
+  describe("placeRefusal", () => {
+    describe("With limits_outside_valves", () => {
+      it("places its text beside the limits", () => {
+        const error = apiError("limits_outside_valves", { roomId: "living", min: "5", max: "30" });
+        const placed = placeRefusal("living", error, t);
+        expect(placed.fields.get("limits")).toEqual([
+          en["error.limits_outside_valves"]
+            .replace("{roomId}", "living")
+            .replace("{min}", "5")
+            .replace("{max}", "30"),
+        ]);
+        expect(placed.general).toEqual([]);
+      });
+    });
+
+    describe("With issues inside and outside the room", () => {
+      it("places each beside its field and the rest under the form", () => {
+        const error = apiError("config_invalid", {
+          issues: [
+            { path: "rooms.living.contacts[0].role", code: "role_invalid", message: "bad role" },
+            { path: "rooms.living.sensors.1.weight", code: "weight_invalid", message: "too big" },
+            { path: "schedules[0].id", code: "id_invalid", message: "bad id" },
+          ],
+        });
+        const placed = placeRefusal("living", error, t);
+        expect(placed.fields.get("contacts")).toEqual(["role_invalid — bad role"]);
+        expect(placed.fields.get("sensors")).toEqual(["weight_invalid — too big"]);
+        expect(placed.general).toEqual([
+          en["error.config_invalid"],
+          "schedules[0].id: id_invalid — bad id",
+        ]);
+      });
+    });
+  });
+});

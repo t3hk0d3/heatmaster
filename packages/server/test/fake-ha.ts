@@ -28,6 +28,13 @@ export type FakeAreaEntry = Readonly<{
 
 export type FakeLabelEntry = Readonly<{ label_id: string; name: string }>;
 
+/** A user of `config/auth/list`; undefined `is_active` is left out of the answer. */
+export type FakeUser = Readonly<{
+  id: string;
+  group_ids: readonly string[];
+  is_active?: boolean | undefined;
+}>;
+
 export type FakeHa = Readonly<{
   /** For `HaOptions`: the base address, without a path. */
   url: string;
@@ -50,6 +57,11 @@ export type FakeHa = Readonly<{
   setEntity(entry: FakeEntityEntry): void;
   setDevice(entry: FakeDeviceEntry): void;
   setArea(entry: FakeAreaEntry): void;
+  /**
+   * Sets the users `config/auth/list` answers with (none at first). `is_active` is true unless
+   * given; undefined leaves it out of the answer.
+   */
+  setUsers(users: readonly FakeUser[]): void;
   /** Stores a label and sends `label_registry_updated`. */
   setLabel(entry: FakeLabelEntry): void;
   /** Removes a label and sends `label_registry_updated`. */
@@ -101,6 +113,11 @@ export type FakeHa = Readonly<{
    * `id`.
    */
   writes(): readonly Readonly<Record<string, unknown>>[];
+  /**
+   * Every `config/device_registry/update` and `config/area_registry/create` received, in order, as
+   * sent without its `id`.
+   */
+  registryWrites(): readonly Readonly<Record<string, unknown>>[];
   /** Every `call_service` received, in order, as sent without its `id`. */
   services(): readonly Readonly<Record<string, unknown>>[];
   /** Every `history/history_during_period` received, in order, as sent without its `id`. */
@@ -137,6 +154,12 @@ interface Subscription {
 
 const HA_VERSION = "2026.11.0";
 
+/** The registry writes of the area and device registries the panel makes (not label writes). */
+const REGISTRY_WRITES: readonly string[] = [
+  "config/device_registry/update",
+  "config/area_registry/create",
+];
+
 /** The registry writes Home Assistant answers here, as its websocket API does. */
 export const LABEL_WRITES: readonly string[] = [
   "config/label_registry/create",
@@ -170,6 +193,8 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   const devices = new Map<string, FakeDeviceEntry>();
   const areas = new Map<string, FakeAreaEntry>();
   const labels = new Map<string, FakeLabelEntry>();
+  let users: readonly FakeUser[] = [];
+  const registryWritten: Readonly<Record<string, unknown>>[] = [];
   let notifyServices: readonly string[] = ["persistent_notification"];
   const subscriptions: Subscription[] = [];
   const received: string[] = [];
@@ -390,6 +415,55 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       else send(socket, { id, type: "result", success: false, error: { ...outcome } });
       return;
     }
+    if (type === "config/auth/list") {
+      result(
+        socket,
+        id,
+        users.map((user) => ({ ...user })),
+      );
+      return;
+    }
+    if (type === "config/area_registry/create") {
+      const name = typeof message.name === "string" ? message.name : undefined;
+      if (name === undefined) {
+        send(socket, {
+          id,
+          type: "result",
+          success: false,
+          error: { code: "invalid_format", message: "name required" },
+        });
+        return;
+      }
+      const base = slugify(name);
+      let areaId = base;
+      for (let tries = 2; areas.has(areaId); tries += 1) areaId = `${base}_${String(tries)}`;
+      const entry = { area_id: areaId, name, labels: [] };
+      areas.set(areaId, entry);
+      emit("area_registry_updated", { action: "create", area_id: areaId });
+      result(socket, id, { ...entry });
+      return;
+    }
+    if (type === "config/device_registry/update") {
+      const deviceId = String(message.device_id);
+      const old = devices.get(deviceId);
+      if (old === undefined) {
+        send(socket, {
+          id,
+          type: "result",
+          success: false,
+          error: { code: "not_found", message: "Device not found" },
+        });
+        return;
+      }
+      const entry = {
+        ...old,
+        area_id: typeof message.area_id === "string" ? message.area_id : null,
+      };
+      devices.set(deviceId, entry);
+      emit("device_registry_updated", { action: "update", device_id: deviceId });
+      result(socket, id, { ...entry });
+      return;
+    }
     if (type === "call_service") {
       result(socket, id, { context: {} });
       return;
@@ -501,6 +575,11 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       if (LABEL_WRITES.includes(type)) {
         written.push(Object.fromEntries(Object.entries(message).filter(([key]) => key !== "id")));
       }
+      if (REGISTRY_WRITES.includes(type)) {
+        registryWritten.push(
+          Object.fromEntries(Object.entries(message).filter(([key]) => key !== "id")),
+        );
+      }
       const handshake = type === "supported_features" || type.endsWith("_events");
       if (failures.delete(`close:${type}`)) {
         // A drop that leaves Home Assistant unreachable until `refuseConnections(false)`.
@@ -590,6 +669,13 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       areas.set(entry.area_id, entry);
       emit("area_registry_updated", { action: "update", area_id: entry.area_id });
     },
+    setUsers(next) {
+      users = next.map((user) => ({
+        id: user.id,
+        group_ids: [...user.group_ids],
+        is_active: "is_active" in user ? user.is_active : true,
+      }));
+    },
     setLabel(entry) {
       labels.set(entry.label_id, entry);
       emit("label_registry_updated", { action: "update", label_id: entry.label_id });
@@ -610,6 +696,7 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     },
     commands: () => received,
     services: () => serviceCalls,
+    registryWrites: () => registryWritten,
     histories: () => historyCalls,
     requests: () => requested,
     tokens: () => tokens,

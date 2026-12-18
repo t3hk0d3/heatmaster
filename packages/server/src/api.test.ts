@@ -21,6 +21,7 @@ import {
 } from "./api.ts";
 import { HeatmasterError } from "./errors.ts";
 import { createMqttClient } from "./mqtt.ts";
+import { createRoleResolver, type RoleResolver, type Viewer } from "./roles.ts";
 import { API_HOST } from "./options.ts";
 import { createRuntime, type DeviceSnapshot, type Snapshot } from "./runtime.ts";
 import {
@@ -58,9 +59,11 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     unassigned: [],
     pending: [],
     sensors: [],
+    contacts: [],
     links: { z2m: true },
     transportFaults: {},
     areaNames: {},
+    entityNames: {},
     schedules: [],
     season: undefined,
     houseMode: undefined,
@@ -86,6 +89,19 @@ function planOf(revision = 3): ChangePlan {
 
 const DOCUMENT = { settings: { timezone: "Europe/Amsterdam" }, rooms: {} };
 
+const ADMIN: Viewer = { role: "admin", name: undefined };
+const FAMILY: Viewer = { role: "family", name: undefined };
+
+/** The real resolver, with Home Assistant listing these users' groups. */
+function resolverListing(users: Readonly<Record<string, readonly string[]>>): RoleResolver {
+  return createRoleResolver((userId) => Promise.resolve(users[userId]), createManualClock(0));
+}
+
+/** A resolver that answers the same viewer for every request. */
+function rolesOf(viewer: Viewer): RoleResolver {
+  return { viewer: () => Promise.resolve(viewer) };
+}
+
 type Stub = Readonly<{
   runtime: ApiRuntime;
   calls: () => string[];
@@ -110,6 +126,12 @@ type Stub = Readonly<{
   seasonCommand: ReturnType<typeof vi.fn<ApiRuntime["seasonCommand"]>>;
   houseModeCommand: ReturnType<typeof vi.fn<ApiRuntime["houseModeCommand"]>>;
   vacationCommand: ReturnType<typeof vi.fn<ApiRuntime["vacationCommand"]>>;
+  roomChoice: ReturnType<typeof vi.fn<ApiRuntime["roomChoice"]>>;
+  houseChildLock: ReturnType<typeof vi.fn<ApiRuntime["houseChildLock"]>>;
+  entities: ReturnType<typeof vi.fn<ApiRuntime["entities"]>>;
+  areas: ReturnType<typeof vi.fn<ApiRuntime["areas"]>>;
+  addRoom: ReturnType<typeof vi.fn<ApiRuntime["addRoom"]>>;
+  addValve: ReturnType<typeof vi.fn<ApiRuntime["addValve"]>>;
 }>;
 
 function stub(): Stub {
@@ -140,6 +162,12 @@ function stub(): Stub {
   const seasonCommand = vi.fn<ApiRuntime["seasonCommand"]>(() => Promise.resolve());
   const houseModeCommand = vi.fn<ApiRuntime["houseModeCommand"]>(() => Promise.resolve());
   const vacationCommand = vi.fn<ApiRuntime["vacationCommand"]>(() => Promise.resolve());
+  const roomChoice = vi.fn<ApiRuntime["roomChoice"]>(() => Promise.resolve());
+  const houseChildLock = vi.fn<ApiRuntime["houseChildLock"]>(() => Promise.resolve());
+  const entities = vi.fn<ApiRuntime["entities"]>(() => []);
+  const areas = vi.fn<ApiRuntime["areas"]>(() => []);
+  const addRoom = vi.fn<ApiRuntime["addRoom"]>(() => Promise.resolve());
+  const addValve = vi.fn<ApiRuntime["addValve"]>(() => Promise.resolve());
   const all = {
     snapshot,
     subscribe,
@@ -160,6 +188,12 @@ function stub(): Stub {
     seasonCommand,
     houseModeCommand,
     vacationCommand,
+    roomChoice,
+    houseChildLock,
+    entities,
+    areas,
+    addRoom,
+    addValve,
   };
   return {
     runtime: all,
@@ -187,7 +221,13 @@ type Rig = Readonly<{
 }>;
 
 async function rig(
-  over: { ready?: boolean; fault?: string | undefined; stub?: Stub } = {},
+  over: {
+    ready?: boolean;
+    fault?: string | undefined;
+    stub?: Stub;
+    viewer?: Viewer;
+    roles?: RoleResolver;
+  } = {},
 ): Promise<Rig> {
   const stubbed = over.stub ?? stub();
   const state = { ready: over.ready ?? true, fault: over.fault };
@@ -196,6 +236,7 @@ async function rig(
     ready: () => state.ready,
     mqttFault: () => state.fault,
     version: "9.9.9",
+    roles: over.roles ?? rolesOf(over.viewer ?? ADMIN),
   };
   const app = buildApi(deps);
   apps.push(app);
@@ -480,6 +521,250 @@ describe("api", () => {
     });
   });
 
+  describe("route roles", () => {
+    describe("With every registered route", () => {
+      it("declares a role (the build throws for one without)", async () => {
+        const app = buildApi({
+          runtime: stub().runtime,
+          ready: () => true,
+          mqttFault: () => undefined,
+          version: "t",
+          roles: rolesOf(ADMIN),
+        });
+        apps.push(app);
+        const seen: { route: string; role: unknown }[] = [];
+        app.addHook("onRoute", (route) => {
+          seen.push({ route: `${String(route.method)} ${route.url}`, role: route.config?.role });
+        });
+        await app.ready();
+        expect(seen.length).toBeGreaterThan(20);
+        for (const { route, role } of seen) expect(["admin", "family"], route).toContain(role);
+
+        const bare = buildApi({
+          runtime: stub().runtime,
+          ready: () => true,
+          mqttFault: () => undefined,
+          version: "t",
+          roles: rolesOf(ADMIN),
+        });
+        // The API's own plugin takes a callback; a throw from its body escapes avvio as an uncaught
+        // exception (the process ends at start), which a test cannot await. An async plugin hands
+        // the same onRoute throw to ready() instead.
+        // eslint-disable-next-line @typescript-eslint/require-await -- an async plugin hands its throw to ready()
+        void bare.register(async (routes) => {
+          routes.get("/api/without-role", () => "x");
+        });
+        await expect(bare.ready()).rejects.toThrow(/role/);
+      });
+    });
+  });
+
+  describe("GET /api/me", () => {
+    describe("With an admin viewer", () => {
+      it("answers { role: admin, name }", async () => {
+        const { app } = await rig({
+          roles: resolverListing({ u1: ["system-users", "system-admin"] }),
+        });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": "u1",
+            "x-remote-user-name": "ann",
+            "x-remote-user-display-name": "Ann",
+          },
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ role: "admin", name: "Ann" });
+      });
+    });
+
+    describe("With a forged X-Remote-User-Groups: system-admin and Home Assistant listing the user without it", () => {
+      it("answers { role: family, name }", async () => {
+        const { app } = await rig({ roles: resolverListing({ u1: ["system-users"] }) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": "u1",
+            "x-remote-user-display-name": "Ann",
+            "x-remote-user-groups": "system-admin",
+          },
+        });
+        expect(response.json()).toEqual({ role: "family", name: "Ann" });
+      });
+    });
+
+    describe("With a display name the Supervisor sent as UTF-8", () => {
+      it("answers the name decoded", async () => {
+        const { app } = await rig({ roles: createRoleResolver(undefined, createManualClock(0)) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": "u1",
+            "x-remote-user-display-name": Buffer.from("Игорь", "utf8").toString("latin1"),
+            "x-remote-user-groups": "system-users",
+          },
+        });
+        expect(response.json()).toEqual({ role: "family", name: "Игорь" });
+      });
+    });
+
+    describe("With the password listener", () => {
+      it("answers { role: admin } with no name", async () => {
+        const { app } = await rig({ roles: createRoleResolver(undefined, createManualClock(0)) });
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/me",
+          headers: { "x-heatmaster-listener": "password", "x-remote-user-display-name": "Mallory" },
+        });
+        expect(response.json()).toEqual({ role: "admin" });
+      });
+    });
+  });
+
+  describe("an admin route", () => {
+    describe("With a family viewer", () => {
+      it("answers 403 admin_only and calls no runtime method", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/hold", { on: true });
+        expect(response.statusCode).toBe(403);
+        expect(errorOf(response)).toMatchObject({ code: "admin_only", data: {} });
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+
+    describe("With an admin viewer", () => {
+      it("passes (guard)", async () => {
+        const { app, stub: runtime } = await rig({ viewer: ADMIN });
+        const response = await post(app, "/api/hold", { on: true });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.setHold).toHaveBeenCalledWith(true);
+      });
+    });
+  });
+
+  describe("a family route", () => {
+    describe("With a family viewer", () => {
+      it("passes", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/season", { season: "summer" });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.seasonCommand).toHaveBeenCalledWith("summer");
+      });
+    });
+  });
+
+  describe("the role table", () => {
+    /** R1's routes and the family's reads: [method, route, a request that is otherwise valid]. */
+    const FAMILY_ROUTES: readonly (readonly [string, string, string, unknown])[] = [
+      ["GET", "/api/state", "/api/state", undefined],
+      ["GET", "/api/events", "/api/events", undefined],
+      ["GET", "/api/health", "/api/health", undefined],
+      ["GET", "/api/me", "/api/me", undefined],
+      ["POST", "/api/rooms/:id/override", "/api/rooms/living/override", { target: 21 }],
+      ["DELETE", "/api/rooms/:id/override", "/api/rooms/living/override", undefined],
+      ["POST", "/api/rooms/:id/off", "/api/rooms/living/off", {}],
+      ["POST", "/api/season", "/api/season", { season: "summer" }],
+      ["POST", "/api/house/mode", "/api/house/mode", { mode: "away" }],
+      [
+        "POST",
+        "/api/house/vacation",
+        "/api/house/vacation",
+        { from: "2026-12-20T00:00:00Z", until: "2026-12-27T00:00:00Z" },
+      ],
+      ["DELETE", "/api/house/vacation", "/api/house/vacation", undefined],
+      ["POST", "/api/rooms/:id/heat", "/api/rooms/living/heat", {}],
+      [
+        "POST",
+        "/api/rooms/:id/choice",
+        "/api/rooms/living/choice",
+        { kind: "schedule", scheduleId: "work" },
+      ],
+      ["POST", "/api/house/child-lock", "/api/house/child-lock", { policy: "always" }],
+      ["POST", "/api/stop-writing", "/api/stop-writing", {}],
+    ];
+    /** The admin routes the panel's room setup and pickers use. */
+    const PANEL_ADMIN_ROUTES: readonly (readonly [string, string])[] = [
+      ["GET", "/api/ha/entities"],
+      ["GET", "/api/ha/areas"],
+      ["POST", "/api/rooms"],
+      ["POST", "/api/rooms/:id/valves"],
+    ];
+    const familyRoutes = new Set(FAMILY_ROUTES.map(([method, route]) => `${method} ${route}`));
+
+    /** Every method and route the API registers, HEAD included. */
+    async function registered(): Promise<(readonly [string, string])[]> {
+      const app = buildApi({
+        runtime: stub().runtime,
+        ready: () => true,
+        mqttFault: () => undefined,
+        version: "t",
+        roles: rolesOf(ADMIN),
+      });
+      apps.push(app);
+      const found: (readonly [string, string])[] = [];
+      app.addHook("onRoute", (route) => {
+        const methods = Array.isArray(route.method) ? route.method : [route.method];
+        for (const method of methods) found.push([method, route.url]);
+      });
+      await app.ready();
+      return found;
+    }
+
+    describe("For each route in the R1 list and GET state, events, health, me", () => {
+      it("allows family", async () => {
+        for (const [method, route, url, body] of FAMILY_ROUTES) {
+          const { app } = await rig({ viewer: FAMILY });
+          if (route === "/api/events") {
+            const socket = await app.injectWS(url);
+            sockets.push(socket);
+            continue;
+          }
+          const response =
+            body === undefined
+              ? await app.inject({ method: method as "GET" | "DELETE", url })
+              : await post(app, url, body);
+          expect(response.statusCode, `${method} ${route}`).toBeLessThan(300);
+        }
+      });
+    });
+
+    describe("For every other route", () => {
+      it("answers admin_only to family", async () => {
+        const others = (await registered()).filter(
+          ([method, route]) => !familyRoutes.has(`${method === "HEAD" ? "GET" : method} ${route}`),
+        );
+        expect(others.length).toBeGreaterThan(10);
+        for (const [method, route] of PANEL_ADMIN_ROUTES) {
+          expect(others, `${method} ${route}`).toContainEqual([method, route]);
+        }
+        for (const [method, route] of others) {
+          const { app, stub: runtime } = await rig({ viewer: FAMILY });
+          const url = route.replaceAll(":id", "x");
+          const response =
+            method === "GET" || method === "HEAD"
+              ? await app.inject({ method, url })
+              : await app.inject({
+                  method: method as "POST" | "DELETE",
+                  url,
+                  headers: { "content-type": "application/json" },
+                  payload: "{}",
+                });
+          expect(response.statusCode, `${method} ${route}`).toBe(403);
+          if (method !== "HEAD") {
+            expect(errorOf(response), `${method} ${route}`).toMatchObject({ code: "admin_only" });
+          }
+          expect(runtime.calls(), `${method} ${route}`).toEqual([]);
+        }
+      });
+    });
+  });
+
   describe("GET /api/health", () => {
     describe("While ready", () => {
       it("answers 200 with status ok and the version", async () => {
@@ -542,6 +827,7 @@ describe("api", () => {
               liveness: "unknown",
               observed: false,
               heardAt: undefined,
+              sensorSource: undefined,
             } satisfies DeviceSnapshot,
           ],
         });
@@ -1255,6 +1541,374 @@ describe("api", () => {
     });
   });
 
+  describe("POST /api/rooms/:id/override (until)", () => {
+    const API = { source: "api", valveId: undefined };
+
+    describe('With rule timer and until "2026-12-15T18:00:00Z"', () => {
+      it("calls roomCommand with end { rule: timer, until: <epoch ms> }", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms/living/override", {
+          target: 22,
+          end: { rule: "timer", until: "2026-12-15T18:00:00Z" },
+        });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.roomCommand.mock.calls).toEqual([
+          [
+            "living",
+            {
+              kind: "set_target",
+              celsius: 22,
+              end: {
+                rule: "timer",
+                durationMs: undefined,
+                until: Temporal.Instant.from("2026-12-15T18:00:00Z").epochMilliseconds,
+              },
+            },
+            API,
+          ],
+        ]);
+      });
+    });
+
+    describe("With until and rule manual", () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms/living/override", {
+          target: 22,
+          end: { rule: "manual", until: "2026-12-15T18:00:00Z" },
+        });
+        expect(response.statusCode).toBe(400);
+        expect(errorOf(response).code).toBe("body_invalid");
+        expect(runtime.roomCommand).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With until that is not an instant", () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const until of ["tomorrow", "2026-12-15T18:00:00"]) {
+          const response = await post(app, "/api/rooms/living/override", {
+            target: 22,
+            end: { rule: "timer", until },
+          });
+          expect(response.statusCode, until).toBe(400);
+          expect(errorOf(response).code, until).toBe("body_invalid");
+        }
+        expect(runtime.roomCommand).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With until and durationMs together", () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms/living/override", {
+          target: 22,
+          end: { rule: "timer", durationMs: 3600000, until: "2026-12-15T18:00:00Z" },
+        });
+        expect(response.statusCode).toBe(400);
+        expect(errorOf(response).code).toBe("body_invalid");
+        expect(runtime.roomCommand).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("POST /api/rooms/:id/choice", () => {
+    describe('With { kind: "schedule", scheduleId: "work" }', () => {
+      it("calls roomChoice with that choice", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/rooms/living/choice", {
+          kind: "schedule",
+          scheduleId: "work",
+        });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.roomChoice.mock.calls).toEqual([
+          ["living", { kind: "schedule", scheduleId: "work" }],
+        ]);
+      });
+    });
+
+    describe('With { kind: "child_lock", policy: "default" }', () => {
+      it("calls roomChoice with policy undefined", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms/living/choice", {
+          kind: "child_lock",
+          policy: "default",
+        });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.roomChoice.mock.calls).toEqual([
+          ["living", { kind: "child_lock", policy: undefined }],
+        ]);
+        expect(Object.hasOwn(runtime.roomChoice.mock.calls[0]?.[1] ?? {}, "policy")).toBe(true);
+      });
+    });
+
+    describe('With { kind: "window_limit" } and no limitMs', () => {
+      it("calls roomChoice with limitMs undefined (no limit)", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms/living/choice", { kind: "window_limit" });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.roomChoice.mock.calls).toEqual([
+          ["living", { kind: "window_limit", limitMs: undefined }],
+        ]);
+        expect(Object.hasOwn(runtime.roomChoice.mock.calls[0]?.[1] ?? {}, "limitMs")).toBe(true);
+      });
+    });
+
+    describe("With each of the twelve kinds", () => {
+      it("calls roomChoice with the choice as sent", async () => {
+        const choices = [
+          { kind: "schedule", scheduleId: "work" },
+          { kind: "override_end", rule: "next_change" },
+          { kind: "window_enabled", on: true },
+          { kind: "window_temperature", on: false },
+          { kind: "window_action", action: "frost_heat" },
+          { kind: "window_end", end: "stopped_falling" },
+          { kind: "window_limit", limitMs: 1800000 },
+          { kind: "window_manual_change", manualChange: "ignore" },
+          { kind: "season_off_action", action: "off" },
+          { kind: "season_manual_change", manualChange: "resume_heating" },
+          { kind: "house_manual_change", manualChange: "ignore" },
+          { kind: "child_lock", policy: "when_away" },
+        ];
+        const { app, stub: runtime } = await rig();
+        for (const choice of choices) {
+          const response = await post(app, "/api/rooms/living/choice", choice);
+          expect(response.statusCode, choice.kind).toBe(204);
+        }
+        expect(runtime.roomChoice.mock.calls).toEqual(choices.map((choice) => ["living", choice]));
+      });
+    });
+
+    describe("With an unknown kind or an extra field", () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const body of [
+          { kind: "colour", value: "red" },
+          { kind: "schedule", scheduleId: "work", extra: 1 },
+          { kind: "window_limit", limitMs: 1000 },
+          { kind: "child_lock", policy: "sometimes" },
+        ]) {
+          const response = await post(app, "/api/rooms/living/choice", body);
+          expect(response.statusCode, JSON.stringify(body)).toBe(400);
+          expect(errorOf(response).code, JSON.stringify(body)).toBe("body_invalid");
+        }
+        expect(runtime.roomChoice).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("POST /api/rooms/:id/heat", () => {
+    describe("Always", () => {
+      it("calls roomCommand with kind heat and the API origin", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/rooms/living/heat", {});
+        expect(response.statusCode).toBe(204);
+        expect(runtime.roomCommand.mock.calls).toEqual([
+          ["living", { kind: "heat" }, { source: "api", valveId: undefined }],
+        ]);
+      });
+    });
+  });
+
+  describe("POST /api/house/child-lock", () => {
+    describe('With { policy: "when_away" }', () => {
+      it("calls houseChildLock with the policy", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/house/child-lock", { policy: "when_away" });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.houseChildLock.mock.calls).toEqual([["when_away"]]);
+      });
+    });
+
+    describe('With { policy: "default" }', () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/house/child-lock", { policy: "default" });
+        expect(response.statusCode).toBe(400);
+        expect(errorOf(response).code).toBe("body_invalid");
+        expect(runtime.houseChildLock).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("POST /api/stop-writing", () => {
+    describe("Always", () => {
+      it("calls setHold(true)", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, "/api/stop-writing", {});
+        expect(response.statusCode).toBe(204);
+        expect(runtime.setHold.mock.calls).toEqual([[true]]);
+      });
+    });
+  });
+
+  describe("GET /api/ha/entities", () => {
+    const LIST = [
+      {
+        entityId: "binary_sensor.hall_window",
+        name: "Hall window",
+        areaId: "hall",
+        areaName: "Hall",
+        state: "off",
+        deviceClass: "window",
+      },
+    ];
+
+    describe("With domain binary_sensor", () => {
+      it("answers the runtime's list", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.entities.mockReturnValue(LIST);
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/ha/entities?domain=binary_sensor",
+        });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ entities: LIST });
+        expect(runtime.entities.mock.calls).toEqual([
+          [{ domain: "binary_sensor", deviceClass: undefined }],
+        ]);
+      });
+    });
+
+    describe("With device_class=window,door,opening", () => {
+      it("asks the runtime for any of the three classes", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await app.inject({
+          method: "GET",
+          url: "/api/ha/entities?domain=binary_sensor&device_class=window,door,opening",
+        });
+        expect(response.statusCode).toBe(200);
+        expect(runtime.entities.mock.calls).toEqual([
+          [{ domain: "binary_sensor", deviceClass: ["window", "door", "opening"] }],
+        ]);
+      });
+    });
+
+    describe("With an empty device class or an unknown query field", () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const query of ["device_class=window,,door", "device_class=", "colour=red"]) {
+          const response = await app.inject({ method: "GET", url: `/api/ha/entities?${query}` });
+          expect(response.statusCode, query).toBe(400);
+          expect(errorOf(response).code, query).toBe("body_invalid");
+        }
+        expect(runtime.entities).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("answers 409 ha_link_missing", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.entities.mockImplementation(() => {
+          throw new HeatmasterError("ha_link_missing");
+        });
+        const response = await app.inject({ method: "GET", url: "/api/ha/entities" });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("ha_link_missing");
+      });
+    });
+  });
+
+  describe("GET /api/ha/areas", () => {
+    describe("With the HA link up", () => {
+      it("answers the runtime's list", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.areas.mockReturnValue([{ areaId: "hall", name: "Hall", ignored: false }]);
+        const response = await app.inject({ method: "GET", url: "/api/ha/areas" });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({
+          areas: [{ areaId: "hall", name: "Hall", ignored: false }],
+        });
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("answers 409 ha_link_missing", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.areas.mockImplementation(() => {
+          throw new HeatmasterError("ha_link_missing");
+        });
+        const response = await app.inject({ method: "GET", url: "/api/ha/areas" });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("ha_link_missing");
+      });
+    });
+  });
+
+  describe("POST /api/rooms", () => {
+    describe("With an areaId", () => {
+      it("calls addRoom with the area and the valve", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms", { valveId: VALVE, areaId: "study" });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.addRoom.mock.calls).toEqual([[{ areaId: "study" }, VALVE]]);
+      });
+    });
+
+    describe("With a name", () => {
+      it("calls addRoom with the name and the valve", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms", { valveId: VALVE, name: "Study" });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.addRoom.mock.calls).toEqual([[{ name: "Study" }, VALVE]]);
+      });
+    });
+
+    describe("With both areaId and name, or neither", () => {
+      it("answers 400 body_invalid", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const body of [
+          { valveId: VALVE, areaId: "study", name: "Study" },
+          { valveId: VALVE },
+        ]) {
+          const response = await post(app, "/api/rooms", body);
+          expect(response.statusCode, JSON.stringify(body)).toBe(400);
+          expect(errorOf(response).code, JSON.stringify(body)).toBe("body_invalid");
+        }
+        expect(runtime.addRoom).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With the runtime refusing with area_unknown", () => {
+      it("answers 409 area_unknown with data.areaId", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.addRoom.mockRejectedValue(new HeatmasterError("area_unknown", { areaId: "attic" }));
+        const response = await post(app, "/api/rooms", { valveId: VALVE, areaId: "attic" });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response)).toMatchObject({
+          code: "area_unknown",
+          data: { areaId: "attic" },
+        });
+      });
+    });
+  });
+
+  describe("POST /api/rooms/:id/valves", () => {
+    describe("With { valveId }", () => {
+      it("calls addValve with the room and the valve", async () => {
+        const { app, stub: runtime } = await rig();
+        const response = await post(app, "/api/rooms/living/valves", { valveId: VALVE });
+        expect(response.statusCode).toBe(204);
+        expect(runtime.addValve.mock.calls).toEqual([["living", VALVE]]);
+      });
+    });
+
+    describe("With the runtime refusing with valve_not_unassigned", () => {
+      it("answers 409 valve_not_unassigned with data.valveId", async () => {
+        const { app, stub: runtime } = await rig();
+        runtime.addValve.mockRejectedValue(
+          new HeatmasterError("valve_not_unassigned", { valveId: VALVE }),
+        );
+        const response = await post(app, "/api/rooms/living/valves", { valveId: VALVE });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response)).toMatchObject({
+          code: "valve_not_unassigned",
+          data: { valveId: VALVE },
+        });
+      });
+    });
+  });
+
   describe("POST /api/thermostats/reset", () => {
     describe("Always", () => {
       it("answers 204 and resetThermostats was called", async () => {
@@ -1637,6 +2291,19 @@ describe("api", () => {
         ["POST", `/api/valves/${VALVE}/accept-originals`, {}, "acceptOriginals"],
         ["GET", "/api/diagnostics", undefined, "diagnostics"],
         ["GET", "/api/health", undefined, ""],
+        ["POST", "/api/rooms/living/heat", {}, "roomCommand"],
+        [
+          "POST",
+          "/api/rooms/living/choice",
+          { kind: "override_end", rule: "manual" },
+          "roomChoice",
+        ],
+        ["POST", "/api/house/child-lock", { policy: "off" }, "houseChildLock"],
+        ["POST", "/api/stop-writing", {}, "setHold"],
+        ["GET", "/api/ha/entities", undefined, "entities"],
+        ["GET", "/api/ha/areas", undefined, "areas"],
+        ["POST", "/api/rooms", { valveId: VALVE, name: "Study" }, "addRoom"],
+        ["POST", "/api/rooms/living/valves", { valveId: VALVE }, "addValve"],
       ];
 
       for (const [method, url, body, expected] of rows) {
@@ -1788,6 +2455,7 @@ describe("api", () => {
         ready: () => true,
         mqttFault: () => mqtt.fault(),
         version: "t",
+        roles: rolesOf(ADMIN),
       });
       await app.ready();
       stops.push(() => app.close());

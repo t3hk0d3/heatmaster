@@ -75,6 +75,9 @@ function entry(scheduleId: string | undefined, sensors: readonly string[] = []):
     childLock: undefined,
     heatNetwork: undefined,
     heatRequest: "count",
+    limits: undefined,
+    overrideMaxMs: undefined,
+    houseModes: undefined,
   };
 }
 
@@ -1454,7 +1457,7 @@ describe("labels", () => {
     const WINDOW = "binary_sensor.office_window";
     const withContact = (over: Partial<RoomEntry> = {}): RoomEntry => ({
       ...entry(undefined),
-      contacts: [{ ref: `ha:${WINDOW}` }],
+      contacts: [{ ref: `ha:${WINDOW}`, role: "window" }],
       ...over,
     });
     const labelled = (labels: string[]) =>
@@ -1575,7 +1578,7 @@ describe("labels", () => {
     const GOOD_CONTACT: ContactInfo = { exists: true, isBinary: true };
     const contacts = new Map([[WINDOW, GOOD_CONTACT]]);
     const listing = (): Record<string, RoomEntry> => ({
-      office: { ...entry(undefined), contacts: [{ ref: `ha:${WINDOW}` }] },
+      office: { ...entry(undefined), contacts: [{ ref: `ha:${WINDOW}`, role: "window" }] },
     });
     const sceneOf = (entityId: string, labels: string[]) =>
       scene({ entities: { [entityId]: { areaId: "office", labels } } });
@@ -1599,11 +1602,52 @@ describe("labels", () => {
       );
       it("adds the contact to that room's entry", () => {
         expect(required(edit).config.rooms.get("office")?.contacts).toEqual([
-          { ref: `ha:${WINDOW}` },
+          { ref: `ha:${WINDOW}`, role: "window" },
         ]);
       });
       it("records an item contact_added", () => {
         expect(required(edit).items).toEqual([item("contact_added")]);
+      });
+    });
+
+    describe("With a labelled contact already configured as inner_door and a second one newly labelled", () => {
+      const SECOND = "binary_sensor.office_door";
+      const edit = edits(
+        scene({
+          entities: {
+            [WINDOW]: { areaId: "office", labels: [WINDOW_SENSOR_LABEL] },
+            [SECOND]: { areaId: "office", labels: [] },
+          },
+        }),
+        scene({
+          entities: {
+            [WINDOW]: { areaId: "office", labels: [WINDOW_SENSOR_LABEL] },
+            [SECOND]: { areaId: "office", labels: [WINDOW_SENSOR_LABEL] },
+          },
+        }),
+        {
+          office: {
+            ...entry(undefined),
+            contacts: [{ ref: `ha:${WINDOW}`, role: "inner_door" as const }],
+          },
+        },
+        new Map(),
+        new Map([
+          [WINDOW, GOOD_CONTACT],
+          [SECOND, GOOD_CONTACT],
+        ]),
+      );
+      it("keeps its role", () => {
+        expect(required(edit).config.rooms.get("office")?.contacts[0]).toEqual({
+          ref: `ha:${WINDOW}`,
+          role: "inner_door",
+        });
+      });
+      it("adds the newly labelled contact with role window", () => {
+        expect(required(edit).config.rooms.get("office")?.contacts[1]).toEqual({
+          ref: `ha:${SECOND}`,
+          role: "window",
+        });
       });
     });
 
@@ -1624,7 +1668,10 @@ describe("labels", () => {
     });
 
     describe("With the label removed from a contact listed in two rooms", () => {
-      const listed = { ...entry(undefined), contacts: [{ ref: `ha:${WINDOW}` }] };
+      const listed = {
+        ...entry(undefined),
+        contacts: [{ ref: `ha:${WINDOW}`, role: "window" as const }],
+      };
       const edit = edits(
         sceneOf(WINDOW, [WINDOW_SENSOR_LABEL]),
         sceneOf(WINDOW, []),
@@ -1650,7 +1697,7 @@ describe("labels", () => {
           edits(
             sceneOf(WINDOW, []),
             sceneOf(WINDOW, [WINDOW_SENSOR_LABEL]),
-            { hall: { ...entry(undefined), contacts: [{ ref: `ha:${WINDOW}` }] } },
+            { hall: { ...entry(undefined), contacts: [{ ref: `ha:${WINDOW}`, role: "window" }] } },
             new Map(),
             contacts,
           ),
@@ -1710,6 +1757,7 @@ describe("labels", () => {
       it("raises contact_label_unused with reason contact_limit", () => {
         const full = Array.from({ length: 16 }, (_, n) => ({
           ref: `ha:binary_sensor.c${String(n)}`,
+          role: "window" as const,
         }));
         expect(
           problemsOf(

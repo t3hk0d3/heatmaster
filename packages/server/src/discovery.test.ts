@@ -64,6 +64,8 @@ function room(id: string, extra: Partial<RoomView> = {}): RoomView {
     degraded: false,
     hasProblem: false,
     valveIds: [],
+    sensors: [],
+    contacts: [],
     ...extra,
   };
 }

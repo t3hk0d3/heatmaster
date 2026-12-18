@@ -16,12 +16,14 @@ import type {
   AfterLimit,
   ChildLockPolicy,
   ChildLockSource,
+  ContactRole,
   EndRule,
   ForcedUntil,
   HouseMode,
   ManualChange,
   OutdoorMethod,
   PresetName,
+  RoomHouseModes,
   Season,
   SeasonOffAction,
   ValveDetection,
@@ -41,6 +43,7 @@ import type {
   SyncState,
   WindowNote,
 } from "./status.ts";
+import type { RoomChoice } from "./thermostat.ts";
 
 /** `message` is English, for logs and `curl`. The web page shows its own text for the `code`. */
 export type ApiError = Readonly<{
@@ -226,6 +229,34 @@ export type HeatNetworkView = Readonly<{
 }>;
 
 /**
+ * One of a room's sensors: `ref` is its ref (`ha:<entity id>`), `name` Home Assistant's name of it
+ * (else the ref), `weight` its weight in the room's temperature, `celsius` and `seenAt` (epoch
+ * milliseconds) what is known of it (left out: unknown). `leftOut` says the room's temperature does
+ * not count it: it is stale, out of range or pending, or the room has no status yet.
+ */
+export type SensorView = Readonly<{
+  ref: string;
+  name: string;
+  weight: number;
+  celsius?: number;
+  seenAt?: number;
+  leftOut: boolean;
+}>;
+
+/**
+ * One of a room's contacts: `ref` is its ref (`ha:<entity id>`), `name` Home Assistant's name of it
+ * (else the ref), `role` what it watches, `open` its state and `battery` its device's battery in
+ * percent (each left out: unknown).
+ */
+export type ContactView = Readonly<{
+  ref: string;
+  name: string;
+  role: ContactRole;
+  open?: boolean;
+  battery?: number;
+}>;
+
+/**
  * A room of the membership the page shows: the live one, or the saved one while rooms are frozen or
  * there is no Home Assistant link. `managed` says whether Heatmaster acts on it; `scheduleId` and
  * `scheduleName` are its schedule, left out when the config has none.
@@ -255,6 +286,22 @@ export type RoomView = Readonly<{
   /** The room's end settings for a change that names none. */
   overrideEnd?: EndRule;
   overrideDurationMs?: number;
+  /**
+   * When an override made now "until the next change" would end, after the room's longest
+   * override: the end `POST /api/rooms/:id/override` saves for it, in epoch milliseconds. Left out
+   * while the room is not managed or has no week.
+   */
+  nextChangeEndAt?: number;
+  /** The room entry's override limits as configured; left out when it sets none. */
+  limits?: Readonly<{ minC: number; maxC: number }>;
+  /** The room's longest override in force (its entry's, else the house's); left out for none. */
+  overrideMaxMs?: number;
+  /** Whether the room follows the house modes; left out while the room is not resolved. */
+  houseModes?: RoomHouseModes;
+  /** The room's sensors, in the entry's order. */
+  sensors: readonly SensorView[];
+  /** The room's contacts, in the entry's order; a window's `openContacts` name these refs. */
+  contacts: readonly ContactView[];
   /** Left out when the room has no active opening. */
   window?: WindowView;
   /** Left out while the room is not resolved from a readable config. */
@@ -301,6 +348,15 @@ export type ValveView = Readonly<{
   /** The valve's heat network and where its membership comes from; left out when it has none. */
   heatNetwork?: string;
   heatNetworkSource?: HeatNetworkSource;
+  /** The firmware Zigbee2MQTT reports (`software_build_id`). */
+  firmware?: string;
+  /** When the valve was last heard, in epoch milliseconds. */
+  heardAt?: number;
+  /**
+   * What the valve says it regulates by: `external` (the temperature Heatmaster feeds it) or `own`
+   * (its own sensor); left out while it has not reported its sensor source.
+   */
+  reads?: "external" | "own";
 }>;
 
 /**
@@ -386,8 +442,12 @@ export type StateView = Readonly<{
   heatNetworks?: readonly HeatNetworkView[];
 }>;
 
-/** How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. */
-export type EndRequest = Readonly<{ rule: EndRule; durationMs?: number }>;
+/**
+ * How a change ends; `durationMs` (milliseconds) belongs to the `timer` rule. `until` is the end
+ * itself, an ISO instant (with an offset or `Z`), accepted only with the `timer` rule and without
+ * `durationMs` (R6).
+ */
+export type EndRequest = Readonly<{ rule: EndRule; durationMs?: number; until?: string }>;
 
 /** Body of `POST /api/rooms/:id/override`: exactly one of `target` and `preset`. */
 export type OverrideRequest = Readonly<{
@@ -398,6 +458,48 @@ export type OverrideRequest = Readonly<{
 
 /** Body of `POST /api/rooms/:id/off`. */
 export type OffRequest = Readonly<{ end?: EndRequest }>;
+
+/**
+ * Body of `POST /api/rooms/:id/choice`: a `RoomChoice` as JSON. The child lock's `default` is the
+ * entry setting nothing; a `window_limit` without `limitMs` is no limit.
+ */
+export type RoomChoiceRequest =
+  | Exclude<RoomChoice, Readonly<{ kind: "child_lock" | "window_limit" }>>
+  | Readonly<{ kind: "window_limit"; limitMs?: number }>
+  | Readonly<{ kind: "child_lock"; policy: ChildLockPolicy | "default" }>;
+
+/** Body of `POST /api/house/child-lock`. */
+export type HouseChildLockRequest = Readonly<{ policy: ChildLockPolicy }>;
+
+/** One Home Assistant entity for the pickers; `areaId` is its own area, else its device's. */
+export type EntityView = Readonly<{
+  entityId: string;
+  name: string;
+  areaId?: string;
+  areaName?: string;
+  state?: string;
+  deviceClass?: string;
+}>;
+
+/** `GET /api/ha/entities`: sorted by name. */
+export type EntitiesView = Readonly<{ entities: readonly EntityView[] }>;
+
+/** One Home Assistant area; `ignored` says it carries the label `heatmaster_ignore`. */
+export type AreaView = Readonly<{ areaId: string; name: string; ignored: boolean }>;
+
+/** `GET /api/ha/areas`: sorted by name. */
+export type AreasView = Readonly<{ areas: readonly AreaView[] }>;
+
+/**
+ * Body of `POST /api/rooms`: the unassigned valve and exactly one of `areaId` (an area Home
+ * Assistant has) and `name` (of an area to create).
+ */
+export type AddRoomRequest =
+  | Readonly<{ valveId: string; areaId: string; name?: never }>
+  | Readonly<{ valveId: string; name: string; areaId?: never }>;
+
+/** Body of `POST /api/rooms/:id/valves`: the unassigned valve. */
+export type AddValveRequest = Readonly<{ valveId: string }>;
 
 /** `value` is the `describeValue` form, or `null` when the setting could not be read. */
 export type OriginalView = Readonly<{ setting: SettingKey; value: unknown; evidence: Evidence }>;
@@ -455,3 +557,9 @@ export type ApplyRequest = Readonly<{
 }>;
 
 export type EventMessage = Readonly<{ type: "state"; state: StateView }>;
+
+/**
+ * `GET /api/me`: who is looking. `name` is the Home Assistant user's display name, else the user
+ * name; left out when there is none (the password listener).
+ */
+export type MeView = Readonly<{ role: "admin" | "family"; name?: string }>;

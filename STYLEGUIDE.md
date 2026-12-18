@@ -179,6 +179,41 @@ tick path. The core never logs.
 Every text the web page shows has a key in both of its language files (`en`, `ru`). The API returns
 codes and data, not sentences.
 
+## Web panel
+
+The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit. The classic page
+(`classic.html`) keeps its own DOM code until it is removed.
+
+- Custom elements are named `hm-<name>`, one per file `hm-<name>.ts`.
+- They use shadow DOM, with no decorators (R8): `static override properties` plus `declare`
+  fields, and initial values set in the constructor.
+- Elements get data as properties from their parent. They report intents as `CustomEvent`s named
+  `hm-<verb>`, with a typed `detail`. Only the store calls the API; elements emit `hm-<verb>`
+  events that `hm-app` turns into store actions.
+- The events bubble and are composed, so they reach `hm-app` through every shadow root. Their
+  names and detail types are listed in one map (`panel-events.ts`).
+- An action that changes the house has an `ActionKey`. The store keeps its last error in the
+  snapshot under that key until the action next succeeds; the toast shows the latest one. A dialog
+  reads its own key's error to stay open on a refusal, and its key is not shown in the toast. A
+  control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
+  left out of the toast.
+- `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:
+  the config text, a plan, or the form base a conflict check needs. `hm-app` calls it with the
+  store's `Result`; it is called even when the call cannot be made.
+- Data that more than one element shows (entities, areas, …) lives in the store and its snapshot,
+  never in a `done` result.
+- Logic that is not rendering lives in plain modules beside the elements (`store.ts`, `router.ts`,
+  `end-choice.ts`, `config-form.ts`) and is tested without the DOM.
+- Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
+- Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
+  `prefers-color-scheme: dark`.
+- A draft (anything a person typed or dragged) lives in the element that edits it. New properties
+  never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
+- Every element that shows text takes `language` as a property and translates with
+  `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
+  of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic
+  page.
+
 ## Dependencies
 
 - Exact versions in every `package.json` (`.npmrc` sets `save-exact`); the lockfile is committed.

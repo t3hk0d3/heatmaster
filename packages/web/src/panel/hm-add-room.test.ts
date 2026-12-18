@@ -1,0 +1,143 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "../api.ts";
+import { DICTIONARIES, translator } from "../i18n.ts";
+import { errorText } from "../render.ts";
+import {
+  apiError,
+  areaView,
+  fail,
+  ok,
+  roomView,
+  stateView,
+  unassignedView,
+} from "../../test/builders.ts";
+import type { ClientMocks } from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+
+const en = DICTIONARIES.en;
+
+afterEach(unmountPanels);
+
+const SPARE = "z2m:0x00124b00aabbccdd";
+
+async function openAddRoom(client: Partial<ClientMocks> = {}) {
+  const panel = await mountTestPanel({
+    me: { role: "admin" },
+    state: stateView({
+      rooms: [roomView({ roomId: "living", name: "Living room" })],
+      unassigned: [unassignedView({ valveId: SPARE, name: "Spare valve" })],
+    }),
+    client: {
+      areas: vi.fn<ApiClient["areas"]>(() =>
+        Promise.resolve(
+          ok({
+            areas: [
+              areaView({ areaId: "garage", name: "Garage", ignored: true }),
+              areaView({ areaId: "living", name: "Living room" }),
+              areaView({ areaId: "pantry", name: "Pantry" }),
+            ],
+          }),
+        ),
+      ),
+      ...client,
+    },
+  });
+  find(panel.app, "hm-rooms", "button.add-room").click();
+  await settled(panel.app);
+  return { ...panel, dialog: find(panel.app, "hm-add-room") };
+}
+
+async function addWorkshop(dialog: HTMLElement): Promise<void> {
+  const name = find(dialog, "input.name") as HTMLInputElement;
+  name.value = "Workshop";
+  name.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  find(dialog, `input.valve[value="${SPARE}"]`).click();
+  await settled(dialog);
+  find(dialog, "button.add").click();
+  await settled(dialog);
+}
+
+describe("hm-add-room", () => {
+  describe("With a new name and a valve", () => {
+    it("calls addRoom { name, valveId }", async () => {
+      const { dialog, client } = await openAddRoom();
+      await addWorkshop(dialog);
+      expect(client.addRoom).toHaveBeenCalledWith({ name: "Workshop", valveId: SPARE });
+    });
+
+    it("closes the dialog", async () => {
+      const { app, dialog } = await openAddRoom();
+      await addWorkshop(dialog);
+      expect(maybe(app, "hm-add-room", '[role="dialog"]')).toBeUndefined();
+    });
+  });
+
+  describe("With an existing area picked", () => {
+    it("offers only the areas that hold no room and are not ignored", async () => {
+      const { dialog } = await openAddRoom();
+      const values = findAll(dialog, "select.area option").map(
+        (option) => (option as HTMLOptionElement).value,
+      );
+      expect(values).toEqual(["", "pantry"]);
+    });
+
+    it("calls addRoom { areaId, valveId }", async () => {
+      const { dialog, client } = await openAddRoom();
+      const area = find(dialog, "select.area") as HTMLSelectElement;
+      area.value = "pantry";
+      area.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      find(dialog, `input.valve[value="${SPARE}"]`).click();
+      await settled(dialog);
+      find(dialog, "button.add").click();
+      await settled(dialog);
+      expect(client.addRoom).toHaveBeenCalledWith({ areaId: "pantry", valveId: SPARE });
+    });
+  });
+
+  describe("With valve_not_unassigned", () => {
+    it("shows the error and keeps the dialog open", async () => {
+      const refusal = fail("valve_not_unassigned", { valveId: SPARE });
+      const { app, dialog } = await openAddRoom({
+        addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(refusal)),
+      });
+      await addWorkshop(dialog);
+      expect(find(app, "hm-add-room", '[role="dialog"]')).toBeDefined();
+      expect(deepText(find(dialog, ".error"))).toBe(
+        errorText(apiError("valve_not_unassigned", { valveId: SPARE }), translator("en")),
+      );
+      expect(maybe(app, ".toast")).toBeUndefined();
+    });
+  });
+
+  describe("With the HA link down (Review Focus 5)", () => {
+    it("shows the link-down text when adding answers ha_link_missing", async () => {
+      const { dialog } = await openAddRoom({
+        addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(fail("ha_link_missing"))),
+      });
+      await addWorkshop(dialog);
+      expect(deepText(find(dialog, ".error"))).toBe(en["panel.add_room.link_down"]);
+    });
+
+    it("shows the link-down text when the areas cannot be listed", async () => {
+      const { dialog } = await openAddRoom({
+        areas: vi.fn<ApiClient["areas"]>(() => Promise.resolve(fail("ha_link_missing"))),
+      });
+      expect(deepText(find(dialog, ".link-down"))).toBe(en["panel.add_room.link_down"]);
+    });
+  });
+
+  describe("With an area created and the valve not moved", () => {
+    it("retries with the created area, not a second new one", async () => {
+      const addRoom = vi
+        .fn<ApiClient["addRoom"]>()
+        .mockResolvedValueOnce(fail("ha_write_failed", { code: "timeout", areaId: "workshop" }))
+        .mockResolvedValue(ok(undefined));
+      const { dialog, client } = await openAddRoom({ addRoom });
+      await addWorkshop(dialog);
+      find(dialog, "button.add").click();
+      await settled(dialog);
+      expect(client.addRoom).toHaveBeenLastCalledWith({ areaId: "workshop", valveId: SPARE });
+    });
+  });
+});

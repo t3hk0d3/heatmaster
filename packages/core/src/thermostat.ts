@@ -1,12 +1,12 @@
 import { ChangeRefused } from "./refusal.ts";
 import { membershipsOf } from "./control/control.ts";
-import { roomVacation, roomWeek } from "./control/rooms.ts";
+import { roomSpecs, roomVacation, roomWeek } from "./control/rooms.ts";
 import type { Effect, World } from "./control/world.ts";
 import type { HeatOutputState } from "./heat-output.ts";
 import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.ts";
 import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
-import type { HaChangeItem, Membership, StoredConfig } from "./ledger.ts";
+import type { HaChangeItem, StoredConfig } from "./ledger.ts";
 import { EMPTY_NOTICES } from "./notices.ts";
 import type { NoticeEntry, NoticeState } from "./notices.ts";
 import {
@@ -14,12 +14,14 @@ import {
   END_RULES,
   FORCED_UNTILS,
   HOUSE_MODES,
+  OVERRIDE_UNTIL_MAX_MS,
   PRESET_NAMES,
   SEASONS,
   effectivePresets,
 } from "./model.ts";
 import type {
   ChildLockPolicy,
+  Config,
   EndRule,
   ManualChange,
   PresetName,
@@ -35,15 +37,19 @@ import type {
 import { presenceStep } from "./presence.ts";
 import type { PresenceMemo } from "./presence.ts";
 import { activePoint } from "./schedule.ts";
+import type { ResolvedWeek } from "./schedule.ts";
 import { activeForce, forcedUntil } from "./season.ts";
 import type { ForcedSeason } from "./season.ts";
-import type { ValveMode, ValveSpec } from "./settings.ts";
+import type { ValveMode } from "./settings.ts";
 import {
   SCHEDULE,
   SENT_KEPT,
   clampTarget,
   defaultEnd,
   endsAt,
+  newOverrideEndsAt,
+  overrideEndsAt,
+  overrideLimits,
   roomLimits,
   sameThermostat,
   sameWanted,
@@ -59,6 +65,9 @@ export {
   defaultEnd,
   ended,
   endsAt,
+  newOverrideEndsAt,
+  overrideEndsAt,
+  overrideLimits,
   roomLimits,
   sameThermostat,
   sameWanted,
@@ -183,8 +192,15 @@ export const EMPTY_THERMOSTAT_STATE: ThermostatState = {
   notices: EMPTY_NOTICES,
 };
 
-/** How a change ends; `durationMs` undefined: the room's duration. */
-export type EndChoice = Readonly<{ rule: EndRule; durationMs: number | undefined }>;
+/**
+ * How a change ends; `durationMs` undefined: the room's duration. `until` (epoch milliseconds,
+ * R6) is the end itself: with it the change is saved with rule `timer` and `endsAt: until`.
+ */
+export type EndChoice = Readonly<{
+  rule: EndRule;
+  durationMs: number | undefined;
+  until: number | undefined;
+}>;
 
 /** A change to a room's thermostat; `end` undefined: the room's default end. */
 export type ThermostatCommand =
@@ -216,22 +232,54 @@ export type RoomChoice =
 /** The temperatures a room's targets are held in, inclusive. */
 export type RoomLimits = Readonly<{ min: number; max: number }>;
 
-/** The managed valves' specs of a room. */
-function roomSpecs(world: World, room: Room, kinds: ReadonlyMap<string, Membership>): ValveSpec[] {
-  return room.valves.flatMap(({ valveId }) => {
-    const spec = kinds.get(valveId) === "managed" ? world.devices.get(valveId)?.spec : undefined;
-    return spec === undefined ? [] : [spec];
-  });
+/**
+ * The week a change made at `now` ends by: the room's week (`roomWeek`) under the state's forced
+ * season and the room's vacation, neither while the state is unreadable; undefined when the room
+ * has no week.
+ */
+function commandWeek(
+  config: Config,
+  room: Room,
+  state: ThermostatState | undefined,
+  now: Temporal.ZonedDateTime,
+): ResolvedWeek | undefined {
+  const nowMs = now.epochMilliseconds;
+  const forced = activeForce(state?.season.forced, nowMs);
+  const vacation = roomVacation(config, room, state?.house, nowMs);
+  return roomWeek(config, room, forced, vacation, now);
+}
+
+/** A change that ends at the next change, with the room's own duration where there is none. */
+const NEXT_CHANGE: EndChoice = { rule: "next_change", durationMs: undefined, until: undefined };
+
+/**
+ * When an override made at `now` "until the next change" would end, after the room's longest
+ * override (`newOverrideEndsAt`, F9): the `endsAt` `thermostatCommand` saves for it. Undefined when
+ * the room has no week.
+ */
+export function nextChangeEndAt(
+  config: Config,
+  room: Room,
+  state: ThermostatState | undefined,
+  now: Temporal.ZonedDateTime,
+): number | undefined {
+  const week = commandWeek(config, room, state, now);
+  return week === undefined ? undefined : newOverrideEndsAt(NEXT_CHANGE, room, week, now);
 }
 
 /**
  * The room's thermostat after the command (R11: whether writes are held does not matter). Returns
  * `[{ kind: "saveThermostats", state }]` with only the room's thermostat replaced, or `[]` when the
- * result equals the current thermostat (R21). When the room's opening holds it and its
- * `manualChange` is `resume_heating`, the same state carries the opening suspended now (W6), even
- * when the thermostat is unchanged (T6-I1). Refuses with `config_unreadable`, then
- * `state_unreadable`, then `room_unknown` for a room that is not resolved, has no plan or has no
- * managed valve with a spec (R12).
+ * result equals the current thermostat (R21; with an explicit `end`, its `endsAt` must equal too,
+ * R6). When the room's opening holds it and its `manualChange` is `resume_heating`, the same
+ * state carries the opening suspended now (W6), even when the thermostat is unchanged (T6-I1). `set_target` and `heat` are held to the room's
+ * override limits, `set_preset` to the valves' range only (R4). An override ends at the latest
+ * after the room's longest override (`overrideEndsAt`, R5); an off ends by its choice alone. Refuses
+ * with `config_unreadable`, then `state_unreadable`, then `room_unknown` for a room that is not
+ * resolved, has no plan or has no managed valve with a spec (R12), then `override_until_invalid`
+ * (data `{ until }`, an ISO instant) for an end's `until` that is not a whole millisecond, at or
+ * before now, or later than the room's longest override after now (an off's, or without a cap:
+ * `OVERRIDE_UNTIL_MAX_MS`; R5, R6).
  */
 export function thermostatCommand(
   world: World,
@@ -246,48 +294,63 @@ export function thermostatCommand(
   const { rooms, kinds } = membershipsOf(world);
   const room = rooms.find((r) => r.id === roomId);
   const nowMs = world.now.epochMilliseconds;
-  const forced = activeForce(state.season.forced, nowMs);
-  const vacation = room === undefined ? undefined : roomVacation(config, room, state.house, nowMs);
-  const week = room === undefined ? undefined : roomWeek(config, room, forced, vacation, world.now);
+  const week = room === undefined ? undefined : commandWeek(config, room, state, world.now);
   const limits = room === undefined ? undefined : roomLimits(roomSpecs(world, room, kinds));
-  if (room === undefined || week === undefined || limits === undefined) {
+  const ownLimits = room === undefined ? undefined : overrideLimits(limits, room.limits);
+  if (room === undefined || week === undefined || limits === undefined || ownLimits === undefined) {
     throw new ChangeRefused("room_unknown", { roomId });
   }
 
   const now = world.now;
   const current = state.rooms.get(roomId) ?? SCHEDULE;
-  const held = (end: EndChoice): HeldFields => ({
-    rule: end.rule,
-    endsAt: endsAt(end, room, week, now),
-    origin,
-    since: now.epochMilliseconds,
-  });
-  const override = (celsius: number, preset: PresetName | undefined, end: EndChoice): Held => ({
-    kind: "override",
-    target: clampTarget(celsius, limits),
-    preset,
-    ...held(end),
-  });
+  const held = (end: EndChoice, latestMs: number): HeldFields => {
+    if (end.until !== undefined) untilChecked(end.until, nowMs, latestMs);
+    return {
+      rule: end.until === undefined ? end.rule : "timer",
+      endsAt: endsAt(end, room, week, now),
+      origin,
+      since: nowMs,
+    };
+  };
+  // A set target and `heat` are held to the override limits, a preset to the valves' range (R4);
+  // an override ends at the latest after the room's longest override (R5).
+  const override = (
+    celsius: number,
+    preset: PresetName | undefined,
+    end: EndChoice,
+    bounds: RoomLimits,
+  ): Held => {
+    const made: Held = {
+      kind: "override",
+      target: clampTarget(celsius, bounds),
+      preset,
+      ...held(end, nowMs + (room.overrideMaxMs ?? OVERRIDE_UNTIL_MAX_MS)),
+    };
+    return { ...made, endsAt: overrideEndsAt(made, room) };
+  };
 
   let next: Thermostat;
   switch (command.kind) {
     case "set_target":
-      next = override(command.celsius, undefined, command.end ?? defaultEnd(room));
+      next = override(command.celsius, undefined, command.end ?? defaultEnd(room), ownLimits);
       break;
     case "set_preset": {
-      const boost: EndChoice = { rule: "timer", durationMs: BOOST_DURATION_MS };
+      const boost: EndChoice = { rule: "timer", durationMs: BOOST_DURATION_MS, until: undefined };
       const end = command.end ?? (command.preset === "boost" ? boost : defaultEnd(room));
-      next = override(effectivePresets(config, room)[command.preset], command.preset, end);
+      next = override(effectivePresets(config, room)[command.preset], command.preset, end, limits);
       break;
     }
     case "heat":
       next =
         current.kind === "override"
           ? current
-          : override(activePoint(week, now).temperature, undefined, defaultEnd(room));
+          : override(activePoint(week, now).temperature, undefined, defaultEnd(room), ownLimits);
       break;
     case "off":
-      next = { kind: "off", ...held(command.end ?? defaultEnd(room)) };
+      next = {
+        kind: "off",
+        ...held(command.end ?? defaultEnd(room), nowMs + OVERRIDE_UNTIL_MAX_MS),
+      };
       break;
     case "resume":
       next = SCHEDULE;
@@ -298,7 +361,9 @@ export function thermostatCommand(
     opening !== undefined &&
     room.window.manualChange === "resume_heating" &&
     windowHolds(opening, room.window);
-  const same = sameThermostat(next, current);
+  // A command naming its end changes the end too, so its end counts as a change (R6).
+  const explicitEnd = "end" in command && command.end !== undefined;
+  const same = sameThermostat(next, current) && (!explicitEnd || endOf(next) === endOf(current));
   if (same && !suspends) return [];
   let thermostats = state.rooms;
   if (!same) {
@@ -314,6 +379,28 @@ export function thermostatCommand(
     windows = suspended;
   }
   return [{ kind: "saveThermostats", state: { ...state, rooms: thermostats, windows } }];
+}
+
+/** The thermostat's saved end; undefined on the schedule. */
+function endOf(thermostat: Thermostat): number | undefined {
+  return thermostat.kind === "schedule" ? undefined : thermostat.endsAt;
+}
+
+/** The largest epoch milliseconds a `Temporal.Instant` holds. */
+const INSTANT_MAX_MS = 8.64e15;
+
+/**
+ * Refuses an end's `until` at or before `nowMs`, after `latestMs`, or not a whole number, with
+ * `override_until_invalid` and data `{ until }`: an ISO instant, or the number as text when no
+ * instant can hold it.
+ */
+function untilChecked(until: number, nowMs: number, latestMs: number): void {
+  if (Number.isInteger(until) && until > nowMs && until <= latestMs) return;
+  const shown =
+    Number.isInteger(until) && Math.abs(until) <= INSTANT_MAX_MS
+      ? Temporal.Instant.fromEpochMilliseconds(until).toString()
+      : String(until);
+  throw new ChangeRefused("override_until_invalid", { until: shown });
 }
 
 /**

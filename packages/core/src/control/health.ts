@@ -13,6 +13,7 @@ import {
   problemConfigUnreadable,
   problemRoomNotWarming,
   problemValveOffSchedule,
+  problemContactBatteryLow,
   problemValveBatteryLow,
   problemHaLinkRequired,
   problemLedgerUnreadable,
@@ -187,4 +188,23 @@ export function stepBatteries(
       batteryProblems.push(problemValveBatteryLow(valveId, level, reading));
   }
   return { memory: battery, problems: batteryProblems };
+}
+
+/**
+ * The battery levels of the configured contacts, each stepped by its contact's reading, and a
+ * problem for each low level the contact shows a reading for. A contact no longer in the map
+ * loses its level.
+ */
+export function stepContactBatteries(
+  world: World,
+): Readonly<{ memory: ReadonlyMap<string, BatteryLevel>; problems: readonly Problem[] }> {
+  const readings = world.contactBatteries;
+  const battery = stepBattery(world.memory.health.contactBattery, readings);
+  const problems: Problem[] = [];
+  for (const [contactId, level] of battery) {
+    const reading = readings.get(contactId);
+    // A level kept while the contact reports no battery has no reading to show.
+    if (reading !== undefined) problems.push(problemContactBatteryLow(contactId, level, reading));
+  }
+  return { memory: battery, problems };
 }

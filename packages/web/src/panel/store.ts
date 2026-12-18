@@ -1,0 +1,361 @@
+import type {
+  AddRoomRequest,
+  ApiError,
+  ApplyRequest,
+  AreaView,
+  ChildLockPolicy,
+  ConfigView,
+  EntityView,
+  HouseChoice,
+  MeView,
+  OffRequest,
+  OverrideRequest,
+  PlanView,
+  RoomChoiceRequest,
+  StateView,
+} from "@heatmaster/core";
+import type { EntityFilter, Result } from "../api.ts";
+import type { AppDeps } from "../app.ts";
+import type { ConnectionStatus } from "../events.ts";
+import { LANGUAGE_KEY, pickLanguage } from "../i18n.ts";
+import type { Language } from "../i18n.ts";
+import { saveEdit } from "./config-form.ts";
+import type { ConfigBase, ConfigEdit, EditOutcome } from "./config-form.ts";
+
+export type StoreDeps = Pick<AppDeps, "client" | "connect" | "storage" | "browserLanguages"> &
+  Readonly<{ nowMs(): number }>;
+
+/** One of a room's choices (its Home Assistant selects and switches). */
+export type RoomChoiceKind = RoomChoiceRequest["kind"];
+
+/** The key of one room's choice of one kind (see `roomChoiceKey`). */
+export type RoomChoiceKey = `room_choice:${string}:${RoomChoiceKind}`;
+
+/** The key of one room's setup form (see `roomSetupKey`). */
+export type RoomSetupKey = `room_setup:${string}`;
+
+/**
+ * Names an action that changes the house, so its last error can be shown beside it and cleared by
+ * its next success. Each choice of each room has its own key.
+ */
+export type ActionKey =
+  | "stop_writing"
+  | "release_writes"
+  | "config_apply"
+  | "house_mode"
+  | "vacation"
+  | "quick_change"
+  | "house_child_lock"
+  | "add_room"
+  | "add_valve"
+  | "resync"
+  | RoomChoiceKey
+  | RoomSetupKey;
+
+export function roomChoiceKey(roomId: string, kind: RoomChoiceKind): RoomChoiceKey {
+  return `room_choice:${roomId}:${kind}`;
+}
+
+export function roomSetupKey(roomId: string): RoomSetupKey {
+  return `room_setup:${roomId}`;
+}
+
+/** A list read from the server: being read, read, or failed with the server's error. */
+export type Loaded<T> =
+  | Readonly<{ kind: "loading" }>
+  | Readonly<{ kind: "loaded"; value: T }>
+  | Readonly<{ kind: "failed"; error: ApiError }>;
+
+/** The key of an entity list in the snapshot: its domain and device classes. */
+export function entityListKey(filter: EntityFilter): string {
+  return `${filter.domain ?? ""}|${(filter.deviceClass ?? []).join(",")}`;
+}
+
+/** How the Rooms tab shows the rooms; the choice is kept in browser storage. */
+export type RoomsView = "cards" | "tiles";
+
+export const ROOMS_VIEW_KEY = "heatmaster.roomsView";
+
+/** The keys whose dialog shows their error itself; the toast leaves them out. */
+export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
+  "config_apply",
+  "quick_change",
+  "add_room",
+  "add_valve",
+]);
+
+/**
+ * Whether the key's error is shown where the action was made (its dialog, or beside its control or
+ * form on the room page), so the toast leaves it out.
+ */
+export function shownInPlace(key: ActionKey): boolean {
+  return (
+    DIALOG_KEYS.has(key) ||
+    key === "house_child_lock" ||
+    key.startsWith("room_choice:") ||
+    key.startsWith("room_setup:")
+  );
+}
+
+/**
+ * What the panel shows. `me` is family until `GET /api/me` answers, and stays family when it
+ * fails (fail closed). `startError` is the failure of the first state read, until a state comes.
+ * `errors` holds each action's last error, the latest last. `nowMs` is the time of the last change.
+ * `roomsView` is the stored choice, cards when none is stored or storage cannot be read.
+ * `entities` holds the entity lists the pickers asked for, by `entityListKey`; `areas` Home
+ * Assistant's areas once Add room asked for them.
+ */
+export type PanelSnapshot = Readonly<{
+  state: StateView | undefined;
+  me: MeView;
+  status: ConnectionStatus;
+  language: Language;
+  roomsView: RoomsView;
+  nowMs: number;
+  startError: ApiError | undefined;
+  errors: ReadonlyMap<ActionKey, ApiError>;
+  entities: ReadonlyMap<string, Loaded<readonly EntityView[]>>;
+  areas: Loaded<readonly AreaView[]> | undefined;
+}>;
+
+/**
+ * The panel's one link to the API. Every action that changes the house keeps its last error under
+ * its key, until it next succeeds. Reading the config and previewing a change change nothing: they
+ * only return their `Result`, which the editor shows itself. Applying returns its plan as well.
+ */
+export type PanelStore = Readonly<{
+  readonly snapshot: PanelSnapshot;
+  /** Calls `listener` after every change; returns the unsubscribe. */
+  subscribe(listener: () => void): () => void;
+  /** Follows the event stream and reads the state and the viewer. */
+  start(): void;
+  stop(): void;
+  /** Keeps the choice in browser storage (a storage that throws is ignored). */
+  setLanguage(language: Language): void;
+  /** Keeps the choice in browser storage (a storage that throws is ignored). */
+  setRoomsView(view: RoomsView): void;
+  stopWriting(): Promise<Result<void>>;
+  releaseWrites(): Promise<Result<void>>;
+  dismissError(key: ActionKey): void;
+  /** Forces a house mode, or `auto` (`house_mode`). */
+  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  /** Plans a vacation between two ISO instants (`vacation`). */
+  setVacation(from: string, until: string): Promise<Result<void>>;
+  /** Clears the planned vacation (`vacation`). */
+  clearVacation(): Promise<Result<void>>;
+  /** Sets a room's target or preset, with its end (`quick_change`). */
+  override(roomId: string, request: OverrideRequest): Promise<Result<void>>;
+  /** Turns a room off, with its end (`quick_change`). */
+  off(roomId: string, request: OffRequest): Promise<Result<void>>;
+  /** Puts a room back on its schedule (`quick_change`). */
+  resume(roomId: string): Promise<Result<void>>;
+  /** Makes one of a room's choices (`roomChoiceKey(roomId, choice.kind)`). */
+  roomChoice(roomId: string, choice: RoomChoiceRequest): Promise<Result<void>>;
+  /** Sets the house's child-lock policy (`house_child_lock`). */
+  houseChildLock(policy: ChildLockPolicy): Promise<Result<void>>;
+  loadConfig(): Promise<Result<ConfigView>>;
+  previewConfig(request: ApplyRequest): Promise<Result<PlanView>>;
+  applyConfig(request: ApplyRequest): Promise<Result<PlanView>>;
+  /** Saves a form's edit on its base (`saveEdit`); a refusal is kept under `key`. */
+  saveConfig(key: ActionKey, base: ConfigBase, edit: ConfigEdit): Promise<EditOutcome>;
+  /** Reads the entities that fit `filter` into `entities`. */
+  loadEntities(filter: EntityFilter): void;
+  /** Reads Home Assistant's areas into `areas`. */
+  loadAreas(): void;
+  /** Puts an unassigned valve in an area, or in a new one (`add_room`). */
+  addRoom(request: AddRoomRequest): Promise<Result<void>>;
+  /** Puts an unassigned valve in a room's area (`add_valve`). */
+  addValve(roomId: string, valveId: string): Promise<Result<void>>;
+  /** Resyncs a room's valves (`resync`). */
+  resync(roomId: string): Promise<Result<void>>;
+}>;
+
+const FAMILY: MeView = { role: "family" };
+
+function stored(storage: StoreDeps["storage"], key: string): string | null {
+  try {
+    return storage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function keep(storage: StoreDeps["storage"], key: string, value: string): void {
+  try {
+    storage.setItem(key, value);
+  } catch {
+    // A storage that cannot be written is ignored; the page still switches.
+  }
+}
+
+/** The error the toast shows: the one set last, of the keys not shown in place. */
+export function lastError(
+  errors: ReadonlyMap<ActionKey, ApiError>,
+): Readonly<{ key: ActionKey; error: ApiError }> | undefined {
+  const last = [...errors].filter(([key]) => !shownInPlace(key)).at(-1);
+  return last === undefined ? undefined : { key: last[0], error: last[1] };
+}
+
+export function createStore(deps: StoreDeps): PanelStore {
+  const { client } = deps;
+  const listeners = new Set<() => void>();
+  let snapshot: PanelSnapshot = {
+    state: undefined,
+    me: FAMILY,
+    status: "connecting",
+    language: pickLanguage(stored(deps.storage, LANGUAGE_KEY), deps.browserLanguages),
+    roomsView: stored(deps.storage, ROOMS_VIEW_KEY) === "tiles" ? "tiles" : "cards",
+    nowMs: deps.nowMs(),
+    startError: undefined,
+    errors: new Map(),
+    entities: new Map(),
+    areas: undefined,
+  };
+  let events: Readonly<{ close(): void }> | undefined;
+  let stopped = false;
+  /** A function, so that the compiler does not take `stopped` as unchanged across an await. */
+  const halted = (): boolean => stopped;
+  let eventSeen = false;
+
+  function change(fields: Partial<PanelSnapshot>): void {
+    snapshot = { ...snapshot, ...fields, nowMs: deps.nowMs() };
+    for (const listener of [...listeners]) listener();
+  }
+
+  function withError(
+    key: ActionKey,
+    error: ApiError | undefined,
+  ): ReadonlyMap<ActionKey, ApiError> {
+    const errors = new Map(snapshot.errors);
+    // Deleting first moves a repeated error to the end: the latest is last.
+    errors.delete(key);
+    if (error !== undefined) errors.set(key, error);
+    return errors;
+  }
+
+  /** Counts the reads of each list; an answer to a read that a newer one replaced is dropped. */
+  const reads = new Map<string, number>();
+
+  function read<T>(
+    list: string,
+    call: () => Promise<Result<T>>,
+    put: (loaded: Loaded<T>) => void,
+  ): void {
+    const count = (reads.get(list) ?? 0) + 1;
+    reads.set(list, count);
+    put({ kind: "loading" });
+    void call().then((result) => {
+      if (halted() || reads.get(list) !== count) return;
+      put(
+        result.ok
+          ? { kind: "loaded", value: result.value }
+          : { kind: "failed", error: result.error },
+      );
+    });
+  }
+
+  async function act<T>(key: ActionKey, call: () => Promise<Result<T>>): Promise<Result<T>> {
+    const result = await call();
+    if (!halted()) change({ errors: withError(key, result.ok ? undefined : result.error) });
+    return result;
+  }
+
+  return {
+    get snapshot() {
+      return snapshot;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    start() {
+      events = deps.connect({
+        onState(state) {
+          if (halted()) return;
+          eventSeen = true;
+          change({ state, startError: undefined });
+        },
+        onStatus(status) {
+          if (!halted()) change({ status });
+        },
+      });
+      void client.state().then((result) => {
+        if (halted()) return;
+        // A state from the event stream is newer than this answer, and proves the server is up.
+        if (eventSeen) return;
+        if (result.ok) change({ state: result.value });
+        else change({ startError: result.error });
+      });
+      void client.me().then((result) => {
+        if (!halted() && result.ok) change({ me: result.value });
+      });
+    },
+    stop() {
+      stopped = true;
+      events?.close();
+      listeners.clear();
+    },
+    setLanguage(language) {
+      keep(deps.storage, LANGUAGE_KEY, language);
+      change({ language });
+    },
+    setRoomsView(view) {
+      keep(deps.storage, ROOMS_VIEW_KEY, view);
+      change({ roomsView: view });
+    },
+    stopWriting: () => act("stop_writing", () => client.stopWriting()),
+    releaseWrites: () => act("release_writes", () => client.hold(false)),
+    dismissError(key) {
+      if (snapshot.errors.has(key)) change({ errors: withError(key, undefined) });
+    },
+    houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
+    setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
+    clearVacation: () => act("vacation", () => client.clearVacation()),
+    override: (roomId, request) => act("quick_change", () => client.override(roomId, request)),
+    off: (roomId, request) => act("quick_change", () => client.off(roomId, request)),
+    resume: (roomId) => act("quick_change", () => client.resume(roomId)),
+    roomChoice: (roomId, choice) =>
+      act(roomChoiceKey(roomId, choice.kind), () => client.roomChoice(roomId, choice)),
+    houseChildLock: (policy) => act("house_child_lock", () => client.houseChildLock(policy)),
+    loadConfig: () => client.config(),
+    previewConfig: (request) => client.preview(request),
+    applyConfig: (request) => act("config_apply", () => client.apply(request)),
+    async saveConfig(key, base, edit) {
+      const outcome = await saveEdit(client, base, edit);
+      if (!halted()) {
+        change({ errors: withError(key, outcome.kind === "refused" ? outcome.error : undefined) });
+      }
+      return outcome;
+    },
+    loadEntities(filter) {
+      const key = entityListKey(filter);
+      read(
+        `entities:${key}`,
+        async () => {
+          const result = await client.entities(filter);
+          return result.ok ? { ok: true, value: result.value.entities } : result;
+        },
+        (loaded) => {
+          change({ entities: new Map(snapshot.entities).set(key, loaded) });
+        },
+      );
+    },
+    loadAreas() {
+      read(
+        "areas",
+        async () => {
+          const result = await client.areas();
+          return result.ok ? { ok: true, value: result.value.areas } : result;
+        },
+        (loaded) => {
+          change({ areas: loaded });
+        },
+      );
+    },
+    addRoom: (request) => act("add_room", () => client.addRoom(request)),
+    addValve: (roomId, valveId) => act("add_valve", () => client.addValve(roomId, valveId)),
+    resync: (roomId) => act("resync", () => client.resync(roomId)),
+  };
+}

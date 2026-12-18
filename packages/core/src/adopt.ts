@@ -9,6 +9,7 @@ import {
   clampTarget,
   defaultEnd,
   endsAt,
+  overrideEndsAt,
   sameThermostat,
 } from "./thermostat-rules.ts";
 import type { HeatOutputState } from "./heat-output.ts";
@@ -57,7 +58,10 @@ export type PersonChange = Readonly<{
   heardAt: number | undefined;
 }>;
 
-/** One room's judging: `week` is the room's resolved week, for ends. */
+/**
+ * One room's judging: `week` is the room's resolved week, for ends; `limits` are the room's
+ * override limits (R4, `overrideLimits`).
+ */
 export type AdoptInput = Readonly<{
   room: Room;
   thermostat: Thermostat;
@@ -359,7 +363,10 @@ export function adopt(input: AdoptInput): Adoption {
   };
 }
 
-/** The room's target now: an override's target, otherwise the schedule's value, clamped. */
+/**
+ * The room's target now: an override's target, otherwise the schedule's value held to the
+ * override limits (R4, like the climate entity's `heat`).
+ */
 function targetNow(thermostat: Thermostat, input: AdoptInput): number {
   if (thermostat.kind === "override") return thermostat.target;
   return clampTarget(activePoint(input.week, input.now).temperature, input.limits);
@@ -368,8 +375,9 @@ function targetNow(thermostat: Thermostat, input: AdoptInput): number {
 /**
  * The room's state after a person's change, made now from the valve with the room's default end:
  * off; back to the schedule when `auto` was pressed at a valve confirmed in another mode; an
- * override at the shown setpoint (clamped); an override at the room's target for `heat` with no
- * setpoint; otherwise the thermostat unchanged.
+ * override at the shown setpoint, or at the room's target for `heat` with no setpoint, held to the
+ * override limits and ending at the latest after the room's longest override (`overrideEndsAt`,
+ * R5); otherwise the thermostat unchanged.
  */
 export function personThermostat(
   thermostat: Thermostat,
@@ -386,13 +394,12 @@ export function personThermostat(
   const { seen } = change;
   if (seen.mode === "off") return { kind: "off", ...held };
   if (seen.mode === "auto" && change.before.mode !== "auto") return SCHEDULE;
-  if (seen.setpoint !== undefined) {
-    const target = clampTarget(seen.setpoint, input.limits);
-    return { kind: "override", target, preset: undefined, ...held };
-  }
-  if (seen.mode === "heat") {
-    return { kind: "override", target: targetNow(thermostat, input), preset: undefined, ...held };
-  }
+  const override = (target: number): Thermostat => {
+    const made = { kind: "override", target, preset: undefined, ...held } as const;
+    return { ...made, endsAt: overrideEndsAt(made, room) };
+  };
+  if (seen.setpoint !== undefined) return override(clampTarget(seen.setpoint, input.limits));
+  if (seen.mode === "heat") return override(targetNow(thermostat, input));
   return thermostat;
 }
 

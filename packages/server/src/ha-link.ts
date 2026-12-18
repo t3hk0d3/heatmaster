@@ -25,7 +25,7 @@ import type {
   SensorInfo,
   TrackerReading,
 } from "@heatmaster/core";
-import { trackerHome } from "@heatmaster/core";
+import { IGNORE_LABEL, trackerHome } from "@heatmaster/core";
 import {
   createConnection,
   createLongLivedTokenAuth,
@@ -56,6 +56,23 @@ export type HaSensor = Readonly<{
   lastReportedAt: number | undefined;
   observable: boolean;
 }>;
+/** One entity of Home Assistant's registry, as the panel's pickers list it. */
+export type HaEntityInfo = Readonly<{
+  entityId: string;
+  name: string;
+  /** The entity's own area, else its device's. */
+  areaId: string | undefined;
+  state: string | undefined;
+  deviceClass: string | undefined;
+}>;
+/** What `entities` keeps: an undefined field keeps everything; the device classes are any-of. */
+export type HaEntityFilter = Readonly<{
+  domain: string | undefined;
+  deviceClass: readonly string[] | undefined;
+}>;
+/** `ignored`: the area carries the label `heatmaster_ignore`. */
+export type HaAreaInfo = Readonly<{ areaId: string; name: string; ignored: boolean }>;
+
 export type HaEvent =
   | Readonly<{ kind: "link_up" }>
   | Readonly<{ kind: "link_down" }>
@@ -183,6 +200,35 @@ export type HaLink = Readonly<{
   loads(): number;
   /** Sends the ops to Home Assistant, in order; never rejects. */
   writeLabels(ops: readonly LabelOp[]): Promise<LabelWriteResult>;
+  /**
+   * The groups of the Home Assistant user (`config/auth/list`); undefined when the link is down,
+   * the user is not listed or not active (`is_active` not true), or the command fails or gets no
+   * answer in HA_LABEL_TIMEOUT_MS.
+   */
+  userGroups(userId: string): Promise<readonly string[] | undefined>;
+  /**
+   * The enabled entities that match the filter, sorted by name. Throws `ha_link_missing` while the
+   * link is not up.
+   */
+  entities(filter: HaEntityFilter): readonly HaEntityInfo[];
+  /** Home Assistant's areas, sorted by name. Throws `ha_link_missing` while the link is not up. */
+  areas(): readonly HaAreaInfo[];
+  /**
+   * The battery level (0 to 100) that a `battery` entity on the contact's device shows; undefined
+   * when there is none, it is not a number, or the link is not up.
+   */
+  contactBattery(entityId: string): number | undefined;
+  /**
+   * Puts the device of the valve (`z2m:<address>`) in the area (`config/device_registry/update`).
+   * Rejects with `ha_link_missing` (link not up), `valve_unknown` (no such device) or
+   * `ha_write_failed` with `{ code }`: Home Assistant's own, or `timeout`.
+   */
+  assignValveArea(valveId: string, areaId: string): Promise<void>;
+  /**
+   * Creates an area (`config/area_registry/create`) and answers its id; `areas()` lists it at once. Rejects as
+   * `assignValveArea` does, less `valve_unknown`.
+   */
+  createArea(name: string): Promise<string>;
 }>;
 
 const consoleLog: HaLog = {
@@ -259,6 +305,8 @@ const LINK_DOWN = "link_down";
 const TIMEOUT = "timeout";
 const LABEL_CLASH = "label_clash";
 const NOT_FOUND = "not_found";
+const LINK_MISSING = "ha_link_missing";
+const WRITE_FAILED = "ha_write_failed";
 const UNKNOWN_ERROR = "unknown_error";
 /** What a timed command rejects with when it gives up. */
 const TIMED_OUT = new Error("no answer within HA_LABEL_TIMEOUT_MS");
@@ -1491,6 +1539,20 @@ export function createHaLink(
     }
   }
 
+  /**
+   * One registry write outside the label batches. Rejects with `ha_link_missing` while the link is
+   * not up, and with `ha_write_failed` and Home Assistant's code (or `timeout`) when it fails.
+   */
+  async function writeRegistry(message: Readonly<Record<string, unknown> & { type: string }>) {
+    const conn = connection;
+    if (conn === undefined || stopped || state !== "up") throw new HeatmasterError(LINK_MISSING);
+    try {
+      return await timed(conn.sendMessagePromise<unknown>(message));
+    } catch (error) {
+      throw new HeatmasterError(WRITE_FAILED, { code: errorCode(error) });
+    }
+  }
+
   async function load(conn: Connection, id: number): Promise<void> {
     try {
       await subscribeAll(conn);
@@ -1771,6 +1833,89 @@ export function createHaLink(
       );
     },
     areaName: (areaId) => areas.get(areaId)?.name,
+    async userGroups(userId) {
+      const conn = connection;
+      if (conn === undefined || stopped || state !== "up") return undefined;
+      try {
+        const users = await timed(conn.sendMessagePromise<unknown>({ type: "config/auth/list" }));
+        for (const user of list(users, "the user list")) {
+          if (!isRecord(user) || user.id !== userId) continue;
+          // A deactivated user keeps its groups but may not sign in: it has none here.
+          return user.is_active === true ? strings(user.group_ids) : undefined;
+        }
+      } catch {
+        // A refusal and a missing answer both mean the groups are not known.
+      }
+      return undefined;
+    },
+    entities(filter) {
+      if (state !== "up") throw new HeatmasterError(LINK_MISSING);
+      const classes = filter.deviceClass;
+      const found: HaEntityInfo[] = [];
+      for (const entityId of new Set([...entities.keys(), ...states.keys()])) {
+        const entry = entities.get(entityId);
+        if (entry?.disabled === true) continue;
+        if (filter.domain !== undefined && !entityId.startsWith(`${filter.domain}.`)) continue;
+        const record = states.get(entityId);
+        if (classes !== undefined && !classes.includes(record?.deviceClass ?? "")) continue;
+        const deviceArea =
+          entry?.deviceId === undefined ? undefined : devices.get(entry.deviceId)?.areaId;
+        found.push({
+          entityId,
+          name: record?.friendlyName ?? entry?.name ?? entry?.originalName ?? entityId,
+          areaId: entry?.areaId ?? deviceArea,
+          state: record?.state,
+          deviceClass: record?.deviceClass,
+        });
+      }
+      return found.sort(
+        (a, b) => a.name.localeCompare(b.name) || a.entityId.localeCompare(b.entityId),
+      );
+    },
+    areas() {
+      if (state !== "up") throw new HeatmasterError(LINK_MISSING);
+      return [...areas]
+        .map(([areaId, area]) => ({
+          areaId,
+          name: area.name,
+          ignored: area.labels.includes(IGNORE_LABEL),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name) || a.areaId.localeCompare(b.areaId));
+    },
+    contactBattery(entityId) {
+      if (state !== "up") return undefined;
+      for (const member of deviceMembers(entityId)) {
+        if (member === entityId) continue;
+        const record = states.get(member);
+        if (record?.deviceClass !== "battery") continue;
+        const level = Number(record.state);
+        if (record.state.trim() !== "" && Number.isFinite(level) && level >= 0 && level <= 100) {
+          return level;
+        }
+      }
+      return undefined;
+    },
+    async assignValveArea(valveId, areaId) {
+      if (state !== "up") throw new HeatmasterError(LINK_MISSING);
+      const deviceId = [...devices].find(([, device]) => valveIdOf(device) === valveId)?.[0];
+      if (deviceId === undefined) throw new HeatmasterError("valve_unknown", { valveId });
+      await writeRegistry({
+        type: "config/device_registry/update",
+        device_id: deviceId,
+        area_id: areaId,
+      });
+    },
+    async createArea(name) {
+      const created = await writeRegistry({ type: "config/area_registry/create", name });
+      const areaId = isRecord(created) ? text(created.area_id) : undefined;
+      if (areaId === undefined) throw new HeatmasterError(WRITE_FAILED, { code: UNKNOWN_ERROR });
+      // Held at once; the reload that `area_registry_updated` queues replaces the map with HA's.
+      areas = new Map(areas).set(areaId, {
+        name: (isRecord(created) ? text(created.name) : undefined) ?? name,
+        labels: [],
+      });
+      return areaId;
+    },
     snapshot: () => current,
     loads: () => loads,
     /**

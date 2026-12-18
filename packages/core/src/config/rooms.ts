@@ -1,9 +1,19 @@
-import { contactId, HEAT_REQUEST_MODES, MANUAL_CHANGES, sensorId } from "../model.ts";
+import {
+  CONTACT_ROLES,
+  contactId,
+  HEAT_REQUEST_MODES,
+  MANUAL_CHANGES,
+  ROOM_HOUSE_MODES,
+  sensorId,
+} from "../model.ts";
 import type {
   ChildLockPolicy,
   ContactRef,
+  ContactRole,
   EndRule,
+  OverrideLimits,
   RoomEntry,
+  RoomHouseModes,
   RoomPresets,
   Schedule,
   SensorRef,
@@ -19,12 +29,15 @@ import {
   MAX_CONTACTS,
   MAX_ROOMS,
   MAX_SENSORS,
+  MS_PER_HOUR,
   MS_PER_MINUTE,
   optionalChoice,
   parseChildLock,
   parseEndRule,
   parseList,
+  parseOverrideMax,
   parseOverrideMinutes,
+  parseTemperature,
   parseText,
   read,
   requiredKey,
@@ -38,9 +51,12 @@ import type { RawSeasonOff } from "./seasons.ts";
 import { parseWindowPatch, windowPatchToRaw } from "./window.ts";
 import type { RawWindow } from "./window.ts";
 
-export type RawContact = Readonly<{ ref: string }>;
+export type RawContact = Readonly<{ ref: string; role: ContactRole }>;
 
 export type RawSensor = Readonly<{ ref: string; weight?: number }>;
+
+/** A room's override limits, in °C. */
+export type RawLimits = Readonly<{ min_c: number; max_c: number }>;
 
 /** A room entry; `schedule` absent: the room follows `default_schedule`. */
 export type RawRoomEntry = Readonly<{
@@ -50,6 +66,8 @@ export type RawRoomEntry = Readonly<{
   override_end?: EndRule;
   /** Whole minutes. */
   override_duration_min?: number;
+  /** Whole hours; absent: the house value. */
+  override_max_h?: number;
   contacts?: readonly RawContact[];
   window?: RawWindow;
   season_off?: RawSeasonOff;
@@ -57,6 +75,8 @@ export type RawRoomEntry = Readonly<{
   child_lock?: ChildLockPolicy;
   heat_network?: string;
   heat_request?: "count" | "ignore";
+  limits?: RawLimits;
+  house_modes?: RoomHouseModes;
 }>;
 
 const HA_ENTITY_PATTERN = /^sensor\.[a-z0-9_]+$/;
@@ -113,7 +133,7 @@ function parseSensors(report: Report, path: string, value: unknown): readonly Se
 }
 
 function parseContact(report: Report, path: string, value: unknown): ContactRef {
-  const obj = asObject(report, path, value, ["ref"]);
+  const obj = asObject(report, path, value, ["ref", "role"]);
   const refPath = at(path, "ref");
   const rawRef = requiredKey(report, path, obj, "ref");
   let ref = "";
@@ -123,7 +143,8 @@ function parseContact(report: Report, path: string, value: unknown): ContactRef 
       report(refPath, "contact_ref_invalid", "a contact is ha:binary_sensor.<id>");
     }
   } else if (rawRef !== undefined) typeInvalid(report, refPath, "a text");
-  return { ref };
+  const role = optionalChoice(report, at(path, "role"), read(obj, "role"), CONTACT_ROLES);
+  return { ref, role: role ?? "window" };
 }
 
 function parseContacts(report: Report, path: string, value: unknown): readonly ContactRef[] {
@@ -148,6 +169,27 @@ function parseContacts(report: Report, path: string, value: unknown): readonly C
     }
     return contact;
   });
+}
+
+/**
+ * The override limits, or undefined when the key is missing; `limits_invalid` when `min_c` is
+ * above `max_c`.
+ */
+function parseLimits(report: Report, path: string, value: unknown): OverrideLimits | undefined {
+  if (value === undefined) return undefined;
+  const obj = asObject(report, path, value, ["min_c", "max_c"]);
+  const rawMin = requiredKey(report, path, obj, "min_c");
+  const rawMax = requiredKey(report, path, obj, "max_c");
+  const minC =
+    rawMin === undefined ? undefined : parseTemperature(report, at(path, "min_c"), rawMin);
+  const maxC =
+    rawMax === undefined ? undefined : parseTemperature(report, at(path, "max_c"), rawMax);
+  if (minC === undefined || maxC === undefined) return undefined;
+  // A key of the wrong type is reported on its own; its stand-in value is not compared.
+  if (typeof rawMin === "number" && typeof rawMax === "number" && minC > maxC) {
+    report(path, "limits_invalid", "min_c is at most max_c");
+  }
+  return { minC, maxC };
 }
 
 export function parseDefaultSchedule(
@@ -185,6 +227,7 @@ function parseEntry(
     "presets",
     "override_end",
     "override_duration_min",
+    "override_max_h",
     "contacts",
     "window",
     "season_off",
@@ -192,6 +235,8 @@ function parseEntry(
     "child_lock",
     "heat_network",
     "heat_request",
+    "limits",
+    "house_modes",
   ]);
   const rawSchedule = read(obj, "schedule");
   let scheduleId: string | undefined;
@@ -254,6 +299,15 @@ function parseEntry(
         HEAT_REQUEST_MODES,
         "heat_request_unsupported",
       ) ?? "count",
+    limits: parseLimits(report, at(path, "limits"), read(obj, "limits")),
+    overrideMaxMs: parseOverrideMax(
+      report,
+      at(path, "override_max_h"),
+      read(obj, "override_max_h"),
+    ),
+    houseModes:
+      optionalChoice(report, at(path, "house_modes"), read(obj, "house_modes"), ROOM_HOUSE_MODES) ??
+      "follow",
   };
 }
 
@@ -292,7 +346,7 @@ export function parseRooms(
 }
 
 function contactToRaw(contact: ContactRef): RawContact {
-  return { ref: contact.ref };
+  return { ref: contact.ref, role: contact.role };
 }
 
 function sensorToRaw(sensor: SensorRef): RawSensor {
@@ -301,7 +355,7 @@ function sensorToRaw(sensor: SensorRef): RawSensor {
 
 /**
  * Leaves out what the entry inherits or does not have (a missing schedule, empty sensors, empty
- * presets, missing override keys and the like); `heat_request`, a default, is always written.
+ * presets, missing override keys and the like); `heat_request` and `house_modes`, defaults, are always written.
  */
 export function entryToRaw(entry: RoomEntry): RawRoomEntry {
   const presets = presetsToRaw(entry.presets);
@@ -315,6 +369,9 @@ export function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(entry.overrideDurationMs === undefined
       ? {}
       : { override_duration_min: entry.overrideDurationMs / MS_PER_MINUTE }),
+    ...(entry.overrideMaxMs === undefined
+      ? {}
+      : { override_max_h: entry.overrideMaxMs / MS_PER_HOUR }),
     ...(entry.contacts.length === 0 ? {} : { contacts: entry.contacts.map(contactToRaw) }),
     ...(Object.keys(window).length === 0 ? {} : { window }),
     ...(Object.keys(seasonOff).length === 0 ? {} : { season_off: seasonOff }),
@@ -322,5 +379,9 @@ export function entryToRaw(entry: RoomEntry): RawRoomEntry {
     ...(entry.childLock === undefined ? {} : { child_lock: entry.childLock }),
     ...(entry.heatNetwork === undefined ? {} : { heat_network: entry.heatNetwork }),
     heat_request: entry.heatRequest,
+    ...(entry.limits === undefined
+      ? {}
+      : { limits: { min_c: entry.limits.minC, max_c: entry.limits.maxC } }),
+    house_modes: entry.houseModes ?? "follow",
   };
 }

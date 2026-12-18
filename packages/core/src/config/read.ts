@@ -2,6 +2,7 @@ import {
   CHILD_LOCK_POLICIES,
   END_RULES,
   OVERRIDE_DURATION_RANGE_MS,
+  OVERRIDE_UNTIL_MAX_MS,
   PRESET_NAMES,
 } from "../model.ts";
 import type { ChildLockPolicy, EndRule, PresetName, WindowTarget } from "../model.ts";
@@ -180,6 +181,15 @@ export function parseOverrideMinutes(
   if (value === undefined) return undefined;
   const [min, max] = OVERRIDE_DURATION_RANGE_MS;
   return parseWholeMinutes(report, path, value, min / MS_PER_MINUTE, max / MS_PER_MINUTE, 0);
+}
+
+/**
+ * The longest override (`override_max_h`, whole hours 1–168) in milliseconds, or undefined when
+ * the key is missing.
+ */
+export function parseOverrideMax(report: Report, path: string, value: unknown): number | undefined {
+  const hours = optionalWhole(report, path, value, 1, OVERRIDE_UNTIL_MAX_MS / MS_PER_HOUR);
+  return hours === undefined ? undefined : hours * MS_PER_HOUR;
 }
 
 /** A whole number in `[min, max]`, or undefined when the key is missing. */

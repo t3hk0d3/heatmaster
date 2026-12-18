@@ -17,6 +17,12 @@ export const NEXT_CHANGE_LEAD_MS = 10 * 60 * 1000;
 /** How long a `timer` override lasts unless the config says otherwise. */
 export const DEFAULT_OVERRIDE_DURATION_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * How far ahead an override's `until` may be when its room has no longest override (R5); the
+ * longest override itself is at most this long (`override_max_h` 1–168).
+ */
+export const OVERRIDE_UNTIL_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** The accepted `overrideDurationMs` range, inclusive: 15 minutes to 24 hours. */
 export const OVERRIDE_DURATION_RANGE_MS: readonly [number, number] = [
   15 * 60 * 1000,
@@ -101,8 +107,13 @@ export type RoomPresets = Readonly<{
 /** `ref` is `ha:<entity id>`: room sensors are read through Home Assistant only. */
 export type SensorRef = Readonly<{ ref: string; weight: number }>;
 
+/** What a contact watches: a window, or an inner door (listed, but it never counts as a window). */
+export type ContactRole = "window" | "inner_door";
+
+export const CONTACT_ROLES: readonly ContactRole[] = ["window", "inner_door"];
+
 /** `ref` is `ha:<binary_sensor entity id>`: `on` is open, `off` is closed. */
-export type ContactRef = Readonly<{ ref: string }>;
+export type ContactRef = Readonly<{ ref: string; role: ContactRole }>;
 
 /** A transport-qualified id, `z2m:<IEEE address>`. */
 export type ValveRef = Readonly<{ valveId: string }>;
@@ -269,6 +280,11 @@ export type HeatRequestMode = "count" | "ignore";
 
 export const HEAT_REQUEST_MODES: readonly HeatRequestMode[] = ["count", "ignore"];
 
+/** Whether a room follows the house modes (Away, Vacation) or stays on its week. */
+export type RoomHouseModes = "follow" | "ignore";
+
+export const ROOM_HOUSE_MODES: readonly RoomHouseModes[] = ["follow", "ignore"];
+
 /** When a room calls for heat: how far below target it is, and how long a valve must run. */
 export type HeatDemandSettings = Readonly<{
   /** Degrees below the target at which a room calls for heat. */
@@ -313,6 +329,12 @@ export type ValveEntry = Readonly<{
 }>;
 
 /**
+ * The temperatures a room's overrides are held in, in °C, inclusive (`minC <= maxC`). The valves'
+ * range narrows them (`overrideLimits`); presets are not held to them.
+ */
+export type OverrideLimits = Readonly<{ minC: number; maxC: number }>;
+
+/**
  * A config entry for one Home Assistant area (`Config.rooms` is keyed by area id). `scheduleId`
  * undefined: the room follows the default schedule.
  */
@@ -335,6 +357,12 @@ export type RoomEntry = Readonly<{
   heatNetwork: string | undefined;
   /** `count` unless the entry says otherwise. */
   heatRequest: HeatRequestMode;
+  /** Undefined: the overrides are held to the valves' range only. */
+  limits: OverrideLimits | undefined;
+  /** The longest override, in milliseconds; undefined: the house value. */
+  overrideMaxMs: number | undefined;
+  /** Undefined: `follow`. */
+  houseModes: RoomHouseModes | undefined;
 }>;
 
 /**
@@ -367,6 +395,15 @@ export type Room = Readonly<{
   heatNetwork: string | undefined;
   /** The entry's mode, else `count`. */
   heatRequest: HeatRequestMode;
+  /** The entry's override limits; undefined when the entry sets none. */
+  limits: OverrideLimits | undefined;
+  /**
+   * The longest override, in milliseconds, measured from its start: the entry's, else the
+   * house's; undefined: none (R5).
+   */
+  overrideMaxMs: number | undefined;
+  /** `ignore`: the room keeps its week in Away and Vacation; `follow` unless the entry says. */
+  houseModes: RoomHouseModes;
 }>;
 
 /**
@@ -394,6 +431,8 @@ export type Settings = Readonly<{
   overrideEnd: EndRule;
   /** Milliseconds; how long a `timer` override lasts in a room whose entry does not say. */
   overrideDurationMs: number;
+  /** Milliseconds; the longest override in a room whose entry does not say; undefined: none. */
+  overrideMaxMs: number | undefined;
   /** The house's window settings; a room entry may override each. */
   window: WindowSettings;
   /** The house's season dates and outdoor gate. */
@@ -542,6 +581,7 @@ export const DEFAULT_SETTINGS: Settings = {
   language: "en",
   overrideEnd: "next_change",
   overrideDurationMs: DEFAULT_OVERRIDE_DURATION_MS,
+  overrideMaxMs: undefined,
   window: DEFAULT_WINDOW_SETTINGS,
   seasons: DEFAULT_SEASON_SETTINGS,
   seasonOff: DEFAULT_SEASON_OFF,
@@ -574,6 +614,11 @@ export function sensorId(sensor: SensorRef): string {
 /** The id that identifies a contact everywhere: its ref. */
 export function contactId(contact: ContactRef): string {
   return contact.ref;
+}
+
+/** The contacts that watch a window, in the room's order. */
+export function windowContacts(contacts: readonly ContactRef[]): readonly ContactRef[] {
+  return contacts.filter((contact) => contact.role === "window");
 }
 
 /** The temperature an open window holds the room at: the preset's (the room's own, else the house's) or the number. */

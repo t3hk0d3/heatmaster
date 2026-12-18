@@ -189,6 +189,10 @@ export const ru: ServerTexts = {
       title: "Батарея клапана садится",
       description: "Заряд батареи клапана {battery} %",
     },
+    contact_battery_low: {
+      title: "Батарея датчика окна садится",
+      description: "Заряд батареи датчика {battery} %",
+    },
     room_not_warming: {
       title: "Комната не прогревается",
       description: "Комната за час прогрелась только на {rise} °C, хотя клапаны греют",

@@ -1348,7 +1348,7 @@ describe("scenarios", () => {
     describe("A daily schedule re-check during a timed TRV-ZBT override", () => {
       it("the override is kept", () => {
         const sim = settledRoom([[B, "trv_zbt"]]);
-        const end = { rule: "timer", durationMs: 30 * HOUR_MS } as const;
+        const end = { rule: "timer", durationMs: 30 * HOUR_MS, until: undefined } as const;
         sim.command("r1", { kind: "set_target", celsius: 23, end });
         const made = roomState(sim);
         runFor(sim, 25 * HOUR_MS, MINUTE_MS);
@@ -1423,7 +1423,7 @@ describe("scenarios", () => {
     describe("Heatmaster restarted during an override", () => {
       it("the override is kept and ends on time", () => {
         const sim = settledRoom(BOTH);
-        const end = { rule: "timer", durationMs: HOUR_MS } as const;
+        const end = { rule: "timer", durationMs: HOUR_MS, until: undefined } as const;
         sim.command("r1", { kind: "set_target", celsius: 22, end });
         const made = roomState(sim);
         const endsAt = made.kind === "override" ? (made.endsAt ?? 0) : 0;
@@ -1442,7 +1442,7 @@ describe("scenarios", () => {
     describe("Heatmaster restarted after an override ended", () => {
       it("nothing is adopted and the valves return to auto", () => {
         const sim = settledRoom(BOTH);
-        const end = { rule: "timer", durationMs: 30 * MINUTE_MS } as const;
+        const end = { rule: "timer", durationMs: 30 * MINUTE_MS, until: undefined } as const;
         sim.command("r1", { kind: "set_target", celsius: 22, end });
         runFor(sim, 29 * MINUTE_MS);
         expect(sim.valve(a).truth()).toMatchObject({ mode: "heat", setpoint: 22 });

@@ -1,0 +1,311 @@
+import type { ApiError, ContactRole, PresetName, RoomHouseModes } from "@heatmaster/core";
+import type { ApiClient } from "../api.ts";
+import type { Translate } from "../i18n.ts";
+import { errorText } from "../render.ts";
+
+/** A raw config document, as `ConfigView.config` holds it. */
+export type RawDocument = Readonly<Record<string, unknown>>;
+
+/** The config a form was opened with: what it changes and the revision it expects. */
+export type ConfigBase = Readonly<{ revision: number; config: RawDocument }>;
+
+/**
+ * A form's change: the paths of the values it sets (each a list of keys from the document's root)
+ * and how it makes them in a document.
+ */
+export type ConfigEdit = Readonly<{
+  paths: readonly (readonly string[])[];
+  change(raw: RawDocument): RawDocument;
+}>;
+
+/**
+ * How a save ended: saved (the revision it made and the document it applied), changed elsewhere
+ * (the config as it now is, for the form's new base), or refused by the server.
+ */
+export type EditOutcome =
+  | Readonly<{ kind: "saved"; revision: number; config: RawDocument }>
+  | Readonly<{ kind: "changed_elsewhere"; current: ConfigBase }>
+  | Readonly<{ kind: "refused"; error: ApiError }>;
+
+export type ConfigPort = Pick<ApiClient, "config" | "apply">;
+
+/** The presets a room may set its own value of, in the order the panel shows them. */
+export const PRESET_NAMES: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function valueAt(raw: RawDocument, path: readonly string[]): unknown {
+  let current: unknown = raw;
+  for (const key of path) {
+    if (!isRecord(current)) return undefined;
+    current = current[key];
+  }
+  return current;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
+  }
+  if (isRecord(a) && isRecord(b)) {
+    const keys = Object.keys(a);
+    return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => key in b && sameValue(a[key], b[key]))
+    );
+  }
+  return false;
+}
+
+/**
+ * Applies the edit to the form's base with the base's revision. When someone else changed the
+ * config since, it reads the config again: if none of the edit's paths changed meanwhile, the edit
+ * is applied once more on the fresh document; otherwise nothing is applied and the fresh config is
+ * given back as changed elsewhere. A second conflict is changed elsewhere too.
+ */
+export async function saveEdit(
+  client: ConfigPort,
+  base: ConfigBase,
+  edit: ConfigEdit,
+): Promise<EditOutcome> {
+  const attempt = async (from: ConfigBase): Promise<EditOutcome | "conflict"> => {
+    const config = edit.change(from.config);
+    const answer = await client.apply({ config, expectedRevision: from.revision });
+    if (answer.ok) return { kind: "saved", revision: answer.value.revision, config };
+    if (answer.error.code === "revision_conflict") return "conflict";
+    return { kind: "refused", error: answer.error };
+  };
+  const first = await attempt(base);
+  if (first !== "conflict") return first;
+  const read = await client.config();
+  if (!read.ok) return { kind: "refused", error: read.error };
+  const current: ConfigBase = { revision: read.value.revision, config: read.value.config };
+  const untouched = edit.paths.every((path) =>
+    sameValue(valueAt(base.config, path), valueAt(current.config, path)),
+  );
+  if (!untouched) return { kind: "changed_elsewhere", current };
+  const second = await attempt(current);
+  return second === "conflict" ? { kind: "changed_elsewhere", current } : second;
+}
+
+// ---- the room setup form ------------------------------------------------------------------------
+
+export type SetupSensor = Readonly<{ ref: string; weight: number }>;
+export type SetupContact = Readonly<{ ref: string; role: ContactRole }>;
+
+/**
+ * A room entry (`rooms.<roomId>`) as its form edits it. Typed values are text, as typed: an empty
+ * limit pair is no limits, an empty longest override the house's, an empty heat network the house
+ * default, an empty preset the house's preset.
+ */
+export type RoomForm = Readonly<{
+  sensors: readonly SetupSensor[];
+  contacts: readonly SetupContact[];
+  minC: string;
+  maxC: string;
+  /** Whole hours. */
+  overrideMaxH: string;
+  houseModes: RoomHouseModes;
+  heatNetwork: string;
+  heatRequest: "count" | "ignore";
+  presets: Readonly<Record<PresetName, string>>;
+}>;
+
+/** A part of the form that a refusal can name. */
+export type SetupField =
+  | "sensors"
+  | "contacts"
+  | "limits"
+  | "longest"
+  | "house_modes"
+  | "heat_network"
+  | "heat_request"
+  | "presets";
+
+/** Each field's config key in the room entry. */
+const FIELD_KEYS: Readonly<Record<SetupField, string>> = {
+  sensors: "sensors",
+  contacts: "contacts",
+  limits: "limits",
+  longest: "override_max_h",
+  house_modes: "house_modes",
+  heat_network: "heat_network",
+  heat_request: "heat_request",
+  presets: "presets",
+};
+
+const FIELDS = Object.keys(FIELD_KEYS) as readonly SetupField[];
+
+function entryOf(config: RawDocument, roomId: string): RawDocument {
+  const entry = valueAt(config, ["rooms", roomId]);
+  return isRecord(entry) ? entry : {};
+}
+
+function text(value: unknown): string {
+  return typeof value === "number" || typeof value === "string" ? String(value) : "";
+}
+
+function listOf(value: unknown): readonly RawDocument[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+/** The form of the room's entry in `config`; a room without an entry has the defaults. */
+export function roomForm(config: RawDocument, roomId: string): RoomForm {
+  const entry = entryOf(config, roomId);
+  const limits = isRecord(entry.limits) ? entry.limits : {};
+  const presets = isRecord(entry.presets) ? entry.presets : {};
+  return {
+    sensors: listOf(entry.sensors).map((sensor) => ({
+      ref: text(sensor.ref),
+      weight: typeof sensor.weight === "number" ? sensor.weight : 1,
+    })),
+    contacts: listOf(entry.contacts).map((contact) => ({
+      ref: text(contact.ref),
+      role: contact.role === "inner_door" ? "inner_door" : "window",
+    })),
+    minC: text(limits.min_c),
+    maxC: text(limits.max_c),
+    overrideMaxH: text(entry.override_max_h),
+    houseModes: entry.house_modes === "ignore" ? "ignore" : "follow",
+    heatNetwork: text(entry.heat_network),
+    heatRequest: entry.heat_request === "ignore" ? "ignore" : "count",
+    presets: {
+      comfort: text(presets.comfort),
+      eco: text(presets.eco),
+      frost: text(presets.frost),
+      boost: text(presets.boost),
+    },
+  };
+}
+
+/** What a room entry inherits or picks from: the house's settings and heat networks. */
+export type HouseValues = Readonly<{
+  /** The house's longest override in whole hours; empty: none. */
+  overrideMaxH: string;
+  /** The house presets the config sets; empty: the built-in value. */
+  presets: Readonly<Record<PresetName, string>>;
+  networks: readonly Readonly<{ id: string; name: string }>[];
+}>;
+
+export function houseValues(config: RawDocument): HouseValues {
+  const presets = isRecord(config.presets) ? config.presets : {};
+  return {
+    overrideMaxH: text(valueAt(config, ["settings", "override_max_h"])),
+    presets: {
+      comfort: text(presets.comfort),
+      eco: text(presets.eco),
+      frost: text(presets.frost),
+      boost: text(presets.boost),
+    },
+    networks: listOf(config.heat_networks).map((network) => ({
+      id: text(network.id),
+      name: text(network.name),
+    })),
+  };
+}
+
+/** A typed number, a comma taken for the decimal point; text that is no number stays text. */
+function typed(value: string): number | string {
+  const trimmed = value.trim().replace(",", ".");
+  const number = Number(trimmed);
+  return trimmed !== "" && Number.isFinite(number) ? number : value;
+}
+
+/** The field's raw value; undefined: the key is left out. */
+function rawField(form: RoomForm, field: SetupField): unknown {
+  switch (field) {
+    case "sensors":
+      return form.sensors.length === 0 ? undefined : form.sensors;
+    case "contacts":
+      return form.contacts.length === 0 ? undefined : form.contacts;
+    case "limits":
+      return form.minC.trim() === "" && form.maxC.trim() === ""
+        ? undefined
+        : { min_c: typed(form.minC), max_c: typed(form.maxC) };
+    case "longest":
+      return form.overrideMaxH.trim() === "" ? undefined : typed(form.overrideMaxH);
+    case "house_modes":
+      return form.houseModes;
+    case "heat_network":
+      return form.heatNetwork === "" ? undefined : form.heatNetwork;
+    case "heat_request":
+      return form.heatRequest;
+    case "presets": {
+      const set = PRESET_NAMES.filter((name) => form.presets[name].trim() !== "");
+      return set.length === 0
+        ? undefined
+        : Object.fromEntries(set.map((name) => [name, typed(form.presets[name])]));
+    }
+  }
+}
+
+/** The fields whose values differ between two forms. */
+export function changedFields(from: RoomForm, to: RoomForm): readonly SetupField[] {
+  return FIELDS.filter((field) => !sameValue(rawField(from, field), rawField(to, field)));
+}
+
+/**
+ * The edit that makes `to` from `from` in the room's entry: it names and sets only the fields
+ * that differ, so a reapply on a fresh document keeps everyone else's values.
+ */
+export function roomEdit(roomId: string, from: RoomForm, to: RoomForm): ConfigEdit {
+  const fields = changedFields(from, to);
+  return {
+    paths: fields.map((field) => ["rooms", roomId, FIELD_KEYS[field]]),
+    change(raw) {
+      const rooms = isRecord(raw.rooms) ? raw.rooms : {};
+      const keys = new Set(fields.map((field) => FIELD_KEYS[field]));
+      const kept = Object.entries(entryOf(raw, roomId)).filter(([key]) => !keys.has(key));
+      const set = fields.flatMap((field) => {
+        const value = rawField(to, field);
+        return value === undefined ? [] : [[FIELD_KEYS[field], value] as const];
+      });
+      return { ...raw, rooms: { ...rooms, [roomId]: Object.fromEntries([...kept, ...set]) } };
+    },
+  };
+}
+
+/** Where a refusal shows: texts beside the fields its issues name, the rest under the form. */
+export type PlacedRefusal = Readonly<{
+  fields: ReadonlyMap<SetupField, readonly string[]>;
+  general: readonly string[];
+}>;
+
+/** The field of the room's entry that an issue path names. */
+function fieldOfPath(roomId: string, path: string): SetupField | undefined {
+  for (const prefix of [`rooms.${roomId}.`, `rooms/${roomId}/`]) {
+    if (!path.startsWith(prefix)) continue;
+    const key = /^[a-z_]+/.exec(path.slice(prefix.length))?.[0];
+    return FIELDS.find((field) => FIELD_KEYS[field] === key);
+  }
+  return undefined;
+}
+
+/**
+ * Places a refusal of the room's form: `limits_outside_valves` beside the limits, each config
+ * issue in the room's entry beside its field (`code — message`), anything else under the form.
+ */
+export function placeRefusal(roomId: string, error: ApiError, t: Translate): PlacedRefusal {
+  const fields = new Map<SetupField, string[]>();
+  const general: string[] = [];
+  const add = (field: SetupField, line: string): void => {
+    fields.set(field, [...(fields.get(field) ?? []), line]);
+  };
+  if (error.code === "limits_outside_valves") {
+    add("limits", errorText(error, t));
+    return { fields, general };
+  }
+  general.push(errorText(error, t));
+  const issues = Array.isArray(error.data.issues) ? error.data.issues.filter(isRecord) : [];
+  for (const issue of issues) {
+    const path = text(issue.path);
+    const line = `${text(issue.code)} — ${text(issue.message)}`;
+    const field = fieldOfPath(roomId, path);
+    if (field === undefined) general.push(`${path}: ${line}`);
+    else add(field, line);
+  }
+  return { fields, general };
+}

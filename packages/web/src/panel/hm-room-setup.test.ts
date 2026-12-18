@@ -1,0 +1,309 @@
+import type { ApplyRequest, MeView, RoomView, StateView } from "@heatmaster/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "../api.ts";
+import { DICTIONARIES } from "../i18n.ts";
+import {
+  configView,
+  contactView,
+  entityView,
+  fail,
+  ok,
+  roomView,
+  sensorView,
+  stateView,
+} from "../../test/builders.ts";
+import type { ClientMocks } from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+
+const en = DICTIONARIES.en;
+
+afterEach(unmountPanels);
+
+const ADMIN: MeView = { role: "admin", name: "Parent" };
+
+/** The raw config the setup loads: living with a sensor, a contact and limits. */
+const CONFIG = {
+  rooms: {
+    living: {
+      sensors: [{ ref: "ha:sensor.sofa", weight: 2 }],
+      contacts: [{ ref: "ha:binary_sensor.garden_door", role: "window" }],
+      limits: { min_c: 16, max_c: 22 },
+      heat_request: "count",
+      house_modes: "follow",
+    },
+  },
+};
+
+function living(over: Partial<RoomView> = {}): RoomView {
+  return roomView({
+    roomId: "living",
+    name: "Living room",
+    currentTemperature: 19.6,
+    sensors: [sensorView({ ref: "ha:sensor.sofa", name: "Sofa corner", weight: 2 })],
+    contacts: [contactView({ ref: "ha:binary_sensor.garden_door", name: "Garden door" })],
+    limits: { minC: 16, maxC: 22 },
+    houseModes: "follow",
+    ...over,
+  });
+}
+
+function house(over: Partial<StateView> = {}): StateView {
+  return stateView({ revision: 3, rooms: [living()], ...over });
+}
+
+async function openSetup(me: MeView = ADMIN, client: Partial<ClientMocks> = {}) {
+  const panel = await mountTestPanel({
+    me,
+    state: house(),
+    hash: "#/rooms/living",
+    client: {
+      config: vi.fn(() => Promise.resolve(ok(configView({ revision: 3, config: CONFIG })))),
+      ...client,
+    },
+  });
+  return { ...panel, setup: find(panel.app, "hm-room-page", "hm-room-setup") };
+}
+
+function type(input: HTMLElement, value: string): void {
+  (input as HTMLInputElement).value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+}
+
+function choose(select: HTMLElement, value: string): void {
+  (select as HTMLSelectElement).value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+}
+
+/** The room entry of the config the last apply sent. */
+function savedEntry(client: ClientMocks): Readonly<Record<string, unknown>> {
+  const request = client.apply.mock.calls.at(-1)?.[0] as ApplyRequest | undefined;
+  const rooms = request?.config?.rooms as Readonly<Record<string, Record<string, unknown>>>;
+  return rooms.living ?? {};
+}
+
+async function save(setup: HTMLElement): Promise<void> {
+  find(setup, "button.save").click();
+  await settled(setup);
+}
+
+describe("hm-room-setup", () => {
+  describe("family viewer", () => {
+    it("shows every setup control disabled with the lock hint", async () => {
+      const { setup } = await openSetup({ role: "family" });
+      const controls = findAll(setup, ".setup input, .setup select, .setup button");
+      expect(controls.length).toBeGreaterThan(0);
+      expect(controls.every((control) => (control as HTMLInputElement).disabled)).toBe(true);
+      expect(deepText(find(setup, ".setup .lock-hint"))).toBe(en["panel.locked"]);
+    });
+
+    it("does not read the config, which only admins may", async () => {
+      const { client } = await openSetup({ role: "family" });
+      expect(client.config).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("limits", () => {
+    describe("With min 17 and max 24 saved", () => {
+      it("saves rooms.<id>.limits { min_c: 17, max_c: 24 }", async () => {
+        const { setup, client } = await openSetup();
+        type(find(setup, "input.min"), "17");
+        type(find(setup, "input.max"), "24");
+        await settled(setup);
+        await save(setup);
+        expect(client.apply.mock.calls.at(-1)?.[0].expectedRevision).toBe(3);
+        expect(savedEntry(client).limits).toEqual({ min_c: 17, max_c: 24 });
+      });
+    });
+
+    describe("With limits_outside_valves", () => {
+      it("shows it beside the limits", async () => {
+        const refusal = fail("limits_outside_valves", { roomId: "living", min: "5", max: "30" });
+        const { app, setup } = await openSetup(ADMIN, {
+          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(refusal)),
+        });
+        type(find(setup, "input.max"), "34");
+        await settled(setup);
+        await save(setup);
+        const text = en["error.limits_outside_valves"]
+          .replace("{roomId}", "living")
+          .replace("{min}", "5")
+          .replace("{max}", "30");
+        expect(deepText(find(setup, '.field-error[data-field="limits"]'))).toBe(text);
+        expect(maybe(app, ".toast")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("sensors", () => {
+    describe("With a temperature sensor picked", () => {
+      it("asks for temperature sensors", async () => {
+        const { setup, client } = await openSetup();
+        find(setup, "hm-room-sensors", "button.add").click();
+        await settled(setup);
+        expect(client.entities).toHaveBeenCalledWith({
+          domain: "sensor",
+          deviceClass: ["temperature"],
+        });
+      });
+
+      it("adds { ref: ha:<entity>, weight: 1 }", async () => {
+        const { setup, client } = await openSetup(ADMIN, {
+          entities: vi.fn<ApiClient["entities"]>(() =>
+            Promise.resolve(ok({ entities: [entityView({ entityId: "sensor.bookshelf" })] })),
+          ),
+        });
+        find(setup, "hm-room-sensors", "button.add").click();
+        await settled(setup);
+        find(setup, "hm-entity-picker", 'button.entity[data-entity="sensor.bookshelf"]').click();
+        await settled(setup);
+        await save(setup);
+        expect(savedEntry(client).sensors).toEqual([
+          { ref: "ha:sensor.sofa", weight: 2 },
+          { ref: "ha:sensor.bookshelf", weight: 1 },
+        ]);
+      });
+    });
+  });
+
+  describe("contacts", () => {
+    describe("With a door picked as inner door", () => {
+      it("asks for binary sensors of classes window, door and opening", async () => {
+        const { setup, client } = await openSetup();
+        find(setup, "hm-room-contacts", "button.add").click();
+        await settled(setup);
+        expect(client.entities).toHaveBeenCalledWith({
+          domain: "binary_sensor",
+          deviceClass: ["window", "door", "opening"],
+        });
+      });
+
+      it("adds { ref, role: inner_door }", async () => {
+        const door = entityView({
+          entityId: "binary_sensor.hall_door",
+          name: "Hallway door",
+          deviceClass: "door",
+        });
+        const { setup, client } = await openSetup(ADMIN, {
+          entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [door] }))),
+        });
+        find(setup, "hm-room-contacts", "button.add").click();
+        await settled(setup);
+        find(
+          setup,
+          "hm-entity-picker",
+          'button.entity[data-entity="binary_sensor.hall_door"]',
+        ).click();
+        await settled(setup);
+        const row = findAll(setup, "hm-room-contacts", ".contact").at(-1);
+        if (row === undefined) throw new Error("no contact row");
+        choose(find(row, "select.role"), "inner_door");
+        await settled(setup);
+        await save(setup);
+        expect(savedEntry(client).contacts).toEqual([
+          { ref: "ha:binary_sensor.garden_door", role: "window" },
+          { ref: "ha:binary_sensor.hall_door", role: "inner_door" },
+        ]);
+      });
+    });
+  });
+
+  describe("conflict (Review Focus 3)", () => {
+    describe("With another admin's change to the limits before the save", () => {
+      it("shows Changed elsewhere and the new values", async () => {
+        const fresh = {
+          rooms: { living: { ...CONFIG.rooms.living, limits: { min_c: 18, max_c: 21 } } },
+        };
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(ok(configView({ revision: 3, config: CONFIG })))
+          .mockResolvedValue(ok(configView({ revision: 4, config: fresh })));
+        const { setup, client } = await openSetup(ADMIN, {
+          config,
+          apply: vi.fn<ApiClient["apply"]>(() =>
+            Promise.resolve(fail("revision_conflict", { expected: "3", actual: "4" })),
+          ),
+        });
+        type(find(setup, "input.max"), "24");
+        await settled(setup);
+        await save(setup);
+        expect(client.apply).toHaveBeenCalledTimes(1);
+        expect(deepText(find(setup, ".changed-elsewhere"))).toBe(
+          en["panel.setup.changed_elsewhere"],
+        );
+        expect((find(setup, "input.min") as HTMLInputElement).value).toBe("18");
+        expect((find(setup, "input.max") as HTMLInputElement).value).toBe("21");
+      });
+    });
+  });
+
+  describe("resync", () => {
+    describe("With Resync valves pressed", () => {
+      it("calls resync with the room id", async () => {
+        const { setup, client } = await openSetup();
+        find(setup, "button.resync").click();
+        await settled(setup);
+        expect(client.resync).toHaveBeenCalledWith("living");
+      });
+    });
+  });
+
+  describe("live update (Review Focus 2)", () => {
+    describe("With a half-typed max and a state message", () => {
+      it("keeps the typed value", async () => {
+        const { setup, client, push } = await openSetup();
+        const max = find(setup, "input.max") as HTMLInputElement;
+        type(max, "2");
+        await settled(setup);
+        await push(house({ revision: 4, rooms: [living({ currentTemperature: 19.8 })] }));
+        expect(find(setup, "input.max")).toBe(max);
+        expect(max.value).toBe("2");
+        expect(client.config).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("With 24. typed against a saved 24 and a new revision", () => {
+      it("keeps 24. in the input", async () => {
+        const at24 = {
+          rooms: { living: { ...CONFIG.rooms.living, limits: { min_c: 16, max_c: 24 } } },
+        };
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(ok(configView({ revision: 3, config: at24 })))
+          .mockResolvedValue(ok(configView({ revision: 4, config: at24 })));
+        const { setup, push } = await openSetup(ADMIN, { config });
+        type(find(setup, "input.max"), "24.");
+        await settled(setup);
+        await push(house({ revision: 4, rooms: [living({ currentTemperature: 19.8 })] }));
+        expect((find(setup, "input.max") as HTMLInputElement).value).toBe("24.");
+      });
+    });
+  });
+
+  describe("save in flight", () => {
+    describe("With a save not yet answered", () => {
+      it("disables the sensors' and contacts' controls", async () => {
+        let answer: (result: Awaited<ReturnType<ApiClient["apply"]>>) => void = () => undefined;
+        const { setup } = await openSetup(ADMIN, {
+          apply: vi.fn<ApiClient["apply"]>(
+            () =>
+              new Promise((resolve) => {
+                answer = resolve;
+              }),
+          ),
+        });
+        type(find(setup, "input.max"), "24");
+        await settled(setup);
+        await save(setup);
+        const controls = [
+          ...findAll(setup, "hm-room-sensors", "input, button"),
+          ...findAll(setup, "hm-room-contacts", "select, button"),
+        ];
+        expect(controls.length).toBeGreaterThanOrEqual(6);
+        expect(controls.every((control) => (control as HTMLInputElement).disabled)).toBe(true);
+        answer(fail("revision_conflict", { expected: "3", actual: "4" }));
+        await settled(setup);
+      });
+    });
+  });
+});

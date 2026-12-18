@@ -1,0 +1,58 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { DICTIONARIES } from "../i18n.ts";
+import { heatNetworkView, houseView, seasonView, stateView } from "../../test/builders.ts";
+import { deepText, find, settled } from "../../test/dom.ts";
+import "./hm-status-strip.ts";
+
+const en = DICTIONARIES.en;
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe("hm-status-strip", () => {
+  describe("render", () => {
+    describe("With season winter, house Away forced until 18:00 and one network on", () => {
+      it("shows the four blocks with those values", async () => {
+        // A forced house mode has an end rule, not an end time: "until presence changes" here.
+        const strip = document.createElement("hm-status-strip");
+        strip.state = stateView({
+          season: seasonView({ season: "winter", heatingAllowed: true }),
+          houseMode: houseView({
+            mode: "away",
+            reason: "forced",
+            forced: true,
+            forcedRule: "change",
+          }),
+          heatNetworks: [
+            heatNetworkView({
+              id: "a",
+              name: "Wing A",
+              on: true,
+              armed: true,
+              outputs: [{ entity: "switch.boiler", invert: false, entityState: "on" }],
+            }),
+            heatNetworkView({ id: "b", name: "Wing B", on: false }),
+          ],
+        });
+        strip.language = "en";
+        document.body.append(strip);
+        await settled(strip);
+
+        const season = deepText(find(strip, ".season"));
+        expect(season).toContain(en["season.winter"]);
+        expect(season).toContain(en["panel.strip.heating_allowed"]);
+        const house = deepText(find(strip, ".house"));
+        expect(house).toContain(en["house.mode.away"]);
+        expect(house).toContain(en["panel.strip.forced_rule.change"]);
+        const demand = deepText(find(strip, ".demand"));
+        expect(demand).toContain(en["heat.on"]);
+        expect(demand).toContain(en["panel.strip.networks_on"].replace("{names}", "Wing A"));
+        const output = deepText(find(strip, ".output"));
+        expect(output).toContain(
+          en["panel.strip.outputs"].replace("{on}", "1").replace("{off}", "0"),
+        );
+      });
+    });
+  });
+});

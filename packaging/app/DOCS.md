@@ -22,6 +22,9 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Heat demand and heat networks](https://github.com/t3hk0d3/heatmaster#heat-demand-and-heat-networks): why a
   room calls for heat, the frost floor, heat networks with outputs and membership, the timings, the pulse,
   the fail-safe and the start hold, arming on the page only, the entities, and the wiring note
+- [The web panel](https://github.com/t3hk0d3/heatmaster#the-web-panel): the two roles, the Rooms tab, the
+  quick change sheet, room setup, adding a room or a valve, the admin menu, and the room settings added
+  in 0.11.0 (override limits, the longest override, ignoring house modes, contact roles)
 - [Install as an app](https://github.com/t3hk0d3/heatmaster#install-as-an-app)
 - [First run](https://github.com/t3hk0d3/heatmaster#first-run)
 - [Labels](https://github.com/t3hk0d3/heatmaster#labels)
@@ -34,6 +37,7 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Upgrading to 0.8.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-080)
 - [Upgrading to 0.9.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-090)
 - [Upgrading to 0.10.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-0100)
+- [Upgrading to 0.11.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-0110)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
@@ -85,8 +89,18 @@ network on the page (never by a config apply or import). `state.json` moves to v
 gains new keys, so **a downgrade to 0.7.x needs the app's backup restored**. Take a backup before
 upgrading.
 
-**Who can open the page.** Only administrators: the Supervisor refuses the ingress of an app with
-`panel_admin` to every other user.
+**Who can open the page.** Every Home Assistant user. Administrators set rooms up; everyone else is
+"family": they can see everything and change a room's temperature and its room options, the house
+mode and the vacation range, the season and the child lock, and start "Stop writing", while room setup,
+the YAML editor and other setup parts are locked. An administrator is told by Home
+Assistant's own user list, never by a header, and a user that Home Assistant does not list or cannot
+be asked about is family. Needs Supervisor 2026.10.4 or newer.
+
+**Web panel.** From 0.11.0 the page is a panel with a Rooms tab (cards or tiles, a room page, a quick
+change sheet) and, for administrators, room setup, Add room, Add valve and an admin menu. A room can
+have override `limits`, a longest override (`override_max_h`), `house_modes: ignore` and an `inner_door`
+role for a contact. The earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app's
+backup restored.**
 
 **When the app halts.** If the server fails five times within 15 minutes the container stops (exit
 code 1). With the app's Watchdog switch on it is started again and halts again at once until 15

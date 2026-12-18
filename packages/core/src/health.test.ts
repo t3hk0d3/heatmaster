@@ -18,6 +18,7 @@ import type { ScheduleCheck, ScheduleInput } from "./health.ts";
 import { points } from "../test/builders.ts";
 import {
   problemRoomNotWarming,
+  problemContactBatteryLow,
   problemValveBatteryLow,
   problemValveOffSchedule,
 } from "./status.ts";
@@ -40,12 +41,13 @@ describe("health", () => {
   });
 
   describe("EMPTY_HEALTH_MEMORY", () => {
-    it("holds an empty map for battery, schedule and warming", () => {
+    it("holds an empty map for battery, contact battery, schedule and warming", () => {
       expect([
         EMPTY_HEALTH_MEMORY.battery.size,
+        EMPTY_HEALTH_MEMORY.contactBattery.size,
         EMPTY_HEALTH_MEMORY.schedule.size,
         EMPTY_HEALTH_MEMORY.warming.size,
-      ]).toEqual([0, 0, 0]);
+      ]).toEqual([0, 0, 0, 0]);
     });
   });
 
@@ -107,6 +109,18 @@ describe("health", () => {
         expect(problem.subject).toEqual({ kind: "valve", id: "z2m:v1" });
         expect(problem.severity).toBe("error");
         expect(problem.data).toEqual({ battery: "8" });
+      });
+    });
+  });
+
+  describe("problemContactBatteryLow", () => {
+    describe("With a contact, a level and a battery", () => {
+      const problem = problemContactBatteryLow("ha:binary_sensor.window", "warning", 15);
+      it("is contact_battery_low on the sensor at that severity with data battery", () => {
+        expect(problem.kind).toBe("contact_battery_low");
+        expect(problem.subject).toEqual({ kind: "sensor", id: "ha:binary_sensor.window" });
+        expect(problem.severity).toBe("warning");
+        expect(problem.data).toEqual({ battery: "15" });
       });
     });
   });

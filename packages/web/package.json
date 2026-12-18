@@ -1,13 +1,14 @@
 {
   "name": "@heatmaster/web",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "vite build"
   },
   "dependencies": {
-    "@heatmaster/core": "workspace:*"
+    "@heatmaster/core": "workspace:*",
+    "lit": "3.3.3"
   },
   "devDependencies": {
     "happy-dom": "21.0.4"

@@ -15,11 +15,15 @@ import type {
   HeatNetworkStatus,
   Problem,
   ProblemKind,
+  RoomView,
   SeasonStatus,
+  StateView,
   ValveStatus,
+  ValveView,
 } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import type {
+  ContactSnapshot,
   DeviceSnapshot,
   RoomSnapshot,
   RoomStatusSnapshot,
@@ -32,6 +36,7 @@ import { noticeText, planView, stateView } from "./views.ts";
 const A = "z2m:0xa1";
 const B = "z2m:0xb2";
 const C = "z2m:0xc3";
+const HOUR_MS = 60 * 60 * 1000;
 
 function device(id: string, over: Partial<DeviceSnapshot> = {}): DeviceSnapshot {
   return {
@@ -46,6 +51,7 @@ function device(id: string, over: Partial<DeviceSnapshot> = {}): DeviceSnapshot 
     liveness: "live",
     observed: true,
     heardAt: 1000,
+    sensorSource: undefined,
     ...over,
   };
 }
@@ -96,6 +102,7 @@ function status(
     childLockSource: "house",
     valves,
     heatRequest: undefined,
+    usedSensors: [],
     ...over,
   } satisfies RoomStatusSnapshot;
 }
@@ -108,7 +115,12 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     scheduleId: undefined,
     scheduleName: undefined,
     valveIds: [],
-    sensorIds: [],
+    sensors: [],
+    contacts: [],
+    limits: undefined,
+    overrideMaxMs: undefined,
+    houseModes: undefined,
+    nextChangeEndAt: undefined,
     window: undefined,
     seasonOff: undefined,
     houseModeChange: undefined,
@@ -140,9 +152,11 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     unassigned: [],
     pending: [],
     sensors: [],
+    contacts: [],
     links: { z2m: true },
     transportFaults: {},
     areaNames: {},
+    entityNames: {},
     schedules: [],
     season: undefined,
     houseMode: undefined,
@@ -165,7 +179,7 @@ function oneRoom(): Snapshot {
     rooms: [
       room("living", {
         valveIds: [A],
-        sensorIds: ["ha:sensor.living"],
+        sensors: [{ ref: "ha:sensor.living", weight: 1 }],
         status: status("living", [valveStatus(A)]),
       }),
     ],
@@ -285,6 +299,10 @@ describe("views", () => {
             maxTemp: 35,
             overrideEnd: "next_change",
             overrideDurationMs: 2 * 60 * 60 * 1000,
+            sensors: [
+              { ref: "ha:sensor.living", name: "ha:sensor.living", weight: 1, leftOut: true },
+            ],
+            contacts: [],
             childLock: "off",
             childLockSource: "house",
           },
@@ -306,6 +324,8 @@ describe("views", () => {
             target: 21,
             sync: "in_sync",
             battery: 88,
+            firmware: "1.0",
+            heardAt: 1000,
           },
         ]);
       });
@@ -525,6 +545,8 @@ describe("views", () => {
           name: "valve 0xa1",
           modelId: "TRVZB",
           supported: true,
+          firmware: "1.0",
+          heardAt: 1000,
         });
         expect(Object.hasOwn(valve ?? {}, "roomId")).toBe(false);
         expect(Object.hasOwn(valve ?? {}, "membership")).toBe(false);
@@ -959,6 +981,8 @@ describe("views", () => {
           degraded: false,
           hasProblem: false,
           valveIds: [A, B],
+          sensors: [],
+          contacts: [],
         });
       });
     });
@@ -1224,6 +1248,7 @@ describe("views", () => {
       valve_temperature_implausible: true,
       notify_service_missing: true,
       valve_battery_low: true,
+      contact_battery_low: true,
       room_not_warming: true,
       valve_off_schedule: true,
     } satisfies Record<ProblemKind, true>) as ProblemKind[];
@@ -1665,6 +1690,248 @@ describe("views (heat)", () => {
           ],
         });
         expect(view.problems.map((p) => p.name)).toEqual(["gone", "switch.boiler"]);
+      });
+    });
+  });
+});
+
+describe("views", () => {
+  const SENSOR_REF = "ha:sensor.bedroom";
+  const CONTACT_REF = "ha:binary_sensor.bedroom_window";
+  const DOOR_REF = "ha:binary_sensor.hall_door";
+  const NOW = Date.UTC(2026, 11, 16, 12, 0, 0);
+
+  function sensorSnapshot(over: Partial<SensorSnapshot> = {}): SensorSnapshot {
+    return {
+      sensorId: SENSOR_REF,
+      ref: SENSOR_REF,
+      name: "Bedroom temperature",
+      celsius: 21.4,
+      seenAt: NOW - 3 * 60 * 1000,
+      pending: false,
+      unobservable: false,
+      ...over,
+    };
+  }
+
+  function contactSnapshot(over: Partial<ContactSnapshot> = {}): ContactSnapshot {
+    return { contactId: CONTACT_REF, ref: CONTACT_REF, open: true, battery: 40, ...over };
+  }
+
+  /** The bedroom with valve A, the sensor at weight 2 and the window contact. */
+  function bedroom(over: Partial<RoomStatusSnapshot> = {}, roomOver: Partial<RoomSnapshot> = {}) {
+    return snapshot({
+      rooms: [
+        room("bedroom", {
+          valveIds: [A],
+          sensors: [{ ref: SENSOR_REF, weight: 2 }],
+          contacts: [{ ref: CONTACT_REF, role: "window" }],
+          status: status("bedroom", [valveStatus(A)], { usedSensors: [SENSOR_REF], ...over }),
+          ...roomOver,
+        }),
+      ],
+      memberships: { [A]: "managed" },
+      devices: [device(A, { membership: "managed" })],
+      sensors: [sensorSnapshot()],
+      contacts: [contactSnapshot()],
+      entityNames: {
+        "sensor.bedroom": "Bedroom temperature",
+        "binary_sensor.bedroom_window": "Bedroom window",
+        "binary_sensor.hall_door": "Hall door",
+      },
+    });
+  }
+
+  describe("stateView (room sensors)", () => {
+    describe("With a sensor at 21.4 seen 3 min ago, weight 2", () => {
+      it("lists it with its HA name, weight 2, celsius 21.4, seenAt, leftOut false", () => {
+        expect(stateView(bedroom()).rooms[0]?.sensors).toEqual([
+          {
+            ref: SENSOR_REF,
+            name: "Bedroom temperature",
+            weight: 2,
+            celsius: 21.4,
+            seenAt: NOW - 3 * 60 * 1000,
+            leftOut: false,
+          },
+        ]);
+      });
+    });
+
+    describe("With the core leaving the sensor out (not among the used sensors)", () => {
+      it("lists it with leftOut true", () => {
+        const view = stateView(bedroom({ usedSensors: [] }));
+        expect(view.rooms[0]?.sensors[0]?.leftOut).toBe(true);
+      });
+    });
+  });
+
+  describe("stateView (room contacts)", () => {
+    describe("With an open window contact at 40 % battery", () => {
+      it("lists it with its HA name, role window, open true, battery 40", () => {
+        expect(stateView(bedroom()).rooms[0]?.contacts).toEqual([
+          { ref: CONTACT_REF, name: "Bedroom window", role: "window", open: true, battery: 40 },
+        ]);
+      });
+    });
+
+    describe("With an inner_door contact", () => {
+      it("lists it with role inner_door", () => {
+        const base = bedroom({}, { contacts: [{ ref: DOOR_REF, role: "inner_door" }] });
+        const view = stateView({
+          ...base,
+          contacts: [contactSnapshot({ contactId: DOOR_REF, ref: DOOR_REF, battery: undefined })],
+        });
+        expect(view.rooms[0]?.contacts).toEqual([
+          { ref: DOOR_REF, name: "Hall door", role: "inner_door", open: true },
+        ]);
+      });
+    });
+  });
+
+  describe("stateView (room options)", () => {
+    describe("With limits, override_max_h 6 and house_modes ignore", () => {
+      const view = (): RoomView | undefined =>
+        stateView(
+          bedroom(
+            { limits: { min: 17, max: 24 } },
+            { limits: { minC: 17, maxC: 24 }, overrideMaxMs: 6 * HOUR_MS, houseModes: "ignore" },
+          ),
+        ).rooms[0];
+
+      it("sends limits { minC, maxC }, overrideMaxMs 6 h, houseModes ignore", () => {
+        expect(view()).toMatchObject({
+          limits: { minC: 17, maxC: 24 },
+          overrideMaxMs: 6 * HOUR_MS,
+          houseModes: "ignore",
+        });
+      });
+
+      it("sends minTemp/maxTemp as the override limits (guard)", () => {
+        expect(view()).toMatchObject({ minTemp: 17, maxTemp: 24 });
+      });
+    });
+
+    describe("With no limits and no longest override", () => {
+      it("leaves limits and overrideMaxMs out", () => {
+        const view = stateView(bedroom()).rooms[0];
+        expect(view).toBeDefined();
+        expect(Object.hasOwn(view ?? {}, "limits")).toBe(false);
+        expect(Object.hasOwn(view ?? {}, "overrideMaxMs")).toBe(false);
+      });
+    });
+
+    describe("With a next change end at 18:00 in the room snapshot", () => {
+      it("sends nextChangeEndAt in epoch milliseconds", () => {
+        const end = Date.UTC(2026, 11, 16, 18, 0, 0);
+        const view = stateView(bedroom({}, { nextChangeEndAt: end })).rooms[0];
+        expect(view?.nextChangeEndAt).toBe(end);
+      });
+    });
+
+    describe("With no next change end", () => {
+      it("leaves nextChangeEndAt out", () => {
+        const view = stateView(bedroom({}, { nextChangeEndAt: undefined })).rooms[0];
+        expect(view).toBeDefined();
+        expect(Object.hasOwn(view ?? {}, "nextChangeEndAt")).toBe(false);
+      });
+    });
+  });
+
+  describe("stateView (valves)", () => {
+    const valveOf = (base: Snapshot, over: Partial<DeviceSnapshot>): ValveView | undefined =>
+      stateView({ ...base, devices: [device(A, { membership: "managed", ...over })] }).valves[0];
+
+    describe('With firmware "1.3.0" and heardAt', () => {
+      it("sends both", () => {
+        expect(valveOf(bedroom(), { firmware: "1.3.0", heardAt: NOW })).toMatchObject({
+          firmware: "1.3.0",
+          heardAt: NOW,
+        });
+      });
+    });
+
+    describe("With the valve reporting sensor source external", () => {
+      it("sends reads external", () => {
+        expect(valveOf(bedroom(), { sensorSource: "external" })?.reads).toBe("external");
+      });
+    });
+
+    describe("With the valve reporting sensor source internal, in a room with sensors", () => {
+      it("sends reads own", () => {
+        expect(valveOf(bedroom(), { sensorSource: "internal" })?.reads).toBe("own");
+      });
+    });
+
+    describe("With a valve that has not reported its sensor source", () => {
+      it("leaves reads out", () => {
+        const view = valveOf(bedroom(), { sensorSource: undefined });
+        expect(view).toBeDefined();
+        expect(Object.hasOwn(view ?? {}, "reads")).toBe(false);
+      });
+    });
+  });
+
+  describe("stateView (problem names)", () => {
+    describe("With contact_unavailable for ha:binary_sensor.bedroom_window", () => {
+      it("names it by its HA friendly name", () => {
+        const view = stateView({
+          ...bedroom(),
+          problems: [problem("contact_unavailable", { kind: "sensor", id: CONTACT_REF })],
+        });
+        expect(view.problems[0]?.name).toBe("Bedroom window");
+      });
+    });
+
+    describe("With contact_battery_low for a contact the room lists", () => {
+      const view = (): StateView =>
+        stateView({
+          ...bedroom(),
+          problems: [problem("contact_battery_low", { kind: "sensor", id: CONTACT_REF })],
+        });
+
+      it("names it by its HA friendly name", () => {
+        expect(view().problems[0]?.name).toBe("Bedroom window");
+      });
+
+      it("marks the room hasProblem", () => {
+        expect(view().rooms[0]?.hasProblem).toBe(true);
+      });
+    });
+
+    describe("With heat_output_missing for an entity HA names", () => {
+      it("names it by its HA name", () => {
+        const view = stateView({
+          ...snapshot({ entityNames: { "switch.boiler": "Boiler" } }),
+          problems: [problem("heat_output_missing", { kind: "entity", id: "switch.boiler" })],
+        });
+        expect(view.problems[0]?.name).toBe("Boiler");
+      });
+    });
+
+    describe("With an entity subject HA does not name", () => {
+      it("names it by its id (guard)", () => {
+        const view = viewOf({
+          problems: [problem("notify_service_missing", { kind: "entity", id: "mobile_app_x" })],
+        });
+        expect(view.problems[0]?.name).toBe("mobile_app_x");
+      });
+    });
+  });
+
+  describe("noticeText (contacts)", () => {
+    describe("With contact_battery_low for ha:binary_sensor.bedroom_window", () => {
+      it("starts the message with the contact's HA friendly name", () => {
+        const text = noticeText(
+          {
+            kind: "contact_battery_low",
+            subject: { kind: "sensor", id: CONTACT_REF },
+            severity: "warning",
+            data: { battery: "15" },
+          },
+          bedroom(),
+        );
+        expect(text.message.startsWith("Bedroom window: ")).toBe(true);
       });
     });
   });
