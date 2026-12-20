@@ -447,3 +447,16 @@ Tools: `recmany.mjs` (`zigbee2mqtt/<valve>`, `/set` and `/get` for several valve
 
 ### Seen in passing
 - `heating/mancave` went `offline` in Zigbee2MQTT at 19:09 (battery last read 100 %); `heating/entrance` has been offline throughout.
+
+## Live check of 0.10.0 (plan 5, Task 13, 2026-12-16, local time CET)
+
+Tools: Home Assistant through its MCP (app log, update, the app's `/api/state` through Ingress; read only). The user read `/data` and the broker. Nothing was written to any valve or to the config.
+
+### M32: stores without versions, and the problem feed
+- **Install:** tag `v0.10.0` built and published the image before `main` was pushed. The app updated in place from 0.9.0 with an app backup first; it started at 19:58:56.
+- **Log:** a clean start: no unreadable store, no `config_invalid`, no `state.json notices dropped`.
+- **Page:** config `ok` at revision 29, ledger readable, writes not held, both links up, 10 valves, no upgrade box, no problems.
+- **Stores (read by the user):** after the first tick `state.json` and `pacing.json` carry no `version`; `config.json` keeps its `version` until the next config save.
+- **Feed (read by the user):** `heatmaster/system/problems/all` is retained and holds `{"problems":[]}`, matching the page. With no problem live, `id` and `fix` were not seen on a real entry.
+- **Notifications:** no problem was live, so none repeated across the update.
+- **Result:** 0.9.0 stores load unchanged under 0.10.0 and drop `version` on their first save, as the spec's store policy says.
