@@ -301,3 +301,19 @@ was recorded with its `child_lock` and `last_seen`.
   fresh (`demand`); the only problem left is `valve_temperature_implausible`.
 - Seen: the valve again failed to take its own schedule point (`auto` 18 at noon), so this TRVZB's schedule
   or clock is suspect; TRVZB firmware 5129 is offered (it runs 5124).
+
+## 0.9.0: health checks and notifications (2026-12-14/15 and 2026-12-20, CET)
+
+- Release: tag `v0.9.0` on `c776e16`, image built and published; installed 2026-12-15 00:48 without a backup (the
+  user's call). `config.json` loaded (`ok`), `state.json` read as v6 with an empty `notices` map, both links up.
+  Кабинет's valve showed `unverified` with the new sync reason `not_heard`.
+- The Кабинет TRVZB had been offline in Zigbee2MQTT since 2026-12-13 19:09. Heatmaster does not read Zigbee2MQTT's
+  availability, so `valve_silent` (error) rose 2 h after the start (02:48:57), as designed; nothing notified in the
+  10 min start grace.
+- The bell for it was due at 02:53:57 but was created only at 07:57:27, after the Home Assistant WebSocket closed and
+  reopened twice (07:52:19, 07:52:35). No push (no phone configured). The cause was not found: the app's log and
+  the Supervisor's log for that night had rotated out by the time it was looked at, and Home Assistant keeps no
+  record of the calls. The code retries a failed show every 5 min and logs the first failure at warn; a connection
+  that stays up but stops answering is not detected (no WebSocket ping), which fits but is not proven.
+- 2026-12-20 (0.11.0): after a restart at 17:46 the same `valve_silent` rose at 19:46:16 and its bell was created
+  at 19:51:16, exactly the 5 min delay. Phone push and its clearing are still unverified (no phone named yet).

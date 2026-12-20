@@ -215,6 +215,12 @@ Known follow-ups left after 0.9.0.
   the originals copy never reaches the bell: notice effects run only after the tick's saves succeed, and the
   failing save is retried every tick. Send notices that report a failed save outside the save guard (or plan
   them on the `noticeOutsideCore` route). While any save keeps failing, no notices go out at all.
+- **A stalled Home Assistant WebSocket is not detected.** The link has no ping: a socket that stays open but stops
+  answering keeps the link `up`, calls time out one by one and state events stop. Fits the 0.9.0 live check's bell
+  that came 5 h late and only after a reconnect (`docs/plan-1-verification.md`). Ping every minute and reconnect
+  when it goes unanswered; log each notice attempt at debug so the next case can be traced.
+- **Zigbee2MQTT availability.** A valve Zigbee2MQTT reports `offline` is only `valve_silent` 2 h after
+  Heatmaster's start; reading the availability topic would raise it at once.
 - **Settling after a reconnect.** The start grace covers only a start; after a Zigbee2MQTT or HA reconnect a
   problem that needs fresh reports could be missing on the first whole tick, retire, and notify again.
 
