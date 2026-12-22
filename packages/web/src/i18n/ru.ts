@@ -8,6 +8,8 @@ export const ru: Dictionary = {
   "panel.header.problems": "Проблем: {n}",
   "panel.header.viewer": "{name} · {role}",
   "panel.header.stop": "Остановить запись",
+  "panel.header.stop_question":
+    "Остановить запись во все клапаны в доме? Клапаны сохранят текущие настройки, изменения будут только сохраняться, а источники тепла перестанут переключаться. Снова разрешить запись сможет только администратор.",
   "panel.header.stopped": "Запись остановлена",
   "panel.role.admin": "администратор",
   "panel.role.family": "семья",
@@ -37,6 +39,15 @@ export const ru: Dictionary = {
   "panel.tabs.rooms": "Комнаты",
   "panel.room_not_found": "Комнаты «{id}» нет. Показаны все комнаты.",
   "panel.connection.lost": "Связь потеряна. Значения могут быть устаревшими; переподключение…",
+  "panel.saved": "Сохранено · {what}",
+  "panel.saved.unsent": "В клапаны пока ничего не отправлено",
+  "panel.saved.off": "выключено",
+  "panel.saved.resume": "снова по расписанию",
+  "panel.saved.resync": "пересинхронизация клапанов",
+  "panel.saved.moved": "{valve} → {room}",
+  "panel.saved.vacation_cleared": "Отпуск не запланирован",
+  "panel.saved.stop": "Запись остановлена для всего дома",
+  "panel.saved.release": "Запись снова разрешена",
   "panel.toast.dismiss": "Закрыть",
   "panel.notice.config_unreadable":
     "Сохранённую конфигурацию не удаётся прочитать. Heatmaster не управляет комнатами, оставляет клапаны как есть и не может сохранять изменения, пока администратор её не исправит.",
@@ -61,6 +72,17 @@ export const ru: Dictionary = {
   "panel.admins_only": "Только для администраторов",
   "panel.house.set": "Задать режим дома",
   "panel.house.auto": "Авто",
+  "panel.house.now": "сейчас",
+  "panel.house.save": "Сохранить режим",
+  "panel.house.hint": "Выберите режим для всего дома и сохраните его.",
+  "panel.house.hint_mode":
+    "После сохранения весь дом сразу перейдёт в режим «{mode}». Комната, которая не следует режиму дома, останется на своей неделе.",
+  "panel.house.hint_auto":
+    "После сохранения весь дом сразу перейдёт в режим «Авто»: его определят присутствие и запланированный отпуск.",
+  "panel.house.vacation_hint":
+    "В это время дом сам перейдёт в режим «Отпуск», если режим не задан вручную.",
+  "panel.house.vacation_save": "Сохранить отпуск",
+  "panel.house.vacation_clear": "Отменить отпуск",
   "panel.house.vacation_range": "Запланированный отпуск",
   "panel.badge.heating": "Нагрев",
   "panel.badge.override": "Изменено",

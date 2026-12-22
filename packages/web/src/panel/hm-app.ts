@@ -1,6 +1,7 @@
 import type { ApiError, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
+import { keyed } from "lit/directives/keyed.js";
 import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
@@ -18,7 +19,9 @@ import "./hm-status-strip.ts";
 import { emit } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
-import { createStore, lastError } from "./store.ts";
+import { savedText } from "./saved-text.ts";
+import type { Saved } from "./saved-text.ts";
+import { HOUSE_PANEL_KEYS, createStore, lastError } from "./store.ts";
 import type { PanelSnapshot, PanelStore } from "./store.ts";
 import { base, theme } from "./theme.ts";
 
@@ -40,6 +43,11 @@ export type PanelDeps = AppDeps & Readonly<{ hash: HashPort; nowMs(): number }>;
 export type OpenDialog =
   Readonly<{ kind: "add_room" }> | Readonly<{ kind: "add_valve"; roomId: string }>;
 
+/** How long the saved notice stays. */
+const SAVED_MS = 6000;
+
+type Action = (store: PanelStore) => Promise<Result<void>>;
+
 /** What `hm-app` works with; `mountPanel` sets it before the element is connected. */
 export type PanelHost = Readonly<{
   store: PanelStore;
@@ -54,7 +62,8 @@ export type PanelHost = Readonly<{
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
  * actions. It renders the routed page: the Rooms tab (`hm-rooms`) or a room's page
  * (`hm-room-page`). It also holds which room's quick change is open, and which of Add room and
- * Add valve is, with whether their calls are in flight, and closes each when its call succeeds.
+ * Add valve is, and whether the house mode panel is, with whether their calls are in flight, and
+ * closes each when its call succeeds. Every action the server accepts shows the saved notice.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -65,6 +74,9 @@ export class HmApp extends LitElement {
     quickChangeBusy: { state: true },
     dialog: { state: true },
     dialogBusy: { state: true },
+    houseOpen: { state: true },
+    houseBusy: { state: true },
+    saved: { state: true },
   };
 
   static override styles = [
@@ -102,12 +114,28 @@ export class HmApp extends LitElement {
         font-weight: 500;
         border-bottom: 2px solid var(--hm-text-primary);
       }
-      .toast {
+      .messages {
         position: fixed;
         left: 50%;
         bottom: var(--hm-space-4);
         transform: translateX(-50%);
+        z-index: 20;
         width: min(480px, calc(100% - 2 * var(--hm-space-4)));
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-2);
+        pointer-events: none;
+      }
+      .saved {
+        margin: 0;
+        padding: var(--hm-space-2) var(--hm-space-3);
+        border-radius: var(--hm-radius);
+        background: var(--hm-bg-success);
+        color: var(--hm-text-success);
+        box-shadow: var(--hm-shadow);
+      }
+      .toast {
+        pointer-events: auto;
         box-sizing: border-box;
         display: flex;
         align-items: center;
@@ -135,6 +163,13 @@ export class HmApp extends LitElement {
   declare dialog: OpenDialog | undefined;
   /** Whether the open dialog's call is in flight; another is not sent meanwhile. */
   declare dialogBusy: boolean;
+  /** Whether the Rooms tab shows the house mode panel. */
+  declare houseOpen: boolean;
+  /** Whether a call of the house mode panel is in flight; another is not sent meanwhile. */
+  declare houseBusy: boolean;
+  /** The saved notice shown now; a new object for each action. */
+  declare saved: Readonly<{ text: string }> | undefined;
+  private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private unsubscribe: readonly (() => void)[] = [];
 
   constructor() {
@@ -146,6 +181,9 @@ export class HmApp extends LitElement {
     this.quickChangeBusy = false;
     this.dialog = undefined;
     this.dialogBusy = false;
+    this.houseOpen = false;
+    this.houseBusy = false;
+    this.saved = undefined;
     this.addEventListener("hm-language", (event) => {
       this.panel?.store.setLanguage(event.detail.language);
     });
@@ -153,7 +191,7 @@ export class HmApp extends LitElement {
       this.panel?.hash.set(routeHash(event.detail.route));
     });
     this.addEventListener("hm-stop-writing", () => {
-      void this.panel?.store.stopWriting();
+      this.stopWriting();
     });
     this.addEventListener("hm-release-writes", () => {
       this.releaseWrites();
@@ -175,33 +213,47 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-override-room", (event) => {
       const { roomId, request } = event.detail;
-      this.quickChangeCall(roomId, (store) => store.override(roomId, request));
+      this.quickChangeCall(roomId, { kind: "override", roomId, request }, (store) =>
+        store.override(roomId, request),
+      );
     });
     this.addEventListener("hm-turn-off-room", (event) => {
       const { roomId, request } = event.detail;
-      this.quickChangeCall(roomId, (store) => store.off(roomId, request));
+      this.quickChangeCall(roomId, { kind: "off", roomId }, (store) => store.off(roomId, request));
     });
     this.addEventListener("hm-resume-room", (event) => {
       const { roomId } = event.detail;
-      this.quickChangeCall(roomId, (store) => store.resume(roomId));
+      this.quickChangeCall(roomId, { kind: "resume", roomId }, (store) => store.resume(roomId));
     });
     this.addEventListener("hm-set-rooms-view", (event) => {
       this.panel?.store.setRoomsView(event.detail.view);
     });
+    this.addEventListener("hm-open-house-panel", () => {
+      this.setHousePanel(true);
+    });
+    this.addEventListener("hm-close-house-panel", () => {
+      if (!this.houseBusy) this.setHousePanel(false);
+    });
     this.addEventListener("hm-set-house-mode", (event) => {
-      void this.panel?.store.houseMode(event.detail.mode);
+      const { mode } = event.detail;
+      this.houseCall({ kind: "house_mode", mode }, (store) => store.houseMode(mode));
     });
     this.addEventListener("hm-set-vacation", (event) => {
-      void this.panel?.store.setVacation(event.detail.from, event.detail.until);
+      const { from, until } = event.detail;
+      this.houseCall({ kind: "vacation", from, until }, (store) => store.setVacation(from, until));
     });
     this.addEventListener("hm-clear-vacation", () => {
-      void this.panel?.store.clearVacation();
+      this.houseCall({ kind: "vacation_cleared" }, (store) => store.clearVacation());
     });
     this.addEventListener("hm-room-choice", (event) => {
-      void this.panel?.store.roomChoice(event.detail.roomId, event.detail.choice);
+      const { roomId, choice } = event.detail;
+      void this.act({ kind: "room_choice", roomId, choice }, (store) =>
+        store.roomChoice(roomId, choice),
+      );
     });
     this.addEventListener("hm-house-child-lock", (event) => {
-      void this.panel?.store.houseChildLock(event.detail.policy);
+      const { policy } = event.detail;
+      void this.act({ kind: "house_child_lock" }, (store) => store.houseChildLock(policy));
     });
     this.addEventListener("hm-load-config", (event) => {
       void this.call((store) => store.loadConfig()).then(event.detail.done);
@@ -228,7 +280,8 @@ export class HmApp extends LitElement {
       this.panel?.store.loadAreas();
     });
     this.addEventListener("hm-resync-room", (event) => {
-      void this.panel?.store.resync(event.detail.roomId);
+      const { roomId } = event.detail;
+      void this.act({ kind: "resync", roomId }, (store) => store.resync(roomId));
     });
     this.addEventListener("hm-open-add-room", () => {
       this.openDialog({ kind: "add_room" });
@@ -241,11 +294,13 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-add-room", (event) => {
       const { request } = event.detail;
-      this.dialogCall((store) => store.addRoom(request));
+      this.dialogCall({ kind: "add_room", request }, (store) => store.addRoom(request));
     });
     this.addEventListener("hm-add-valve", (event) => {
       const { roomId, valveId } = event.detail;
-      this.dialogCall((store) => store.addValve(roomId, valveId));
+      this.dialogCall({ kind: "add_valve", roomId, valveId }, (store) =>
+        store.addValve(roomId, valveId),
+      );
     });
   }
 
@@ -260,12 +315,11 @@ export class HmApp extends LitElement {
    * Makes one call of the open dialog at a time. Success closes the dialog; a refusal keeps it
    * open with the store's error.
    */
-  private dialogCall(run: (store: PanelStore) => Promise<Result<void>>): void {
-    const panel = this.panel;
+  private dialogCall(saved: Saved, run: Action): void {
     const dialog = this.dialog;
-    if (panel === undefined || dialog === undefined || this.dialogBusy) return;
+    if (dialog === undefined || this.dialogBusy) return;
     this.dialogBusy = true;
-    void run(panel.store).then((result) => {
+    void this.act(saved, run).then((result) => {
       this.dialogBusy = false;
       if (result.ok && this.dialog === dialog) this.dialog = undefined;
     });
@@ -275,14 +329,48 @@ export class HmApp extends LitElement {
    * Makes one quick change call at a time: one asked for while another is in flight is dropped.
    * Success closes the room's sheet; a refusal keeps it open with the store's error.
    */
-  private quickChangeCall(roomId: string, run: (store: PanelStore) => Promise<Result<void>>): void {
-    const panel = this.panel;
-    if (panel === undefined || this.quickChangeBusy) return;
+  private quickChangeCall(roomId: string, saved: Saved, run: Action): void {
+    if (this.quickChangeBusy) return;
     this.quickChangeBusy = true;
-    void run(panel.store).then((result) => {
+    void this.act(saved, run).then((result) => {
       this.quickChangeBusy = false;
       if (result.ok && this.quickChange === roomId) this.quickChange = undefined;
     });
+  }
+
+  /** Opens or closes the house mode panel; refusals of an earlier opening go with it. */
+  private setHousePanel(open: boolean): void {
+    for (const key of HOUSE_PANEL_KEYS) this.panel?.store.dismissError(key);
+    this.houseOpen = open;
+  }
+
+  /** Makes one call of the house mode panel at a time; success closes it, a refusal does not. */
+  private houseCall(saved: Saved, run: Action): void {
+    if (this.houseBusy) return;
+    this.houseBusy = true;
+    void this.act(saved, run).then((result) => {
+      this.houseBusy = false;
+      if (result.ok) this.houseOpen = false;
+    });
+  }
+
+  /** Runs an action that changes the house; when the server accepts it, the notice says so. */
+  private async act(saved: Saved, run: Action): Promise<Result<void>> {
+    const result = await this.call(run);
+    const snapshot = this.panel?.store.snapshot;
+    if (result.ok && snapshot !== undefined && this.isConnected) {
+      this.showSaved(savedText(saved, snapshot));
+    }
+    return result;
+  }
+
+  /** Shows the notice for its full time; it replaces the one before. */
+  private showSaved(text: string): void {
+    clearTimeout(this.savedTimer);
+    this.saved = { text };
+    this.savedTimer = setTimeout(() => {
+      this.saved = undefined;
+    }, SAVED_MS);
   }
 
   /** Runs a store call for a `done`; without a store the answer is `not_started`, never dropped. */
@@ -301,6 +389,8 @@ export class HmApp extends LitElement {
     };
     const readHash = (): void => {
       this.route = parseRoute(panel.hash.get());
+      // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
+      if (this.route.tab !== "rooms") this.houseOpen = false;
     };
     follow();
     readHash();
@@ -309,6 +399,7 @@ export class HmApp extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    clearTimeout(this.savedTimer);
     for (const stop of this.unsubscribe) stop();
     this.unsubscribe = [];
   }
@@ -318,7 +409,16 @@ export class HmApp extends LitElement {
     const language = this.snapshot?.language ?? "en";
     if (panel === undefined) return;
     if (!panel.confirm(translator(language)("header.release_question"))) return;
-    void panel.store.releaseWrites();
+    void this.act({ kind: "release" }, (store) => store.releaseWrites());
+  }
+
+  /** Stops every write in the house, which only an admin can undo; so it asks first. */
+  private stopWriting(): void {
+    const panel = this.panel;
+    const language = this.snapshot?.language ?? "en";
+    if (panel === undefined) return;
+    if (!panel.confirm(translator(language)("panel.header.stop_question"))) return;
+    void this.act({ kind: "stop" }, (store) => store.stopWriting());
   }
 
   protected override updated(): void {
@@ -334,6 +434,9 @@ export class HmApp extends LitElement {
       .language=${snapshot.language}
       .nowMs=${snapshot.nowMs}
       .view=${snapshot.roomsView}
+      .houseOpen=${this.houseOpen}
+      .houseBusy=${this.houseBusy}
+      .errors=${snapshot.errors}
     ></hm-rooms>`;
   }
 
@@ -398,8 +501,19 @@ export class HmApp extends LitElement {
 
   private readonly clock = (): number => this.panel?.nowMs() ?? Date.now();
 
+  /**
+   * The saved notice's live region. It is always in the page, and each notice is a new node in it,
+   * so a screen reader reads every one, the same text twice included.
+   */
+  private savedNotice(): TemplateResult {
+    const saved = this.saved;
+    return html`<div class="saved-region" role="status" aria-live="polite">
+      ${saved === undefined ? nothing : keyed(saved, html`<p class="saved">${saved.text}</p>`)}
+    </div>`;
+  }
+
   private toast(snapshot: PanelSnapshot, t: Translate): TemplateResult | typeof nothing {
-    const last = lastError(snapshot.errors);
+    const last = lastError(snapshot.errors, this.houseOpen ? HOUSE_PANEL_KEYS : undefined);
     if (last === undefined) return nothing;
     return html`<div class="toast" role="alert">
       <p>${errorText(last.error, t)}</p>
@@ -463,7 +577,8 @@ export class HmApp extends LitElement {
         ${this.page(snapshot, t)}
       </div>
       ${state === undefined ? nothing : this.quickChangeSheet(snapshot, state)}
-      ${state === undefined ? nothing : this.dialogs(snapshot, state)} ${this.toast(snapshot, t)}`;
+      ${state === undefined ? nothing : this.dialogs(snapshot, state)}
+      <div class="messages">${this.savedNotice()} ${this.toast(snapshot, t)}</div>`;
   }
 }
 

@@ -43,6 +43,9 @@ export interface PanelEvents {
   /** A room's temperature was tapped: open its quick change. */
   "hm-quick-change": Readonly<{ roomId: string }>;
   "hm-set-rooms-view": Readonly<{ view: RoomsView }>;
+  /** Set house mode was tapped: open its panel on the Rooms tab. */
+  "hm-open-house-panel": Readonly<Record<string, never>>;
+  "hm-close-house-panel": Readonly<Record<string, never>>;
   "hm-set-house-mode": Readonly<{ mode: HouseChoice }>;
   /** Plans a vacation; `from` and `until` are ISO instants. */
   "hm-set-vacation": Readonly<{ from: string; until: string }>;
@@ -106,6 +109,8 @@ declare global {
     "hm-open-room": CustomEvent<PanelEvents["hm-open-room"]>;
     "hm-quick-change": CustomEvent<PanelEvents["hm-quick-change"]>;
     "hm-set-rooms-view": CustomEvent<PanelEvents["hm-set-rooms-view"]>;
+    "hm-open-house-panel": CustomEvent<PanelEvents["hm-open-house-panel"]>;
+    "hm-close-house-panel": CustomEvent<PanelEvents["hm-close-house-panel"]>;
     "hm-set-house-mode": CustomEvent<PanelEvents["hm-set-house-mode"]>;
     "hm-set-vacation": CustomEvent<PanelEvents["hm-set-vacation"]>;
     "hm-clear-vacation": CustomEvent<PanelEvents["hm-clear-vacation"]>;

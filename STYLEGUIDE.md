@@ -197,6 +197,13 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   reads its own key's error to stay open on a refusal, and its key is not shown in the toast. A
   control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
   left out of the toast.
+- Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
+  for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
+  adds that nothing was sent yet while writes are held or the valves cannot be reached.
+- A change to the whole house is never one tap: it is chosen and then saved, or it asks first
+  through `PanelHost.confirm`.
+- A text says only what the state view holds. What the room or house is doing comes from
+  `room-line.ts` and `sending.ts`; an unknown value is left out, never guessed.
 - `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:
   the config text, a plan, or the form base a conflict check needs. `hm-app` calls it with the
   store's `Result`; it is called even when the call cannot be made.

@@ -38,6 +38,8 @@ export type PanelOptions = Readonly<{
   nowMs?: number;
   /** A clock that may move during the test; it wins over `nowMs`. */
   clock?: () => number;
+  /** Answers the panel's questions; yes to all when left out. */
+  confirm?: (text: string) => boolean;
 }>;
 
 const mounted: (() => void)[] = [];
@@ -81,7 +83,7 @@ export async function mountTestPanel(options: PanelOptions = {}) {
       },
     },
     browserLanguages: ["en-US"],
-    confirm: () => true,
+    confirm: options.confirm ?? (() => true),
     hash,
     nowMs: () => options.clock?.() ?? options.nowMs ?? Date.UTC(2026, 11, 17, 12),
   });

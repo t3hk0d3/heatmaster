@@ -113,6 +113,8 @@ export const en = {
   "panel.header.problems": "Problems: {n}",
   "panel.header.viewer": "{name} · {role}",
   "panel.header.stop": "Stop writing",
+  "panel.header.stop_question":
+    "Stop writing to every valve in the whole house? The valves keep the settings they have now, changes are only saved, and heat sources are no longer switched. Only an admin can start it again.",
   "panel.header.stopped": "Writes stopped",
   "panel.role.admin": "admin",
   "panel.role.family": "family",
@@ -142,6 +144,15 @@ export const en = {
   "panel.tabs.rooms": "Rooms",
   "panel.room_not_found": "There is no room “{id}”. Showing all rooms.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
+  "panel.saved": "Saved · {what}",
+  "panel.saved.unsent": "Nothing was sent to the valves yet",
+  "panel.saved.off": "turned off",
+  "panel.saved.resume": "back to the schedule",
+  "panel.saved.resync": "resync of its valves",
+  "panel.saved.moved": "{valve} moved to {room}",
+  "panel.saved.vacation_cleared": "No vacation planned",
+  "panel.saved.stop": "Writing is stopped for the whole house",
+  "panel.saved.release": "Writing is allowed again",
   "panel.toast.dismiss": "Dismiss",
   "panel.notice.config_unreadable":
     "The saved configuration cannot be read. Heatmaster controls no room, leaves the valves as they are and cannot save changes until an admin repairs it.",
@@ -165,6 +176,17 @@ export const en = {
   "panel.admins_only": "Admins only",
   "panel.house.set": "Set house mode",
   "panel.house.auto": "Auto",
+  "panel.house.now": "now",
+  "panel.house.save": "Save mode",
+  "panel.house.hint": "Choose a mode for the whole house, then save it.",
+  "panel.house.hint_mode":
+    "Save sets the whole house to {mode} now. A room that does not follow the house mode keeps its week.",
+  "panel.house.hint_auto":
+    "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
+  "panel.house.vacation_hint":
+    "The house goes to Vacation by itself in this time, unless a mode is set by hand.",
+  "panel.house.vacation_save": "Save vacation",
+  "panel.house.vacation_clear": "Clear vacation",
   "panel.house.vacation_range": "Planned vacation",
   "panel.badge.heating": "Heating",
   "panel.badge.override": "Override",

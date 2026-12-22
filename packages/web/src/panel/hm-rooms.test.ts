@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { houseView, roomView, stateView } from "../../test/builders.ts";
-import { deepText, find, findAll, settled } from "../../test/dom.ts";
+import { fail, houseView, roomView, stateView } from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import { ROOMS_VIEW_KEY } from "./store.ts";
 
@@ -70,16 +71,6 @@ describe("hm-rooms", () => {
   });
 
   describe("Set house mode", () => {
-    describe("With Away chosen", () => {
-      it("calls houseMode away", async () => {
-        const { app, client } = await mountTestPanel({ state: rooms });
-        await openHouseMode(app);
-        find(app, "hm-rooms", 'button[data-mode="away"]').click();
-        await settled(app);
-        expect(client.houseMode).toHaveBeenCalledWith("away");
-      });
-    });
-
     describe("With a vacation range 20–27 Dec", () => {
       it("calls setVacation with the two instants in the house zone", async () => {
         const { app, client } = await mountTestPanel({ state: rooms });
@@ -108,6 +99,136 @@ describe("hm-rooms", () => {
           en["error.vacation_range_invalid"],
         );
         expect(client.setVacation).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("house panel", () => {
+    const opened = async (options: PanelOptions = {}) => {
+      const panel = await mountTestPanel({ state: rooms, ...options });
+      const { app } = panel;
+      await openHouseMode(app);
+      const press = async (selector: string): Promise<void> => {
+        find(app, "hm-rooms", selector).click();
+        await settled(app);
+      };
+      const sent = vi.fn();
+      app.addEventListener("hm-set-house-mode", (event) => {
+        sent(event.detail);
+      });
+      const isOpen = (): boolean => maybe(app, "hm-rooms", ".house") !== undefined;
+      return { ...panel, press, sent, isOpen };
+    };
+    const save = (app: HTMLElement): HTMLButtonElement =>
+      find(app, "hm-rooms", "button.mode-save") as HTMLButtonElement;
+
+    describe("choosing a mode", () => {
+      it("marks it as chosen, sends nothing", async () => {
+        const { app, press, sent } = await opened();
+        await press('button[data-mode="away"]');
+        const pressed = findAll(app, "hm-rooms", '.modes button[aria-pressed="true"]');
+        expect(pressed.map((button) => button.dataset.mode)).toEqual(["away"]);
+        expect(sent).not.toHaveBeenCalled();
+      });
+      it("says the whole house changes now", async () => {
+        const { app, press } = await opened();
+        await press('button[data-mode="away"]');
+        expect(deepText(find(app, "hm-rooms", ".mode-hint"))).toBe(
+          en["panel.house.hint_mode"].replace("{mode}", en["house.mode.away"]),
+        );
+        expect(en["panel.house.hint_mode"]).toMatch(/whole house.*now/);
+      });
+    });
+
+    describe("save", () => {
+      describe("Mode chosen", () => {
+        it("emits hm-set-house-mode once", async () => {
+          const { press, sent, isOpen } = await opened();
+          await press('button[data-mode="away"]');
+          await press("button.mode-save");
+          expect(sent).toHaveBeenCalledExactlyOnceWith({ mode: "away" });
+          expect(isOpen()).toBe(false);
+        });
+        it("a double tap makes one call", async () => {
+          const { app, client, press } = await opened();
+          await press('button[data-mode="away"]');
+          save(app).click();
+          save(app).click();
+          await settled(app);
+          expect(client.houseMode).toHaveBeenCalledExactlyOnceWith("away");
+        });
+      });
+      describe("Mode is the one in force", () => {
+        it("Save is disabled", async () => {
+          const { app, press } = await opened();
+          expect(save(app).disabled).toBe(true);
+          await press('button[data-mode="auto"]');
+          expect(save(app).disabled).toBe(true);
+        });
+      });
+      describe("Refused by the server", () => {
+        it("the panel stays open with the reason, out of the toast", async () => {
+          const { app, press, isOpen } = await opened({
+            client: { houseMode: vi.fn(() => Promise.resolve(fail("network"))) },
+          });
+          await press('button[data-mode="away"]');
+          await press("button.mode-save");
+          expect(isOpen()).toBe(true);
+          expect(deepText(find(app, "hm-rooms", ".mode-error"))).toBe(en["error.network"]);
+          expect(maybe(app, ".toast")).toBeUndefined();
+        });
+      });
+    });
+
+    describe("planning a vacation", () => {
+      const plan = async (app: HTMLElement): Promise<void> => {
+        type(find(app, "hm-rooms", "input.vacation-from"), "2026-12-20T10:00");
+        type(find(app, "hm-rooms", "input.vacation-until"), "2026-12-27T16:00");
+        find(app, "hm-rooms", "button.vacation-set").click();
+        await settled(app);
+      };
+      describe("Refused by the server", () => {
+        it("the panel stays open, the dates stay, the reason is beside them", async () => {
+          const { app, isOpen } = await opened({
+            client: {
+              setVacation: vi.fn(() => Promise.resolve(fail("vacation_range_invalid"))),
+            },
+          });
+          await plan(app);
+          expect(isOpen()).toBe(true);
+          const from = find(app, "hm-rooms", "input.vacation-from") as HTMLInputElement;
+          expect(from.value).toBe("2026-12-20T10:00");
+          expect(deepText(find(app, "hm-rooms", ".vacation .vacation-error"))).toBe(
+            en["error.vacation_range_invalid"],
+          );
+          expect(maybe(app, ".toast")).toBeUndefined();
+        });
+      });
+      describe("Accepted", () => {
+        it("the panel closes", async () => {
+          const { app, isOpen } = await opened();
+          await plan(app);
+          expect(isOpen()).toBe(false);
+        });
+      });
+      describe("With nothing planned", () => {
+        it("Clear is disabled", async () => {
+          const { app } = await opened();
+          const clear = find(app, "hm-rooms", "button.vacation-clear") as HTMLButtonElement;
+          expect(clear.disabled).toBe(true);
+        });
+      });
+    });
+
+    describe("the mode in force", () => {
+      it("is marked by more than the background colour", async () => {
+        const { app } = await opened({
+          state: { ...rooms, houseMode: houseView({ mode: "away", forced: true }) },
+        });
+        const marked = findAll(app, "hm-rooms", ".modes button").filter(
+          (button) => deepText(button) !== "" && deepText(button).includes(en["panel.house.now"]),
+        );
+        expect(marked.map((button) => button.dataset.mode)).toEqual(["away"]);
       });
     });
   });

@@ -2,16 +2,22 @@ import type { ConfigView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
-import { fail, roomView, stateView } from "../../test/builders.ts";
+import { formatTemperature } from "../render.ts";
+import { fail, roomView, stateView, unassignedView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
+import { emit } from "./panel-events.ts";
+import type { PanelEvents } from "./panel-events.ts";
 
 const en = DICTIONARIES.en;
 
-afterEach(unmountPanels);
+afterEach(() => {
+  vi.useRealTimers();
+  unmountPanels();
+});
 
 const setup = mountTestPanel;
 
@@ -88,12 +94,25 @@ describe("hm-app", () => {
   });
 
   describe("Stop writing", () => {
-    describe("On a click", () => {
+    const press = async (yes: boolean) => {
+      const confirm = vi.fn(() => yes);
+      const panel = await setup({ confirm });
+      find(panel.app, "hm-header", "button.stop").click();
+      await settled(panel.app);
+      return { ...panel, confirm };
+    };
+    describe("Confirmed", () => {
       it("calls stopWriting", async () => {
-        const { app, client } = await setup();
-        find(app, "hm-header", "button.stop").click();
-        await settled(app);
+        const { client, confirm } = await press(true);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.header.stop_question"]);
         expect(client.stopWriting).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("Declined", () => {
+      it("makes no call", async () => {
+        const { client } = await press(false);
+        expect(client.stopWriting).not.toHaveBeenCalled();
       });
     });
 
@@ -106,6 +125,179 @@ describe("hm-app", () => {
         await settled(app);
         expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
       });
+    });
+  });
+
+  describe("after an action succeeds", () => {
+    const LAST = 6000;
+    const house = stateView({
+      timeZone: "Europe/Amsterdam",
+      rooms: [roomView({ roomId: "living", name: "Living room", houseModeChange: "ignore" })],
+      unassigned: [unassignedView({ valveId: "z2m:0x01", name: "Spare valve" })],
+    });
+    const act = async <K extends keyof PanelEvents>(
+      app: HTMLElement,
+      name: K,
+      detail: PanelEvents[K],
+    ): Promise<void> => {
+      emit(app, name, detail);
+      await settled(app);
+    };
+    const shown = (app: HTMLElement): string => deepText(find(app, ".saved-region"));
+
+    const cases: readonly (readonly [string, (app: HTMLElement) => Promise<void>, string])[] = [
+      [
+        "Quick change",
+        (app) => act(app, "hm-override-room", { roomId: "living", request: { target: 21.5 } }),
+        `Living room: ${formatTemperature(21.5, "en")}`,
+      ],
+      [
+        "Turn off",
+        (app) => act(app, "hm-turn-off-room", { roomId: "living", request: {} }),
+        "Living room: turned off",
+      ],
+      [
+        "Resume",
+        (app) => act(app, "hm-resume-room", { roomId: "living" }),
+        "Living room: back to the schedule",
+      ],
+      [
+        "Room choice",
+        (app) =>
+          act(app, "hm-room-choice", {
+            roomId: "living",
+            choice: { kind: "house_manual_change", manualChange: "ignore" },
+          }),
+        `Living room: ${en["panel.choice.house_manual_change"]}`,
+      ],
+      [
+        "Child lock",
+        (app) => act(app, "hm-house-child-lock", { policy: "always" }),
+        en["panel.choice.house_child_lock"],
+      ],
+      [
+        "House mode",
+        (app) => act(app, "hm-set-house-mode", { mode: "away" }),
+        `${en["panel.strip.house"]}: ${en["house.mode.away"]}`,
+      ],
+      [
+        "Vacation",
+        (app) =>
+          act(app, "hm-set-vacation", {
+            from: "2026-12-20T09:00:00.000Z",
+            until: "2026-12-27T15:00:00.000Z",
+          }),
+        en["panel.house.vacation_range"],
+      ],
+      [
+        "Vacation cleared",
+        (app) => act(app, "hm-clear-vacation", {}),
+        en["panel.saved.vacation_cleared"],
+      ],
+      [
+        "Resync",
+        (app) => act(app, "hm-resync-room", { roomId: "living" }),
+        "Living room: resync of its valves",
+      ],
+      [
+        "Add room",
+        async (app) => {
+          await act(app, "hm-open-add-room", {});
+          await act(app, "hm-add-room", { request: { valveId: "z2m:0x01", name: "Pantry" } });
+        },
+        "Spare valve moved to Pantry",
+      ],
+      [
+        "Add valve",
+        async (app) => {
+          await act(app, "hm-open-add-valve", { roomId: "living" });
+          await act(app, "hm-add-valve", { roomId: "living", valveId: "z2m:0x01" });
+        },
+        "Spare valve moved to Living room",
+      ],
+      ["Stop", (app) => act(app, "hm-stop-writing", {}), en["panel.saved.stop"]],
+      ["Release", (app) => act(app, "hm-release-writes", {}), en["panel.saved.release"]],
+    ];
+
+    describe.each(cases)("%s", (_name, run, what) => {
+      it("shows a notice naming what was saved, in a role=status region", async () => {
+        const { app } = await setup({ state: house });
+        await run(app);
+        const region = find(app, ".saved-region");
+        expect(region.getAttribute("role")).toBe("status");
+        expect(shown(app)).toContain("Saved");
+        expect(shown(app)).toContain(what);
+        expect(shown(app)).not.toMatch(/applied/i);
+      });
+    });
+
+    it("the region is in the page before the text is put in it", async () => {
+      const { app } = await setup({ state: house });
+      const before = find(app, ".saved-region");
+      expect(shown(app)).toBe("");
+      await act(app, "hm-resume-room", { roomId: "living" });
+      expect(find(app, ".saved-region")).toBe(before);
+      expect(shown(app)).not.toBe("");
+    });
+
+    describe("Writes held or broker down", () => {
+      it("the notice adds that nothing was sent yet", async () => {
+        for (const over of [{ held: true }, { links: { z2m: false } }]) {
+          const { app } = await setup({ state: { ...house, ...over } });
+          await act(app, "hm-resume-room", { roomId: "living" });
+          expect(shown(app)).toContain(en["panel.saved.unsent"]);
+          unmountPanels();
+        }
+      });
+      it("Stop does not add it: nothing was to be sent", async () => {
+        const { app } = await setup({ state: { ...house, links: { z2m: false } } });
+        await act(app, "hm-stop-writing", {});
+        expect(shown(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+    });
+
+    describe("Six seconds later", () => {
+      it("the notice is gone", async () => {
+        const { app } = await setup({ state: house });
+        vi.useFakeTimers();
+        await act(app, "hm-resume-room", { roomId: "living" });
+        vi.advanceTimersByTime(LAST - 1);
+        await settled(app);
+        expect(shown(app)).not.toBe("");
+        vi.advanceTimersByTime(1);
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+    });
+
+    describe("A second action before that", () => {
+      it("its notice replaces the first and gets its full time", async () => {
+        const { app } = await setup({ state: house });
+        vi.useFakeTimers();
+        await act(app, "hm-resume-room", { roomId: "living" });
+        vi.advanceTimersByTime(LAST - 1000);
+        await act(app, "hm-set-house-mode", { mode: "away" });
+        expect(shown(app)).toContain(en["house.mode.away"]);
+        expect(shown(app)).not.toContain("Living room");
+        vi.advanceTimersByTime(LAST - 1);
+        await settled(app);
+        expect(shown(app)).not.toBe("");
+        vi.advanceTimersByTime(1);
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+    });
+  });
+
+  describe("after an action is refused", () => {
+    it("no saved notice", async () => {
+      const { app } = await setup({
+        client: { houseMode: vi.fn(() => Promise.resolve(fail("network"))) },
+      });
+      emit(app, "hm-set-house-mode", { mode: "away" });
+      await settled(app);
+      expect(deepText(find(app, ".saved-region"))).toBe("");
+      expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
     });
   });
 
