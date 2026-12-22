@@ -387,7 +387,7 @@ export class HmRooms extends LitElement {
     const admin = this.me.role === "admin";
     return html`
       <div class="toolbar">
-        <h2>${t("panel.rooms.title")}</h2>
+        <h2 data-page-title tabindex="-1">${t("panel.rooms.title")}</h2>
         <button
           type="button"
           class="house-mode"

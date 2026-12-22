@@ -18,6 +18,7 @@ export const ru: Dictionary = {
   "panel.admin.diagnostics": "Скачать диагностику",
   "panel.admin.release": "Разрешить запись",
   "panel.admin.classic": "Классическая страница",
+  "panel.editor.discard_question": "Отменить изменения в тексте? Они не применены.",
   "panel.editor.close": "Закрыть",
   "panel.editor.revision": "Версия {revision}",
   "panel.strip.title": "Дом в целом",

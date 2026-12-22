@@ -105,6 +105,11 @@ export const base = css`
     outline-offset: 2px;
   }
 
+  /* A heading that takes the focus for a screen reader is no control. */
+  [tabindex="-1"]:focus-visible {
+    outline: none;
+  }
+
   .muted {
     font-size: var(--hm-font-size-small);
     color: var(--hm-text-secondary);

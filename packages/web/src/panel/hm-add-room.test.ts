@@ -69,7 +69,7 @@ describe("hm-add-room", () => {
     it("closes the dialog", async () => {
       const { app, dialog } = await openAddRoom();
       await addWorkshop(dialog);
-      expect(maybe(app, "hm-add-room", '[role="dialog"]')).toBeUndefined();
+      expect(maybe(app, "hm-add-room", "dialog")).toBeUndefined();
     });
   });
 
@@ -102,7 +102,7 @@ describe("hm-add-room", () => {
         addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(refusal)),
       });
       await addWorkshop(dialog);
-      expect(find(app, "hm-add-room", '[role="dialog"]')).toBeDefined();
+      expect(find(app, "hm-add-room", "dialog")).toBeDefined();
       expect(deepText(find(dialog, ".error"))).toBe(
         errorText(apiError("valve_not_unassigned", { valveId: SPARE }), translator("en")),
       );

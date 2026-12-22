@@ -17,6 +17,7 @@ import {
   untilDay,
 } from "./end-choice.ts";
 import type { EndPick, ResolvedEnd } from "./end-choice.ts";
+import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { waitingNote } from "./room-line.ts";
 import { sendingBlock } from "./sending.ts";
@@ -62,37 +63,25 @@ export class HmQuickChange extends LitElement {
 
   static override styles = [
     base,
+    modalStyles,
     css`
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.35);
-        display: flex;
-        align-items: flex-end;
-        justify-content: center;
-        z-index: 10;
-      }
-      .sheet {
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
-        box-shadow: var(--hm-shadow);
-        padding: var(--hm-space-4);
+      dialog {
         width: 420px;
-        max-width: 100%;
-        max-height: 100%;
-        overflow-y: auto;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-2);
+      }
+      @media (max-width: 599px) {
+        dialog {
+          width: 100%;
+          max-width: 100%;
+          margin: auto auto 0;
+          border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
+        }
+        .dialog {
+          border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
+        }
       }
       @media (min-width: 600px) {
-        .backdrop {
-          align-items: center;
-        }
-        .sheet {
-          border-radius: var(--hm-radius-large);
+        dialog {
+          margin: auto;
         }
       }
       .row,
@@ -104,14 +93,6 @@ export class HmQuickChange extends LitElement {
       }
       .seg {
         justify-content: center;
-      }
-      .head .close {
-        margin-left: auto;
-      }
-      h2 {
-        font-size: var(--hm-font-size-title);
-        font-weight: 500;
-        margin: 0;
       }
       .stepper {
         display: flex;
@@ -193,6 +174,8 @@ export class HmQuickChange extends LitElement {
   declare now: number;
   /** The room the draft was made for. */
   private draftRoomId: string | undefined = undefined;
+  /** Whether the person changed anything since the sheet opened. */
+  private touched = false;
   private ticker: ReturnType<typeof setInterval> | undefined = undefined;
 
   constructor() {
@@ -211,6 +194,11 @@ export class HmQuickChange extends LitElement {
     this.untilTime = "";
     this.endChanged = false;
     this.now = 0;
+    new Modal(this, {
+      busy: () => this.busy,
+      changed: () => this.touched,
+      close: this.close,
+    });
   }
 
   private get timeZone(): string {
@@ -235,6 +223,7 @@ export class HmQuickChange extends LitElement {
   /** A new draft from the room, and a clock that keeps the shown end current. */
   private reset(room: RoomView): void {
     this.draftRoomId = room.roomId;
+    this.touched = false;
     this.now = this.clock();
     this.target = fitTarget(room.target ?? room.thermostat?.target ?? FALLBACK_TARGET, room);
     this.preset = undefined;
@@ -276,23 +265,27 @@ export class HmQuickChange extends LitElement {
   }
 
   private step(room: RoomView, delta: 1 | -1): void {
+    this.touched = true;
     this.target = stepTarget(this.target, delta, room);
     if (this.preset !== undefined && !this.endChanged) this.showEnd(defaultPick(room, undefined));
     this.preset = undefined;
   }
 
   private choosePreset(room: RoomView, preset: PresetName): void {
+    this.touched = true;
     this.preset = preset;
     if (!this.endChanged) this.showEnd(defaultPick(room, preset));
   }
 
   private chooseEnd(kind: EndKind): void {
+    this.touched = true;
     this.endKind = kind;
     this.endChanged = true;
   }
 
   private readonly onHours = (event: Event): void => {
     if (event.target instanceof HTMLSelectElement) {
+      this.touched = true;
       this.hours = Number(event.target.value);
       this.endChanged = true;
     }
@@ -300,6 +293,7 @@ export class HmQuickChange extends LitElement {
 
   private readonly onUntil = (event: Event): void => {
     if (event.target instanceof HTMLInputElement) {
+      this.touched = true;
       this.untilTime = event.target.value;
       this.endChanged = true;
     }
@@ -343,10 +337,6 @@ export class HmQuickChange extends LitElement {
   private readonly close = (): void => {
     if (this.busy) return;
     emit(this, "hm-close-quick-change", {});
-  };
-
-  private readonly onBackdrop = (event: Event): void => {
-    if (event.target === event.currentTarget) this.close();
   };
 
   private hoursText(hours: number): string {
@@ -456,15 +446,10 @@ export class HmQuickChange extends LitElement {
     const tooLate = pick !== undefined && resolvedEnd(pick, room, this.now).kind === "too_late";
     const { minTemp, maxTemp } = room;
     return html`
-      <div class="backdrop" @click=${this.onBackdrop}>
-        <div
-          class="sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label=${t("panel.quick.title", { name: room.name })}
-        >
+      <dialog aria-label=${t("panel.quick.title", { name: room.name })}>
+        <div class="dialog sheet">
           <div class="row head">
-            <h2>${room.name}</h2>
+            <h2 tabindex="-1">${room.name}</h2>
             <span class="muted">
               ${t("panel.quick.now", {
                 temperature: formatTemperature(room.currentTemperature, this.language),
@@ -585,7 +570,7 @@ export class HmQuickChange extends LitElement {
             </button>
           </div>
         </div>
-      </div>
+      </dialog>
     `;
   }
 }

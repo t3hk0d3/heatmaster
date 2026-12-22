@@ -123,6 +123,7 @@ export const en = {
   "panel.admin.diagnostics": "Download diagnostics",
   "panel.admin.release": "Release writes",
   "panel.admin.classic": "Classic page",
+  "panel.editor.discard_question": "Discard your changes to the text? They have not been applied.",
   "panel.editor.close": "Close",
   "panel.editor.revision": "Revision {revision}",
   "panel.strip.title": "The house at a glance",

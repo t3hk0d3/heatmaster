@@ -34,6 +34,8 @@ export interface PanelEvents {
   "hm-navigate": Readonly<{ route: Route }>;
   "hm-stop-writing": Readonly<Record<string, never>>;
   "hm-release-writes": Readonly<Record<string, never>>;
+  /** Asks the person a question before something that loses their work; `confirmed` runs on yes. */
+  "hm-confirm": Readonly<{ question: string; confirmed: () => void }>;
   "hm-dismiss-error": Readonly<{ key: ActionKey }>;
   "hm-load-config": Readonly<{ done: Done<ConfigView> }>;
   "hm-preview-config": Readonly<{ request: ApplyRequest; done: Done<PlanView> }>;
@@ -102,6 +104,7 @@ declare global {
     "hm-navigate": CustomEvent<PanelEvents["hm-navigate"]>;
     "hm-stop-writing": CustomEvent<PanelEvents["hm-stop-writing"]>;
     "hm-release-writes": CustomEvent<PanelEvents["hm-release-writes"]>;
+    "hm-confirm": CustomEvent<PanelEvents["hm-confirm"]>;
     "hm-dismiss-error": CustomEvent<PanelEvents["hm-dismiss-error"]>;
     "hm-load-config": CustomEvent<PanelEvents["hm-load-config"]>;
     "hm-preview-config": CustomEvent<PanelEvents["hm-preview-config"]>;

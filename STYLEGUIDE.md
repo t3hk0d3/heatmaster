@@ -202,6 +202,11 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   adds that nothing was sent yet while writes are held or the valves cannot be reached.
 - A change to the whole house is never one tap: it is chosen and then saved, or it asks first
   through `PanelHost.confirm`.
+- A dialog is a native `<dialog>` that its element renders only while it is open, driven by
+  `Modal` and framed by `modalStyles` (`modal.ts`): modal, focus on its heading, closed by Escape,
+  and by a tap outside only while nothing was changed in it. Nothing closes it while its call is in
+  flight. The focus goes back to its opener, or to the heading marked `data-page-title`.
+- An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks.
 - A text says only what the state view holds. What the room or house is doing comes from
   `room-line.ts` and `sending.ts`; an unknown value is left out, never guessed.
 - `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:

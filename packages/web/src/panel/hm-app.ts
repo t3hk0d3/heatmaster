@@ -196,6 +196,10 @@ export class HmApp extends LitElement {
     this.addEventListener("hm-release-writes", () => {
       this.releaseWrites();
     });
+    this.addEventListener("hm-confirm", (event) => {
+      const { question, confirmed } = event.detail;
+      if (this.panel?.confirm(question) === true) confirmed();
+    });
     this.addEventListener("hm-dismiss-error", (event) => {
       this.panel?.store.dismissError(event.detail.key);
     });
