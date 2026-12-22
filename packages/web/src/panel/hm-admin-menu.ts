@@ -4,7 +4,7 @@ import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import "./hm-yaml-editor.ts";
-import { deepActive } from "./modal.ts";
+import { Menu } from "./menu.ts";
 import { emit } from "./panel-events.ts";
 import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
@@ -83,6 +83,14 @@ export class HmAdminMenu extends LitElement {
   declare language: Language;
   declare menuOpen: boolean;
   declare editorOpen: boolean;
+  private readonly menu = new Menu(this, {
+    isOpen: () => this.menuOpen,
+    container: () => this,
+    button: () => this.renderRoot.querySelector<HTMLElement>(".gear") ?? undefined,
+    close: () => {
+      this.menuOpen = false;
+    },
+  });
 
   constructor() {
     super();
@@ -96,42 +104,13 @@ export class HmAdminMenu extends LitElement {
     });
   }
 
-  override connectedCallback(): void {
-    super.connectedCallback();
-    this.addEventListener("keydown", this.onKey);
-    this.ownerDocument.addEventListener("click", this.onTap, { capture: true });
-  }
-
-  override disconnectedCallback(): void {
-    super.disconnectedCallback();
-    this.removeEventListener("keydown", this.onKey);
-    this.ownerDocument.removeEventListener("click", this.onTap, { capture: true });
-  }
-
-  private readonly onKey = (event: KeyboardEvent): void => {
-    if (this.menuOpen && event.key === "Escape") this.closeMenu();
-  };
-
-  private readonly onTap = (event: Event): void => {
-    if (this.menuOpen && !event.composedPath().includes(this)) this.closeMenu();
-  };
-
-  /** Closes the menu; the gear takes the focus, unless another control already has it. */
-  private closeMenu(): void {
-    this.menuOpen = false;
-    const active = deepActive(this.ownerDocument);
-    if (active === undefined || active.getRootNode() === this.renderRoot) {
-      this.renderRoot.querySelector<HTMLElement>(".gear")?.focus();
-    }
-  }
-
   private readonly openEditor = (): void => {
-    this.closeMenu();
+    this.menu.close();
     this.editorOpen = true;
   };
 
   private readonly release = (): void => {
-    this.closeMenu();
+    this.menu.close();
     emit(this, "hm-release-writes", {});
   };
 

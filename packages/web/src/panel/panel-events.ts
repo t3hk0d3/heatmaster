@@ -21,6 +21,9 @@ import type {
 import type { Route } from "./router.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
 
+/** What the Schedules tab asks for: New schedule, or a choice in a row's menu. */
+export type ScheduleAction = "new" | "rename" | "duplicate" | "assign" | "default" | "delete";
+
 /** Called by `hm-app` with the outcome of the store action an event asked for. */
 export type Done<T> = (result: Result<T>) => void;
 
@@ -92,6 +95,8 @@ export interface PanelEvents {
   /** Closes the open Add room or Add valve dialog. */
   "hm-close-dialog": Readonly<Record<string, never>>;
   "hm-resync-room": Readonly<{ roomId: string }>;
+  /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
+  "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
   "hm-edit-sensors": Readonly<{ sensors: readonly SetupSensor[] }>;
   /** The contacts list changes the room setup's contacts (handled by `hm-room-setup`). */
@@ -140,6 +145,7 @@ declare global {
     "hm-add-valve": CustomEvent<PanelEvents["hm-add-valve"]>;
     "hm-close-dialog": CustomEvent<PanelEvents["hm-close-dialog"]>;
     "hm-resync-room": CustomEvent<PanelEvents["hm-resync-room"]>;
+    "hm-schedule-action": CustomEvent<PanelEvents["hm-schedule-action"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;
     "hm-open-picker": CustomEvent<PanelEvents["hm-open-picker"]>;

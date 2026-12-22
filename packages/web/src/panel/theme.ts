@@ -28,6 +28,11 @@ export const theme = css`
     --hm-text-success: #1c6e45;
     --hm-bg-danger: #fce5e2;
     --hm-text-danger: #a8261d;
+    --hm-preset-comfort: #b25e00;
+    --hm-preset-eco: #2f6fbf;
+    --hm-preset-frost: #00737f;
+    --hm-preset-boost: #c0392b;
+    --hm-preset-custom: #7a52b3;
     --hm-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
     --hm-radius: 8px;
     --hm-radius-large: 12px;
@@ -63,6 +68,11 @@ export const theme = css`
       --hm-text-success: #8fd6ae;
       --hm-bg-danger: #4a1b17;
       --hm-text-danger: #f2a39c;
+      --hm-preset-comfort: #e59a2e;
+      --hm-preset-eco: #6ea8e8;
+      --hm-preset-frost: #4fc3d1;
+      --hm-preset-boost: #f0776c;
+      --hm-preset-custom: #b795e6;
       --hm-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
     }
   }
@@ -156,6 +166,11 @@ export const base = css`
   .chip.warning {
     background: var(--hm-bg-warning);
     color: var(--hm-text-warning);
+  }
+
+  .chip.ok {
+    background: var(--hm-bg-success);
+    color: var(--hm-text-success);
   }
 
   .chip.error,

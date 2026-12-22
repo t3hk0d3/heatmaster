@@ -24,7 +24,32 @@ describe("router", () => {
     });
   });
 
+  describe("parseRoute", () => {
+    describe('With "#/schedules"', () => {
+      it("gives the schedules tab", () => {
+        expect(parseRoute("#/schedules")).toEqual({ tab: "schedules" });
+      });
+    });
+
+    describe('With "#/schedules/work"', () => {
+      it("gives that schedule", () => {
+        expect(parseRoute("#/schedules/work")).toEqual({ tab: "schedule", scheduleId: "work" });
+      });
+    });
+  });
+
   describe("routeHash", () => {
+    describe("With either new route", () => {
+      it("gives a hash that parses back to it", () => {
+        const routes: readonly Route[] = [
+          { tab: "schedules" },
+          { tab: "schedule", scheduleId: "work" },
+          { tab: "schedule", scheduleId: "a/b #1" },
+        ];
+        for (const route of routes) expect(parseRoute(routeHash(route))).toEqual(route);
+      });
+    });
+
     it("round-trips every route", () => {
       const routes: readonly Route[] = [
         { tab: "rooms" },

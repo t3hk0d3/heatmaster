@@ -3,8 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
-import { configView, fail, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
-import { deepText, find, maybe, settled } from "../../test/dom.ts";
+import {
+  configView,
+  fail,
+  ok,
+  roomView,
+  scheduleView,
+  stateView,
+  unassignedView,
+} from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import "./hm-app.ts";
@@ -456,6 +464,37 @@ describe("hm-app", () => {
         const { app } = await setup({ state: living, hash: "#/rooms" });
         expect(find(app, "nav a").getAttribute("aria-current")).toBe("page");
       });
+    });
+  });
+
+  describe("tabs", () => {
+    const house = stateView({ schedules: [scheduleView({ id: "work", name: "Work" })] });
+    const tabs = (app: Element) =>
+      findAll(app, "nav a").map((a) => [deepText(a), a.getAttribute("aria-current")]);
+
+    it("shows Rooms and Schedules, and marks the current one also on a schedule's page", async () => {
+      const { app, hash } = await setup({ state: house, hash: "#/schedules" });
+      const marked = [
+        [en["panel.tabs.rooms"], null],
+        [en["panel.tabs.schedules"], "page"],
+      ];
+      expect(tabs(app)).toEqual(marked);
+      expect(maybe(app, "hm-schedules")).toBeDefined();
+      hash.set("#/schedules/work");
+      await settled(app);
+      expect(tabs(app)).toEqual(marked);
+      expect(deepText(find(app, "h2[data-page-title]"))).toBe("Work");
+      expect(find(app, "a.back").getAttribute("href")).toBe("#/schedules");
+    });
+  });
+
+  describe("an unknown schedule id", () => {
+    it("shows the list with a not-found note", async () => {
+      const { app } = await setup({ hash: "#/schedules/nope" });
+      expect(deepText(find(app, ".not-found"))).toBe(
+        en["panel.schedule_not_found"].replace("{id}", "nope"),
+      );
+      expect(maybe(app, "hm-schedules")).toBeDefined();
     });
   });
 

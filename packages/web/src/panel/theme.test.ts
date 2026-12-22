@@ -109,4 +109,12 @@ describe("theme", () => {
       expect(lowest(scheme, "--hm-border-control")).toBeGreaterThanOrEqual(3);
     });
   });
+
+  describe("preset colours", () => {
+    it.each(["light", "dark"] as const)("reach 3:1 on every surface in the %s scheme", (scheme) => {
+      for (const name of ["comfort", "eco", "frost", "boost", "custom"]) {
+        expect(lowest(scheme, `--hm-preset-${name}`), name).toBeGreaterThanOrEqual(3);
+      }
+    });
+  });
 });

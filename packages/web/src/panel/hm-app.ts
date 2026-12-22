@@ -15,6 +15,7 @@ import "./hm-house-notice.ts";
 import "./hm-quick-change.ts";
 import "./hm-room-page.ts";
 import "./hm-rooms.ts";
+import "./hm-schedules.ts";
 import "./hm-status-strip.ts";
 import { emit } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
@@ -60,8 +61,8 @@ export type PanelHost = Readonly<{
 /**
  * The panel: the header, the status strip, the house notice, the routed tab and the toast with the last action
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
- * actions. It renders the routed page: the Rooms tab (`hm-rooms`) or a room's page
- * (`hm-room-page`). It also holds which room's quick change is open, and which of Add room and
+ * actions. It renders the routed page: the Rooms tab (`hm-rooms`), a room's page
+ * (`hm-room-page`), the Schedules tab (`hm-schedules`) or a schedule's page. It also holds which room's quick change is open, and which of Add room and
  * Add valve is, and whether the house mode panel is, with whether their calls are in flight, and
  * closes each when its call succeeds. Every action the server accepts shows the saved notice.
  */
@@ -104,6 +105,12 @@ export class HmApp extends LitElement {
         gap: var(--hm-space-5);
         border-bottom: 1px solid var(--hm-border);
         overflow-x: auto;
+      }
+      h2 {
+        font-size: var(--hm-font-size-title);
+        font-weight: 500;
+        margin: 0;
+        overflow-wrap: anywhere;
       }
       nav a {
         padding: var(--hm-space-1) 0;
@@ -534,12 +541,47 @@ export class HmApp extends LitElement {
     ></hm-rooms>`;
   }
 
-  /** The routed tab; a room id the state does not hold shows the Rooms tab with a note. */
+  private schedules(snapshot: PanelSnapshot, state: StateView): TemplateResult {
+    return html`<hm-schedules
+      .state=${state}
+      .me=${snapshot.me}
+      .language=${snapshot.language}
+    ></hm-schedules>`;
+  }
+
+  /** One schedule's page; an id the state does not hold shows the list with a note. */
+  private schedulePage(
+    scheduleId: string,
+    snapshot: PanelSnapshot,
+    state: StateView,
+    t: Translate,
+  ): TemplateResult {
+    const schedule = state.schedules.find((candidate) => candidate.id === scheduleId);
+    if (schedule !== undefined) {
+      return html`<a class="back tap" href=${routeHash({ tab: "schedules" })}
+          >${t("panel.schedules.back")}</a
+        >
+        <h2 data-page-title tabindex="-1">${schedule.name}</h2>`;
+    }
+    // An unreadable config names no schedule, so it cannot say that this one is not there.
+    return html`${
+      state.configState === "unreadable"
+        ? nothing
+        : html`<p class="note not-found">${t("panel.schedule_not_found", { id: scheduleId })}</p>`
+    }
+    ${this.schedules(snapshot, state)}`;
+  }
+
+  /** The routed page; a room id the state does not hold shows the Rooms tab with a note. */
   private page(snapshot: PanelSnapshot, t: Translate): TemplateResult {
     const state = snapshot.state;
     if (state === undefined) return html`<p class="note">${t("app.loading")}</p>`;
     const route = this.route;
     if (route.tab === "rooms") return this.rooms(snapshot, state);
+    if (route.tab === "schedules") return this.schedules(snapshot, state);
+    if (route.tab === "schedule") {
+      return this.schedulePage(route.scheduleId, snapshot, state, t);
+    }
     if (!state.rooms.some((room) => room.roomId === route.roomId)) {
       return html`<p class="note not-found">${t("panel.room_not_found", { id: route.roomId })}</p>
         ${this.rooms(snapshot, state)}`;
@@ -648,6 +690,14 @@ export class HmApp extends LitElement {
             href=${routeHash({ tab: "rooms" })}
             aria-current=${this.route.tab === "rooms" ? "page" : nothing}
             >${t("panel.tabs.rooms")}</a
+          >
+          <a
+            class="tap"
+            href=${routeHash({ tab: "schedules" })}
+            aria-current=${
+              this.route.tab === "schedules" || this.route.tab === "schedule" ? "page" : nothing
+            }
+            >${t("panel.tabs.schedules")}</a
           >
         </nav>
         ${
