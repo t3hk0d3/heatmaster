@@ -178,6 +178,27 @@ describe("hm-week-plot", () => {
       });
     });
 
+    describe("With a still press while the layout moves under it", () => {
+      it("changes nothing, and a drag counts only what the pointer moved", async () => {
+        const { element, typing, moved, press, move, release } = await mount();
+        const area = find(element, ".plot");
+        const shift = (y: number) => {
+          area.getBoundingClientRect = () => new DOMRect(0, y, BOX.width, BOX.height);
+        };
+        await press(1, [420, 60]);
+        shift(-60);
+        await move([420, 60]);
+        await release([420, 60]);
+        expect([typing, moved]).toEqual([[], []]);
+        shift(0);
+        await press(1, [420, 60]);
+        shift(-60);
+        await move([420, 40]);
+        await release([420, 40]);
+        expect(moved).toEqual([{ point: 1, minute: 420, celsius: 21 }]);
+      });
+    });
+
     describe("Past the next point", () => {
       it("stops at the last 15-minute step before it", async () => {
         const { moved, press, move, release } = await mount();
@@ -392,9 +413,15 @@ describe("hm-week-plot", () => {
     it("focuses the handle of a point that is still to be drawn", async () => {
       const { element, handle } = await mount({ week: day({ "00:00": 17 }) });
       element.week = WEEK;
-      element.focusHandle(3);
+      const focused = element.focusHandle(3);
       await settled(element);
       expect(deepActive(document)).toBe(handle(3));
+      expect(await focused).toBe(true);
+    });
+
+    it("says that there is none when there is no curve", async () => {
+      const { element } = await mount({ presets: undefined });
+      expect(await element.focusHandle(1)).toBe(false);
     });
   });
 

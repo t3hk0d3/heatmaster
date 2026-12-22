@@ -154,6 +154,16 @@ export const base = css`
     color: var(--hm-text-secondary);
   }
 
+  /* Read out, but not shown. */
+  .unseen {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .chip {
     font-size: 11px;
     padding: 2px var(--hm-space-2);

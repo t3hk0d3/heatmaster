@@ -3,7 +3,7 @@ import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { PRESET_NAMES, typed } from "./config-form.ts";
+import { PRESET_NAMES, offeredPresets, typed } from "./config-form.ts";
 import "./hm-week-plot.ts";
 import type { HmWeekPlot } from "./hm-week-plot.ts";
 import { DELETE_ICON } from "./icons.ts";
@@ -19,9 +19,11 @@ import {
   daysText,
   degreesOf,
   degreesText,
+  middleOf,
   movePoint,
   removePoint,
   setValue,
+  slots,
   timeText,
 } from "./week.ts";
 import type { DraftPoint, DraftWeek } from "./week.ts";
@@ -137,26 +139,30 @@ export class HmWeekAdvanced extends LitElement {
         stroke: currentColor;
         stroke-width: 1.8;
       }
+      /* At 360 px the longest preset name fits in its select only when all else is this narrow. */
       @media (max-width: 600px) {
+        table {
+          width: calc(100% + 2 * var(--hm-space-2));
+          margin-inline: calc(-1 * var(--hm-space-2));
+        }
         th,
         td {
           padding-inline: 2px;
         }
-        td input {
-          width: 60px;
-        }
-        .snap {
+        tr[data-point] input[type="text"] {
+          width: 50px;
           padding-inline: var(--hm-space-1);
         }
-      }
-      /* Read out, but not shown: the column's head says it. */
-      .unseen {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
+        tr[data-point] td:nth-child(2) input[type="text"] {
+          width: 44px;
+        }
+        .fixed {
+          padding-left: 5px;
+        }
+        .snap {
+          padding-inline: 2px;
+          text-overflow: ellipsis;
+        }
       }
     `,
   ];
@@ -193,7 +199,7 @@ export class HmWeekAdvanced extends LitElement {
   /** Focuses the selected point, for a page that has just shown this editor at it. */
   focusPoint(): void {
     void this.updateComplete.then(() => {
-      this.plot?.focusHandle(this.point);
+      this.focusHandle(this.point);
     });
   }
 
@@ -209,7 +215,7 @@ export class HmWeekAdvanced extends LitElement {
   taken(week: DraftWeek, field: PointField, text: string): Taken {
     const point = Number(field.slice(field.indexOf("-") + 1));
     return field.startsWith("time-")
-      ? takeTime(week, this.block, point, text)
+      ? takeTime(week, this.block, point, text, "point")
       : takeDegrees(week, this.block, point, text);
   }
 
@@ -234,8 +240,11 @@ export class HmWeekAdvanced extends LitElement {
   private readonly onMove = ({ detail }: CustomEvent<PanelEvents["hm-move-point"]>): void => {
     const { point, minute, celsius } = detail;
     const { block } = this;
-    // The new place answers a text that could not be taken.
-    this.typed.clear([timeField(point), degreesField(point)]);
+    // What changed answers a text that could not be taken; one of the other field stays (S15).
+    this.typed.clear([
+      ...(minute === this.week[block]?.points[point]?.minute ? [] : [timeField(point)]),
+      ...(celsius === undefined ? [] : [degreesField(point)]),
+    ]);
     const moved = movePoint(this.week, block, point, minute);
     this.edit(
       celsius === undefined
@@ -246,17 +255,51 @@ export class HmWeekAdvanced extends LitElement {
 
   private readonly onAdd = ({ detail }: CustomEvent<PanelEvents["hm-add-point"]>): void => {
     const { minute, celsius } = detail;
-    const { block } = this;
     // A finger's tap takes the focus from a field only after it.
     const before = this.typed.take();
+    // The text may just have moved a point to that time.
+    if (!this.add(before, minute, { preset: undefined, temperature: celsius })) {
+      this.plot?.refuseTaken(minute);
+    }
+  };
+
+  /** Halves the span after the selected point. The new one has its value, so nothing heats anew. */
+  private readonly onAddButton = (): void => {
+    const before = this.typed.take();
+    const { minute, value } = this.halfway(before);
+    if (minute !== undefined && value !== undefined) this.add(before, minute, value);
+  };
+
+  /** The selected point, and the middle between it and the next one. */
+  private halfway(
+    week: DraftWeek,
+  ): Readonly<{ minute: number | undefined; value: DraftPoint | undefined }> {
+    const block = week[this.block];
+    const slot = block === undefined ? undefined : slots(block)[this.point];
+    return {
+      minute: slot === undefined ? undefined : middleOf(slot),
+      value: block?.points[this.point],
+    };
+  }
+
+  /** Adds a point to the week, selects it and gives it the focus; false when the week takes none. */
+  private add(
+    before: DraftWeek,
+    minute: number,
+    value: Pick<DraftPoint, "preset" | "temperature">,
+  ): boolean {
+    const { block } = this;
+    const week = addPoint(before, block, minute, value);
+    if (week === before) return false;
     this.typed.clear();
-    const week = addPoint(before, block, minute, { preset: undefined, temperature: celsius });
-    if (week === before) return;
     const point = week[block]?.points.findIndex((item) => item.minute === minute) ?? 0;
-    this.focusNext = () => this.plot?.focusHandle(point);
+    this.focusNext = () => {
+      this.focusHandle(point);
+    };
     this.edit(week);
     this.select({ block, point });
-  };
+    return true;
+  }
 
   /** The point before runs on, and gets the selection and what `focus` gives it. */
   private delete(point: number, focus: (before: number) => void): void {
@@ -268,8 +311,19 @@ export class HmWeekAdvanced extends LitElement {
     this.select({ block: this.block, point: point - 1 });
   }
 
+  /** Focuses the point on the curve; in the table while there is no curve. */
+  private focusHandle(point: number): void {
+    void this.plot?.focusHandle(point).then((focused) => {
+      if (!focused) this.rowOf(point)?.querySelector("select")?.focus();
+    });
+  }
+
+  private rowOf(point: number): HTMLElement | null {
+    return this.renderRoot.querySelector<HTMLElement>(`tr[data-point="${String(point)}"]`);
+  }
+
   private readonly focusRow = (point: number): void => {
-    const row = this.renderRoot.querySelector(`tr[data-point="${String(point)}"]`);
+    const row = this.rowOf(point);
     // The first point has no Delete.
     const control =
       row?.querySelector<HTMLElement>("button.delete") ?? row?.querySelector("select");
@@ -308,8 +362,6 @@ export class HmWeekAdvanced extends LitElement {
   }
 
   private snapSelect(item: DraftPoint, point: number, t: Translate): TemplateResult {
-    // Boost is kept where a point has it, and is no new choice (S4).
-    const offered = PRESET_NAMES.filter((name) => name !== "boost" || item.preset === "boost");
     const option = (value: PresetName | typeof FREE, text: string): TemplateResult =>
       html`<option
         value=${value}
@@ -327,7 +379,7 @@ export class HmWeekAdvanced extends LitElement {
       }}
     >
       ${option(FREE, t("panel.point.snap.free"))}
-      ${offered.map((name) => option(name, t(`panel.preset.${name}`)))}
+      ${offeredPresets(item.preset).map((name) => option(name, t(`panel.preset.${name}`)))}
     </select>`;
   }
 
@@ -382,6 +434,28 @@ export class HmWeekAdvanced extends LitElement {
     </tr>`;
   }
 
+  private addButton(points: readonly DraftPoint[], t: Translate): TemplateResult {
+    const hint =
+      points.length >= MAX_DAY_POINTS
+        ? t("panel.slot.add.full", { n: MAX_DAY_POINTS })
+        : this.halfway(this.week).minute === undefined
+          ? t("panel.point.add.short")
+          : undefined;
+    const shown = hint !== undefined && !this.locked;
+    return html`<div class="head">
+      <button
+        type="button"
+        class="add"
+        aria-describedby=${shown ? "add-hint" : nothing}
+        ?disabled=${this.locked || hint !== undefined}
+        @click=${this.onAddButton}
+      >
+        ${t("panel.point.add")}
+      </button>
+      ${shown ? html`<span class="muted" id="add-hint">${hint}</span>` : nothing}
+    </div>`;
+  }
+
   override render(): TemplateResult {
     const t = translator(this.language);
     const points = this.week[this.block]?.points ?? [];
@@ -403,7 +477,9 @@ export class HmWeekAdvanced extends LitElement {
         @hm-move-point=${this.onMove}
         @hm-add-point=${this.onAdd}
         @hm-delete-point=${({ detail }: CustomEvent<PanelEvents["hm-delete-point"]>) => {
-          this.delete(detail.point, (before) => this.plot?.focusHandle(before));
+          this.delete(detail.point, (before) => {
+            this.focusHandle(before);
+          });
         }}
       ></hm-week-plot>
       <table>
@@ -419,7 +495,7 @@ export class HmWeekAdvanced extends LitElement {
           ${points.map((item, point) => this.row(item, point, t))}
         </tbody>
       </table>
-      ${this.typed.errors()}`;
+      ${this.typed.errors()} ${this.addButton(points, t)}`;
   }
 }
 

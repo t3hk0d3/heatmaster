@@ -9,7 +9,7 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
-import { movePoint, removePoint, setValue, splitDays, weekOf } from "./week.ts";
+import { addPoint, movePoint, removePoint, setValue, splitDays, weekOf } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 const en = DICTIONARIES.en;
@@ -549,6 +549,24 @@ describe("hm-schedule-page", () => {
     });
   });
 
+  describe('With "Edit in Advanced" while the preset temperatures are not known', () => {
+    it("moves the focus to the point's row, as there is no curve", async () => {
+      const { page, click, push } = await open({ schedules: [FREE] });
+      const state = page().state;
+      if (state === undefined) throw new Error("the page has no state");
+      const unknown = { ...state };
+      Reflect.deleteProperty(unknown, "presets");
+      await push(unknown);
+      await click('button[data-view="presets"]');
+      await click("hm-week-presets", '.slot[data-point="1"]');
+      find(page(), "hm-week-presets", "button.advanced").focus();
+      await click("hm-week-presets", "button.advanced");
+      expect(deepActive(document)).toBe(
+        find(page(), "hm-week-advanced", 'tr[data-point="1"] select.snap'),
+      );
+    });
+  });
+
   describe("With Advanced chosen", () => {
     const EDITOR = "hm-week-advanced";
     const field = (page: HTMLElement, name: string) =>
@@ -708,6 +726,16 @@ describe("hm-schedule-page", () => {
     });
 
     describe("With a point added or deleted", () => {
+      it("halves the span that a text not left yet gives the point", async () => {
+        const { page, click } = await openAdvanced();
+        await half(page(), "time-1", "10:00");
+        await click(EDITOR, "button.add");
+        const moved = movePoint(weekOf(WORK.week), 0, 1, 600);
+        expect(shownWeek(page())).toEqual(
+          addPoint(moved, 0, 960, { preset: "comfort", temperature: undefined }),
+        );
+      });
+
       it("keeps the focus in the editor", async () => {
         const { page, click } = await openAdvanced();
         await click(EDITOR, 'tr[data-point="2"] button.delete');

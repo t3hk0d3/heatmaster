@@ -54,14 +54,6 @@ export class HmMiniWeek extends LitElement {
       .custom {
         background: var(--hm-preset-custom);
       }
-      .text {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip-path: inset(50%);
-        white-space: nowrap;
-      }
     `,
   ];
 
@@ -103,7 +95,7 @@ export class HmMiniWeek extends LitElement {
   override render(): TemplateResult {
     const t = translator(this.language);
     return html`<div class="bars" aria-hidden="true">${this.week.map((b) => this.bar(b))}</div>
-      <span class="text">${this.week.map((b) => this.words(b, t)).join(" ")}</span>`;
+      <span class="unseen">${this.week.map((b) => this.words(b, t)).join(" ")}</span>`;
   }
 }
 

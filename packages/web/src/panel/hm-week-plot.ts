@@ -22,11 +22,17 @@ import {
 } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
-/** Where the pointer is, in pixels from the plot's top left corner, and the plot's size. */
-type At = Readonly<{ x: number; y: number; width: number; height: number }>;
-
-/** A pointer that is down; `point`: on that point's handle, undefined: on free space. */
-type Press = Readonly<{ pointer: number; point: number | undefined; at: At }>;
+/**
+ * A pointer that is down at `x` and `y` of the window; `point`: on that point's handle, undefined:
+ * on free space, at `place` of the plot.
+ */
+type Press = Readonly<{
+  pointer: number;
+  point: number | undefined;
+  x: number;
+  y: number;
+  place: Place;
+}>;
 
 /** A point on its way, with the plot as it was when the drag began. */
 type Drag = Readonly<{
@@ -50,12 +56,19 @@ const ARROWS: Readonly<Partial<Record<string, PlotPoint>>> = {
   ArrowDown: { minute: 0, celsius: -1 },
 };
 
-const share = ({ x, y, width, height }: At): Place => ({
-  x: (x / width) * 100,
-  y: (y / height) * 100,
+/**
+ * How far the pointer went since the press, in pixels of the window: what the layout does under a
+ * pointer that is held still moves no point.
+ */
+const travelled = (press: Press, event: PointerEvent): Readonly<{ x: number; y: number }> => ({
+  x: event.clientX - press.x,
+  y: event.clientY - press.y,
 });
 
-const distance = (a: At, b: At): number => Math.hypot(a.x - b.x, a.y - b.y);
+const isWithin = (press: Press, event: PointerEvent, pixels: number): boolean => {
+  const { x, y } = travelled(press, event);
+  return Math.hypot(x, y) < pixels;
+};
 
 /**
  * The chosen block of a week as a curve (S13), with a handle for each point. A handle is dragged
@@ -265,11 +278,20 @@ export class HmWeekPlot extends LitElement {
     emit(this, "hm-typing-text", { typing: false });
   }
 
-  /** Focuses a point's handle, also of a point that is only drawn in the next update. */
-  focusHandle(point: number): void {
-    void this.updateComplete.then(() => {
-      this.handle(point)?.focus();
-    });
+  /**
+   * Focuses a point's handle, also of a point that is only drawn in the next update; false when it
+   * has none, as there is no curve.
+   */
+  async focusHandle(point: number): Promise<boolean> {
+    await this.updateComplete;
+    const handle = this.handle(point);
+    handle?.focus();
+    return handle !== null;
+  }
+
+  /** Says that no point was added, as there is one at that time. */
+  refuseTaken(minute: number): void {
+    this.refused = (t) => t("panel.plot.taken", { time: timeText(minute) });
   }
 
   private handle(point: number): HTMLElement | null {
@@ -291,10 +313,8 @@ export class HmWeekPlot extends LitElement {
     return scaleFor([...points.map(({ celsius }) => celsius), ...lines]);
   }
 
-  private at(event: PointerEvent): At {
-    const box = this.renderRoot.querySelector(".plot")?.getBoundingClientRect() ?? new DOMRect();
-    const { left, top, width, height } = box;
-    return { x: event.clientX - left, y: event.clientY - top, width, height };
+  private get box(): DOMRect {
+    return this.renderRoot.querySelector(".plot")?.getBoundingClientRect() ?? new DOMRect();
   }
 
   private select(point: number): void {
@@ -306,19 +326,20 @@ export class HmWeekPlot extends LitElement {
     if (event.button !== 0 || !event.isPrimary || points === undefined) return;
     this.putBack();
     this.refused = undefined;
-    const at = this.at(event);
-    const { target, currentTarget } = event;
+    const { target, currentTarget, clientX: x, clientY: y } = event;
+    const { box } = this;
+    const place = { x: ((x - box.left) / box.width) * 100, y: ((y - box.top) / box.height) * 100 };
     const onHandle = target instanceof Element && target.closest(".handle") !== null;
     const scale = this.scaleOf(points);
     // Handles may lie over each other: the finger means the nearest one.
     const point = onHandle
       ? nearest(
           points.map((item) => placeOf(item, scale)),
-          share(at),
-          at,
+          place,
+          box,
         )
       : undefined;
-    this.press = { pointer: event.pointerId, point, at };
+    this.press = { pointer: event.pointerId, point, x, y, place };
     if (point === undefined) return;
     if (currentTarget instanceof Element) currentTarget.setPointerCapture(event.pointerId);
     // First, as a field that loses the focus by it takes its text.
@@ -329,13 +350,14 @@ export class HmWeekPlot extends LitElement {
   private readonly onMove = (event: PointerEvent): void => {
     const { press } = this;
     if (press?.point === undefined || press.pointer !== event.pointerId || this.locked) return;
-    const at = this.at(event);
-    if (this.drag === undefined && distance(at, press.at) < STILL_PX) return;
+    if (this.drag === undefined && isWithin(press, event, STILL_PX)) return;
     const drag = this.drag ?? this.begin(press.point);
     if (drag === undefined) return;
+    const { x, y } = travelled(press, event);
+    const { width, height } = this.box;
     const by = {
-      minute: ((at.x - press.at.x) / at.width) * DAY_MINUTES,
-      celsius: ((press.at.y - at.y) / at.height) * (drag.scale.max - drag.scale.min),
+      minute: (x / width) * DAY_MINUTES,
+      celsius: (-y / height) * (drag.scale.max - drag.scale.min),
     };
     this.drag = { ...drag, to: dragged(drag.from, by, drag.range, drag.scale) };
   };
@@ -356,9 +378,7 @@ export class HmWeekPlot extends LitElement {
     if (press?.pointer !== event.pointerId) return;
     this.putBack();
     if (drag !== undefined) this.move(drag.point, drag.from, drag.to);
-    else if (press.point === undefined && distance(this.at(event), press.at) < TAP_PX) {
-      this.tap(press.at);
-    }
+    else if (press.point === undefined && isWithin(press, event, TAP_PX)) this.tap(press.place);
   };
 
   private readonly onCancel = (event: PointerEvent): void => {
@@ -372,14 +392,14 @@ export class HmWeekPlot extends LitElement {
     emit(this, "hm-move-point", { point, minute: to.minute, celsius });
   }
 
-  private tap(at: At): void {
+  private tap(place: Place): void {
     const points = this.weekPoints;
     if (this.locked || points === undefined) return;
-    const added = snap(pointAt(share(at), this.scaleOf(points)));
+    const added = snap(pointAt(place, this.scaleOf(points)));
     if (points.length >= MAX_DAY_POINTS) {
       this.refused = (t) => t("panel.slot.add.full", { n: MAX_DAY_POINTS });
     } else if (points.some(({ minute }) => minute === added.minute)) {
-      this.refused = (t) => t("panel.plot.taken", { time: timeText(added.minute) });
+      this.refuseTaken(added.minute);
     } else emit(this, "hm-add-point", added);
   }
 

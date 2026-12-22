@@ -35,6 +35,11 @@ export type ConfigPort = Pick<ApiClient, "config" | "apply">;
 /** The presets a room may set its own value of, in the order the panel shows them. */
 export const PRESET_NAMES: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
 
+/** The presets to choose from: Boost is kept where a point has it, and is no new choice (S4). */
+export function offeredPresets(current: PresetName | undefined): readonly PresetName[] {
+  return PRESET_NAMES.filter((name) => name !== "boost" || current === "boost");
+}
+
 export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

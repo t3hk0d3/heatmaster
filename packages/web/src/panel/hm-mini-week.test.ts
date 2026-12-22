@@ -37,7 +37,7 @@ describe("hm-mini-week", () => {
 
       it("has a text for screen readers and hides the bars from them", async () => {
         const element = await mount();
-        expect(find(element, ".text").textContent.replace(/\s+/g, " ").trim()).toBe(
+        expect(find(element, ".unseen").textContent.replace(/\s+/g, " ").trim()).toBe(
           "Mon–Fri: 00:00 Eco, 06:00 Comfort, 18:00 17.5 °C. Sat–Sun: 00:00 Eco.",
         );
         expect(find(element, ".bars").getAttribute("aria-hidden")).toBe("true");

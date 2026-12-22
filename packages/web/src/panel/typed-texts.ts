@@ -39,8 +39,17 @@ export const typedStyles = css`
   }
 `;
 
-/** Moves a point to a typed time; the day's first point, or none, stays as it is. */
-export function takeTime(week: DraftWeek, block: number, point: number, text: string): Taken {
+/**
+ * Moves a point to a typed time; the day's first point, or none, stays as it is. `called`: what a
+ * refusal calls the things that stay in order, as the editor does.
+ */
+export function takeTime(
+  week: DraftWeek,
+  block: number,
+  point: number,
+  text: string,
+  called: "slot" | "point",
+): Taken {
   const minute = typedMinute(text);
   if (minute === undefined) return { refused: (t) => t("panel.slot.not_time") };
   const item = week[block];
@@ -49,7 +58,7 @@ export function takeTime(week: DraftWeek, block: number, point: number, text: st
   const { min, max } = range;
   if (minute < min || minute > max) {
     return {
-      refused: (t) => t("panel.slot.out_of_order", { min: timeText(min), max: timeText(max) }),
+      refused: (t) => t(`panel.${called}.out_of_order`, { min: timeText(min), max: timeText(max) }),
     };
   }
   return { week: movePoint(week, block, point, minute) };

@@ -7,6 +7,7 @@ import {
   daysText,
   degreesOf,
   degreesText,
+  middleOf,
   movePoint,
   moveRange,
   removePoint,
@@ -326,6 +327,16 @@ describe("week", () => {
           { days: ["sun"], points: OTHER },
         ]);
       });
+    });
+  });
+
+  describe("middleOf", () => {
+    it("halves a slot on a quarter of an hour", () => {
+      expect(middleOf({ point: 0, from: 390, to: 550 })).toBe(465);
+    });
+
+    it("gives none for a slot too short to split", () => {
+      expect(middleOf({ point: 0, from: 540, to: 555 })).toBeUndefined();
     });
   });
 

@@ -4,7 +4,7 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
-import { PRESET_NAMES } from "./config-form.ts";
+import { PRESET_NAMES, offeredPresets } from "./config-form.ts";
 import "./hm-days-dialog.ts";
 import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
@@ -18,6 +18,7 @@ import {
   WEEKDAYS,
   addPoint,
   daysText,
+  middleOf,
   removePoint,
   setValue,
   slots,
@@ -29,15 +30,8 @@ type TimeField = "from" | "to";
 
 type SelectedPoint = PanelEvents["hm-select-point"];
 
-const SNAP_MINUTES = 15;
 /** The preset select's value for a free temperature. */
 const CUSTOM = "";
-
-/** The middle of the slot on a quarter of an hour; undefined when that is not inside it. */
-function middleOf({ from, to }: Slot): number | undefined {
-  const middle = Math.round((from + to) / 2 / SNAP_MINUTES) * SNAP_MINUTES;
-  return middle > from && middle < to ? middle : undefined;
-}
 
 /**
  * The Presets editor of a week: a bar of slots for each block of days, and below them the selected
@@ -262,7 +256,7 @@ export class HmWeekPresets extends LitElement {
 
   taken(week: DraftWeek, field: TimeField, text: string): Taken {
     // "To" is where the next slot starts.
-    return takeTime(week, this.block, field === "from" ? this.point : this.point + 1, text);
+    return takeTime(week, this.block, field === "from" ? this.point : this.point + 1, text, "slot");
   }
 
   private step(to: SelectedPoint): void {
@@ -379,8 +373,6 @@ export class HmWeekPresets extends LitElement {
 
   private presetSelect(point: DraftPoint, t: Translate): TemplateResult {
     const { presets, language } = this;
-    // Boost is kept where a slot has it, and is no new choice (S4).
-    const offered = PRESET_NAMES.filter((name) => name !== "boost" || point.preset === "boost");
     const text = (name: PresetName): string => {
       const label = t(`panel.preset.${name}`);
       return presets === undefined
@@ -398,7 +390,7 @@ export class HmWeekPresets extends LitElement {
           ? html`<option value=${CUSTOM} .selected=${true}>${this.valueText(point, t)}</option>`
           : nothing
       }
-      ${offered.map(
+      ${offeredPresets(point.preset).map(
         (name) =>
           html`<option value=${name} .selected=${name === point.preset}>${text(name)}</option>`,
       )}

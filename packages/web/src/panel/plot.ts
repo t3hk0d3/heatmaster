@@ -1,4 +1,4 @@
-import { DAY_MINUTES, MAX_TEMPERATURE, MIN_TEMPERATURE } from "./week.ts";
+import { DAY_MINUTES, MAX_TEMPERATURE, MIN_TEMPERATURE, STEP_MINUTES } from "./week.ts";
 
 /** A set point as drawn, or how far one is moved: a preset stands for its temperature. */
 export type PlotPoint = Readonly<{ minute: number; celsius: number }>;
@@ -11,8 +11,7 @@ export type Place = Readonly<{ x: number; y: number }>;
 
 type Range = Readonly<{ min: number; max: number }>;
 
-export const STEP_MINUTES = 15;
-export const STEP_DEGREES = 0.5;
+const STEP_DEGREES = 0.5;
 const LEAST_SPAN = 8;
 
 const clamp = (value: number, min: number, max: number): number =>

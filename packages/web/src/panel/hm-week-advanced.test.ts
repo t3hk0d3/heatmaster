@@ -310,6 +310,91 @@ describe("hm-week-advanced", () => {
     });
   });
 
+  describe("a tap at the time a typed text gives a point", () => {
+    it("takes the text, adds nothing and says why", async () => {
+      const { element, weeks, half, report } = await mount();
+      await half("time-2", "12:00");
+      await report("hm-add-point", { minute: 720, celsius: 19 });
+      expect(weeks).toEqual([movePoint(WEEK, 0, 2, 720)]);
+      expect(deepText(find(element, PLOT, ".refused"))).toBe("There is already a point at 12:00.");
+    });
+  });
+
+  describe("Add point", () => {
+    const hint = (element: Element) => maybe(element, "#add-hint");
+
+    describe("With a preset point from 09:00 to 17:00", () => {
+      it("adds one at 13:00 with the same preset, and moves the focus to it", async () => {
+        const { weeks, selected, handle, click } = await mount({ point: 2 });
+        await click("button.add");
+        expect(weeks).toEqual([addPoint(WEEK, 0, 780, { preset: "eco", temperature: undefined })]);
+        expect(selected).toEqual([{ block: 0, point: 3 }]);
+        expect(deepActive(document)).toBe(handle(3));
+      });
+    });
+
+    describe("With the last point, a free temperature from 17:00", () => {
+      it("adds one with that temperature in the middle, on a quarter of an hour", async () => {
+        const { weeks, click } = await mount({ point: 3 });
+        await click("button.add");
+        expect(weeks).toEqual([addPoint(WEEK, 0, 1230, free(20.5))]);
+      });
+    });
+
+    describe("With a text typed and its field not left", () => {
+      it("takes the text first, and halves the span it leaves", async () => {
+        const { weeks, half, click } = await mount();
+        await half("time-1", "08:00");
+        await click("button.add");
+        const moved = movePoint(WEEK, 0, 1, 480);
+        expect(weeks).toEqual([
+          moved,
+          addPoint(moved, 0, 510, { preset: "comfort", temperature: undefined }),
+        ]);
+      });
+    });
+
+    describe("With a refused text", () => {
+      it("clears it and reports that there is none", async () => {
+        const { element, reasons, type, click } = await mount();
+        await type("degrees-1", "40");
+        await click("button.add");
+        expect(reasons.at(-1)).toBeUndefined();
+        expect(maybe(element, ".field-error")).toBeUndefined();
+      });
+    });
+
+    describe("With 6 points, or 15 minutes to the next one", () => {
+      it("is disabled and says why", async () => {
+        const full = [0, 1, 2, 3, 4, 5].map((n) => [`0${String(n)}:00`, 20] as const);
+        const { element } = await mount({
+          week: weekOf([{ days: "all", temperature: Object.fromEntries(full) }]),
+        });
+        const button = () => find(element, "button.add") as HTMLButtonElement;
+        expect(button().disabled).toBe(true);
+        expect(button().getAttribute("aria-describedby")).toBe("add-hint");
+        expect(deepText(find(element, "#add-hint"))).toBe("Set points in a day: 6 at most.");
+        element.week = weekOf([{ days: "all", temperature: { "00:00": 20, "00:15": 21 } }]);
+        await settled(element);
+        expect(button().disabled).toBe(true);
+        expect(deepText(find(element, "#add-hint"))).toBe(en["panel.point.add.short"]);
+        element.point = 1;
+        await settled(element);
+        expect(button().disabled).toBe(false);
+        expect(hint(element)).toBeUndefined();
+      });
+    });
+
+    describe("With the preset temperatures not known, and so no curve", () => {
+      it("adds the preset, and moves the focus to its row", async () => {
+        const { element, weeks, row, click } = await mount({ point: 2, presets: undefined });
+        await click("button.add");
+        expect(weeks).toEqual([addPoint(WEEK, 0, 780, { preset: "eco", temperature: undefined })]);
+        expect(deepActive(document)).toBe(find(element, `${row(3)} select.snap`));
+      });
+    });
+  });
+
   describe("deleting a point", () => {
     describe("With its button in the table", () => {
       it("lets the one before run on, selects it and moves the focus to its row", async () => {
@@ -389,6 +474,16 @@ describe("hm-week-advanced", () => {
       });
     });
 
+    describe("With a time past the next point", () => {
+      it("says that the points stay in order", async () => {
+        const { element, type } = await mount();
+        await type("time-1", "10:00");
+        expect(deepText(find(element, ".field-error"))).toBe(
+          "Type a time from 00:01 to 08:59, so that the points stay in order.",
+        );
+      });
+    });
+
     describe("With a field in another row focused", () => {
       it("selects that row's point", async () => {
         const { selected, input } = await mount();
@@ -406,6 +501,32 @@ describe("hm-week-advanced", () => {
         expect(input("degrees-1").value).toBe("7");
         expect(reasons.at(-1)).toBeUndefined();
         expect(maybe(element, ".field-error")).toBeUndefined();
+      });
+    });
+
+    describe("With a refused time, and the point moved in temperature only", () => {
+      it("keeps the text and its reason (S15)", async () => {
+        const { weeks, reasons, input, type, report } = await mount();
+        await type("time-1", "23:30");
+        const reason = reasons.at(-1);
+        await report("hm-move-point", { point: 1, minute: 420, celsius: 20.5 });
+        expect(weeks).toEqual([setValue(WEEK, 0, 1, free(20.5))]);
+        expect(input("time-1").value).toBe("23:30");
+        expect(reason).toContain("Type a time");
+        expect(reasons.at(-1)).toBe(reason);
+        await report("hm-move-point", { point: 1, minute: 435, celsius: undefined });
+        expect(input("time-1").value).toBe("07:15");
+        expect(reasons.at(-1)).toBeUndefined();
+      });
+    });
+
+    describe("With a refused temperature, and the point moved in time only", () => {
+      it("keeps the text and its reason (S15)", async () => {
+        const { reasons, input, type, report } = await mount();
+        await type("degrees-1", "40");
+        await report("hm-move-point", { point: 1, minute: 435, celsius: undefined });
+        expect(input("degrees-1").value).toBe("40");
+        expect(reasons.at(-1)).toBe(en["panel.point.not_degrees"]);
       });
     });
   });

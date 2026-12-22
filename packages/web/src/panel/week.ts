@@ -20,6 +20,7 @@ export type Slot = Readonly<{ point: number; from: number; to: number }>;
 type PointValue = Pick<DraftPoint, "preset" | "temperature">;
 
 export const DAY_MINUTES = 24 * 60;
+export const STEP_MINUTES = 15;
 
 // The page may import only types from the core, so its lists and limits are repeated here.
 const WEEKDAY_TEXTS: Readonly<Record<Weekday, TextKey>> = {
@@ -282,6 +283,12 @@ export function slots(block: DraftBlock): readonly Slot[] {
     from: minute,
     to: block.points[point + 1]?.minute ?? DAY_MINUTES,
   }));
+}
+
+/** The middle of the slot on a quarter of an hour; undefined when that is not inside it. */
+export function middleOf({ from, to }: Slot): number | undefined {
+  const middle = Math.round((from + to) / 2 / STEP_MINUTES) * STEP_MINUTES;
+  return middle > from && middle < to ? middle : undefined;
 }
 
 /** "Every day", or the days with each run of neighbours as a range: "Mon–Fri", "Mon, Wed". */
