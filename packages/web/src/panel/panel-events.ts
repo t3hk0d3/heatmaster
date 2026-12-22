@@ -7,6 +7,7 @@ import type {
   OffRequest,
   OverrideRequest,
   PlanView,
+  Presets,
   RoomChoiceRequest,
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
@@ -20,9 +21,27 @@ import type {
 } from "./config-form.ts";
 import type { Route } from "./router.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
+import type { DraftWeek } from "./week.ts";
 
 /** What the Schedules tab asks for: New schedule, or a choice in a row's menu. */
 export type ScheduleAction = "new" | "rename" | "duplicate" | "assign" | "default" | "delete";
+
+/**
+ * What a week editor (Presets, Advanced) gets from the schedule page. It reports with
+ * `hm-edit-week`, `hm-select-point`, `hm-show-advanced` and `hm-invalid-text`. A change of `resets`
+ * clears an invalid text: the field shows the draft's value again.
+ */
+export type WeekEditorProperties = Readonly<{
+  week: DraftWeek;
+  /** The house's preset temperatures; undefined while they are not known. */
+  presets: Presets | undefined;
+  /** The selected block and its selected point, by index. */
+  block: number;
+  point: number;
+  locked: boolean;
+  language: Language;
+  resets: number;
+}>;
 
 /** Called by `hm-app` with the outcome of the store action an event asked for. */
 export type Done<T> = (result: Result<T>) => void;
@@ -97,6 +116,13 @@ export interface PanelEvents {
   "hm-resync-room": Readonly<{ roomId: string }>;
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
   "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
+  /** A week editor changed the week (handled by `hm-schedule-page`, as the next three). */
+  "hm-edit-week": Readonly<{ week: DraftWeek }>;
+  "hm-select-point": Readonly<{ block: number; point: number }>;
+  /** Presets asks to edit a point's free temperature, which Advanced does. */
+  "hm-show-advanced": Readonly<{ block: number; point: number }>;
+  /** Why a typed text is no valid time or temperature; undefined once there is none. */
+  "hm-invalid-text": Readonly<{ reason: string | undefined }>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
   "hm-edit-sensors": Readonly<{ sensors: readonly SetupSensor[] }>;
   /** The contacts list changes the room setup's contacts (handled by `hm-room-setup`). */
@@ -146,6 +172,10 @@ declare global {
     "hm-close-dialog": CustomEvent<PanelEvents["hm-close-dialog"]>;
     "hm-resync-room": CustomEvent<PanelEvents["hm-resync-room"]>;
     "hm-schedule-action": CustomEvent<PanelEvents["hm-schedule-action"]>;
+    "hm-edit-week": CustomEvent<PanelEvents["hm-edit-week"]>;
+    "hm-select-point": CustomEvent<PanelEvents["hm-select-point"]>;
+    "hm-show-advanced": CustomEvent<PanelEvents["hm-show-advanced"]>;
+    "hm-invalid-text": CustomEvent<PanelEvents["hm-invalid-text"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;
     "hm-open-picker": CustomEvent<PanelEvents["hm-open-picker"]>;

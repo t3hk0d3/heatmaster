@@ -13,7 +13,7 @@ import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { routeHash } from "./router.ts";
 import { summary } from "./schedule-form.ts";
-import { scheduleSync } from "./schedule-sync.ts";
+import { scheduleSync, waitingText } from "./schedule-sync.ts";
 import type { ScheduleSync } from "./schedule-sync.ts";
 import { base } from "./theme.ts";
 import { weekOf } from "./week.ts";
@@ -307,12 +307,9 @@ export class HmSchedules extends LitElement {
     return html`<span class="chip ${SYNC_CHIP[sync.worst]}">
         ${t("panel.schedules.up_to_date_of", { m: sync.inSync, n: sync.valves })}
       </span>
-      ${sync.waiting.map((valve) => {
-        const why =
-          valve.reason === undefined ? t(`sync.${valve.sync}`) : t(`sync_reason.${valve.reason}`);
-        const line = `${valve.name}: ${why}`;
-        return html`<span class="waiting muted">${line}</span>`;
-      })}`;
+      ${sync.waiting.map(
+        (valve) => html`<span class="waiting muted">${waitingText(valve, t)}</span>`,
+      )}`;
   }
 
   private row(schedule: ScheduleView, state: StateView, t: Translate): TemplateResult {

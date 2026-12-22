@@ -34,6 +34,9 @@ export type RoomChoiceKey = `room_choice:${string}:${RoomChoiceKind}`;
 /** The key of one room's setup form (see `roomSetupKey`). */
 export type RoomSetupKey = `room_setup:${string}`;
 
+/** The key of one schedule's form (see `scheduleKey`). */
+export type ScheduleKey = `schedule:${string}`;
+
 /**
  * Names an action that changes the house, so its last error can be shown beside it and cleared by
  * its next success. Each choice of each room has its own key.
@@ -50,7 +53,8 @@ export type ActionKey =
   | "add_valve"
   | "resync"
   | RoomChoiceKey
-  | RoomSetupKey;
+  | RoomSetupKey
+  | ScheduleKey;
 
 export function roomChoiceKey(roomId: string, kind: RoomChoiceKind): RoomChoiceKey {
   return `room_choice:${roomId}:${kind}`;
@@ -63,6 +67,15 @@ export function roomSetupKey(roomId: string): RoomSetupKey {
 /** The room of a room setup's key; undefined for any other key. */
 export function setupRoomId(key: ActionKey): string | undefined {
   return key.startsWith("room_setup:") ? key.slice("room_setup:".length) : undefined;
+}
+
+export function scheduleKey(scheduleId: string): ScheduleKey {
+  return `schedule:${scheduleId}`;
+}
+
+/** The schedule of a schedule form's key; undefined for any other key. */
+export function savedScheduleId(key: ActionKey): string | undefined {
+  return key.startsWith("schedule:") ? key.slice("schedule:".length) : undefined;
 }
 
 /** A list read from the server: being read, read, or failed with the server's error. */
@@ -91,14 +104,15 @@ export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
 
 /**
  * Whether the key's error is shown where the action was made (its dialog, or beside its control or
- * form on the room page), so the toast leaves it out.
+ * form on the room or schedule page), so the toast leaves it out.
  */
 export function shownInPlace(key: ActionKey): boolean {
   return (
     DIALOG_KEYS.has(key) ||
     key === "house_child_lock" ||
     key.startsWith("room_choice:") ||
-    key.startsWith("room_setup:")
+    key.startsWith("room_setup:") ||
+    key.startsWith("schedule:")
   );
 }
 

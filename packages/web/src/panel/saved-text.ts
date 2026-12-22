@@ -18,6 +18,7 @@ export type Saved =
   | Readonly<{ kind: "override"; roomId: string; request: OverrideRequest }>
   | Readonly<{ kind: "off" | "resume" | "resync" | "room_setup"; roomId: string }>
   | Readonly<{ kind: "room_choice"; roomId: string; choice: RoomChoiceRequest }>
+  | Readonly<{ kind: "schedule"; scheduleId: string }>
   | Readonly<{ kind: "house_child_lock" }>
   | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
   | Readonly<{ kind: "vacation"; from: string; until: string }>
@@ -73,6 +74,11 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
       return ofRoom(saved.roomId, t("panel.setup.title"));
     case "room_choice":
       return ofRoom(saved.roomId, choiceLabel(state, saved.roomId, saved.choice, language));
+    case "schedule": {
+      const { scheduleId } = saved;
+      const schedule = state?.schedules.find((candidate) => candidate.id === scheduleId);
+      return t("panel.saved.schedule", { name: schedule?.name ?? scheduleId });
+    }
     case "house_child_lock":
       return t("panel.choice.house_child_lock");
     case "house_mode":

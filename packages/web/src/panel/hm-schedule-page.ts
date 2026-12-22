@@ -1,0 +1,494 @@
+import type { ApiError, MeView, ScheduleView, Season, StateView } from "@heatmaster/core";
+import { LitElement, css, html, nothing } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
+import { translator } from "../i18n.ts";
+import type { Language, TextKey, Translate } from "../i18n.ts";
+import { errorText } from "../render.ts";
+import { ConfigDraft } from "./config-draft.ts";
+import type { SaveOutcome } from "./config-draft.ts";
+import { FormFocus, formStyles, saveBar, saveNotes } from "./form-parts.ts";
+import "./hm-mini-week.ts";
+import "./hm-schedule-year.ts";
+import { emit } from "./panel-events.ts";
+import type { WeekEditorProperties } from "./panel-events.ts";
+import {
+  placeScheduleRefusal,
+  scheduleEdit,
+  scheduleFields,
+  scheduleIn,
+  takeScheduleField,
+} from "./schedule-edit.ts";
+import type { ScheduleField } from "./schedule-edit.ts";
+import { SEASONS, openingView, sameForm, scheduleForm } from "./schedule-form.ts";
+import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
+import { headStyles, scheduleHead } from "./schedule-head.ts";
+import { partNotes, partStyles, seasonControls } from "./schedule-parts.ts";
+import { scheduleSync, waitingText } from "./schedule-sync.ts";
+import { sendingBlock } from "./sending.ts";
+import { scheduleKey } from "./store.ts";
+import { base } from "./theme.ts";
+import type { DraftWeek } from "./week.ts";
+
+/** The week that is edited: the default one or a season's. */
+type WeekFor = "default" | Season;
+
+type View = "presets" | "advanced";
+
+const VIEW_TEXTS: Readonly<Record<View, TextKey>> = {
+  presets: "panel.schedule.view.presets",
+  advanced: "panel.schedule.view.advanced",
+};
+const VIEWS = Object.keys(VIEW_TEXTS) as readonly View[];
+
+/**
+ * One schedule's page: which week is edited (the default one or a season's), in which view, the
+ * schedule across the year, saving, and after a save how many valves are up to date.
+ *
+ * `ConfigDraft` holds the draft, as in room setup. A family member sees the state's document with
+ * every control locked, and so does an admin until the config is read. The week editors get
+ * `editor` and report changes with the events of `WeekEditorProperties`; the selected block and
+ * point, and a typed text that is not valid (S15), are kept here.
+ */
+export class HmSchedulePage extends LitElement {
+  static override properties = {
+    scheduleId: { attribute: false },
+    state: { attribute: false },
+    me: { attribute: false },
+    error: { attribute: false },
+    language: { attribute: false },
+    view: { state: true },
+    weekFor: { state: true },
+    block: { state: true },
+    point: { state: true },
+    invalid: { state: true },
+    resets: { state: true },
+    dropped: { state: true },
+  };
+
+  static override styles = [
+    base,
+    headStyles,
+    formStyles,
+    partStyles,
+    css`
+      :host {
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-4);
+      }
+      section,
+      hm-schedule-year {
+        padding: var(--hm-space-3) var(--hm-space-4);
+        background: var(--hm-surface-2);
+        border: 1px solid var(--hm-border);
+        border-radius: var(--hm-radius-large);
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-3);
+      }
+      .chooser {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--hm-space-2);
+      }
+      section p {
+        margin: 0;
+      }
+      .gone {
+        margin: 0;
+      }
+      .waiting {
+        display: block;
+        overflow-wrap: anywhere;
+      }
+    `,
+  ];
+
+  declare scheduleId: string;
+  declare state: StateView | undefined;
+  declare me: MeView;
+  /** The store's refusal of this schedule's save (`schedule:<id>`), until one succeeds. */
+  declare error: ApiError | undefined;
+  declare language: Language;
+  /** Chosen from the schedule when the page opens, then by the person; undefined: not opened yet. */
+  declare view: View | undefined;
+  declare weekFor: WeekFor;
+  declare block: number;
+  declare point: number;
+  /** Why a typed text in the editor is not valid; undefined: there is none. */
+  declare invalid: string | undefined;
+  /** Counts the times the editor is told to clear such a text. */
+  declare resets: number;
+  /** A save found the schedule gone, so the draft was lost. */
+  declare dropped: boolean;
+  private readonly form: ConfigDraft<ScheduleForm, ScheduleField>;
+  private lastSave: SaveOutcome | undefined = undefined;
+  /** Nothing could be sent in any state since the last save. */
+  private unsent = false;
+
+  constructor() {
+    super();
+    this.scheduleId = "";
+    this.state = undefined;
+    this.me = { role: "family" };
+    this.error = undefined;
+    this.language = "en";
+    this.view = undefined;
+    this.weekFor = "default";
+    this.block = 0;
+    this.point = 0;
+    this.invalid = undefined;
+    this.resets = 0;
+    this.dropped = false;
+    this.form = new ConfigDraft<ScheduleForm, ScheduleField>(this, {
+      id: () => this.scheduleId,
+      admin: () => this.me.role === "admin",
+      state: () => this.state,
+      error: () => this.error,
+      invalid: () => this.invalid !== undefined,
+      key: scheduleKey,
+      missing: (config, id) => scheduleIn(config, id) === undefined,
+      read: (config, id) => {
+        const document = scheduleIn(config, id);
+        if (document === undefined) throw new Error("only a schedule the config holds is read");
+        return scheduleForm(document);
+      },
+      edit: scheduleEdit,
+      same: sameForm,
+      changed: scheduleFields,
+      take: takeScheduleField,
+    });
+    new FormFocus(
+      this,
+      () => this.renderRoot.querySelector<HTMLElement>("h2"),
+      () => this.form.conflict.length,
+    );
+    this.addEventListener("hm-edit-week", (event) => {
+      this.setWeek(event.detail.week);
+    });
+    this.addEventListener("hm-select-point", (event) => {
+      this.select(event.detail.block, event.detail.point);
+    });
+    this.addEventListener("hm-show-advanced", (event) => {
+      this.show("advanced");
+      this.select(event.detail.block, event.detail.point);
+    });
+    this.addEventListener("hm-invalid-text", (event) => {
+      this.invalid = event.detail.reason;
+    });
+    this.addEventListener("hm-draft-changed", (event) => {
+      this.dropped = event.detail.dropped;
+    });
+  }
+
+  /** What the shown week's editor gets; undefined while the season has no week to show. */
+  get editor(): WeekEditorProperties | undefined {
+    const form = this.shownForm();
+    if (form === undefined) return undefined;
+    const { weekFor } = this;
+    const kind = weekFor === "default" ? "week" : form.seasons[weekFor].kind;
+    const own = weekFor === "default" ? form.week : form.seasons[weekFor].week;
+    const week = kind === "week" ? own : form.week;
+    if (kind === "off" || week === undefined) return undefined;
+    return {
+      week,
+      presets: this.state?.presets,
+      block: this.block,
+      point: this.point,
+      locked: kind !== "week" || this.locked,
+      language: this.language,
+      resets: this.resets,
+    };
+  }
+
+  /** Whether nothing can be changed now: no admin, or the config not read, or a save in flight. */
+  private get locked(): boolean {
+    return this.form.form === undefined || this.form.busy;
+  }
+
+  /**
+   * The refusal to show. One from an earlier visit is not: the document its paths count in went
+   * with that visit's form.
+   */
+  private get refusal(): ApiError | undefined {
+    return this.form.refusedConfig === undefined ? undefined : this.error;
+  }
+
+  private get schedule(): ScheduleView | undefined {
+    return this.state?.schedules.find((candidate) => candidate.id === this.scheduleId);
+  }
+
+  /** The form over the config; the state's document while there is none. */
+  private shownForm(): ScheduleForm | undefined {
+    const { schedule } = this;
+    return this.form.form ?? (schedule === undefined ? undefined : scheduleForm(schedule.document));
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("scheduleId")) {
+      this.view = undefined;
+      this.weekFor = "default";
+      this.block = 0;
+      this.point = 0;
+      this.dropped = false;
+      this.clearInvalid();
+    }
+    const { schedule, state } = this;
+    if (this.view === undefined && schedule !== undefined) {
+      this.view = openingView(schedule.document);
+    }
+    const week = this.editor?.week;
+    if (week !== undefined) {
+      this.block = Math.min(this.block, week.length - 1);
+      this.point = Math.min(this.point, (week[this.block]?.points.length ?? 1) - 1);
+    }
+    const { outcome } = this.form;
+    if (outcome !== this.lastSave) {
+      this.lastSave = outcome;
+      this.unsent = outcome?.kind === "saved";
+    }
+    this.unsent &&= state !== undefined && sendingBlock(state) !== undefined;
+  }
+
+  protected override updated(): void {
+    if (this.error !== undefined && !this.form.busy && this.refusal === undefined) {
+      emit(this, "hm-dismiss-error", { key: scheduleKey(this.scheduleId) });
+    }
+  }
+
+  private clearInvalid(): void {
+    this.invalid = undefined;
+    this.resets += 1;
+  }
+
+  private select(block: number, point: number): void {
+    if (block === this.block && point === this.point) return;
+    this.block = block;
+    this.point = point;
+    this.clearInvalid();
+  }
+
+  private show(view: View): void {
+    if (view === this.view) return;
+    this.view = view;
+    this.clearInvalid();
+  }
+
+  private chooseWeek(weekFor: WeekFor): void {
+    if (weekFor === this.weekFor) return;
+    this.weekFor = weekFor;
+    this.block = 0;
+    this.point = 0;
+    this.clearInvalid();
+  }
+
+  /** An editor's change of the shown week; a season without its own week takes none. */
+  private setWeek(week: DraftWeek): void {
+    const form = this.form.form;
+    if (form === undefined || this.editor?.locked !== false) return;
+    if (this.weekFor === "default") this.form.edit({ ...form, week });
+    else this.setSeason(this.weekFor, { kind: "week", week });
+  }
+
+  private setSeason(season: Season, setting: SeasonForm): void {
+    const form = this.form.form;
+    if (form === undefined) return;
+    this.form.edit({ ...form, seasons: { ...form.seasons, [season]: setting } });
+  }
+
+  private chooseKind(season: Season, kind: SeasonForm["kind"]): void {
+    const form = this.form.form;
+    if (form === undefined) return;
+    const { week } = form.seasons[season];
+    this.clearInvalid();
+    // A week drawn before stays in the draft, also while another kind is chosen.
+    this.setSeason(season, { kind, week: kind === "week" ? (week ?? form.week) : week });
+  }
+
+  private copyDefault(season: Season): void {
+    const form = this.form.form;
+    if (form === undefined) return;
+    this.clearInvalid();
+    this.setSeason(season, { kind: "week", week: form.week });
+  }
+
+  private readonly discard = (): void => {
+    this.clearInvalid();
+    this.form.discard();
+  };
+
+  private readonly answers = {
+    useTheirs: (part: ScheduleField): void => {
+      // The week under a typed text is replaced.
+      if (part === (this.weekFor === "default" ? "week" : this.weekFor)) this.clearInvalid();
+      this.form.useTheirs(part);
+    },
+    keepMine: (part: ScheduleField): void => {
+      this.form.keepMine(part);
+    },
+  };
+
+  private season(season: Season, form: ScheduleForm, t: Translate): TemplateResult {
+    return seasonControls(
+      season,
+      form.seasons[season].kind,
+      { admin: this.me.role === "admin", locked: this.locked },
+      {
+        choose: (kind) => {
+          this.chooseKind(season, kind);
+        },
+        copyDefault: () => {
+          this.copyDefault(season);
+        },
+      },
+      t,
+    );
+  }
+
+  private viewChooser(t: Translate): TemplateResult {
+    return html`<div class="chooser view" role="group" aria-label=${t("panel.schedule.view")}>
+      ${VIEWS.map(
+        (view) =>
+          html`<button
+            type="button"
+            data-view=${view}
+            aria-pressed=${view === this.view ? "true" : "false"}
+            @click=${() => {
+              this.show(view);
+            }}
+          >
+            ${t(VIEW_TEXTS[view])}
+          </button>`,
+      )}
+    </div>`;
+  }
+
+  private weekChooser(t: Translate): TemplateResult {
+    const weeks: readonly WeekFor[] = ["default", ...SEASONS];
+    return html`<div
+      class="chooser week-for"
+      role="group"
+      aria-label=${t("panel.schedule.week_for")}
+    >
+      <span class="muted" aria-hidden="true">${t("panel.schedule.week_for")}</span>
+      ${weeks.map(
+        (week) =>
+          html`<button
+            type="button"
+            data-week=${week}
+            aria-pressed=${week === this.weekFor ? "true" : "false"}
+            @click=${() => {
+              this.chooseWeek(week);
+            }}
+          >
+            ${week === "default" ? t("panel.schedule.week_for.default") : t(`season.${week}`)}
+          </button>`,
+      )}
+    </div>`;
+  }
+
+  /**
+   * The last save, and the valves of the schedule's rooms: they are counted only in a state of that
+   * revision or a later one, as an earlier one still speaks of the week before.
+   */
+  private afterSave(state: StateView, t: Translate): TemplateResult | typeof nothing {
+    const { outcome } = this.form;
+    if (outcome?.kind !== "saved") return nothing;
+    const { revision } = outcome;
+    const sync = state.revision < revision ? undefined : scheduleSync(state, this.scheduleId);
+    const waiting = sync?.waiting ?? [];
+    const count =
+      sync === undefined
+        ? undefined
+        : sync.valves === 0
+          ? t("panel.schedules.no_valves")
+          : t("panel.schedules.up_to_date_of", { m: sync.inSync, n: sync.valves });
+    const text = [t("panel.setup.saved", { revision }), count]
+      .filter((part) => part !== undefined)
+      .join(" · ");
+    return html`<span>${text}</span>
+      ${waiting.map((valve) => html`<span class="waiting">${waitingText(valve, t)}</span>`)}
+      ${
+        this.unsent && (sync === undefined || waiting.length > 0)
+          ? html`<span class="waiting">${t("panel.saved.unsent")}</span>`
+          : nothing
+      }`;
+  }
+
+  private bar(name: string, t: Translate): TemplateResult {
+    const note =
+      this.invalid ??
+      t(
+        this.form.conflict.length > 0
+          ? "panel.conflict.choose"
+          : this.refusal === undefined
+            ? "panel.setup.unsaved"
+            : "panel.schedule.refused",
+      );
+    return saveBar(
+      this.form,
+      { title: name, note, save: t("panel.schedule.save") },
+      this.discard,
+      t,
+    );
+  }
+
+  override render(): TemplateResult | typeof nothing {
+    const { schedule, state, weekFor, refusal, editor } = this;
+    const form = this.shownForm();
+    if (schedule === undefined || state === undefined || form === undefined) return nothing;
+    const t = translator(this.language);
+    const admin = this.me.role === "admin";
+    const { gone, loadError } = this.form;
+    const placed =
+      refusal === undefined
+        ? undefined
+        : placeScheduleRefusal(schedule.id, this.form.refusedConfig, refusal, t);
+    return html`${scheduleHead(schedule, form, state, !admin, this.language)}
+      ${
+        gone
+          ? html`<p class="gone note bad" role="alert">
+              ${t("panel.schedule.gone")} ${this.dropped ? t("panel.changes_dropped") : nothing}
+            </p>`
+          : nothing
+      }
+      ${
+        admin && loadError !== undefined
+          ? html`<p class="load-error note bad" role="alert">${errorText(loadError, t)}</p>`
+          : nothing
+      }
+      <section>
+        ${this.viewChooser(t)} ${this.weekChooser(t)}
+        ${weekFor === "default" ? nothing : this.season(weekFor, form, t)}
+        ${partNotes(placed, this.form.conflict, this.answers, this.language)}
+        ${
+          editor === undefined
+            ? nothing
+            : html`<hm-mini-week
+                class="week"
+                .week=${editor.week}
+                .language=${this.language}
+              ></hm-mini-week>`
+        }
+        ${admin ? saveNotes(this.form.outcome, placed, t) : nothing}
+        <div class="after-save muted" role="status">${this.afterSave(state, t)}</div>
+      </section>
+      <hm-schedule-year
+        .form=${form}
+        .gated=${state.season?.outdoor.source !== undefined}
+        .language=${this.language}
+      ></hm-schedule-year>
+      ${admin && this.form.unsaved ? this.bar(schedule.name, t) : nothing}`;
+  }
+}
+
+customElements.define("hm-schedule-page", HmSchedulePage);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hm-schedule-page": HmSchedulePage;
+  }
+}

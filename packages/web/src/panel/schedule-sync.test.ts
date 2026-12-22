@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { translator } from "../i18n.ts";
 import { roomView, stateView, valveView } from "../../test/builders.ts";
-import { scheduleSync } from "./schedule-sync.ts";
+import { scheduleSync, waitingText } from "./schedule-sync.ts";
 
 const valves = [
   valveView({ valveId: "a", name: "A", sync: "in_sync" }),
@@ -69,6 +70,24 @@ describe("schedule-sync", () => {
         ];
         expect(scheduleSync(stateView({ rooms: [room], valves: mixed }), "home").worst).toBe(
           "not_holding",
+        );
+      });
+    });
+  });
+
+  describe("waitingText", () => {
+    const waits = { valveId: "c", name: "C", sync: "pending" } as const;
+    describe("With a reason", () => {
+      it("names the valve and the reason", () => {
+        expect(waitingText({ ...waits, reason: "valve_silent" }, translator("en"))).toBe(
+          "C: the valve is not responding",
+        );
+      });
+    });
+    describe("With no reason", () => {
+      it("names the valve and its sync state", () => {
+        expect(waitingText({ ...waits, reason: undefined }, translator("en"))).toBe(
+          "C: waiting for the valve",
         );
       });
     });

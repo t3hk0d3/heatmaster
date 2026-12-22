@@ -15,6 +15,8 @@ import {
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
+import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
@@ -483,8 +485,7 @@ describe("hm-app", () => {
       hash.set("#/schedules/work");
       await settled(app);
       expect(tabs(app)).toEqual(marked);
-      expect(deepText(find(app, "h2[data-page-title]"))).toBe("Work");
-      expect(find(app, "a.back").getAttribute("href")).toBe("#/schedules");
+      expect(deepText(find(app, "hm-schedule-page", "h2[data-page-title]"))).toBe("Work");
     });
   });
 
@@ -566,6 +567,17 @@ describe("hm-app", () => {
       });
     });
 
+    describe("The room goes from the state", () => {
+      it("shows the rooms and says that the changes were dropped", async () => {
+        const { app, push } = await drafted(true);
+        await push(stateView({ rooms: [roomView({ roomId: "hall", name: "Hall" })] }));
+        expect(maybe(app, "hm-rooms")).toBeDefined();
+        const note = deepText(find(app, ".not-found"));
+        expect(note).toContain(en["panel.room_not_found"].replace("{id}", "living"));
+        expect(note).toContain(en["panel.changes_dropped"]);
+      });
+    });
+
     const unload = (): Event => {
       const event = new Event("beforeunload", { cancelable: true });
       window.dispatchEvent(event);
@@ -588,6 +600,95 @@ describe("hm-app", () => {
         app.remove();
         expect(stopped.mock.calls.map(([type]) => type)).toContain("beforeunload");
         stopped.mockRestore();
+      });
+    });
+  });
+
+  describe("a schedule's page with a draft", () => {
+    const drafted = async (house: ScheduleHouse = {}) => {
+      const panel = await mountSchedulePanel(house);
+      await panel.click('.week-for button[data-week="winter"]');
+      await panel.choose("select.season", "off");
+      return panel;
+    };
+    const dropped = en["panel.changes_dropped"];
+    const notFound = en["panel.schedule_not_found"].replace("{id}", "work");
+    const choice = (page: HTMLElement) => (find(page, "select.season") as HTMLSelectElement).value;
+
+    describe("leaving the page with a draft", () => {
+      it("asks first, and stays when the answer is no", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash, page } = await drafted({ confirm });
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.schedule.leave_question"]);
+        expect(hash.get()).toBe("#/schedules/work");
+        expect(choice(page())).toBe("off");
+      });
+    });
+
+    describe("the schedule goes while it has a draft (Review Focus 3)", () => {
+      it("shows the list and says that the changes were dropped", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash, elsewhere, arrive } = await drafted({ confirm });
+        elsewhere();
+        await arrive();
+        expect(maybe(app, "hm-schedules")).toBeDefined();
+        const note = deepText(find(app, ".not-found"));
+        expect(note).toContain(notFound);
+        expect(note).toContain(dropped);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).not.toHaveBeenCalled();
+        hash.set("#/schedules/work");
+        await settled(app);
+        expect(deepText(find(app, ".not-found"))).toBe(notFound);
+      });
+
+      describe("With Save finding it gone before the state message arrives", () => {
+        it("says so on the page at once, and beside the list after the state arrives", async () => {
+          const { app, page, click, elsewhere, arrive, saved } = await drafted();
+          elsewhere();
+          await click(".bar .save");
+          expect(deepText(find(page(), ".gone"))).toContain(en["panel.schedule.gone"]);
+          expect(deepText(find(page(), ".gone"))).toContain(dropped);
+          expect(maybe(page(), ".bar")).toBeUndefined();
+          expect(saved()).toBeUndefined();
+          await arrive();
+          expect(maybe(app, "hm-schedules")).toBeDefined();
+          expect(deepText(find(app, ".not-found"))).toContain(dropped);
+        });
+      });
+
+      describe("With the schedule back, and gone again without a draft", () => {
+        it("does not say it again", async () => {
+          const { app, elsewhere, arrive } = await drafted();
+          elsewhere();
+          await arrive();
+          elsewhere(WORK);
+          await arrive();
+          expect(maybe(app, "hm-schedule-page")).toBeDefined();
+          elsewhere();
+          await arrive();
+          expect(deepText(find(app, ".not-found"))).toBe(notFound);
+        });
+      });
+
+      describe("With a config that cannot be read", () => {
+        it("says only that the changes were dropped", async () => {
+          const { app, arrive } = await drafted();
+          await arrive({ configState: "unreadable", schedules: [] });
+          expect(deepText(find(app, ".not-found"))).toBe(dropped);
+        });
+      });
+    });
+
+    describe("the schedule goes without a draft", () => {
+      it("says nothing of changes", async () => {
+        const { app, elsewhere, arrive } = await mountSchedulePanel();
+        elsewhere();
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(notFound);
       });
     });
   });

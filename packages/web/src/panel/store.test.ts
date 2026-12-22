@@ -13,7 +13,15 @@ import {
   ok,
   stateView,
 } from "../../test/builders.ts";
-import { createStore, entityListKey, lastError, roomChoiceKey, roomSetupKey } from "./store.ts";
+import {
+  createStore,
+  entityListKey,
+  lastError,
+  roomChoiceKey,
+  roomSetupKey,
+  savedScheduleId,
+  scheduleKey,
+} from "./store.ts";
 import type { ActionKey } from "./store.ts";
 
 async function settle(): Promise<void> {
@@ -308,6 +316,17 @@ describe("store", () => {
         });
         expect(store.snapshot.errors.get(key)).toEqual(apiError("store_locked"));
         expect(lastError(store.snapshot.errors)).toBeUndefined();
+      });
+    });
+  });
+
+  describe("scheduleKey", () => {
+    describe("With a schedule's error", () => {
+      it("is left out of the toast, and names the schedule", () => {
+        const key = scheduleKey("work");
+        expect(lastError(new Map([[key, apiError("config_invalid")]]))).toBeUndefined();
+        expect(savedScheduleId(key)).toBe("work");
+        expect(savedScheduleId(roomSetupKey("living"))).toBeUndefined();
       });
     });
   });

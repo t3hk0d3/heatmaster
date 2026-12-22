@@ -1,4 +1,13 @@
 import type { RoomView, StateView, SyncReason, SyncState } from "@heatmaster/core";
+import type { Translate } from "../i18n.ts";
+
+/** A valve that is not up to date, and why where the state names a reason. */
+export type WaitingValve = Readonly<{
+  valveId: string;
+  name: string;
+  sync: SyncState;
+  reason: SyncReason | undefined;
+}>;
 
 /**
  * Whether the valves of a schedule's rooms are up to date. `rooms` are all that use it; the counts
@@ -8,12 +17,7 @@ export type ScheduleSync = Readonly<{
   rooms: readonly RoomView[];
   valves: number;
   inSync: number;
-  waiting: readonly Readonly<{
-    valveId: string;
-    name: string;
-    sync: SyncState;
-    reason: SyncReason | undefined;
-  }>[];
+  waiting: readonly WaitingValve[];
   worst: SyncState | undefined;
 }>;
 
@@ -51,4 +55,9 @@ export function scheduleSync(state: StateView, scheduleId: string): ScheduleSync
     waiting,
     worst: SYNC_ORDER.find((sync) => valves.some((valve) => valve.sync === sync)),
   };
+}
+
+/** The valve's name and what it waits for. */
+export function waitingText({ name, sync, reason }: WaitingValve, t: Translate): string {
+  return `${name}: ${reason === undefined ? t(`sync.${sync}`) : t(`sync_reason.${reason}`)}`;
 }

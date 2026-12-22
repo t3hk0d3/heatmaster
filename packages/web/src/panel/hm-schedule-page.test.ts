@@ -1,0 +1,558 @@
+import type { RawSchedule } from "@heatmaster/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DICTIONARIES } from "../i18n.ts";
+import { fail, houseHoldView, roomView, seasonView, valveView } from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { unmountPanels } from "../../test/panel.ts";
+import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
+import type { ScheduleHouse } from "../../test/schedule-panel.ts";
+import { deepActive } from "./modal.ts";
+import { emit } from "./panel-events.ts";
+import type { PanelEvents } from "./panel-events.ts";
+import { weekOf } from "./week.ts";
+import type { DraftWeek } from "./week.ts";
+
+const en = DICTIONARIES.en;
+
+afterEach(unmountPanels);
+
+const COLD = [{ days: "all", temperature: { "00:00": "comfort" } }] as const;
+const MILD = [{ days: "all", temperature: { "00:00": "eco" } }] as const;
+const OWN_WINTER: RawSchedule = { ...WORK, seasons: { winter: COLD } };
+
+type EditorEvent = "hm-edit-week" | "hm-select-point" | "hm-show-advanced" | "hm-invalid-text";
+
+/** The panel on the page, with a plain element in the editor's place that reports as one does. */
+async function open(house: ScheduleHouse = {}) {
+  const panel = await mountSchedulePanel(house);
+  const editor = document.createElement("div");
+  panel.page().renderRoot.append(editor);
+  return {
+    ...panel,
+    report: async <K extends EditorEvent>(name: K, detail: PanelEvents[K]) => {
+      emit(editor, name, detail);
+      await settled(panel.app);
+    },
+  };
+}
+
+const shownWeek = (page: HTMLElement): DraftWeek =>
+  (find(page, "hm-mini-week.week") as HTMLElementTagNameMap["hm-mini-week"]).week;
+const saveButton = (page: HTMLElement) => find(page, ".bar .save") as HTMLButtonElement;
+const seasonButton = (season: string): string => `.week-for button[data-week="${season}"]`;
+const pressed = (page: HTMLElement, selector: string) =>
+  find(page, selector).getAttribute("aria-pressed");
+
+describe("hm-schedule-page", () => {
+  describe("render", () => {
+    describe("With a family member", () => {
+      it("shows the weeks locked and never asks for the config", async () => {
+        const { page, client, click } = await open({
+          me: { role: "family" },
+          schedules: [OWN_WINTER],
+        });
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(page().editor?.locked).toBe(true);
+        await click(seasonButton("winter"));
+        expect(shownWeek(page())).toEqual(weekOf(COLD));
+        expect(page().editor?.locked).toBe(true);
+        expect((find(page(), "select.season") as HTMLSelectElement).disabled).toBe(true);
+        expect(maybe(page(), "button.copy")).toBeUndefined();
+        expect(deepText(find(page(), ".lock-hint"))).toBe(en["panel.locked"]);
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With an admin", () => {
+      it("names the schedule, how many rooms use it and the preset temperatures", async () => {
+        const { page } = await open();
+        expect(deepText(find(page(), "h2[data-page-title]"))).toBe("Work");
+        expect(find(page(), "a.back").getAttribute("href")).toBe("#/schedules");
+        const text = deepText(find(page(), ".head"));
+        expect(text).toContain("Used by rooms: 2");
+        expect(text).toContain("Comfort 20.0 °C");
+        expect(text).toContain("Eco 17.0 °C");
+        expect(text).toContain("Frost 7.0 °C");
+        expect(text).not.toContain("Boost");
+      });
+    });
+
+    describe("With Boost in a week", () => {
+      it("names its temperature too", async () => {
+        const boosted: RawSchedule = {
+          ...WORK,
+          seasons: { winter: [{ days: "all", temperature: { "00:00": "boost" } }] },
+        };
+        const { page } = await open({ schedules: [boosted] });
+        expect(deepText(find(page(), ".head"))).toContain("Boost 24.0 °C");
+      });
+    });
+
+    describe("With a room that has its own Comfort 21", () => {
+      it("names the room and 21 °C", async () => {
+        const { page } = await open({
+          state: {
+            rooms: [
+              roomView({
+                name: "Bath",
+                scheduleId: "work",
+                presets: { comfort: 21, eco: 17, frost: 7, boost: 24 },
+              }),
+              roomView({
+                roomId: "hall",
+                name: "Hall",
+                scheduleId: "work",
+                presets: { comfort: 20, eco: 17, frost: 7, boost: 24 },
+              }),
+            ],
+          },
+        });
+        const lines = findAll(page(), ".own-presets").map(deepText);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toContain("Bath");
+        expect(lines[0]).toContain("Comfort 21.0 °C");
+        expect(lines[0]).not.toContain("Eco");
+      });
+    });
+
+    describe("With Winter in force and an own Winter week", () => {
+      it("says that the Winter week is in force", async () => {
+        const { page } = await open({ schedules: [OWN_WINTER] });
+        expect(deepText(find(page(), ".in-force"))).toBe("The Winter week is in force");
+      });
+
+      it("goes by the saved schedule, not by the draft", async () => {
+        const { page, click, choose } = await open({ schedules: [OWN_WINTER] });
+        await click(seasonButton("winter"));
+        await choose("select.season", "off");
+        expect(deepText(find(page(), ".in-force"))).toBe("The Winter week is in force");
+      });
+    });
+
+    describe("With Away in force for its rooms, and with an unknown season", () => {
+      it("names Away instead of a week, and leaves the line out", async () => {
+        const rooms = [roomView({ scheduleId: "work", house: houseHoldView({ mode: "away" }) })];
+        const { page, arrive } = await open({ state: { rooms } });
+        expect(deepText(find(page(), ".in-force"))).toBe("No week is in force: Away");
+        await arrive({ season: undefined } as never);
+        expect(maybe(page(), ".in-force")).toBeUndefined();
+      });
+    });
+
+    describe("With a free temperature in a week", () => {
+      it("opens in Advanced, and a later state does not change the view", async () => {
+        const free: RawSchedule = {
+          ...WORK,
+          week: [{ days: "all", temperature: { "00:00": 18.5 } }],
+        };
+        const { page, elsewhere, arrive } = await open({ schedules: [free] });
+        expect(pressed(page(), 'button[data-view="advanced"]')).toBe("true");
+        elsewhere(WORK);
+        await arrive();
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(pressed(page(), 'button[data-view="advanced"]')).toBe("true");
+      });
+    });
+
+    describe("With a refusal left from an earlier visit", () => {
+      it("dismisses it", async () => {
+        const { app, page, client, click, choose, hash } = await open();
+        client.apply.mockResolvedValue(
+          fail("config_invalid", {
+            issues: [{ path: "schedules[0].seasons.winter", code: "invalid", message: "no" }],
+          }),
+        );
+        await click(seasonButton("winter"));
+        await choose("select.season", "off");
+        await click(".bar .save");
+        expect(maybe(page(), ".field-error")).toBeDefined();
+        hash.set("#/schedules");
+        await settled(app);
+        hash.set("#/schedules/work");
+        await settled(app);
+        expect(page().error).toBeUndefined();
+        expect(maybe(page(), ".form-error")).toBeUndefined();
+      });
+    });
+
+    describe("With a save refused only after the page was left and opened again", () => {
+      it("dismisses the refusal, and shows no raw paths", async () => {
+        const { app, page, client, click, choose, hash } = await open();
+        let refuse: () => void = () => undefined;
+        client.apply.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              refuse = () => {
+                resolve(
+                  fail("config_invalid", {
+                    issues: [{ path: "schedules[0].week", code: "invalid", message: "no" }],
+                  }),
+                );
+              };
+            }),
+        );
+        await click(seasonButton("winter"));
+        await choose("select.season", "off");
+        await click(".bar .save");
+        hash.set("#/schedules");
+        await settled(app);
+        hash.set("#/schedules/work");
+        await settled(app);
+        refuse();
+        await settled(app);
+        expect(page().error).toBeUndefined();
+        expect(deepText(page())).not.toContain("schedules[");
+      });
+    });
+
+    describe("With the address of another schedule", () => {
+      it("starts afresh with that one", async () => {
+        const other: RawSchedule = {
+          id: "bath",
+          name: "Bath plan",
+          week: [{ days: "all", temperature: { "00:00": 22.5 } }],
+        };
+        const { app, page, click, report, hash } = await open({ schedules: [WORK, other] });
+        await click(seasonButton("winter"));
+        await report("hm-invalid-text", { reason: "not a time" });
+        hash.set("#/schedules/bath");
+        await settled(app);
+        expect(shownWeek(page())).toEqual(weekOf(other.week));
+        expect(pressed(page(), seasonButton("default"))).toBe("true");
+        expect(pressed(page(), 'button[data-view="advanced"]')).toBe("true");
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("Week for", () => {
+    describe("With Winter chosen and no own week", () => {
+      it("shows the default week, locked, and the choice for Winter", async () => {
+        const { page, click } = await open();
+        await click(seasonButton("winter"));
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(page().editor?.locked).toBe(true);
+        expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("default");
+        expect(deepText(find(page(), ".season"))).toContain("In Winter");
+      });
+
+      it("takes no change of the week from an editor", async () => {
+        const { page, click, report } = await open();
+        await click(seasonButton("winter"));
+        await report("hm-edit-week", { week: weekOf(COLD) });
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+    });
+
+    describe('With "Its own week" chosen', () => {
+      it("starts it as a copy of the default week", async () => {
+        const { page, click, choose, saved } = await open();
+        await click(seasonButton("winter"));
+        await choose("select.season", "week");
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(page().editor?.locked).toBe(false);
+        await click(".bar .save");
+        expect(saved()).toEqual({ ...WORK, seasons: { winter: WORK.week } });
+      });
+    });
+
+    describe('With "Heating off" chosen, then "Its own week" again', () => {
+      it("still has the week drawn before", async () => {
+        const { page, click, choose, report } = await open();
+        await click(seasonButton("winter"));
+        await choose("select.season", "week");
+        await report("hm-edit-week", { week: weekOf(COLD) });
+        await choose("select.season", "off");
+        expect(maybe(page(), "hm-mini-week.week")).toBeUndefined();
+        await choose("select.season", "week");
+        expect(shownWeek(page())).toEqual(weekOf(COLD));
+      });
+    });
+
+    describe('With "Copy from the default week" pressed', () => {
+      it("replaces the Winter week in the draft", async () => {
+        const { page, click, saved } = await open({ schedules: [OWN_WINTER] });
+        await click(seasonButton("winter"));
+        expect(shownWeek(page())).toEqual(weekOf(COLD));
+        await click("button.copy");
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(saved()).toEqual(OWN_WINTER);
+        expect(saveButton(page()).disabled).toBe(false);
+      });
+    });
+
+    describe("With a week for Summer", () => {
+      it("says that its rooms will also heat in Summer", async () => {
+        const { page, click, choose } = await open();
+        await click(seasonButton("summer"));
+        expect(maybe(page(), ".summer-note")).toBeUndefined();
+        await choose("select.season", "week");
+        expect(deepText(find(page(), ".summer-note"))).toBe(en["panel.schedule.summer_heats"]);
+      });
+    });
+  });
+
+  describe("the view", () => {
+    describe("With Advanced chosen, and with hm-show-advanced", () => {
+      it("shows Advanced for the same week and point, and keeps the draft", async () => {
+        const { page, click, report } = await open({ schedules: [OWN_WINTER] });
+        await click(seasonButton("winter"));
+        await report("hm-edit-week", { week: weekOf(WORK.week) });
+        await report("hm-select-point", { block: 0, point: 1 });
+        await click('button[data-view="advanced"]');
+        expect(pressed(page(), 'button[data-view="advanced"]')).toBe("true");
+        expect(page().editor).toMatchObject({ week: weekOf(WORK.week), block: 0, point: 1 });
+        await click('button[data-view="presets"]');
+        await report("hm-show-advanced", { block: 0, point: 2 });
+        expect(pressed(page(), 'button[data-view="advanced"]')).toBe("true");
+        expect(page().editor).toMatchObject({ week: weekOf(WORK.week), block: 0, point: 2 });
+        expect(pressed(page(), seasonButton("winter"))).toBe("true");
+      });
+    });
+
+    describe("With the selected point removed", () => {
+      it("selects the last one left", async () => {
+        const { page, report } = await open();
+        await report("hm-select-point", { block: 0, point: 2 });
+        await report("hm-edit-week", { week: weekOf(COLD) });
+        expect(page().editor).toMatchObject({ block: 0, point: 0 });
+      });
+    });
+  });
+
+  describe("invalid text (S15)", () => {
+    const REASON = "Type a time such as 06:30";
+
+    describe("With hm-invalid-text and no other change", () => {
+      it("keeps Save disabled with the reason, and leaving the page asks first", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, page, report, hash } = await open({ confirm });
+        await report("hm-invalid-text", { reason: REASON });
+        expect(saveButton(page()).disabled).toBe(true);
+        expect(deepText(find(page(), ".bar"))).toContain(REASON);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(hash.get()).toBe("#/schedules/work");
+      });
+    });
+
+    describe("With Discard", () => {
+      it("clears it in the editor", async () => {
+        const { page, report, click } = await open();
+        await report("hm-invalid-text", { reason: REASON });
+        const before = page().editor?.resets ?? 0;
+        await click(".bar .discard");
+        expect(page().editor?.resets).toBeGreaterThan(before);
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+    });
+
+    describe("With another point, view, week or season setting chosen", () => {
+      it("clears it in the editor and keeps the draft", async () => {
+        const { page, report, click, choose } = await open({ schedules: [OWN_WINTER] });
+        await report("hm-edit-week", { week: weekOf(MILD) });
+        const steps: readonly (() => Promise<void>)[] = [
+          () => click('button[data-view="advanced"]'),
+          () => click(seasonButton("winter")),
+          () => choose("select.season", "default"),
+          () => click(seasonButton("default")),
+        ];
+        for (const step of steps) {
+          await report("hm-invalid-text", { reason: REASON });
+          const before = page().editor?.resets ?? 0;
+          await step();
+          expect(page().editor?.resets).toBeGreaterThan(before);
+          expect(deepText(find(page(), ".bar"))).not.toContain(REASON);
+        }
+        await report("hm-edit-week", { week: weekOf(WORK.week) });
+        await report("hm-invalid-text", { reason: REASON });
+        await report("hm-select-point", { block: 0, point: 1 });
+        expect(deepText(find(page(), ".bar"))).not.toContain(REASON);
+      });
+    });
+
+    describe("With the selected point reported again", () => {
+      it("keeps the text", async () => {
+        const { page, report } = await open();
+        await report("hm-invalid-text", { reason: REASON });
+        await report("hm-select-point", { block: 0, point: 0 });
+        expect(deepText(find(page(), ".bar"))).toContain(REASON);
+      });
+    });
+  });
+
+  describe("save", () => {
+    describe("With two seasons changed", () => {
+      it("saves both in one apply", async () => {
+        const { client, click, choose, saved } = await open();
+        await click(seasonButton("winter"));
+        await choose("select.season", "week");
+        await click(seasonButton("autumn_spring"));
+        await choose("select.season", "off");
+        await click(".bar .save");
+        expect(client.apply).toHaveBeenCalledOnce();
+        expect(saved()?.seasons).toEqual({ winter: WORK.week, autumn_spring: "off" });
+      });
+    });
+
+    describe("With success", () => {
+      const changed = async (house: ScheduleHouse = {}) => {
+        const panel = await open(house);
+        await panel.click(seasonButton("winter"));
+        await panel.choose("select.season", "off");
+        await panel.click('button[data-view="advanced"]');
+        await panel.click(".bar .save");
+        return panel;
+      };
+      const waiting = [
+        valveView({ valveId: "a", name: "Bath valve", sync: "in_sync" }),
+        valveView({
+          valveId: "b",
+          name: "Hall valve",
+          sync: "pending",
+          syncReason: "valve_silent",
+        }),
+      ];
+
+      it("keeps the page and view, and shows the sync line once that revision arrives", async () => {
+        const { app, page, arrive } = await changed();
+        expect(pressed(page(), 'button[data-view="advanced"]')).toBe("true");
+        expect(pressed(page(), seasonButton("winter"))).toBe("true");
+        expect(maybe(page(), ".bar")).toBeUndefined();
+        expect(deepText(find(app, ".saved-region"))).toContain("Work");
+        await arrive({ revision: 3, valves: waiting });
+        expect(deepText(find(page(), ".after-save"))).not.toContain("Valves up to date");
+        await arrive({ valves: waiting });
+        const line = deepText(find(page(), ".after-save"));
+        expect(line).toContain("Valves up to date: 1 of 2");
+        expect(line).toContain("Hall valve: the valve is not responding");
+        await arrive();
+        expect(deepText(find(page(), ".after-save"))).toContain("Valves up to date: 2 of 2");
+      });
+
+      it("says that nothing was sent yet while writes are held", async () => {
+        const { page, arrive } = await changed({ state: { held: true } });
+        await arrive({ valves: waiting });
+        expect(deepText(find(page(), ".after-save"))).toContain(en["panel.saved.unsent"]);
+        await arrive({ valves: waiting, held: false });
+        expect(deepText(find(page(), ".after-save"))).not.toContain(en["panel.saved.unsent"]);
+      });
+
+      it("does not say so when writes are held only later", async () => {
+        const { page, arrive } = await changed();
+        await arrive({ valves: waiting });
+        await arrive({ valves: waiting, held: true });
+        expect(deepText(find(page(), ".after-save"))).not.toContain(en["panel.saved.unsent"]);
+      });
+    });
+
+    describe("With a refusal", () => {
+      it("shows each reason beside the part it names and keeps the draft", async () => {
+        const { app, page, client, click, choose } = await open();
+        client.apply.mockResolvedValue(
+          fail("config_invalid", {
+            issues: [
+              { path: "schedules[0].seasons.winter[0].days", code: "days_bad", message: "one" },
+              { path: "schedules[0].week[0].temperature", code: "time_bad", message: "two" },
+              { path: "schedules[0].child_lock", code: "lock_bad", message: "three" },
+            ],
+          }),
+        );
+        await click(seasonButton("winter"));
+        await choose("select.season", "week");
+        await click(".bar .save");
+        const part = (name: string) => deepText(find(page(), `.part[data-part="${name}"]`));
+        expect(part("winter")).toContain("days_bad");
+        expect(part("winter")).toContain("Winter");
+        expect(part("week")).toContain("time_bad");
+        expect(part("child_lock")).toContain("lock_bad");
+        expect(deepText(find(page(), ".bar"))).toContain(en["panel.schedule.refused"]);
+        expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("week");
+        expect(maybe(app, ".toast")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("live update (Review Focus 1)", () => {
+    describe("With a draft and a state message with a new revision", () => {
+      it("keeps the draft and the selection", async () => {
+        const { page, client, report, elsewhere, arrive } = await open();
+        await report("hm-edit-week", {
+          week: weekOf([{ days: "all", temperature: { "00:00": "comfort", "12:00": "eco" } }]),
+        });
+        await report("hm-select-point", { block: 0, point: 1 });
+        const before = page().editor;
+        elsewhere({ ...WORK, week: MILD });
+        await arrive();
+        expect(page().editor).toEqual(before);
+        expect(client.config).toHaveBeenCalledOnce();
+      });
+    });
+  });
+
+  describe("conflict (Review Focus 2)", () => {
+    describe("With the same week changed elsewhere", () => {
+      const conflicted = async () => {
+        const panel = await open({ schedules: [OWN_WINTER] });
+        await panel.click(seasonButton("winter"));
+        await panel.report("hm-edit-week", { week: weekOf(WORK.week) });
+        panel.elsewhere({ ...WORK, seasons: { winter: MILD } });
+        saveButton(panel.page()).focus();
+        await panel.click(".bar .save");
+        return panel;
+      };
+
+      it("shows their week as a mini week beside Use theirs and Keep mine", async () => {
+        const { page } = await conflicted();
+        const note = find(page(), '.part[data-part="winter"] .conflict');
+        const mini = find(page(), '.part[data-part="winter"] .conflict hm-mini-week');
+        expect((mini as HTMLElementTagNameMap["hm-mini-week"]).week).toEqual(weekOf(MILD));
+        expect(note.querySelector("button.use-theirs")).not.toBeNull();
+        expect(note.querySelector("button.keep-mine")).not.toBeNull();
+        expect(deepActive(document)?.className).toBe("use-theirs");
+      });
+
+      it("keeps the draft, and Save disabled, until one is chosen", async () => {
+        const { page, click, saved } = await conflicted();
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(saveButton(page()).disabled).toBe(true);
+        await click("button.keep-mine");
+        expect(saveButton(page()).disabled).toBe(false);
+        await click(".bar .save");
+        expect(saved()?.seasons).toEqual({ winter: WORK.week });
+      });
+
+      it("Use theirs puts their week in the form", async () => {
+        const { page, click } = await conflicted();
+        await click("button.use-theirs");
+        expect(shownWeek(page())).toEqual(weekOf(MILD));
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+    });
+
+    describe("With the season turned off elsewhere", () => {
+      it("says so in words", async () => {
+        const { page, click, report, elsewhere } = await open({ schedules: [OWN_WINTER] });
+        await click(seasonButton("winter"));
+        await report("hm-edit-week", { week: weekOf(WORK.week) });
+        elsewhere({ ...WORK, seasons: { winter: "off" } });
+        await click(".bar .save");
+        const note = find(page(), '.part[data-part="winter"] .conflict');
+        expect(deepText(note)).toContain(en["panel.schedule.season.off"]);
+        expect(note.querySelector("hm-mini-week")).toBeNull();
+      });
+    });
+  });
+
+  describe("With Autumn/Spring and an outdoor source", () => {
+    it("says in the year that it heats only when it is cold outside", async () => {
+      const outdoor = { ...seasonView().outdoor, source: "ha:sensor.outdoor" };
+      const { page } = await open({ state: { season: seasonView({ outdoor }) } });
+      expect(deepText(find(page(), "hm-schedule-year"))).toContain(
+        en["panel.schedule.year.when_cold"],
+      );
+    });
+  });
+});
