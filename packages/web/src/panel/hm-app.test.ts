@@ -498,6 +498,17 @@ describe("hm-app", () => {
     });
   });
 
+  describe("a schedule's address with an unreadable config", () => {
+    it("shows the list without a not-found note", async () => {
+      const { app } = await setup({
+        state: stateView({ configState: "unreadable" }),
+        hash: "#/schedules/work",
+      });
+      expect(maybe(app, "hm-schedules")).toBeDefined();
+      expect(maybe(app, ".not-found")).toBeUndefined();
+    });
+  });
+
   describe("open room", () => {
     describe("On a room card", () => {
       it("shows the room page for that room", async () => {

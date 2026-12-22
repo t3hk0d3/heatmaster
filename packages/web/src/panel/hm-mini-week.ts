@@ -4,15 +4,8 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import { base } from "./theme.ts";
-import { daysText, slots } from "./week.ts";
+import { DAY_MINUTES, daysText, slots, timeText } from "./week.ts";
 import type { DraftBlock, DraftPoint, DraftWeek } from "./week.ts";
-
-const DAY_MINUTES = 24 * 60;
-
-function timeText(minute: number): string {
-  const two = (n: number): string => String(n).padStart(2, "0");
-  return `${two(Math.floor(minute / 60))}:${two(minute % 60)}`;
-}
 
 /** A week in small: a bar per day group, and the same in words for a screen reader. */
 export class HmMiniWeek extends LitElement {

@@ -117,6 +117,25 @@ describe("hm-schedules", () => {
       });
     });
 
+    describe("With rooms that have no managed valve", () => {
+      it("says that there are no managed valves", async () => {
+        const state = stateView({
+          ...house,
+          rooms: [roomView({ roomId: "a", scheduleId: "work", managed: false, valveIds: ["v"] })],
+        });
+        const { list } = await mount(state);
+        expect(deepText(find(list, `${row("work")} .sync`))).toBe(en["panel.schedules.no_valves"]);
+      });
+    });
+
+    describe("With a long sync text", () => {
+      it("lets its chip wrap inside the column", async () => {
+        const { list } = await mount();
+        const chip = find(list, `${row("work")} .sync .chip`);
+        expect(getComputedStyle(chip).whiteSpace).toBe("normal");
+      });
+    });
+
     describe("With no schedule", () => {
       it("says that rooms are not managed until there is one", async () => {
         const { list } = await mount(stateView({ configState: "empty" }));
@@ -141,6 +160,53 @@ describe("hm-schedules", () => {
         expect(deepText(find(list, `${row("work")} .sync`))).toContain(
           "Актуальных клапанов: 0 из 1",
         );
+      });
+    });
+  });
+
+  describe("the counts line", () => {
+    const counted = stateView({
+      ...house,
+      rooms: [
+        ...house.rooms,
+        roomView({ roomId: "d", scheduleId: "home", managed: false }),
+        roomView({ roomId: "e" }),
+      ],
+    });
+    const line = (list: HTMLElement) => deepText(find(list, ".counts"));
+
+    describe("With schedules and rooms", () => {
+      it("counts the schedules and the managed rooms that follow one, and names the default", async () => {
+        const { list } = await mount(counted);
+        expect(line(list)).toBe("Schedules: 3 · Rooms: 3 · default: Home");
+      });
+    });
+
+    describe("With a family member", () => {
+      it("shows the same line", async () => {
+        const { list } = await mount(counted, { role: "family" });
+        expect(line(list)).toBe("Schedules: 3 · Rooms: 3 · default: Home");
+      });
+    });
+
+    describe("With no default schedule", () => {
+      it("leaves the default out", async () => {
+        const { list } = await mount(stateView({ configState: "empty" }));
+        expect(line(list)).toBe("Schedules: 0 · Rooms: 0");
+      });
+    });
+
+    describe("With Russian", () => {
+      it("writes each count after its noun", async () => {
+        const { list } = await mount(counted, admin, "ru");
+        expect(line(list)).toBe("Расписаний: 3 · Комнат: 3 · по умолчанию: Home");
+      });
+    });
+
+    describe("With an unreadable config", () => {
+      it("shows no line", async () => {
+        const { list } = await mount(stateView({ configState: "unreadable" }));
+        expect(maybe(list, ".counts")).toBeUndefined();
       });
     });
   });

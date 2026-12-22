@@ -57,6 +57,10 @@ export class HmSchedules extends LitElement {
       .toolbar > :last-child:not(h2) {
         margin-left: auto;
       }
+      .counts {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
       h2 {
         font-size: var(--hm-font-size);
         font-weight: 500;
@@ -97,6 +101,15 @@ export class HmSchedules extends LitElement {
         align-items: center;
         flex-wrap: wrap;
         gap: var(--hm-space-2);
+      }
+      .schedule > * {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      /* A column is narrower than the longest sync text in some widths and languages. */
+      .sync .chip {
+        display: inline-block;
+        white-space: normal;
       }
       .waiting {
         display: block;
@@ -142,7 +155,8 @@ export class HmSchedules extends LitElement {
       .menu .why {
         padding: 0 var(--hm-space-4) var(--hm-space-1);
       }
-      @media (max-width: 600px) {
+      /* Cards a little past the phone: below this the columns are too narrow to read. */
+      @media (max-width: 700px) {
         .head {
           display: none;
         }
@@ -333,6 +347,21 @@ export class HmSchedules extends LitElement {
     </li>`;
   }
 
+  /** How many schedules there are and how many rooms follow one, with the default's name. */
+  private counts(state: StateView, t: Translate): string {
+    const rooms = state.rooms.filter((room) => room.managed && room.scheduleId !== undefined);
+    const byDefault = state.schedules.find((s) => s.id === state.defaultScheduleId);
+    return [
+      t("panel.schedules.count", { n: state.schedules.length }),
+      t("panel.schedules.count_rooms", { n: rooms.length }),
+      byDefault === undefined
+        ? undefined
+        : t("panel.schedules.count_default", { name: byDefault.name }),
+    ]
+      .filter((part) => part !== undefined)
+      .join(" · ");
+  }
+
   private list(state: StateView, t: Translate): TemplateResult {
     if (state.schedules.length === 0) {
       return html`<p class="note empty">${t("panel.schedules.empty")}</p>`;
@@ -360,6 +389,7 @@ export class HmSchedules extends LitElement {
     const unreadable = state.configState === "unreadable";
     return html`<div class="toolbar">
         <h2 data-page-title tabindex="-1">${t("panel.schedules.title")}</h2>
+        ${unreadable ? nothing : html`<span class="counts muted">${this.counts(state, t)}</span>`}
         ${
           this.me.role !== "admin"
             ? html`<span class="lock-hint muted">${LOCK_ICON}${t("panel.admins_only")}</span>`

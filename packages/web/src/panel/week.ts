@@ -19,7 +19,7 @@ export type Slot = Readonly<{ point: number; from: number; to: number }>;
 
 type PointValue = Pick<DraftPoint, "preset" | "temperature">;
 
-const DAY_MINUTES = 24 * 60;
+export const DAY_MINUTES = 24 * 60;
 
 // The page may import only types from the core, so its lists and limits are repeated here.
 const WEEKDAY_TEXTS: Readonly<Record<Weekday, TextKey>> = {
@@ -51,7 +51,8 @@ function minuteOf(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 }
 
-function timeText(minute: number): string {
+/** A minute of the day as `HH:MM`. */
+export function timeText(minute: number): string {
   const two = (n: number): string => String(n).padStart(2, "0");
   return `${two(Math.floor(minute / 60))}:${two(minute % 60)}`;
 }
