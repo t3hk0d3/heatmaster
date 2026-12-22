@@ -339,8 +339,8 @@ export class HmQuickChange extends LitElement {
     if (!this.busy) emit(this, "hm-resume-room", { roomId: room.roomId });
   }
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (this.busy) return;
     emit(this, "hm-close-quick-change", {});
   };
 

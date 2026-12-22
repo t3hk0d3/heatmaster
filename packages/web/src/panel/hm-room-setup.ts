@@ -25,6 +25,7 @@ import "./hm-entity-picker.ts";
 import "./hm-room-contacts.ts";
 import "./hm-room-sensors.ts";
 import { LOCK_ICON } from "./icons.ts";
+import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { entityListKey, roomSetupKey } from "./store.ts";
 import type { Loaded } from "./store.ts";
@@ -218,6 +219,8 @@ export class HmRoomSetup extends LitElement {
   private reading = false;
   /** The last draft state told to `hm-app`. */
   private reported = false;
+  /** Whether the last render had the bar: its buttons lose the focus when it goes. */
+  private barShown = false;
   private top: HTMLElement | undefined = undefined;
 
   constructor() {
@@ -272,6 +275,11 @@ export class HmRoomSetup extends LitElement {
 
   protected override updated(): void {
     this.report(this.me.role === "admin" && this.dirty());
+    const barShown = this.renderRoot.querySelector(".bar") !== null;
+    if (this.barShown && !barShown) {
+      takeLostFocus(this.renderRoot.querySelector<HTMLElement>(".setup h3"));
+    }
+    this.barShown = barShown;
   }
 
   /** Tells `hm-app` when the form gets its first change and when it holds none any more. */
@@ -305,18 +313,36 @@ export class HmRoomSetup extends LitElement {
       this.outcome = undefined;
       this.picker = undefined;
     }
+    if (this.base === undefined && this.loadError === undefined) {
+      if (this.me.role === "admin" && !this.reading && !this.busy) this.load();
+    } else if (changed.has("state")) {
+      this.follow();
+    }
+  }
+
+  /** Reads the config again when the state names another revision and no draft is in the way. */
+  private follow(): void {
     if (this.me.role !== "admin" || this.reading || this.busy) return;
     const revision = this.state?.revision;
-    if (this.base === undefined && this.loadError === undefined) this.load();
-    else if (
-      changed.has("state") &&
-      this.base !== undefined &&
-      revision !== undefined &&
-      revision !== this.base.revision &&
-      this.draft === undefined
-    ) {
-      this.load();
-    }
+    if (this.base === undefined || revision === undefined || this.draft !== undefined) return;
+    if (revision !== this.base.revision) this.load();
+  }
+
+  /**
+   * Lets go of a draft that changes nothing, so that the form follows the configuration again. Not
+   * while a text is typed: `24.` equals a saved 24, and the input would be rewritten.
+   */
+  private readonly settleDraft = (): void => {
+    if (this.draft === undefined || this.busy || this.dirty()) return;
+    this.draft = undefined;
+    this.follow();
+  };
+
+  /** A refusal is of the form as it was sent, not as it is now. */
+  private dismissRefusal(): void {
+    const roomId = this.room?.roomId;
+    if (this.error === undefined || roomId === undefined) return;
+    emit(this, "hm-dismiss-error", { key: roomSetupKey(roomId) });
   }
 
   /**
@@ -344,11 +370,14 @@ export class HmRoomSetup extends LitElement {
     });
   }
 
-  private edit(fields: Partial<RoomForm>): void {
+  /** Changes the form; `typing`: by a text that may be half typed. */
+  private edit(fields: Partial<RoomForm>, typing = false): void {
     const form = this.draft ?? this.baseline();
     if (form === undefined) return;
     this.draft = { ...form, ...fields };
     this.outcome = undefined;
+    this.dismissRefusal();
+    if (!typing) this.settleDraft();
   }
 
   private pick(entityId: string): void {
@@ -395,12 +424,15 @@ export class HmRoomSetup extends LitElement {
   private readonly discard = (): void => {
     this.draft = undefined;
     this.outcome = undefined;
+    this.dismissRefusal();
+    this.follow();
   };
 
   private readonly onText =
     (field: "minC" | "maxC") =>
     (event: Event): void => {
-      if (event.target instanceof HTMLInputElement) this.edit({ [field]: event.target.value });
+      if (event.target instanceof HTMLInputElement)
+        this.edit({ [field]: event.target.value }, true);
     };
 
   private readonly onSelect =
@@ -468,6 +500,7 @@ export class HmRoomSetup extends LitElement {
           .value=${live(min)}
           ?disabled=${locked}
           @input=${this.onText("minC")}
+          @blur=${this.settleDraft}
         />
         ${t("panel.setup.to")}
         <input
@@ -478,6 +511,7 @@ export class HmRoomSetup extends LitElement {
           .value=${live(max)}
           ?disabled=${locked}
           @input=${this.onText("maxC")}
+          @blur=${this.settleDraft}
         />
         °C
       </span>
@@ -573,8 +607,9 @@ export class HmRoomSetup extends LitElement {
                   ?disabled=${locked}
                   @input=${(event: Event) => {
                     if (!(event.target instanceof HTMLInputElement)) return;
-                    this.edit({ presets: { ...form.presets, [name]: event.target.value } });
+                    this.edit({ presets: { ...form.presets, [name]: event.target.value } }, true);
                   }}
+                  @blur=${this.settleDraft}
                 />
               </label>`,
           )}
@@ -716,7 +751,7 @@ export class HmRoomSetup extends LitElement {
       }
       ${this.fieldError(placed, "contacts")}
       <section class="setup">
-        <h3>
+        <h3 tabindex="-1">
           <span>${t("panel.setup.title")}</span>
           ${
             admin

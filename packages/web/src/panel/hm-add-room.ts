@@ -112,8 +112,9 @@ export class HmAddRoom extends LitElement {
     emit(this, "hm-add-room", { request });
   };
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (!this.busy) emit(this, "hm-close-dialog", {});
+    emit(this, "hm-close-dialog", {});
   };
 
   private readonly onArea = (event: Event): void => {

@@ -4,6 +4,7 @@ import { fail, houseView, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { deepActive } from "./modal.ts";
 import { ROOMS_VIEW_KEY } from "./store.ts";
 
 const en = DICTIONARIES.en;
@@ -122,6 +123,13 @@ describe("hm-rooms", () => {
     const save = (app: HTMLElement): HTMLButtonElement =>
       find(app, "hm-rooms", "button.mode-save") as HTMLButtonElement;
 
+    const plan = async (app: HTMLElement): Promise<void> => {
+      type(find(app, "hm-rooms", "input.vacation-from"), "2026-12-20T10:00");
+      type(find(app, "hm-rooms", "input.vacation-until"), "2026-12-27T16:00");
+      find(app, "hm-rooms", "button.vacation-set").click();
+      await settled(app);
+    };
+
     describe("choosing a mode", () => {
       it("marks it as chosen, sends nothing", async () => {
         const { app, press, sent } = await opened();
@@ -181,12 +189,6 @@ describe("hm-rooms", () => {
     });
 
     describe("planning a vacation", () => {
-      const plan = async (app: HTMLElement): Promise<void> => {
-        type(find(app, "hm-rooms", "input.vacation-from"), "2026-12-20T10:00");
-        type(find(app, "hm-rooms", "input.vacation-until"), "2026-12-27T16:00");
-        find(app, "hm-rooms", "button.vacation-set").click();
-        await settled(app);
-      };
       describe("Refused by the server", () => {
         it("the panel stays open, the dates stay, the reason is beside them", async () => {
           const { app, isOpen } = await opened({
@@ -217,6 +219,97 @@ describe("hm-rooms", () => {
           const clear = find(app, "hm-rooms", "button.vacation-clear") as HTMLButtonElement;
           expect(clear.disabled).toBe(true);
         });
+      });
+    });
+
+    describe("one part saved while the other holds a draft", () => {
+      const from = (app: HTMLElement): string =>
+        (find(app, "hm-rooms", "input.vacation-from") as HTMLInputElement).value;
+      const chosen = (app: HTMLElement) =>
+        findAll(app, "hm-rooms", '.modes button[aria-pressed="true"]').map((b) => b.dataset.mode);
+      it("a saved mode keeps the panel open with the typed dates", async () => {
+        const { app, client, press, isOpen } = await opened();
+        type(find(app, "hm-rooms", "input.vacation-from"), "2026-12-20T10:00");
+        await press('button[data-mode="vacation"]');
+        await press("button.mode-save");
+        expect(client.houseMode).toHaveBeenCalledOnce();
+        expect(isOpen()).toBe(true);
+        expect(from(app)).toBe("2026-12-20T10:00");
+        expect(chosen(app)).toEqual(["auto"]);
+      });
+      it("a saved vacation keeps the panel open with the chosen mode", async () => {
+        const { app, client, press, isOpen } = await opened();
+        await press('button[data-mode="away"]');
+        await plan(app);
+        expect(client.setVacation).toHaveBeenCalledOnce();
+        expect(isOpen()).toBe(true);
+        expect(chosen(app)).toEqual(["away"]);
+        await press("button.mode-save");
+        expect(isOpen()).toBe(false);
+      });
+      it("a cleared vacation empties the dates and keeps the chosen mode", async () => {
+        const planned = { from: Date.UTC(2026, 11, 20, 9), until: Date.UTC(2026, 11, 27, 15) };
+        const { app, press, isOpen } = await opened({
+          state: { ...rooms, houseMode: houseView({ planned }) },
+        });
+        expect(from(app)).toBe("2026-12-20T10:00");
+        await press('button[data-mode="away"]');
+        await press("button.vacation-clear");
+        expect(isOpen()).toBe(true);
+        expect(from(app)).toBe("");
+        expect(chosen(app)).toEqual(["away"]);
+      });
+    });
+
+    describe("opened again", () => {
+      it("shows the mode in force, not the one chosen and left", async () => {
+        const { app, press } = await opened();
+        await press('button[data-mode="away"]');
+        await press("button.house-mode");
+        await press("button.house-mode");
+        const pressed = findAll(app, "hm-rooms", '.modes button[aria-pressed="true"]');
+        expect(pressed.map((button) => button.dataset.mode)).toEqual(["auto"]);
+      });
+    });
+
+    describe("leaving the Rooms tab", () => {
+      it("closes the panel", async () => {
+        const { app, hash, isOpen } = await opened();
+        hash.set("#/rooms/living");
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(isOpen()).toBe(false);
+      });
+    });
+
+    describe("closed by a save", () => {
+      it("the focus goes to Set house mode", async () => {
+        const { app, press } = await opened();
+        await press('button[data-mode="away"]');
+        save(app).focus();
+        await press("button.mode-save");
+        expect(deepActive(document)).toBe(find(app, "hm-rooms", "button.house-mode"));
+      });
+      it("showing the tab, even after a save, takes no focus", async () => {
+        const { app, hash, press } = await opened();
+        await press('button[data-mode="away"]');
+        await press("button.mode-save");
+        (document.activeElement as HTMLElement | null)?.blur();
+        find(app, "hm-rooms", "button.house-mode").blur();
+        hash.set("#/rooms/living");
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(deepActive(document)).toBeUndefined();
+      });
+      it("a control focused meanwhile keeps the focus", async () => {
+        const { app, press } = await opened();
+        await press('button[data-mode="away"]');
+        const tiles = find(app, "hm-rooms", 'button[data-view="tiles"]');
+        tiles.focus();
+        await press("button.mode-save");
+        expect(deepActive(document)).toBe(tiles);
       });
     });
 

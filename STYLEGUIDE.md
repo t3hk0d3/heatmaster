@@ -199,13 +199,16 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   left out of the toast.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
-  adds that nothing was sent yet while writes are held or the valves cannot be reached.
+  adds that nothing was sent yet while writes are held or the valves cannot be reached. A refusal
+  takes an earlier notice away.
 - A change to the whole house is never one tap: it is chosen and then saved, or it asks first
   through `PanelHost.confirm`.
 - A dialog is a native `<dialog>` that its element renders only while it is open, driven by
   `Modal` and framed by `modalStyles` (`modal.ts`): modal, focus on its heading, closed by Escape,
   and by a tap outside only while nothing was changed in it. Nothing closes it while its call is in
-  flight. The focus goes back to its opener, or to the heading marked `data-page-title`.
+  flight. The focus goes back to its opener, or to the heading marked `data-page-title`. `hm-app`
+  closes a dialog when the route changes or its room is gone, so none opens by itself later.
+- A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
 - An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks.
 - A text says only what the state view holds. What the room or house is doing comes from
   `room-line.ts` and `sending.ts`; an unknown value is left out, never guessed.

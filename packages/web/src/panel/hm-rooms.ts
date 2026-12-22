@@ -10,9 +10,11 @@ import { errorText } from "../render.ts";
 import "./hm-room-card.ts";
 import "./hm-room-tile.ts";
 import { LOCK_ICON } from "./icons.ts";
+import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { RoomBadge } from "./room-line.ts";
 import { houseChoiceText } from "./saved-text.ts";
+import type { Saved } from "./saved-text.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
 import { badges, base } from "./theme.ts";
 
@@ -36,12 +38,15 @@ const LEGEND: readonly RoomBadge[] = [
 /** The vacation fields as typed (`datetime-local` values in the house zone). */
 type VacationDraft = Readonly<{ from: string; until: string }>;
 
+const NO_VACATION: VacationDraft = { from: "", until: "" };
+
 /**
  * The Rooms tab: a toolbar with Set house mode (everyone) and the cards or tiles switch, the rooms
  * in the chosen view, and Add room (admins; shown locked to a family member). Set house mode
  * offers Auto, Home, Away and Vacation, sent by its Save, and apart from them the planned vacation
- * range. The chosen mode and the range fields are a draft, reset only when the panel opens; a
- * refusal keeps the panel open and is shown beside its fields.
+ * range. The chosen mode and the range fields are two drafts, reset when the panel opens and when
+ * their own part is saved. An accepted call closes the panel unless the other part still holds a
+ * draft; a refusal keeps it open and is shown beside its fields.
  */
 export class HmRooms extends LitElement {
   static override properties = {
@@ -52,6 +57,7 @@ export class HmRooms extends LitElement {
     view: { attribute: false },
     houseOpen: { attribute: false },
     houseBusy: { attribute: false },
+    houseSaved: { attribute: false },
     errors: { attribute: false },
     picked: { state: true },
     draft: { state: true },
@@ -150,15 +156,21 @@ export class HmRooms extends LitElement {
   declare language: Language;
   declare nowMs: number;
   declare view: RoomsView;
-  /** Whether the house mode panel is open; `hm-app` opens it and closes it on success. */
+  /** Whether the house mode panel is open, kept by `hm-app`. */
   declare houseOpen: boolean;
   /** Whether one of the panel's calls is in flight: no other is sent and it cannot be closed. */
   declare houseBusy: boolean;
+  /** The panel's call accepted last, a new object for each; undefined: none was. */
+  declare houseSaved: Saved | undefined;
   /** The store's errors; the panel shows `house_mode` and `vacation` beside their fields. */
   declare errors: ReadonlyMap<ActionKey, ApiError>;
   /** The mode the person chose and did not save; undefined: none, so the one in force is shown. */
   declare picked: HouseChoice | undefined;
   declare draft: VacationDraft;
+  /** The range fields without a change: as filled in on opening, then as last sent and accepted. */
+  private kept: VacationDraft = NO_VACATION;
+  private sentMode: HouseChoice | undefined = undefined;
+  private sentRange: VacationDraft = NO_VACATION;
   /** The range typed last could not be sent: a field is not a time, or it ends before it starts. */
   declare rangeInvalid: boolean;
 
@@ -171,9 +183,10 @@ export class HmRooms extends LitElement {
     this.view = "cards";
     this.houseOpen = false;
     this.houseBusy = false;
+    this.houseSaved = undefined;
     this.errors = new Map();
     this.picked = undefined;
-    this.draft = { from: "", until: "" };
+    this.draft = NO_VACATION;
     this.rangeInvalid = false;
   }
 
@@ -183,11 +196,46 @@ export class HmRooms extends LitElement {
       const zone = this.state?.timeZone ?? "UTC";
       this.draft =
         planned === undefined
-          ? { from: "", until: "" }
+          ? NO_VACATION
           : { from: toLocalField(planned.from, zone), until: toLocalField(planned.until, zone) };
+      this.kept = this.draft;
       this.rangeInvalid = false;
       this.picked = undefined;
+    } else if (changed.has("houseSaved") && this.houseOpen) {
+      this.dropSaved();
     }
+  }
+
+  protected override updated(changed: PropertyValues<this>): void {
+    const saved = changed.has("houseSaved") && this.houseSaved !== undefined && this.houseOpen;
+    if (saved && !this.holdsDraft) emit(this, "hm-close-house-panel", {});
+    // Only what this element saw close or saved: showing the tab takes no focus.
+    if (saved || (changed.get("houseOpen") === true && !this.houseOpen)) {
+      takeLostFocus(this.renderRoot.querySelector<HTMLElement>("button.house-mode"));
+    }
+  }
+
+  /** The part the server accepted holds no draft any more, unless it was changed meanwhile. */
+  private dropSaved(): void {
+    const kind = this.houseSaved?.kind;
+    if (kind === "house_mode") {
+      if (this.picked === this.sentMode) this.picked = undefined;
+    } else if (kind === "vacation") {
+      this.kept = this.sentRange;
+    } else if (kind === "vacation_cleared") {
+      this.kept = NO_VACATION;
+      this.draft = NO_VACATION;
+      this.rangeInvalid = false;
+    }
+  }
+
+  private get holdsDraft(): boolean {
+    const { from, until } = this.kept;
+    return (
+      (this.picked !== undefined && this.picked !== this.inForce) ||
+      this.draft.from !== from ||
+      this.draft.until !== until
+    );
   }
 
   private readonly toggleHouse = (): void => {
@@ -204,6 +252,7 @@ export class HmRooms extends LitElement {
   private readonly saveMode = (): void => {
     const mode = this.picked;
     if (this.houseBusy || mode === undefined || mode === this.inForce) return;
+    this.sentMode = mode;
     emit(this, "hm-set-house-mode", { mode });
   };
 
@@ -217,6 +266,7 @@ export class HmRooms extends LitElement {
       return;
     }
     this.rangeInvalid = false;
+    this.sentRange = this.draft;
     emit(this, "hm-set-vacation", { from, until });
   };
 

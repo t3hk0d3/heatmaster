@@ -1,10 +1,11 @@
 import type { ConfigView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Result } from "../api.ts";
+import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import { configView, fail, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
+import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
@@ -257,6 +258,29 @@ describe("hm-app", () => {
       });
     });
 
+    describe("Release writes", () => {
+      it("adds it only while the valves cannot be reached, not for the state before it", async () => {
+        const held = await setup({ state: { ...house, held: true } });
+        await act(held.app, "hm-release-writes", {});
+        expect(shown(held.app)).not.toContain(en["panel.saved.unsent"]);
+        unmountPanels();
+        const down = await setup({ state: { ...house, held: true, links: { z2m: false } } });
+        await act(down.app, "hm-release-writes", {});
+        expect(shown(down.app)).toContain(en["panel.saved.unsent"]);
+      });
+    });
+
+    describe("Taken out of the page before that", () => {
+      it("no timer is left", async () => {
+        const { app } = await setup({ state: house });
+        vi.useFakeTimers();
+        await act(app, "hm-resume-room", { roomId: "living" });
+        expect(vi.getTimerCount()).toBe(1);
+        app.remove();
+        expect(vi.getTimerCount()).toBe(0);
+      });
+    });
+
     describe("Six seconds later", () => {
       it("the notice is gone", async () => {
         const { app } = await setup({ state: house });
@@ -299,6 +323,110 @@ describe("hm-app", () => {
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toBe("");
       expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+    });
+    it("the notice of an earlier action goes", async () => {
+      const { app } = await setup({
+        state: living,
+        client: {
+          resync: vi.fn(() => Promise.resolve(fail("network"))),
+          apply: vi.fn(() => Promise.resolve(fail("network"))),
+        },
+      });
+      const shown = (): string => deepText(find(app, ".saved-region"));
+      const stop = async (): Promise<void> => {
+        emit(app, "hm-stop-writing", {});
+        await settled(app);
+        expect(shown()).not.toBe("");
+      };
+      await stop();
+      emit(app, "hm-resync-room", { roomId: "living" });
+      await settled(app);
+      expect(shown()).toBe("");
+      await stop();
+      emit(app, "hm-save-config", {
+        key: roomSetupKey("living"),
+        base: { revision: 3, config: {} },
+        edit: { paths: [["rooms"]], change: (config) => config },
+        done: vi.fn(),
+      });
+      await settled(app);
+      expect(shown()).toBe("");
+    });
+    it("the house panel can be saved again, and closed", async () => {
+      const houseMode = vi
+        .fn<ApiClient["houseMode"]>()
+        .mockResolvedValueOnce(fail("network"))
+        .mockResolvedValue(ok(undefined));
+      const { app } = await setup({ state: living, client: { houseMode } });
+      const press = async (selector: string): Promise<void> => {
+        find(app, "hm-rooms", selector).click();
+        await settled(app);
+      };
+      await press("button.house-mode");
+      await press('button[data-mode="away"]');
+      await press("button.mode-save");
+      const toggle = find(app, "hm-rooms", "button.house-mode") as HTMLButtonElement;
+      expect(toggle.disabled).toBe(false);
+      await press("button.mode-save");
+      expect(houseMode).toHaveBeenCalledTimes(2);
+      expect(maybe(app, "hm-rooms", ".house")).toBeUndefined();
+    });
+  });
+
+  describe("an open sheet or dialog", () => {
+    const quick = ["hm-quick-change", "dialog"] as const;
+    const valve = ["hm-add-valve", "dialog"] as const;
+    const opened = async (client: PanelOptions["client"] = {}) => {
+      const panel = await setup({
+        me: { role: "admin" },
+        state: living,
+        hash: "#/rooms/living",
+        client: { config: vi.fn(() => Promise.resolve(ok(configView()))), ...client },
+      });
+      const open = async (name: "hm-quick-change" | "hm-open-add-valve"): Promise<void> => {
+        emit(panel.app, name, { roomId: "living" });
+        await settled(panel.app);
+      };
+      return { ...panel, open };
+    };
+    describe.each([
+      ["quick change", "hm-quick-change", quick],
+      ["Add valve", "hm-open-add-valve", valve],
+    ] as const)("%s", (_name, event, at) => {
+      it("does not come back with its room", async () => {
+        const { app, open, push } = await opened();
+        await open(event);
+        expect(maybe(app, ...at)).toBeDefined();
+        await push(stateView());
+        await push(living);
+        expect(maybe(app, ...at)).toBeUndefined();
+      });
+      it("closes when the route changes", async () => {
+        const { app, hash, open } = await opened();
+        await open(event);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(maybe(app, ...at)).toBeUndefined();
+      });
+    });
+    it("stays while its call is in flight, so that a refusal is seen", async () => {
+      let answer: (result: Result<void>) => void = () => undefined;
+      const { app, hash, open } = await opened({
+        override: vi.fn(
+          () =>
+            new Promise<Result<void>>((resolve) => {
+              answer = resolve;
+            }),
+        ),
+      });
+      await open("hm-quick-change");
+      find(app, "hm-quick-change", "button.save").click();
+      hash.set("#/rooms");
+      await settled(app);
+      expect(maybe(app, ...quick)).toBeDefined();
+      answer(fail("network"));
+      await settled(app);
+      expect(deepText(find(app, "hm-quick-change", ".error"))).toBe(en["error.network"]);
     });
   });
 
@@ -403,6 +531,13 @@ describe("hm-app", () => {
       it("does not", async () => {
         await setup({ state: living, hash: "#/rooms/living" });
         expect(unload().defaultPrevented).toBe(false);
+      });
+      it("nor once the panel is out of the page", async () => {
+        const { app } = await drafted(true);
+        const stopped = vi.spyOn(window, "removeEventListener");
+        app.remove();
+        expect(stopped.mock.calls.map(([type]) => type)).toContain("beforeunload");
+        stopped.mockRestore();
       });
     });
   });

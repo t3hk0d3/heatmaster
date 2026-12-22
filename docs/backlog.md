@@ -265,7 +265,7 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
   applies.
 - **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled.
 - **UX-20:** config refusals beside fields are untranslated codes, and an unmanaged room "does not exist".
-- **UX-21:** old refusals stay after Discard, the next edit or leaving the room.
+- **UX-21:** an old refusal stays after leaving the room; one beside a room choice stays until the next save.
 - **UX-24:** the house-wide child lock sits among one room's choices, and arrowing through a closed select can
   save several times.
 - **UX-25:** Add room and Add valve offer valves that must be refused, and do not say what adding one starts.
@@ -281,6 +281,8 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **UX-37:** empty house presets in room setup show no built-in value; "Limit" and "After a set time" do not say
   how long.
 - **UX-38:** "armed" and "dry run" in the heat sources block are jargon, and an unavailable source is not counted.
+- **Room gone with a draft:** when a room leaves the state its unsaved setup goes without a word; say that the
+  changes were dropped.
 - **UX-35, rest:** after Boost the length stays at 30 min when another preset is chosen.
 
 ## Docs

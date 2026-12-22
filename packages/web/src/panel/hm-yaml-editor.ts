@@ -185,8 +185,8 @@ export class HmYamlEditor extends LitElement {
     });
   }
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (this.busy) return;
     this.leave(() => {
       emit(this, "hm-close-editor", {});
     });

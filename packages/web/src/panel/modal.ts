@@ -38,6 +38,16 @@ function giveFocus(page: Document, target: HTMLElement | undefined): void {
 }
 
 /**
+ * Focuses `target` when the control that had the focus is gone or can no longer be used, so that a
+ * keyboard goes on from there; a control focused since keeps it. The page does not scroll.
+ */
+export function takeLostFocus(target: HTMLElement | null): void {
+  if (target === null) return;
+  const active = deepActive(target.ownerDocument);
+  if (active === undefined || active.matches(":disabled")) target.focus({ preventScroll: true });
+}
+
+/**
  * Makes the `<dialog>` its element renders a modal one, for as long as the element renders it:
  * opens it with `showModal()`, focuses its heading, closes it on Escape (or the browser's own
  * close request, such as Android's back gesture) and on a tap outside, and gives the focus back to

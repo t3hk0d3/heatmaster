@@ -157,6 +157,18 @@ describe("modal", () => {
     });
   });
 
+  describe("its element taken out of the page", () => {
+    it("the focus goes to the title of the page that follows", async () => {
+      const { host } = await opened();
+      const next = new HmTestModal();
+      document.body.append(next);
+      await settled(next);
+      host.remove();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(deepActive(document)).toBe(find(next, ".page"));
+    });
+  });
+
   describe("used by", () => {
     const state: StateView = stateView({
       rooms: [roomView({ roomId: "living", name: "Living room" })],
@@ -220,5 +232,104 @@ describe("modal", () => {
       expect(maybe(app, ...at, "dialog")).toBeUndefined();
       expect(deepActive(document)).toBe(name === "the YAML editor" ? gear : opener);
     });
+
+    const type = (selector: string, value: string) => (dialog: HTMLElement) => {
+      const field = find(dialog, selector) as HTMLInputElement;
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    };
+    const press = (selector: string) => (dialog: HTMLElement) => {
+      find(dialog, selector).click();
+    };
+    /** Each dialog's opener, a change in it, and what starts its call (the picker makes none). */
+    const guards: Readonly<
+      Record<
+        string,
+        Readonly<{
+          changes: readonly ((dialog: HTMLElement) => void)[];
+          call?: (dialog: HTMLElement) => void;
+        }>
+      >
+    > = {
+      "the quick change": { changes: [press(".raise")], call: press("button.save") },
+      "Add room": {
+        changes: [type("input.name", "Pantry"), press("input.valve")],
+        call: press("button.add"),
+      },
+      "Add valve": { changes: [press("input.valve")], call: press("button.add") },
+      "the entity picker": { changes: [type("input", "book")] },
+      "the YAML editor": {
+        changes: [type("textarea", "version: 1")],
+        call: press("button.preview"),
+      },
+    };
+    const never = () => new Promise<never>(() => undefined);
+    const openDialog = async (
+      name: string,
+      hash: string,
+      from: readonly string[],
+      at: readonly string[],
+    ) => {
+      const { app } = await mountTestPanel({
+        me: { role: "admin" },
+        state,
+        hash,
+        client: {
+          config,
+          override: vi.fn(never),
+          addRoom: vi.fn(never),
+          addValve: vi.fn(never),
+          preview: vi.fn(never),
+        },
+      });
+      if (name === "the YAML editor") {
+        find(app, "hm-header", "hm-admin-menu", ".gear").click();
+        await settled(app);
+      }
+      find(app, ...from).click();
+      await settled(app);
+      const dialog = (): HTMLElement | undefined => maybe(app, ...at, "dialog");
+      return { app, dialog, owner: find(app, ...at) };
+    };
+
+    it.each(dialogs)("%s: a tap outside closes it only unchanged", async (name, hash, from, at) => {
+      const { app, dialog, owner } = await openDialog(name, hash, from, at);
+      dialog()?.click();
+      await settled(app);
+      expect(dialog()).toBeUndefined();
+      unmountPanels();
+      const again = await openDialog(name, hash, from, at);
+      expect(again.owner).not.toBe(owner);
+      for (const change of guards[name]?.changes ?? []) {
+        change(again.owner);
+        await settled(again.app);
+      }
+      again.dialog()?.click();
+      await settled(again.app);
+      expect(again.dialog()).toBeDefined();
+    });
+
+    it.each(dialogs.filter(([name]) => guards[name]?.call !== undefined))(
+      "%s: a call in flight keeps it open",
+      async (name, hash, from, at) => {
+        const { app, dialog, owner } = await openDialog(name, hash, from, at);
+        for (const act of [...(guards[name]?.changes ?? []), guards[name]?.call]) {
+          act?.(owner);
+          await settled(app);
+        }
+        expect((find(owner, "button.close") as HTMLButtonElement).disabled).toBe(true);
+        // The dialog itself does not ask: hm-app would refuse as well, and the editor would question.
+        const asked = vi.fn();
+        for (const event of ["hm-close-quick-change", "hm-close-dialog", "hm-confirm"] as const) {
+          app.addEventListener(event, asked);
+        }
+        dialog()?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+        );
+        await settled(app);
+        expect(asked).not.toHaveBeenCalled();
+        expect(dialog()).toBeDefined();
+      },
+    );
   });
 });

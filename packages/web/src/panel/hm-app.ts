@@ -76,6 +76,7 @@ export class HmApp extends LitElement {
     dialogBusy: { state: true },
     houseOpen: { state: true },
     houseBusy: { state: true },
+    houseSaved: { state: true },
     drafted: { state: true },
     saved: { state: true },
   };
@@ -177,6 +178,8 @@ export class HmApp extends LitElement {
   declare houseOpen: boolean;
   /** Whether a call of the house mode panel is in flight; another is not sent meanwhile. */
   declare houseBusy: boolean;
+  /** The house mode panel's call accepted last; the panel then closes or keeps its other draft. */
+  declare houseSaved: Saved | undefined;
   /** Whether the open room's setup holds changes not saved; leaving it then asks first. */
   declare drafted: boolean;
   /** The address of the shown route. */
@@ -197,6 +200,7 @@ export class HmApp extends LitElement {
     this.dialogBusy = false;
     this.houseOpen = false;
     this.houseBusy = false;
+    this.houseSaved = undefined;
     this.drafted = false;
     this.saved = undefined;
     this.addEventListener("hm-language", (event) => {
@@ -293,9 +297,8 @@ export class HmApp extends LitElement {
       void outcome.then((answer) => {
         done(answer);
         const roomId = setupRoomId(key);
-        if (answer.kind === "saved" && roomId !== undefined) {
-          this.announce({ kind: "room_setup", roomId });
-        }
+        if (answer.kind !== "saved") this.clearSaved();
+        else if (roomId !== undefined) this.announce({ kind: "room_setup", roomId });
       });
     });
     this.addEventListener("hm-draft-changed", (event) => {
@@ -350,6 +353,7 @@ export class HmApp extends LitElement {
     void this.act(saved, run).then((result) => {
       this.dialogBusy = false;
       if (result.ok && this.dialog === dialog) this.dialog = undefined;
+      this.closeOrphans();
     });
   }
 
@@ -363,7 +367,31 @@ export class HmApp extends LitElement {
     void this.act(saved, run).then((result) => {
       this.quickChangeBusy = false;
       if (result.ok && this.quickChange === roomId) this.quickChange = undefined;
+      this.closeOrphans();
     });
+  }
+
+  /**
+   * Closes the quick change and Add valve once the state no longer holds their room: kept, they
+   * would open by themselves when it returns. One with a call in flight waits for the answer.
+   */
+  private closeOrphans(): void {
+    const rooms = this.panel?.store.snapshot.state?.rooms;
+    if (rooms === undefined) return;
+    const gone = (roomId: string): boolean => !rooms.some((room) => room.roomId === roomId);
+    if (this.quickChange !== undefined && !this.quickChangeBusy && gone(this.quickChange)) {
+      this.quickChange = undefined;
+    }
+    const { dialog } = this;
+    if (dialog?.kind === "add_valve" && !this.dialogBusy && gone(dialog.roomId)) {
+      this.dialog = undefined;
+    }
+  }
+
+  /** Closes what lies over a page that is left; a call in flight keeps it, to show a refusal. */
+  private closeOverlays(): void {
+    if (!this.quickChangeBusy) this.quickChange = undefined;
+    if (!this.dialogBusy) this.dialog = undefined;
   }
 
   /** Opens or closes the house mode panel; refusals of an earlier opening go with it. */
@@ -372,21 +400,33 @@ export class HmApp extends LitElement {
     this.houseOpen = open;
   }
 
-  /** Makes one call of the house mode panel at a time; success closes it, a refusal does not. */
+  /**
+   * Makes one call of the house mode panel at a time. The panel hears of an accepted one and closes
+   * itself, unless it holds another draft.
+   */
   private houseCall(saved: Saved, run: Action): void {
     if (this.houseBusy) return;
     this.houseBusy = true;
     void this.act(saved, run).then((result) => {
       this.houseBusy = false;
-      if (result.ok) this.houseOpen = false;
+      if (result.ok) this.houseSaved = saved;
     });
   }
 
-  /** Runs an action that changes the house; when the server accepts it, the notice says so. */
+  /**
+   * Runs an action that changes the house. When the server accepts it, the notice says so; a
+   * refusal takes an earlier notice away, so that "Saved" does not stand beside it.
+   */
   private async act(saved: Saved, run: Action): Promise<Result<void>> {
     const result = await this.call(run);
     if (result.ok) this.announce(saved);
+    else this.clearSaved();
     return result;
+  }
+
+  private clearSaved(): void {
+    clearTimeout(this.savedTimer);
+    this.saved = undefined;
   }
 
   /** Shows the saved notice for its full time; it replaces the one before. */
@@ -413,11 +453,13 @@ export class HmApp extends LitElement {
     if (panel === undefined) return;
     const follow = (): void => {
       this.snapshot = panel.store.snapshot;
+      this.closeOrphans();
     };
     const readHash = (): void => {
       const address = panel.hash.get();
       const route = parseRoute(address);
-      if (this.drafted && routeHash(route) !== routeHash(this.route)) {
+      const leaves = routeHash(route) !== routeHash(this.route);
+      if (this.drafted && leaves) {
         const t = translator(panel.store.snapshot.language);
         if (!panel.confirm(t("panel.setup.leave_question"))) {
           // The address has changed already: put back the one of the page that stays.
@@ -426,6 +468,7 @@ export class HmApp extends LitElement {
         }
         this.drafted = false;
       }
+      if (leaves) this.closeOverlays();
       this.address = address;
       this.route = route;
       // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
@@ -486,6 +529,7 @@ export class HmApp extends LitElement {
       .view=${snapshot.roomsView}
       .houseOpen=${this.houseOpen}
       .houseBusy=${this.houseBusy}
+      .houseSaved=${this.houseSaved}
       .errors=${snapshot.errors}
     ></hm-rooms>`;
   }

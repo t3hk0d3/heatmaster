@@ -145,8 +145,9 @@ export class HmAddValve extends LitElement {
     if (changed.has("open") && this.open) this.valveId = undefined;
   }
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (!this.busy) emit(this, "hm-close-dialog", {});
+    emit(this, "hm-close-dialog", {});
   };
 
   private add(room: RoomView): void {

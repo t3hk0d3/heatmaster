@@ -15,6 +15,7 @@ import {
 import type { ClientMocks } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { deepActive } from "./modal.ts";
 
 const en = DICTIONARIES.en;
 
@@ -360,6 +361,114 @@ describe("hm-room-setup", () => {
       await settled(app);
       await save(setup);
       expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.refused"]);
+    });
+
+    describe("a new edit after a refusal", () => {
+      const refused = async () => {
+        const panel = await openSetup(ADMIN, {
+          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+        });
+        type(find(panel.setup, "input.max"), "24");
+        await settled(panel.app);
+        await save(panel.setup);
+        return panel;
+      };
+      it("is not said to be refused", async () => {
+        const { app, setup } = await refused();
+        type(find(setup, "input.max"), "25");
+        await settled(app);
+        expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.unsaved"]);
+        expect(maybe(setup, ".form-error")).toBeUndefined();
+      });
+      it("nor is one after Discard, which takes the refusal away", async () => {
+        const { app, setup } = await refused();
+        find(setup, ".bar button.discard").click();
+        await settled(app);
+        expect(maybe(setup, ".form-error")).toBeUndefined();
+        type(find(setup, "input.max"), "25");
+        await settled(app);
+        expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.unsaved"]);
+      });
+    });
+
+    describe("saved or discarded from the bar", () => {
+      it.each(["save", "discard"])("%s: the focus goes to the setup's heading", async (button) => {
+        const { app, setup } = await edited();
+        find(setup, `.bar button.${button}`).focus();
+        find(setup, `.bar button.${button}`).click();
+        await settled(app);
+        expect(maybe(setup, ".bar")).toBeUndefined();
+        expect(deepActive(document)).toBe(find(setup, ".setup h3"));
+      });
+    });
+
+    describe("taken back, so that nothing differs", () => {
+      const at = (revision: number, max: number) =>
+        ok(
+          configView({
+            revision,
+            config: {
+              rooms: { living: { ...CONFIG.rooms.living, limits: { min_c: 16, max_c: max } } },
+            },
+          }),
+        );
+      /** To another control of the form: such a move is not heard outside the shadow root. */
+      const leave = (setup: HTMLElement): void => {
+        find(setup, "select.house-modes").focus();
+      };
+      const max = (setup: HTMLElement) => find(setup, "input.max") as HTMLInputElement;
+      it("follows the configuration again once the input loses the focus", async () => {
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(at(3, 22))
+          .mockResolvedValue(at(4, 21));
+        const { app, setup, push } = await openSetup(ADMIN, { config });
+        max(setup).focus();
+        type(max(setup), "24");
+        type(max(setup), "22");
+        await settled(app);
+        await push(house({ revision: 4 }));
+        expect(max(setup).value).toBe("22");
+        leave(setup);
+        await settled(app);
+        expect(max(setup).value).toBe("21");
+      });
+      it("the same for a preset", async () => {
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(at(3, 22))
+          .mockResolvedValue(at(4, 21));
+        const { app, setup, push } = await openSetup(ADMIN, { config });
+        const eco = find(setup, 'input[data-preset="eco"]');
+        eco.focus();
+        type(eco, "18");
+        type(eco, "");
+        await settled(app);
+        await push(house({ revision: 4 }));
+        leave(setup);
+        await settled(app);
+        expect(max(setup).value).toBe("21");
+      });
+      it("a change that still differs stays", async () => {
+        const { app, setup } = await edited();
+        max(setup).focus();
+        leave(setup);
+        await settled(app);
+        expect(max(setup).value).toBe("24");
+        expect(maybe(setup, ".bar")).toBeDefined();
+      });
+      it("a select put back follows at once", async () => {
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(at(3, 22))
+          .mockResolvedValue(at(4, 21));
+        const { app, setup, push } = await openSetup(ADMIN, { config });
+        choose(find(setup, "select.house-modes"), "ignore");
+        choose(find(setup, "select.house-modes"), "follow");
+        await settled(app);
+        await push(house({ revision: 4 }));
+        expect(max(setup).value).toBe("21");
+      });
     });
 
     describe("removed from the page", () => {
