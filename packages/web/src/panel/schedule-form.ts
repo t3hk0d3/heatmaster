@@ -43,8 +43,12 @@ const VIEWS: Readonly<Record<"presets" | "advanced", TextKey>> = {
   advanced: "panel.schedule.view.advanced",
 };
 
+/** What a season the document does not set does. */
+const seasonDefault = (season: Season): "default" | "off" =>
+  season === "summer" ? "off" : "default";
+
 function seasonForm(season: Season, seasons: RawScheduleSeasons): SeasonForm {
-  const raw = seasons[season] ?? (season === "summer" ? "off" : "default");
+  const raw = seasons[season] ?? seasonDefault(season);
   return typeof raw === "string"
     ? { kind: raw, week: undefined }
     : { kind: "week", week: weekOf(raw) };
@@ -128,6 +132,18 @@ function houseModeText(
   return t("panel.schedule.summary.house_mode", { mode: name, value });
 }
 
+/** A season that differs from its default; undefined for one left at it. */
+function seasonText(season: Season, form: SeasonForm, t: Translate): string | undefined {
+  if (form.kind === seasonDefault(season)) return undefined;
+  const key: Readonly<Record<SeasonForm["kind"], TextKey>> = {
+    week: "panel.schedule.summary.own_week",
+    off: "panel.schedule.summary.season_off",
+    // Only Summer is off by default, so only there does the default week differ.
+    default: "panel.schedule.summary.heats_in_summer",
+  };
+  return t(key[form.kind], { season: t(`season.${season}`) });
+}
+
 /** One line about a schedule: its view and points, then what differs from the default. */
 export function summary(document: RawSchedule, language: Language): string {
   const t = translator(language);
@@ -138,9 +154,7 @@ export function summary(document: RawSchedule, language: Language): string {
   return [
     t(VIEWS[openingView(document)]),
     t("panel.schedule.summary.points", { n: points }),
-    ...SEASONS.filter((season) => form.seasons[season].kind === "week").map((season) =>
-      t("panel.schedule.summary.own_week", { season: t(`season.${season}`) }),
-    ),
+    ...SEASONS.map((season) => seasonText(season, form.seasons[season], t)),
     ...ABSENCE_MODES.map((mode) => houseModeText(mode, form.houseModes[mode], language, t)),
     form.childLock === "house"
       ? undefined

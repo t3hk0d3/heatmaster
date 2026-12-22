@@ -110,6 +110,31 @@ describe("schedule-form", () => {
         );
       });
     });
+    describe("With Winter off", () => {
+      it("names it", () => {
+        const doc = document({ seasons: { winter: "off" } });
+        expect(summary(doc, "en")).toBe("Presets · Points a day: 2 · off in Winter");
+        expect(summary(doc, "ru")).toBe(
+          "Предустановки · Точек в день: 2 · отопление выключено (Зима)",
+        );
+      });
+    });
+    describe("With Autumn/Spring off", () => {
+      it("names it", () => {
+        const doc = document({ seasons: { autumn_spring: "off" } });
+        expect(summary(doc, "en")).toBe("Presets · Points a day: 2 · off in Autumn/Spring");
+        expect(summary(doc, "ru")).toBe(
+          "Предустановки · Точек в день: 2 · отопление выключено (Осень/весна)",
+        );
+      });
+    });
+    describe("With Summer on the default week", () => {
+      it("names it", () => {
+        const doc = document({ seasons: { summer: "default" } });
+        expect(summary(doc, "en")).toBe("Presets · Points a day: 2 · heats in Summer");
+        expect(summary(doc, "ru")).toBe("Предустановки · Точек в день: 2 · греет летом");
+      });
+    });
     describe("With house-mode targets and a child lock", () => {
       it("names each with its value", () => {
         const doc = document({

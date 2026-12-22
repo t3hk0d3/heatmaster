@@ -306,6 +306,8 @@ export const ru: Dictionary = {
   "panel.schedule.view.advanced": "Расширенный",
   "panel.schedule.summary.points": "Точек в день: {n}",
   "panel.schedule.summary.own_week": "своя неделя ({season})",
+  "panel.schedule.summary.season_off": "отопление выключено ({season})",
+  "panel.schedule.summary.heats_in_summer": "греет летом",
   "panel.schedule.summary.ignores": "не следует режиму «{mode}»",
   "panel.schedule.summary.house_mode": "{mode}: {value}",
   "panel.schedule.summary.child_lock.off": "защита от детей: выкл.",

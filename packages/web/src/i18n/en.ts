@@ -409,6 +409,8 @@ export const en = {
   "panel.schedule.view.advanced": "Advanced",
   "panel.schedule.summary.points": "Points a day: {n}",
   "panel.schedule.summary.own_week": "own {season} week",
+  "panel.schedule.summary.season_off": "off in {season}",
+  "panel.schedule.summary.heats_in_summer": "heats in Summer",
   "panel.schedule.summary.ignores": "ignores {mode}",
   "panel.schedule.summary.house_mode": "{mode}: {value}",
   "panel.schedule.summary.child_lock.off": "child lock off",
