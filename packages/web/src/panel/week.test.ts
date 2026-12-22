@@ -5,6 +5,8 @@ import {
   addPoint,
   copyTo,
   daysText,
+  degreesOf,
+  degreesText,
   movePoint,
   moveRange,
   removePoint,
@@ -127,6 +129,25 @@ describe("week", () => {
           expect(plans(weekOf(weekToRaw(week)))).toEqual(plans(week));
         },
       );
+    });
+  });
+
+  describe("degreesOf", () => {
+    it("gives a preset's temperature, a free one as it is, and none for an unknown preset", () => {
+      const presets = { comfort: 20, eco: 17, frost: 7, boost: 24 };
+      expect(degreesOf(preset(0, "eco"), presets)).toBe(17);
+      expect(degreesOf(degrees(0, 18.5), undefined)).toBe(18.5);
+      expect(degreesOf(preset(0, "eco"), undefined)).toBeUndefined();
+    });
+  });
+
+  describe("degreesText", () => {
+    it("writes no needless decimal, and a comma in Russian", () => {
+      expect([degreesText(20, "en"), degreesText(20.5, "en"), degreesText(20.5, "ru")]).toEqual([
+        "20",
+        "20.5",
+        "20,5",
+      ]);
     });
   });
 

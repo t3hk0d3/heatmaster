@@ -28,7 +28,8 @@ export type TypingEditor<Field extends string> = LitElement &
 type TypedText = Readonly<{ text: string; refused: Refusal | undefined }>;
 
 export const typedStyles = css`
-  input[aria-invalid="true"] {
+  /* As specific as the border every input has in \`base\`. */
+  input[type="text"][aria-invalid="true"] {
     border-color: var(--hm-text-danger);
   }
   .field-error {
@@ -59,12 +60,15 @@ export function takeTime(week: DraftWeek, block: number, point: number, text: st
  * (`hm-edit-week`) when its field is left, on Enter, or by `take`; one that cannot be taken stays
  * with its reason (S15). The page is told of any such text at once (`hm-typing-text`), so that it
  * holds the week the text was typed for, and of a refused one (`hm-invalid-text`). A change of
- * `resets`, and the editor leaving the page, clear them all.
+ * `resets`, and the editor leaving the page, clear them all. A point that is being dragged counts as
+ * such a text too (`hold`).
  */
 export class TypedTexts<Field extends string> implements ReactiveController {
   private readonly host: TypingEditor<Field>;
   private readonly fields: readonly Field[];
   private readonly texts = new Map<Field, TypedText>();
+  /** A point of the editor is being dragged. */
+  private held = false;
   /** As in the last render. */
   private resets: number | undefined = undefined;
   private language: Language | undefined = undefined;
@@ -85,7 +89,9 @@ export class TypedTexts<Field extends string> implements ReactiveController {
   }
 
   hostDisconnected(): void {
-    if (this.texts.size > 0) this.clear();
+    if (this.texts.size === 0 && !this.held) return;
+    this.held = false;
+    this.clear();
   }
 
   hostUpdate(): void {
@@ -100,17 +106,24 @@ export class TypedTexts<Field extends string> implements ReactiveController {
     if (this.reason() !== undefined) this.report();
   }
 
-  clear(): void {
-    this.texts.clear();
+  /** Lets go of the texts, by default of all. */
+  clear(fields: readonly Field[] = this.fields): void {
+    for (const field of fields) this.texts.delete(field);
     this.changed();
   }
 
+  /** A point is dragged, or no longer: until it is released the week does not hold its place. */
+  hold(held: boolean): void {
+    this.held = held;
+    this.report();
+  }
+
   /**
-   * Takes every text, the one of `first` before the others. Each that is taken may bring another
-   * in order, so the ones left are tried again.
+   * Takes every text, the one of `first` before the others, and gives the week with them. Each that
+   * is taken may bring another in order, so the ones left are tried again.
    */
-  take(first?: Field): void {
-    if (this.texts.size === 0) return;
+  take(first?: Field): DraftWeek {
+    if (this.texts.size === 0) return this.host.week;
     const { host } = this;
     const before = host.week;
     let week = before;
@@ -132,12 +145,17 @@ export class TypedTexts<Field extends string> implements ReactiveController {
     }
     this.changed();
     if (week !== before) emit(host, "hm-edit-week", { week });
+    return week;
   }
 
   /** A field for one value; `shown`: the value as the week holds it. */
   input(
     field: Field,
-    { shown, disabled, label }: Readonly<{ shown: string; disabled: boolean; label: string }>,
+    {
+      shown,
+      disabled,
+      label,
+    }: Readonly<{ shown: string; disabled: boolean; label: string | TemplateResult }>,
   ): TemplateResult {
     const typed = this.texts.get(field);
     const invalid = typed?.refused !== undefined;
@@ -199,7 +217,7 @@ export class TypedTexts<Field extends string> implements ReactiveController {
 
   private report(): void {
     const from = this.host.isConnected ? this.host : (this.outer ?? this.host);
-    emit(from, "hm-typing-text", { typing: this.texts.size > 0 });
+    emit(from, "hm-typing-text", { typing: this.texts.size > 0 || this.held });
     emit(from, "hm-invalid-text", { reason: this.reason() });
   }
 }

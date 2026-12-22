@@ -45,7 +45,10 @@ export type WeekEditorProperties = Readonly<{
 
 /** What the schedule page calls on a week editor. */
 export type WeekEditorMethods = Readonly<{
-  /** Takes what is typed, as leaving its field does: the page is about to save. */
+  /**
+   * The page is about to save: takes what is typed, as leaving its field does, and puts a point that
+   * is still dragged back.
+   */
   takeText(): void;
 }>;
 
@@ -132,10 +135,20 @@ export interface PanelEvents {
   "hm-select-point": Readonly<{ block: number; point: number }>;
   /** Presets asks to edit a point's free temperature, which Advanced does. */
   "hm-show-advanced": Readonly<{ block: number; point: number }>;
-  /** Whether a field holds a text that the week does not, from the first key on. */
+  /** Whether the week lacks a text typed in a field, from the first key on, or a dragged point. */
   "hm-typing-text": Readonly<{ typing: boolean }>;
   /** Why a typed text is no valid time or temperature; undefined once there is none. */
   "hm-invalid-text": Readonly<{ reason: string | undefined }>;
+  /**
+   * The plot moved a point of the shown block: a drag was released, or an arrow key pressed.
+   * `celsius`: its new temperature; undefined when only the time changed. Handled by
+   * `hm-week-advanced`, as the next two.
+   */
+  "hm-move-point": Readonly<{ point: number; minute: number; celsius: number | undefined }>;
+  /** Free space on the plot was tapped. */
+  "hm-add-point": Readonly<{ minute: number; celsius: number }>;
+  /** Delete was pressed on a point of the plot. */
+  "hm-delete-point": Readonly<{ point: number }>;
   /** The split and copy dialog asks to be closed (handled by `hm-week-presets`). */
   "hm-close-days": Readonly<Record<string, never>>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
@@ -193,6 +206,9 @@ declare global {
     "hm-show-advanced": CustomEvent<PanelEvents["hm-show-advanced"]>;
     "hm-typing-text": CustomEvent<PanelEvents["hm-typing-text"]>;
     "hm-invalid-text": CustomEvent<PanelEvents["hm-invalid-text"]>;
+    "hm-move-point": CustomEvent<PanelEvents["hm-move-point"]>;
+    "hm-add-point": CustomEvent<PanelEvents["hm-add-point"]>;
+    "hm-delete-point": CustomEvent<PanelEvents["hm-delete-point"]>;
     "hm-close-days": CustomEvent<PanelEvents["hm-close-days"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;

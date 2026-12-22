@@ -9,7 +9,7 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
-import { movePoint, removePoint, splitDays, weekOf } from "./week.ts";
+import { movePoint, removePoint, setValue, splitDays, weekOf } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 const en = DICTIONARIES.en;
@@ -21,6 +21,10 @@ afterEach(() => {
 
 const COLD = [{ days: "all", temperature: { "00:00": "comfort" } }] as const;
 const MILD = [{ days: "all", temperature: { "00:00": "eco" } }] as const;
+const FREE: RawSchedule = {
+  ...WORK,
+  week: [{ days: "all", temperature: { "00:00": "eco", "07:00": 18.5 } }],
+};
 const OWN_WINTER: RawSchedule = { ...WORK, seasons: { winter: COLD } };
 
 type EditorEvent = "hm-edit-week" | "hm-select-point" | "hm-show-advanced" | "hm-invalid-text";
@@ -39,11 +43,10 @@ async function open(house: ScheduleHouse = {}) {
   };
 }
 
-/** The shown view's element: the Presets editor, or the week in small. */
-const weekElement = (page: HTMLElement) =>
-  maybe(page, "hm-week-presets") ?? maybe(page, "hm-mini-week.week");
+/** The shown view's editor. */
+const weekElement = (page: HTMLElement) => maybe(page, ".week-editor");
 const shownWeek = (page: HTMLElement): DraftWeek | undefined =>
-  (weekElement(page) as HTMLElementTagNameMap["hm-mini-week"] | undefined)?.week;
+  (weekElement(page) as HTMLElementTagNameMap["hm-week-presets"] | undefined)?.week;
 const saveButton = (page: HTMLElement) => find(page, ".bar .save") as HTMLButtonElement;
 const seasonButton = (season: string): string => `.week-for button[data-week="${season}"]`;
 const pressed = (page: HTMLElement, selector: string) =>
@@ -533,16 +536,194 @@ describe("hm-schedule-page", () => {
       });
     });
 
-    it('hands the focus to the Advanced button after "Edit in Advanced"', async () => {
-      const free: RawSchedule = {
-        ...WORK,
-        week: [{ days: "all", temperature: { "00:00": 18.5 } }],
-      };
-      const { page, click } = await open({ schedules: [free] });
+    it('opens Advanced at that point after "Edit in Advanced", with the focus on it', async () => {
+      const { page, click } = await open({ schedules: [FREE] });
       await click('button[data-view="presets"]');
+      await click(EDITOR, '.slot[data-point="1"]');
       find(page(), EDITOR, "button.advanced").focus();
       await click(EDITOR, "button.advanced");
-      expect(deepActive(document)).toBe(find(page(), 'button[data-view="advanced"]'));
+      const advanced = [find(page(), "hm-week-advanced"), "hm-week-plot"] as const;
+      expect(deepActive(document)).toBe(find(...advanced, '.handle[data-point="1"]'));
+      expect(page().editor).toMatchObject({ block: 0, point: 1 });
+      expect(find(page(), "hm-week-advanced", "tr[aria-current]").dataset.point).toBe("1");
+    });
+  });
+
+  describe("With Advanced chosen", () => {
+    const EDITOR = "hm-week-advanced";
+    const field = (page: HTMLElement, name: string) =>
+      find(page, EDITOR, `input.${name}`) as HTMLInputElement;
+    /** Types without leaving the field. */
+    const half = async (page: HTMLElement, name: string, text: string) => {
+      field(page, name).focus();
+      await settled(page);
+      field(page, name).value = text;
+      field(page, name).dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      await settled(page);
+    };
+    const openAdvanced = async (house: ScheduleHouse = {}) => {
+      const panel = await open(house);
+      await panel.click('button[data-view="advanced"]');
+      return panel;
+    };
+    const plot = (page: HTMLElement) => find(page, EDITOR, "hm-week-plot", ".plot");
+    const pointer = async (page: HTMLElement, type: string, x: number, y: number) => {
+      const on =
+        type === "pointerdown"
+          ? find(page, EDITOR, "hm-week-plot", '.handle[data-point="1"]')
+          : plot(page);
+      on.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 1,
+          isPrimary: true,
+          clientX: x,
+          clientY: y,
+          bubbles: true,
+          composed: true,
+        }),
+      );
+      await settled(page);
+    };
+    /** Drags the 07:00 point to 08:00 without releasing it. */
+    const drag = async (page: HTMLElement) => {
+      plot(page).getBoundingClientRect = () => new DOMRect(0, 0, 1440, 160);
+      await pointer(page, "pointerdown", 420, 60);
+      await pointer(page, "pointermove", 480, 60);
+    };
+
+    it("shows that editor for the chosen week", async () => {
+      const { page, click } = await openAdvanced({ schedules: [OWN_WINTER] });
+      expect(findAll(page(), EDITOR, "tbody tr")).toHaveLength(3);
+      await click(seasonButton("winter"));
+      expect(findAll(page(), EDITOR, "tbody tr")).toHaveLength(1);
+    });
+
+    it("takes an edit made in it into the draft, and shows the Save bar", async () => {
+      const { page, click, saved } = await openAdvanced();
+      await half(page(), "degrees-1", "20.5");
+      field(page(), "degrees-1").dispatchEvent(new Event("blur"));
+      await settled(page());
+      expect(saveButton(page()).disabled).toBe(false);
+      await click(".bar .save");
+      expect(saved()?.week).toEqual([
+        { days: "all", temperature: { "00:00": "eco", "07:00": 20.5, "22:00": "eco" } },
+      ]);
+    });
+
+    describe("typing", () => {
+      describe("With a half-typed value and another admin's revision", () => {
+        it("keeps the old week on the page, so that the value lands on the point it was typed for", async () => {
+          const { page, elsewhere, arrive } = await openAdvanced();
+          await half(page(), "degrees-1", "21");
+          elsewhere({
+            ...WORK,
+            week: [
+              { days: "all", temperature: { "00:00": "eco", "05:00": "frost", "07:00": "eco" } },
+            ],
+          });
+          await arrive();
+          expect(field(page(), "degrees-1").value).toBe("21");
+          field(page(), "degrees-1").dispatchEvent(new Event("blur"));
+          await settled(page());
+          expect(shownWeek(page())).toEqual(
+            setValue(weekOf(WORK.week), 0, 1, { preset: undefined, temperature: 21 }),
+          );
+        });
+      });
+
+      describe("With Save activated while the field has the focus", () => {
+        it("saves the typed value", async () => {
+          const { page, click, saved } = await openAdvanced();
+          await half(page(), "degrees-1", "21");
+          await click(".bar .save");
+          expect(saved()?.week).toEqual([
+            { days: "all", temperature: { "00:00": "eco", "07:00": 21, "22:00": "eco" } },
+          ]);
+        });
+      });
+
+      describe("With a value that cannot be taken", () => {
+        it("keeps Save disabled with the reason until another point is chosen", async () => {
+          const { page } = await openAdvanced();
+          await half(page(), "degrees-1", "40");
+          field(page(), "degrees-1").dispatchEvent(new Event("blur"));
+          await settled(page());
+          expect(saveButton(page()).disabled).toBe(true);
+          expect(deepText(find(page(), ".bar"))).toContain(en["panel.point.not_degrees"]);
+          field(page(), "degrees-2").focus();
+          await settled(page());
+          expect(maybe(page(), ".bar")).toBeUndefined();
+          expect(field(page(), "degrees-1").value).toBe("20");
+        });
+      });
+    });
+
+    describe("With a point dragged and not released", () => {
+      it("keeps the week under it when another revision arrives", async () => {
+        const { page, elsewhere, arrive, click } = await openAdvanced();
+        await drag(page());
+        elsewhere({ ...WORK, week: MILD });
+        await arrive();
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        await pointer(page(), "pointerup", 480, 60);
+        expect(shownWeek(page())).toEqual(movePoint(weekOf(WORK.week), 0, 1, 480));
+        await click(".bar .save");
+        expect(maybe(page(), '.part[data-part="week"] .conflict')).toBeDefined();
+      });
+
+      it("follows the config again once Escape put the point back", async () => {
+        const { page, elsewhere, arrive } = await openAdvanced();
+        await drag(page());
+        elsewhere({ ...WORK, week: MILD });
+        await arrive();
+        find(page(), EDITOR, "hm-week-plot", '.handle[data-point="1"]').dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+        );
+        await settled(page());
+        expect(maybe(page(), ".bar")).toBeUndefined();
+        expect(shownWeek(page())).toEqual(weekOf(MILD));
+      });
+
+      it("is not written by Save, which writes the changes made before it", async () => {
+        const { page, click, saved } = await openAdvanced();
+        await half(page(), "time-2", "21:00");
+        await drag(page());
+        await click(".bar .save");
+        await pointer(page(), "pointerup", 480, 60);
+        expect(saved()?.week).toEqual([
+          { days: "all", temperature: { "00:00": "eco", "07:00": "comfort", "21:00": "eco" } },
+        ]);
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+
+      it.each(["Discard", "another view", "another week"])("is let go of with %s", async (how) => {
+        const { page, click } = await openAdvanced({ schedules: [OWN_WINTER] });
+        await drag(page());
+        if (how === "Discard") await click(".bar .discard");
+        else if (how === "another view") await click('button[data-view="presets"]');
+        else await click(seasonButton("winter"));
+        expect(maybe(page(), ".bar")).toBeUndefined();
+        expect(page().typing).toBe(false);
+      });
+    });
+
+    describe("With a point added or deleted", () => {
+      it("keeps the focus in the editor", async () => {
+        const { page, click } = await openAdvanced();
+        await click(EDITOR, 'tr[data-point="2"] button.delete');
+        expect(deepActive(document)).toBe(find(page(), EDITOR, 'tr[data-point="1"] button.delete'));
+        plot(page()).getBoundingClientRect = () => new DOMRect(0, 0, 1440, 160);
+        for (const type of ["pointerdown", "pointerup"]) {
+          plot(page()).dispatchEvent(
+            new PointerEvent(type, { pointerId: 1, isPrimary: true, clientX: 1200, clientY: 40 }),
+          );
+        }
+        await settled(page());
+        expect(page().editor).toMatchObject({ point: 2 });
+        expect(deepActive(document)).toBe(
+          find(page(), EDITOR, "hm-week-plot", '.handle[data-point="2"]'),
+        );
+      });
     });
   });
 

@@ -7,10 +7,9 @@ import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./config-draft.ts";
 import { FormWatch, formStyles, saveBar, saveNotes } from "./form-parts.ts";
-import "./hm-mini-week.ts";
 import "./hm-schedule-year.ts";
+import "./hm-week-advanced.ts";
 import "./hm-week-presets.ts";
-import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { WeekEditorMethods, WeekEditorProperties } from "./panel-events.ts";
 import {
@@ -180,7 +179,7 @@ export class HmSchedulePage extends LitElement {
       this.select(event.detail.block, event.detail.point);
       // The button that asked goes with its editor.
       void this.updateComplete.then(() => {
-        takeLostFocus(this.renderRoot.querySelector<HTMLElement>('[data-view="advanced"]'));
+        this.renderRoot.querySelector("hm-week-advanced")?.focusPoint();
       });
     });
     this.addEventListener("hm-typing-text", (event) => {
@@ -371,7 +370,6 @@ export class HmSchedulePage extends LitElement {
 
   /** The shown week in the chosen view. */
   private weekEditor(editor: WeekEditorProperties): TemplateResult {
-    // Advanced shows the week in small until it has its editor.
     return this.view === "presets"
       ? html`<hm-week-presets
           class="week-editor"
@@ -383,11 +381,16 @@ export class HmSchedulePage extends LitElement {
           .language=${editor.language}
           .resets=${editor.resets}
         ></hm-week-presets>`
-      : html`<hm-mini-week
-          class="week"
+      : html`<hm-week-advanced
+          class="week-editor"
           .week=${editor.week}
+          .presets=${editor.presets}
+          .block=${editor.block}
+          .point=${editor.point}
+          .locked=${editor.locked}
           .language=${editor.language}
-        ></hm-mini-week>`;
+          .resets=${editor.resets}
+        ></hm-week-advanced>`;
   }
 
   private viewChooser(t: Translate): TemplateResult {

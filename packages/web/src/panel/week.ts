@@ -1,4 +1,4 @@
-import type { PresetName, RawWeekBlock, Weekday } from "@heatmaster/core";
+import type { PresetName, Presets, RawWeekBlock, Weekday } from "@heatmaster/core";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey } from "../i18n.ts";
 
@@ -35,8 +35,8 @@ export const WEEKDAYS = Object.keys(WEEKDAY_TEXTS) as readonly Weekday[];
 const WORKDAYS: readonly Weekday[] = ["mon", "tue", "wed", "thu", "fri"];
 const WEEKEND: readonly Weekday[] = ["sat", "sun"];
 export const MAX_DAY_POINTS = 6;
-const MIN_TEMPERATURE = 4;
-const MAX_TEMPERATURE = 35;
+export const MIN_TEMPERATURE = 4;
+export const MAX_TEMPERATURE = 35;
 
 const inWeekOrder = (days: readonly Weekday[]): readonly Weekday[] =>
   WEEKDAYS.filter((day) => days.includes(day));
@@ -65,6 +65,19 @@ export function typedMinute(text: string): number | undefined {
 export function timeText(minute: number): string {
   const two = (n: number): string => String(n).padStart(2, "0");
   return `${two(Math.floor(minute / 60))}:${two(minute % 60)}`;
+}
+
+/** The temperature a point stands for; undefined for a preset while the presets are not known. */
+export function degreesOf(
+  { preset, temperature }: PointValue,
+  presets: Presets | undefined,
+): number | undefined {
+  return preset === undefined ? temperature : presets?.[preset];
+}
+
+/** Degrees without a unit, as short as they can be: `20`, `20.5`, in Russian `20,5`. */
+export function degreesText(value: number, language: Language): string {
+  return new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(value);
 }
 
 function daysOf(days: RawWeekBlock["days"]): readonly string[] {

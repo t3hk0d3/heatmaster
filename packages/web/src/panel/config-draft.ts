@@ -55,10 +55,10 @@ type Held<Form, Field> = Readonly<{
  * base), the draft, saving, and conflicts.
  *
  * The base is read again on a new revision only while there is no draft and no text that is typed or
- * invalid, so a state message never resets what a person typed. A save sends the draft's changes as one edit
- * (`saveEdit`). When someone else changed one of the same values, the draft stays, the fresh config
- * becomes the base, and each field both changed is in `conflict` until `useTheirs` or `keepMine`
- * answers it; nothing is saved before that. `hm-app` hears of unsaved changes through
+ * invalid, so a state message never resets what a person typed. A save sends the draft's changes as
+ * one edit (`saveEdit`). When someone else changed one of the same values, the draft stays, the
+ * fresh config becomes the base, and each field both changed is in `conflict` until `useTheirs` or
+ * `keepMine` answers it; nothing is saved before that. `hm-app` hears of unsaved changes through
  * `hm-draft-changed`.
  */
 export class ConfigDraft<Form, Field> implements ReactiveController {
