@@ -56,6 +56,12 @@ export const ru: Dictionary = {
     "Связь с Home Assistant не настроена, поэтому Heatmaster не управляет ни одной комнатой.",
   "panel.notice.held":
     "Запись остановлена для всего дома. Изменения сохраняются, но не отправляются в клапаны, а источники тепла не переключаются. Снова разрешить запись может только администратор.",
+  "panel.notice.held.unreadable":
+    "Запись остановлена для всего дома. Снова разрешить её может только администратор.",
+  "panel.notice.link_down.fault": "Нет связи с клапанами: Zigbee2MQTT недоступен.",
+  "panel.notice.link_fault.fault": "Отправить что-либо в клапаны нельзя: {reason}.",
+  "panel.notice.ha_down.fault": "Нет связи с Home Assistant.",
+  "panel.notice.frozen.fault": "Комнаты из Home Assistant ещё не загружены.",
   "panel.notice.link_down":
     "Нет связи с клапанами: Zigbee2MQTT недоступен. Изменения сохраняются и будут отправлены, когда связь восстановится.",
   "panel.notice.link_fault":
@@ -77,11 +83,11 @@ export const ru: Dictionary = {
   "panel.house.save": "Сохранить режим",
   "panel.house.hint": "Выберите режим для всего дома и сохраните его.",
   "panel.house.hint_mode":
-    "После сохранения весь дом сразу перейдёт в режим «{mode}». Комната, которая не следует режиму дома, останется на своей неделе.",
+    "После сохранения весь дом сразу перейдёт в режим «{mode}». Комната, которая не следует режиму дома, продолжит работать по своему расписанию.",
   "panel.house.hint_auto":
     "После сохранения весь дом сразу перейдёт в режим «Авто»: его определят присутствие и запланированный отпуск.",
   "panel.house.vacation_hint":
-    "В это время дом сам перейдёт в режим «Отпуск», если режим не задан вручную.",
+    "В это время дом сам перейдёт в режим «Отпуск», если режим не задан вручную и ничто не держит дом в режиме «Дома».",
   "panel.house.vacation_save": "Сохранить отпуск",
   "panel.house.vacation_clear": "Отменить отпуск",
   "panel.house.vacation_range": "Запланированный отпуск",
@@ -102,9 +108,9 @@ export const ru: Dictionary = {
   "panel.line.off": "Выключено",
   "panel.line.unknown": "Состояние пока неизвестно",
   "panel.line.not_managed": "Heatmaster не управляет этой комнатой",
-  "panel.line.waits": "Изменение на {target} сохранено и ждёт, пока это закончится",
+  "panel.line.waits": "Температура {target} сохранена и ждёт, пока это закончится",
   "panel.line.saved_until": "сохранённое изменение действует {until}",
-  "panel.line.not_on_valve": "Не всё ещё записано в клапан",
+  "panel.line.not_on_valve": "Ещё не всё записано в клапан",
   "panel.line.until": "до {end}",
   "panel.line.until_next_change": "до следующего изменения",
   "panel.line.until_cancel": "до отмены",
@@ -142,8 +148,18 @@ export const ru: Dictionary = {
   "panel.quick.waits.window": "Сейчас отопление комнаты снижено из-за открытого окна.",
   "panel.quick.waits.season": "{prefix}: сейчас отопление комнаты выключено.",
   "panel.quick.waits.house": "Сейчас режим дома «{mode}» держит в комнате {celsius}.",
-  "panel.quick.waits.end":
-    "Сохранённая температура подождёт, пока это закончится. Если её собственный срок выйдет раньше, она не включится.",
+  "panel.quick.waits.end": "Сохранённая температура подождёт, пока это закончится.",
+  "panel.quick.waits.never": "Если её собственный срок выйдет раньше, она не включится.",
+  "panel.quick.waits.earlier": "Сейчас комната отапливается по более раннему изменению: {target}.",
+  "panel.quick.waits.replaces":
+    "Сохранённая температура заменит прежнее изменение и подождёт, пока {until}, а до этого {meanwhile}.",
+  "panel.quick.waits.later":
+    "Сохранённая температура подождёт, пока {until}, а до этого {meanwhile}.",
+  "panel.quick.waits.until_window": "окно не будет считаться закрытым",
+  "panel.quick.waits.until_season": "не закончится сезонная пауза отопления ({prefix})",
+  "panel.quick.waits.until_house": "не закончится режим «{mode}»",
+  "panel.quick.waits.meanwhile": "в комнате будет держаться {celsius}",
+  "panel.quick.waits.meanwhile_low": "отопление комнаты останется сниженным",
   "panel.unsent.held":
     "Запись остановлена: изменение сохранится, но не попадёт в клапаны, пока администратор не разрешит запись.",
   "panel.unsent.link_down":
@@ -247,7 +263,7 @@ export const ru: Dictionary = {
   "panel.setup.refused": "Не сохранено. Причина указана в настройке комнаты.",
   "panel.setup.new": "не сохранено",
   "panel.setup.leave_question":
-    "Уйти из комнаты без сохранения? Изменения в её настройке пропадут.",
+    "Закрыть настройку комнаты без сохранения? Несохранённые изменения пропадут.",
   "panel.setup.save": "Сохранить",
   "panel.setup.discard": "Отменить",
   "panel.setup.saved": "Сохранено · редакция {revision}",

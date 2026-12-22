@@ -170,12 +170,25 @@ function withWaiting(text: string, room: RoomView, f: Formats): string {
   return `${text}. ${f.t("panel.line.waits", { target })}`;
 }
 
-/** The layer that holds the room, in the core's order; undefined: the room's own state does. */
+/** What can decide over a room's own state, in the core's order. */
+type Layer = "window" | "season" | "house";
+
+/** The layer that decides what the room does now; undefined: the room's own state does. */
+function layerInForce(room: RoomView): Layer | undefined {
+  const { window, season, house } = room;
+  if (window !== undefined && (window.state === "open" || window.holdsValves)) return "window";
+  if (room.thermostat?.kind === "off") return undefined;
+  if (season !== undefined && seasonHolds(season)) return "season";
+  return house !== undefined && houseHolds(house, room) ? "house" : undefined;
+}
+
+/** What the layer in force does to the room; undefined: none is. */
 function holding(room: RoomView, f: Formats): Doing | undefined {
   const { t } = f;
   const { window, season, house } = room;
+  const layer = layerInForce(room);
   const off = room.thermostat?.kind === "off";
-  if (window !== undefined && (window.state === "open" || window.holdsValves)) {
+  if (layer === "window" && window !== undefined) {
     const text = windowText(window, room, f);
     return {
       badge: "window",
@@ -184,8 +197,7 @@ function holding(room: RoomView, f: Formats): Doing | undefined {
       held: true,
     };
   }
-  if (off) return undefined;
-  if (season !== undefined && seasonHolds(season)) {
+  if (layer === "season" && season !== undefined) {
     const dropped = season.state === "ignored" && room.thermostat?.kind !== "override";
     const text = t(dropped ? "room.season.ignored" : "room.season.held", {
       prefix: seasonPrefix(season, f),
@@ -197,7 +209,7 @@ function holding(room: RoomView, f: Formats): Doing | undefined {
       held: true,
     };
   }
-  if (house !== undefined && houseHolds(house, room)) {
+  if (layer === "house" && house !== undefined) {
     const dropped = house.state === "ignored" && room.thermostat?.kind !== "override";
     const text = t(dropped ? "room.house.ignored" : "room.house.held", {
       prefix: housePrefix(house, f),
@@ -331,9 +343,79 @@ export function lineText(line: RoomLine): string {
 }
 
 /**
- * Why a temperature saved now would only wait, or undefined when it would heat: the first hold on
- * the room, in the core's order, whose manual change is `ignore`. A window, season or house mode
- * with `resume_heating` lets a new change through, whatever it does to the present one.
+ * Whether an open window would hold a temperature saved now. While the room is off the window
+ * holds no valve, but one past its limit that keeps the heating down, or one that just dropped a
+ * change, holds them as soon as the room heats again.
+ */
+function windowStands(window: WindowView, room: RoomView): boolean {
+  if (window.state === "open" || window.holdsValves) return true;
+  if (room.thermostat?.kind !== "off") return false;
+  return (
+    window.state === "dropped" ||
+    (window.state === "limit_reached" && room.windowSettings?.afterLimit === "stay")
+  );
+}
+
+/**
+ * The layer a temperature saved now would wait under: the first hold on the room, in the core's
+ * order, whose manual change is `ignore`; undefined when it would heat. A window, season or house
+ * mode with `resume_heating` lets a new change through, whatever it does to the present one.
+ */
+function waitsUnder(room: RoomView): Layer | undefined {
+  const { window, season, house } = room;
+  if (!room.managed) return undefined;
+  if (
+    window !== undefined &&
+    windowStands(window, room) &&
+    room.windowSettings?.manualChange === "ignore"
+  ) {
+    return "window";
+  }
+  if (season !== undefined && room.seasonOffSettings?.manualChange === "ignore") return "season";
+  return house !== undefined && room.houseModeChange === "ignore" ? "house" : undefined;
+}
+
+/** A layer as the waiting note names it. */
+type LayerWords = Readonly<{
+  /** What it does to the room now; true only while it is the layer in force. */
+  now: string;
+  /** Its end, after "waits until". */
+  until: string;
+  /** The temperature it holds the room at; undefined: the state names none. */
+  celsius: number | undefined;
+}>;
+
+function layerWords(layer: Layer, room: RoomView, f: Formats): LayerWords {
+  const { t } = f;
+  if (layer === "season" && room.season !== undefined) {
+    const prefix = seasonPrefix(room.season, f);
+    return {
+      now: t("panel.quick.waits.season", { prefix }),
+      until: t("panel.quick.waits.until_season", { prefix }),
+      celsius: plainTarget(room.seasonOffSettings),
+    };
+  }
+  if (layer === "house" && room.house !== undefined) {
+    const mode = t(`house.mode.${room.house.mode}`);
+    const { celsius } = room.house;
+    return {
+      now: t("panel.quick.waits.house", { mode, celsius: formatTemperature(celsius, f.language) }),
+      until: t("panel.quick.waits.until_house", { mode }),
+      celsius,
+    };
+  }
+  return {
+    now: t("panel.quick.waits.window"),
+    until: t("panel.quick.waits.until_window"),
+    celsius: plainTarget(room.windowSettings),
+  };
+}
+
+/**
+ * Why a temperature saved now would only wait, or undefined when it would heat. It says what holds
+ * the room now only when that is the layer it waits for. Else (an earlier override heats through
+ * that layer, another layer decides, or the room is off) it says what saving brings: the wait, what
+ * the room gets meanwhile, and that an override there is now is replaced.
  */
 export function waitingNote(
   room: RoomView,
@@ -343,21 +425,29 @@ export function waitingNote(
 ): string | undefined {
   const t = translator(language);
   const f: Formats = { t, language, state, nowMs };
-  const { window, season, house } = room;
-  let why: string | undefined;
-  if (
-    window !== undefined &&
-    (window.state === "open" || window.holdsValves) &&
-    room.windowSettings?.manualChange === "ignore"
-  ) {
-    why = t("panel.quick.waits.window");
-  } else if (season !== undefined && room.seasonOffSettings?.manualChange === "ignore") {
-    why = t("panel.quick.waits.season", { prefix: seasonPrefix(season, f) });
-  } else if (house !== undefined && room.houseModeChange === "ignore") {
-    why = t("panel.quick.waits.house", {
-      mode: t(`house.mode.${house.mode}`),
-      celsius: formatTemperature(house.celsius, language),
-    });
-  }
-  return why === undefined ? undefined : `${why} ${t("panel.quick.waits.end")}`;
+  const layer = waitsUnder(room);
+  if (layer === undefined) return undefined;
+  const words = layerWords(layer, room, f);
+  const never = t("panel.quick.waits.never");
+  const inForce = layerInForce(room);
+  if (inForce === layer) return `${words.now} ${t("panel.quick.waits.end")} ${never}`;
+  const meanwhile =
+    words.celsius === undefined
+      ? t("panel.quick.waits.meanwhile_low")
+      : t("panel.quick.waits.meanwhile", {
+          celsius: formatTemperature(words.celsius, language),
+        });
+  const thermostat = room.thermostat;
+  const override = thermostat?.kind === "override";
+  const change = t(override ? "panel.quick.waits.replaces" : "panel.quick.waits.later", {
+    until: words.until,
+    meanwhile,
+  });
+  const earlier =
+    override && inForce === undefined
+      ? `${t("panel.quick.waits.earlier", {
+          target: formatTemperature(thermostat.target, language),
+        })} `
+      : "";
+  return `${earlier}${change} ${never}`;
 }

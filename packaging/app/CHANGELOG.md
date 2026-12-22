@@ -5,7 +5,8 @@
 Fixes to the web panel only; the config, the API and what is written to the valves are unchanged.
 
 - **Rooms say what is in force.** A room held by an open window, Away, Vacation or the season shows that, with
-  the hold's own temperature where it is known. A change that waits for a hold to end says so. The badges are now
+  the hold's own temperature where it is known. A change that waits for a hold to end says so, and before you save
+  one the quick change says what the room gets until then. The badges are now
   "Below target", "No reading", "Window open", "Away", "Vacation", "Season off" and "Not managed" beside the
   earlier ones; "Paused" is gone. "At target" needs a reading no more than 0.5 °C under the target.
 - **A notice for the whole house** appears while writes are stopped, a link is down, the rooms are frozen or the

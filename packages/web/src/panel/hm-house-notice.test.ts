@@ -28,6 +28,9 @@ async function notice(
 const lines = (element: HmHouseNotice): readonly string[] =>
   findAll(element, ".line").map((line) => line.dataset.notice ?? "");
 
+const text = (element: HmHouseNotice, kind: string): string =>
+  deepText(find(element, `[data-notice="${kind}"] .text`));
+
 describe("hm-house-notice", () => {
   describe("render", () => {
     describe("Everything up", () => {
@@ -89,6 +92,28 @@ describe("hm-house-notice", () => {
           links: { z2m: false, ha: false },
         });
         expect(lines(element)).toEqual(["config_unreadable", "held", "link_down", "ha_down"]);
+      });
+      it("while writes are held, the link and Home Assistant lines only state the fault", async () => {
+        const down = await notice({ held: true, links: { z2m: false, ha: false } });
+        expect(text(down, "link_down")).toBe(en["panel.notice.link_down.fault"]);
+        expect(text(down, "ha_down")).toBe(en["panel.notice.ha_down.fault"]);
+        const loading = await notice({ held: true, house: "frozen" });
+        expect(text(loading, "frozen")).toBe(en["panel.notice.frozen.fault"]);
+        const faulted = await notice({ held: true, transportFaults: { z2m: "mqtt_unavailable" } });
+        expect(text(faulted, "link_down")).toBe(
+          en["panel.notice.link_fault.fault"].replace("{reason}", en["reason.mqtt_unavailable"]),
+        );
+      });
+      it("with the configuration unreadable, no other line says that changes are saved", async () => {
+        const element = await notice({
+          configState: "unreadable",
+          held: true,
+          links: { z2m: false, ha: false },
+        });
+        for (const kind of ["held", "link_down", "ha_down"]) {
+          expect(text(element, kind)).not.toMatch(/saved|sent when|keep running/);
+        }
+        expect(text(element, "held")).toContain("Only an admin can start it again");
       });
     });
   });

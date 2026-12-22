@@ -160,6 +160,12 @@ export const en = {
   "panel.notice.unlinked": "No Home Assistant link is set up, so Heatmaster controls no room.",
   "panel.notice.held":
     "Writing is stopped for the whole house. Changes are saved, but not sent to the valves, and heat sources are not switched. Only an admin can start it again.",
+  "panel.notice.held.unreadable":
+    "Writing is stopped for the whole house. Only an admin can start it again.",
+  "panel.notice.link_down.fault": "The valves cannot be reached: the link to Zigbee2MQTT is down.",
+  "panel.notice.link_fault.fault": "Nothing can be sent to the valves: {reason}.",
+  "panel.notice.ha_down.fault": "The link to Home Assistant is down.",
+  "panel.notice.frozen.fault": "Home Assistant's rooms are not loaded yet.",
   "panel.notice.link_down":
     "The valves cannot be reached: the link to Zigbee2MQTT is down. Changes are saved and sent when it is back.",
   "panel.notice.link_fault":
@@ -185,7 +191,7 @@ export const en = {
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
   "panel.house.vacation_hint":
-    "The house goes to Vacation by itself in this time, unless a mode is set by hand.",
+    "The house goes to Vacation by itself in this time, unless a mode is set by hand or something keeps the house at Home.",
   "panel.house.vacation_save": "Save vacation",
   "panel.house.vacation_clear": "Clear vacation",
   "panel.house.vacation_range": "Planned vacation",
@@ -246,8 +252,17 @@ export const en = {
   "panel.quick.waits.window": "An open window holds this room now.",
   "panel.quick.waits.season": "{prefix}: heating is off in this room now.",
   "panel.quick.waits.house": "House mode {mode} holds this room at {celsius} now.",
-  "panel.quick.waits.end":
-    "A temperature you save waits for that to end. If its own end comes first, it never starts.",
+  "panel.quick.waits.end": "A temperature you save waits for that to end.",
+  "panel.quick.waits.never": "If its own end comes first, it never starts.",
+  "panel.quick.waits.earlier": "This room heats by an earlier change now: {target}.",
+  "panel.quick.waits.replaces":
+    "A temperature you save replaces the earlier change and waits until {until}; until then {meanwhile}.",
+  "panel.quick.waits.later": "A temperature you save waits until {until}; until then {meanwhile}.",
+  "panel.quick.waits.until_window": "the window counts as closed",
+  "panel.quick.waits.until_season": "the season's heating pause ends ({prefix})",
+  "panel.quick.waits.until_house": "{mode} ends",
+  "panel.quick.waits.meanwhile": "the room is held at {celsius}",
+  "panel.quick.waits.meanwhile_low": "its heating stays turned down",
   "panel.unsent.held":
     "Writing is stopped: the change is saved, but not sent to the valves until an admin starts it again.",
   "panel.unsent.link_down":

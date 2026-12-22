@@ -354,6 +354,70 @@ describe("room-line", () => {
       });
     });
 
+    describe("Vacation override that heats", () => {
+      const since = Date.UTC(2026, 11, 17, 10);
+      const vacation = (over: Partial<RoomView>, start: number) =>
+        roomView({
+          thermostat: override,
+          target: 23,
+          // `ignored`: a dropped change settles, which says nothing of the override.
+          house: houseHoldView({
+            state: "ignored",
+            mode: "vacation",
+            since: start,
+            holdsValves: false,
+          }),
+          ...over,
+        });
+      it("made before the hold: badge is override", () => {
+        const room = vacation({ houseModeChange: "ignore" }, override.since + 1);
+        expect(roomLine(room, state, "en", NOW).badge).toBe("override");
+      });
+      it('under "heats until its end": badge is override', () => {
+        const room = vacation({ houseModeChange: "resume_heating" }, since);
+        expect(roomLine(room, state, "en", NOW).badge).toBe("override");
+      });
+    });
+
+    describe("Change dropped under a season or house hold", () => {
+      it("text says that it was dropped", () => {
+        const season = roomView({ season: { ...summer, state: "ignored" } });
+        expect(roomLine(season, state, "en", NOW).text).toBe(
+          en["room.season.ignored"].replace("{prefix}", en["season.summer"]),
+        );
+        const house = roomView({ house: houseHoldView({ state: "ignored" }) });
+        expect(roomLine(house, state, "en", NOW).text).toBe(
+          en["room.house.ignored"].replace("{prefix}", en["house.mode.away"]),
+        );
+      });
+    });
+
+    describe("Room turned off with an open window", () => {
+      it("text says both", () => {
+        const room = roomView({
+          thermostat: { kind: "off", rule: "manual", since: 0 },
+          window: { ...openWindow, holdsValves: false },
+        });
+        const line = roomLine(room, state, "en", NOW);
+        expect(line.badge).toBe("window");
+        expect(line.text).toContain(`. ${en["panel.line.off"]}`);
+      });
+    });
+
+    describe("Some of the room's settings not on its valves", () => {
+      it("says so, waiting for the valve or not holding", () => {
+        for (const sync of ["pending", "not_holding"] as const) {
+          expect(roomLine(roomView({ sync }), state, "en", NOW).delivery).toBe(
+            en["panel.line.not_on_valve"],
+          );
+        }
+      });
+      it("not for a room Heatmaster does not manage", () => {
+        const room = roomView({ managed: false, sync: "pending" });
+        expect(roomLine(room, state, "en", NOW).delivery).toBeUndefined();
+      });
+    });
+
     describe("Room turned off under a season or house hold", () => {
       it("badge is off, no target", () => {
         const room = roomView({
@@ -377,6 +441,31 @@ describe("room-line", () => {
   });
 
   describe("waitingNote", () => {
+    const underWindow = roomView({
+      window: {
+        state: "open",
+        triggers: ["contact"],
+        openContacts: ["ha:binary_sensor.living_window"],
+        since: Date.UTC(2026, 11, 17, 11, 50),
+        holdsValves: true,
+        notes: [],
+      },
+      windowSettings: windowSettingsView({ manualChange: "ignore" }),
+    });
+    const underSeason = roomView({
+      season: {
+        state: "held",
+        reason: "season_off",
+        season: "summer",
+        since: 0,
+        holdsValves: true,
+      },
+      seasonOffSettings: {
+        action: "frost_heat",
+        target: { kind: "preset", preset: "frost" },
+        manualChange: "ignore",
+      },
+    });
     describe("The change would wait under the hold in force", () => {
       it("names the hold", () => {
         const room = roomView({ house: houseHoldView(), houseModeChange: "ignore" });
@@ -385,7 +474,104 @@ describe("room-line", () => {
         expect(note).toContain(formatTemperature(16, "en"));
         expect(note).toContain(en["panel.quick.waits.end"]);
       });
+      it("names an open window", () => {
+        const note = waitingNote(underWindow, state, "en", NOW);
+        expect(note).toContain(en["panel.quick.waits.window"]);
+        expect(note).toContain(en["panel.quick.waits.end"]);
+      });
+      it("names the season", () => {
+        const note = waitingNote(underSeason, state, "en", NOW);
+        expect(note).toContain(
+          en["panel.quick.waits.season"].replace("{prefix}", en["season.summer"]),
+        );
+        expect(note).toContain(en["panel.quick.waits.end"]);
+      });
     });
+
+    describe("An earlier override heats through the hold", () => {
+      const heating = { thermostat: knobOverride, target: 22 } as const;
+      const earlier = en["panel.quick.waits.earlier"].replace(
+        "{target}",
+        formatTemperature(22, "en"),
+      );
+      it("house mode: says that saving replaces it, and what the room is held at until then", () => {
+        const room = roomView({
+          ...heating,
+          house: houseHoldView({ state: "resumed", holdsValves: false }),
+          houseModeChange: "ignore",
+        });
+        expect(waitingNote(room, state, "en", NOW)).toBe(
+          `${earlier} A temperature you save replaces the earlier change and waits until Away ends; ` +
+            `until then the room is held at ${formatTemperature(16, "en")}. ` +
+            en["panel.quick.waits.never"],
+        );
+      });
+      it("the season: names a temperature only when the setting is a plain one", () => {
+        const room = (celsius: boolean) =>
+          roomView({
+            ...heating,
+            season: { ...underSeason.season, state: "resumed", holdsValves: false },
+            seasonOffSettings: {
+              action: "frost_heat",
+              manualChange: "ignore",
+              target: celsius
+                ? { kind: "celsius", celsius: 8 }
+                : { kind: "preset", preset: "frost" },
+            },
+          } as RoomView);
+        const plain = waitingNote(room(true), state, "en", NOW);
+        expect(plain).toContain(earlier);
+        expect(plain).toContain(`the room is held at ${formatTemperature(8, "en")}`);
+        expect(plain).toContain(en["season.summer"]);
+        expect(waitingNote(room(false), state, "en", NOW)).toContain(
+          en["panel.quick.waits.meanwhile_low"],
+        );
+      });
+    });
+
+    describe("Another layer than the one the change waits for is in force", () => {
+      const away = { house: houseHoldView(), houseModeChange: "ignore" } as const;
+      const later = (until: string) =>
+        en["panel.quick.waits.later"].replace("{until}", until).split("{meanwhile}")[0];
+      it("an open window that lets the change through: Away is not said to hold now", () => {
+        const room = roomView({
+          ...away,
+          window: underWindow.window,
+          windowSettings: windowSettingsView({ manualChange: "resume_heating" }),
+        } as RoomView);
+        const note = waitingNote(room, state, "en", NOW);
+        expect(note).toContain(later("Away ends"));
+        expect(note).not.toMatch(/ now/);
+      });
+      it("a room turned off: nor is it", () => {
+        const room = roomView({ ...away, thermostat: { kind: "off", rule: "manual", since: 0 } });
+        const note = waitingNote(room, state, "en", NOW);
+        expect(note).toContain(later("Away ends"));
+        expect(note).not.toMatch(/ now/);
+      });
+      it("a room turned off with a window past its limit or a dropped change: the window", () => {
+        for (const windowState of ["limit_reached", "dropped"] as const) {
+          const room = roomView({
+            ...away,
+            thermostat: { kind: "off", rule: "manual", since: 0 },
+            window: { ...underWindow.window, state: windowState, holdsValves: false },
+            windowSettings: windowSettingsView({ manualChange: "ignore", afterLimit: "stay" }),
+          } as RoomView);
+          expect(waitingNote(room, state, "en", NOW)).toContain(
+            later(en["panel.quick.waits.until_window"]),
+          );
+        }
+      });
+      it("a room turned off with a window past a limit that resumes heating: not the window", () => {
+        const room = roomView({
+          thermostat: { kind: "off", rule: "manual", since: 0 },
+          window: { ...underWindow.window, state: "limit_reached", holdsValves: false },
+          windowSettings: windowSettingsView({ manualChange: "ignore", afterLimit: "heat" }),
+        } as RoomView);
+        expect(waitingNote(room, state, "en", NOW)).toBeUndefined();
+      });
+    });
+
     describe("The hold lets a new change through", () => {
       it("is undefined", () => {
         const room = roomView({ house: houseHoldView(), houseModeChange: "resume_heating" });

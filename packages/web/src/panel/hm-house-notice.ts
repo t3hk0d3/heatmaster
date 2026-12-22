@@ -18,33 +18,56 @@ function faultText(code: string, t: Translate): string {
   return Object.hasOwn(DICTIONARIES.en, key) ? t(key as TextKey) : code;
 }
 
+/**
+ * Whether a line about a link may say that changes are saved, sent later or kept running: not while
+ * writes are held or the configuration cannot be read, as those rule it out. Then it only states
+ * the fault.
+ */
+function promises(state: StateView): boolean {
+  return !state.held && state.configState !== "unreadable";
+}
+
 function linkNotice(state: StateView, t: Translate): Notice | undefined {
   if (!transportDown(state)) return undefined;
+  const full = promises(state);
   const faults = transportFaults(state).map((code) => faultText(code, t));
   const text =
     faults.length === 0
-      ? t("panel.notice.link_down")
-      : t("panel.notice.link_fault", { reason: faults.join(", ") });
+      ? t(full ? "panel.notice.link_down" : "panel.notice.link_down.fault")
+      : t(full ? "panel.notice.link_fault" : "panel.notice.link_fault.fault", {
+          reason: faults.join(", "),
+        });
   return { kind: "link_down", text };
 }
 
 /** Home Assistant's part, in one line: never set up, down, or its rooms not loaded yet. */
 function houseNotice(state: StateView, t: Translate): Notice | undefined {
   if (state.house === "unlinked") return { kind: "unlinked", text: t("panel.notice.unlinked") };
-  if (state.links.ha === false) return { kind: "ha_down", text: t("panel.notice.ha_down") };
-  if (state.house === "frozen") return { kind: "frozen", text: t("panel.notice.frozen") };
+  const full = promises(state);
+  if (state.links.ha === false) {
+    return {
+      kind: "ha_down",
+      text: t(full ? "panel.notice.ha_down" : "panel.notice.ha_down.fault"),
+    };
+  }
+  if (state.house === "frozen") {
+    return { kind: "frozen", text: t(full ? "panel.notice.frozen" : "panel.notice.frozen.fault") };
+  }
   return undefined;
 }
 
 /** What is wrong with the whole house, the worst first: what stops more comes before. */
 function notices(state: StateView, t: Translate): readonly Notice[] {
   const house = houseNotice(state, t);
+  const unreadable = state.configState === "unreadable";
   const found: readonly (Notice | undefined)[] = [
-    state.configState === "unreadable"
+    unreadable
       ? { kind: "config_unreadable", text: t("panel.notice.config_unreadable") }
       : undefined,
     house?.kind === "unlinked" ? house : undefined,
-    state.held ? { kind: "held", text: t("panel.notice.held") } : undefined,
+    state.held
+      ? { kind: "held", text: t(unreadable ? "panel.notice.held.unreadable" : "panel.notice.held") }
+      : undefined,
     linkNotice(state, t),
     house?.kind === "unlinked" ? undefined : house,
   ];
