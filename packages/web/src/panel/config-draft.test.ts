@@ -208,6 +208,19 @@ describe("config-draft", () => {
         expect(form.base?.revision).toBe(3);
       });
     });
+    describe("With a new revision while the element is out of the page", () => {
+      it("reads nothing then, and follows once it is put back", async () => {
+        const { server, host, form, push } = await mountRoom();
+        server.client.config.mockClear();
+        host.remove();
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 21 } }));
+        await push(4);
+        expect(server.client.config).not.toHaveBeenCalled();
+        document.body.append(host);
+        await settled(host);
+        expect(form.form?.maxC).toBe("21");
+      });
+    });
     describe("With an invalid text and no draft", () => {
       it("keeps the base until the text is cleared", async () => {
         const { server, host, form, push } = await mountRoom();
@@ -342,6 +355,21 @@ describe("config-draft", () => {
         );
       });
     });
+    describe("With a split, nothing to save, and the schedule deleted elsewhere", () => {
+      it("keeps the split until Discard, then is gone with nothing dropped", async () => {
+        const { server, host, form, reports, push, edit } = await mountSchedule();
+        await edit((now) => ({ ...now, week: splitDays(now.week, 0, ["sat", "sun"]) }));
+        server.elsewhere({ schedules: [] });
+        await push(4);
+        expect(form.gone).toBe(false);
+        expect(form.form?.week).toHaveLength(2);
+        form.discard();
+        await settled(host);
+        expect(form.gone).toBe(true);
+        expect(form.form).toBeUndefined();
+        expect(reports).toEqual([]);
+      });
+    });
     describe("With the schedule missing from the fresh config", () => {
       it("does not bring it back, and reports it gone, as dropped", async () => {
         const { server, form, reports, edit, save } = await mountSchedule();
@@ -383,6 +411,74 @@ describe("config-draft", () => {
         server.held.refusal = "store_locked";
         await save();
         expect(form.refusedConfig).toEqual(living({ limits: { min_c: 16, max_c: 24 } }));
+      });
+    });
+    describe("With a second save after a refusal", () => {
+      it("keeps the refused document until the new outcome", async () => {
+        const { server, host, form, edit, save } = await mountRoom();
+        await edit(maxC("24"));
+        server.held.refusal = "store_locked";
+        await save();
+        const refused = form.refusedConfig;
+        server.held.refusal = undefined;
+        form.save();
+        expect(form.busy).toBe(true);
+        expect(form.refusedConfig).toBe(refused);
+        await settled(host);
+        expect(form.refusedConfig).toBeUndefined();
+      });
+    });
+    describe("With a state of the old revision that came while editing", () => {
+      it("does not read the config again", async () => {
+        const { server, form, push, edit, save } = await mountRoom();
+        await edit(maxC("24"));
+        await push(3);
+        server.client.config.mockClear();
+        await save();
+        expect(server.client.config).not.toHaveBeenCalled();
+        expect(form.base?.revision).toBe(4);
+      });
+    });
+    describe("With a state of a revision newer than the saved one that came meanwhile", () => {
+      it("reads that config", async () => {
+        const { server, host, form, edit } = await mountRoom();
+        await edit(maxC("24"));
+        form.save();
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 21 } }));
+        host.state = stateView({ revision: 5 });
+        await settled(host);
+        expect(form.base?.revision).toBe(5);
+        expect(form.form?.maxC).toBe("21");
+      });
+    });
+    describe("With an edit and a Discard while it is in flight", () => {
+      it("ignores both", async () => {
+        const { form, host, edit } = await mountRoom();
+        await edit(maxC("24"));
+        const sent = form.draft;
+        form.save();
+        form.edit(maxC("25")(roomForm(CONFIG, "living")));
+        expect(form.draft).toBe(sent);
+        form.discard();
+        expect(form.draft).toBe(sent);
+        await settled(host);
+        expect(form.form?.maxC).toBe("24");
+      });
+    });
+    describe("With an answer after another thing is edited", () => {
+      it.each([undefined, "store_locked"])("leaves that form alone (%s)", async (refusal) => {
+        const { server, host, form, thing, edit } = await mountRoom();
+        await edit(maxC("24"));
+        server.held.refusal = refusal;
+        form.save();
+        thing.id = "hall";
+        host.requestUpdate();
+        await settled(host);
+        expect(form.busy).toBe(false);
+        expect(form.draft).toBeUndefined();
+        expect(form.outcome).toBeUndefined();
+        expect(form.refusedConfig).toBeUndefined();
+        expect(form.form?.maxC).toBe("");
       });
     });
     describe("With a refusal after the element left the page", () => {
@@ -447,6 +543,25 @@ describe("config-draft", () => {
         await save();
         expect(server.client.apply).not.toHaveBeenCalled();
         expect(form.canSave).toBe(false);
+      });
+    });
+    describe("With a second conflict while the edit is applied once more", () => {
+      it("asks nothing, keeps the draft, and the next Save applies it", async () => {
+        const { server, form, edit, save } = await mountRoom();
+        await edit(maxC("24"));
+        server.elsewhere(living({ house_modes: "ignore" }));
+        server.client.apply
+          .mockResolvedValueOnce(fail("revision_conflict"))
+          .mockResolvedValueOnce(fail("revision_conflict"));
+        await save();
+        expect(form.outcome).toEqual({ kind: "changed_elsewhere" });
+        expect(form.conflict).toEqual([]);
+        expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
+        expect(form.canSave).toBe(true);
+        await save();
+        expect(server.held.config).toEqual(
+          living({ limits: { min_c: 16, max_c: 24 }, house_modes: "ignore" }),
+        );
       });
     });
     describe("With a field both changed to the same value", () => {

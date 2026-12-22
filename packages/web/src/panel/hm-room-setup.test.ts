@@ -316,6 +316,29 @@ describe("hm-room-setup", () => {
         await settled(setup);
         expect(longest.value).toBe("4");
       });
+      it("Use theirs shows in a contact's role picked by hand before", async () => {
+        const theirs = {
+          ...CONFIG.rooms.living,
+          contacts: [{ ref: "ha:binary_sensor.garden_door", role: "inner_door" }],
+        };
+        const { setup } = await openSetup(ADMIN, conflicting(theirs));
+        const role = find(setup, "hm-room-contacts", "select.role") as HTMLSelectElement;
+        for (const value of ["inner_door", "window"]) {
+          choose(role, value);
+          await settled(setup);
+        }
+        find(setup, "hm-room-contacts", "button.add").click();
+        await settled(setup);
+        setup.dispatchEvent(
+          new CustomEvent("hm-pick-entity", { detail: { entityId: "binary_sensor.bay" } }),
+        );
+        await settled(setup);
+        await save(setup);
+        find(setup, '.conflict[data-field="contacts"] button.use-theirs').click();
+        await settled(setup);
+        expect(findAll(setup, "hm-room-contacts", "select.role")).toEqual([role]);
+        expect(role.value).toBe("inner_door");
+      });
       it("the focus goes from Save to the question, and after the answer back to Save", async () => {
         const { setup } = await both();
         expect(deepActive(document)).toBe(find(setup, ".conflict button.use-theirs"));

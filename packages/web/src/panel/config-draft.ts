@@ -160,7 +160,7 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
       root = top.getRootNode();
     }
     this.top = top;
-    // An element put back in the page tells of its draft again.
+    // An element put back in the page tells of its draft again, and follows the config again.
     this.host.requestUpdate();
   }
 
@@ -238,7 +238,7 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
     }
     // The answer to an earlier read would be older than what this save makes.
     if (this.reading) this.dropRead();
-    this.set({ busy: true, outcome: undefined, refusedConfig: undefined });
+    this.set({ busy: true, outcome: undefined });
     emit(this.host, "hm-save-config", {
       key: this.owner.key(id),
       base,
@@ -246,14 +246,19 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
       done: (outcome) => {
         this.set({ busy: false });
         if (visit !== this.visit) return;
+        // Not before: until the answer the store keeps the refusal that this document places.
+        this.set({ refusedConfig: outcome.kind === "refused" ? outcome.config : undefined });
         if (outcome.kind === "saved") {
+          this.passStates(outcome.revision);
           this.set({
             base: { revision: outcome.revision, config: outcome.config },
             draft: undefined,
             outcome: { kind: "saved", revision: outcome.revision },
           });
-        } else if (outcome.kind === "refused") this.set({ refusedConfig: outcome.config });
-        else this.rebase(id, baseline, draft, outcome.current);
+        } else if (outcome.kind === "changed_elsewhere") {
+          this.passStates(outcome.current.revision);
+          this.rebase(id, baseline, draft, outcome.current);
+        }
       },
     });
   }
@@ -280,11 +285,12 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
 
   /**
    * Reads the config the first time, and again when the state names another revision. A state that
-   * comes while the form is in use is looked at once it no longer is.
+   * comes while the form is in use, or out of the page, is looked at once it no longer is. Out of
+   * the page nobody would hear the request, and its answer would be waited for without end.
    */
   private follow(): void {
     const { base, busy, loadError } = this.held;
-    if (!this.owner.admin() || this.reading || busy) return;
+    if (!this.host.isConnected || !this.owner.admin() || this.reading || busy) return;
     if (base === undefined) {
       if (loadError === undefined) this.load();
       return;
@@ -293,6 +299,12 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
     if (state === undefined || state === this.followed || this.inUse()) return;
     this.followed = state;
     if (state.revision !== base.revision) this.load();
+  }
+
+  /** The base is now of `revision`: a state up to it has nothing new, a later one is looked at. */
+  private passStates(revision: number): void {
+    const state = this.owner.state();
+    if (state !== undefined && state.revision <= revision) this.followed = state;
   }
 
   private load(): void {

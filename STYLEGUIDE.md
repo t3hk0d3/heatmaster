@@ -219,7 +219,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Data that more than one element shows (entities, areas, …) lives in the store and its snapshot,
   never in a `done` result.
 - Logic that is not rendering lives in plain modules beside the elements (`store.ts`, `router.ts`,
-  `end-choice.ts`, `config-form.ts`, `config-draft.ts`) and is tested without the DOM.
+  `end-choice.ts`, `config-form.ts`) and is tested without the DOM. A Lit controller (`modal.ts`,
+  `config-draft.ts`) is tested on an element that uses it.
 - Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
 - Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
   `prefers-color-scheme: dark`.
