@@ -28,8 +28,8 @@ export type ScheduleAction = "new" | "rename" | "duplicate" | "assign" | "defaul
 
 /**
  * What a week editor (Presets, Advanced) gets from the schedule page. It reports with
- * `hm-edit-week`, `hm-select-point`, `hm-show-advanced` and `hm-invalid-text`. A change of `resets`
- * clears an invalid text: the field shows the draft's value again.
+ * `hm-edit-week`, `hm-select-point`, `hm-show-advanced`, `hm-typing-text` and `hm-invalid-text`. A
+ * change of `resets` clears a typed text: the field shows the draft's value again.
  */
 export type WeekEditorProperties = Readonly<{
   week: DraftWeek;
@@ -41,6 +41,12 @@ export type WeekEditorProperties = Readonly<{
   locked: boolean;
   language: Language;
   resets: number;
+}>;
+
+/** What the schedule page calls on a week editor. */
+export type WeekEditorMethods = Readonly<{
+  /** Takes what is typed, as leaving its field does: the page is about to save. */
+  takeText(): void;
 }>;
 
 /** Called by `hm-app` with the outcome of the store action an event asked for. */
@@ -121,11 +127,13 @@ export interface PanelEvents {
   "hm-resync-room": Readonly<{ roomId: string }>;
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
   "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
-  /** A week editor changed the week (handled by `hm-schedule-page`, as the next three). */
+  /** A week editor changed the week (handled by `hm-schedule-page`, as the next four). */
   "hm-edit-week": Readonly<{ week: DraftWeek }>;
   "hm-select-point": Readonly<{ block: number; point: number }>;
   /** Presets asks to edit a point's free temperature, which Advanced does. */
   "hm-show-advanced": Readonly<{ block: number; point: number }>;
+  /** Whether a field holds a text that the week does not, from the first key on. */
+  "hm-typing-text": Readonly<{ typing: boolean }>;
   /** Why a typed text is no valid time or temperature; undefined once there is none. */
   "hm-invalid-text": Readonly<{ reason: string | undefined }>;
   /** The split and copy dialog asks to be closed (handled by `hm-week-presets`). */
@@ -183,6 +191,7 @@ declare global {
     "hm-edit-week": CustomEvent<PanelEvents["hm-edit-week"]>;
     "hm-select-point": CustomEvent<PanelEvents["hm-select-point"]>;
     "hm-show-advanced": CustomEvent<PanelEvents["hm-show-advanced"]>;
+    "hm-typing-text": CustomEvent<PanelEvents["hm-typing-text"]>;
     "hm-invalid-text": CustomEvent<PanelEvents["hm-invalid-text"]>;
     "hm-close-days": CustomEvent<PanelEvents["hm-close-days"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;

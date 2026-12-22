@@ -181,6 +181,8 @@ export class HmRoomSetup extends LitElement {
       state: () => this.state,
       error: () => this.error,
       invalid: () => false,
+      // Its fields put every text in the form as it is typed.
+      typing: () => false,
       key: roomSetupKey,
       // A room without an entry is a normal room with an empty form.
       missing: () => false,

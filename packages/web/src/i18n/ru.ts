@@ -361,7 +361,7 @@ export const ru: Dictionary = {
   "panel.days.split.title": "Отделить дни ({days})",
   "panel.days.split.do": "Отделить",
   "panel.days.copy": "Скопировать день…",
-  "panel.days.copy.title": "Скопировать на другие дни ({days})",
+  "panel.days.copy.title": "Скопировать {days} на другие дни",
   "panel.days.copy.hint": "Выбранные дни получат эти интервалы вместо своих.",
   "panel.days.copy.do": "Скопировать",
   "panel.schedule.view.presets": "Предустановки",

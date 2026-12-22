@@ -9,7 +9,7 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
-import { removePoint, splitDays, weekOf } from "./week.ts";
+import { movePoint, removePoint, splitDays, weekOf } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 const en = DICTIONARIES.en;
@@ -331,11 +331,17 @@ describe("hm-schedule-page", () => {
     const EDITOR = "hm-week-presets";
     const slotNames = (page: HTMLElement) =>
       findAll(page, EDITOR, ".slot").map((slot) => slot.getAttribute("aria-label"));
+    const field = (page: HTMLElement, name: "from" | "to") =>
+      find(page, EDITOR, `input.${name}`) as HTMLInputElement;
+    /** Types without leaving the field. */
+    const half = async (page: HTMLElement, name: "from" | "to", text: string) => {
+      field(page, name).value = text;
+      field(page, name).dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      await settled(page);
+    };
     const type = async (page: HTMLElement, name: "from" | "to", text: string) => {
-      const input = find(page, EDITOR, `input.${name}`) as HTMLInputElement;
-      input.value = text;
-      input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      input.dispatchEvent(new Event("blur"));
+      await half(page, name, text);
+      field(page, name).dispatchEvent(new Event("blur"));
       await settled(page);
     };
     const splitWeekend = async (panel: Awaited<ReturnType<typeof open>>) => {
@@ -398,8 +404,133 @@ describe("hm-schedule-page", () => {
       expect(saveButton(page()).disabled).toBe(true);
       expect(deepText(find(page(), ".bar"))).toContain(en["panel.slot.not_time"]);
       await click(".bar .discard");
-      expect((find(page(), EDITOR, "input.to") as HTMLInputElement).value).toBe("07:00");
+      expect(field(page(), "to").value).toBe("07:00");
       expect(maybe(page(), ".bar")).toBeUndefined();
+    });
+
+    describe("With a time typed and its field not left", () => {
+      const THEIRS: RawSchedule = {
+        ...WORK,
+        week: [
+          {
+            days: "all",
+            temperature: { "00:00": "eco", "05:00": "frost", "09:00": "comfort", "22:00": "eco" },
+          },
+        ],
+      };
+
+      it("keeps the week it was typed for when another revision arrives", async () => {
+        const { page, click, elsewhere, arrive, saved } = await open();
+        await click(EDITOR, '.slot[data-point="1"]');
+        await half(page(), "from", "08:00");
+        elsewhere(THEIRS);
+        await arrive();
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        field(page(), "from").dispatchEvent(new Event("blur"));
+        await settled(page());
+        expect(shownWeek(page())).toEqual(movePoint(weekOf(WORK.week), 0, 1, 480));
+        await click(".bar .save");
+        expect(saved()).toEqual(THEIRS);
+        expect(maybe(page(), '.part[data-part="week"] .conflict')).toBeDefined();
+      });
+
+      it("counts as unsaved: the bar shows, and leaving the page asks first", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, page, hash } = await open({ confirm });
+        await half(page(), "to", "07:3");
+        expect(deepText(find(page(), ".bar .unsaved-text"))).toBe(en["panel.setup.unsaved"]);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(hash.get()).toBe("#/schedules/work");
+        expect(field(page(), "to").value).toBe("07:3");
+      });
+
+      it("is saved by one press of Save, with an edit made before or without one", async () => {
+        const { page, click, saved } = await open();
+        await click(EDITOR, '.slot[data-point="1"]');
+        await half(page(), "to", "21:30");
+        expect(saveButton(page()).disabled).toBe(false);
+        await click(".bar .save");
+        expect(saved()?.week).toEqual([
+          { days: "all", temperature: { "00:00": "eco", "07:00": "comfort", "21:30": "eco" } },
+        ]);
+        expect(maybe(page(), ".bar")).toBeUndefined();
+        await type(page(), "from", "06:00");
+        await half(page(), "to", "21:00");
+        await click(".bar .save");
+        expect(saved()?.week).toEqual([
+          { days: "all", temperature: { "00:00": "eco", "06:00": "comfort", "21:00": "eco" } },
+        ]);
+      });
+
+      it("saves nothing and says why when it cannot be taken", async () => {
+        const { page, client, click } = await open();
+        await click(EDITOR, '.slot[data-point="1"]');
+        await type(page(), "from", "06:00");
+        await half(page(), "to", "21:3");
+        await click(".bar .save");
+        expect(client.apply).not.toHaveBeenCalled();
+        expect(deepText(find(page(), EDITOR, ".field-error"))).toBe(en["panel.slot.not_time"]);
+        expect(saveButton(page()).disabled).toBe(true);
+      });
+
+      it.each(["the time typed back", "Discard", "another week", "another view", "a season off"])(
+        "is let go of with %s, and the page follows the config again",
+        async (how) => {
+          const { page, click, choose, elsewhere, arrive } = await open({
+            schedules: [OWN_WINTER],
+          });
+          if (how === "a season off") await click(seasonButton("winter"));
+          else await half(page(), "to", "07:3");
+          const steps: Readonly<Record<string, () => Promise<void>>> = {
+            "the time typed back": () => half(page(), "to", "07:00"),
+            Discard: () => click(".bar .discard"),
+            "another week": () => click(seasonButton("winter")),
+            "another view": () => click('button[data-view="advanced"]'),
+            "a season off": async () => {
+              await choose("select.season", "off");
+              await click(".bar .discard");
+            },
+          };
+          await steps[how]?.();
+          expect(maybe(page(), ".bar")).toBeUndefined();
+          elsewhere({ ...WORK, week: MILD });
+          await arrive();
+          await click(seasonButton("default"));
+          expect(shownWeek(page())).toEqual(weekOf(MILD));
+        },
+      );
+    });
+
+    describe("With the dialog's change made", () => {
+      const change = async (
+        button: "split" | "copy",
+        days: readonly string[],
+        week: RawSchedule["week"],
+      ) => {
+        const { page, click } = await open({ schedules: [{ ...WORK, week }] });
+        find(page(), EDITOR, `button.${button}`).focus();
+        await click(EDITOR, `button.${button}`);
+        for (const day of days) {
+          await click(EDITOR, "hm-days-dialog", `input[value="${day}"]`);
+        }
+        await click(EDITOR, "hm-days-dialog", "button.apply");
+        expect((find(page(), EDITOR, `button.${button}`) as HTMLButtonElement).disabled).toBe(true);
+        return deepActive(document)?.getAttribute("aria-label");
+      };
+
+      it("gives the focus to the selected slot after one day is split off", async () => {
+        expect(await change("split", ["fri"], [...WORK.week])).toBe("Fri, 00:00–07:00, Eco");
+      });
+
+      it("gives it to the selected slot after a copy to all other days", async () => {
+        const week = [
+          { days: "weekdays", temperature: { "00:00": "eco" } },
+          { days: "weekend", temperature: { "00:00": "comfort" } },
+        ] as const;
+        expect(await change("copy", ["sat", "sun"], week)).toBe("Every day, 00:00–24:00, Eco");
+      });
     });
 
     it('hands the focus to the Advanced button after "Edit in Advanced"', async () => {

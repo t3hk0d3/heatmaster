@@ -1,7 +1,6 @@
 import type { PresetName, Presets } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
-import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
@@ -11,35 +10,25 @@ import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
 import { base } from "./theme.ts";
+import { TypedTexts, takeTime, typedStyles } from "./typed-texts.ts";
+import type { Taken } from "./typed-texts.ts";
 import {
   DAY_MINUTES,
   MAX_DAY_POINTS,
   WEEKDAYS,
   addPoint,
   daysText,
-  movePoint,
-  moveRange,
   removePoint,
   setValue,
   slots,
   timeText,
-  typedMinute,
 } from "./week.ts";
 import type { DraftBlock, DraftPoint, DraftWeek, Slot } from "./week.ts";
 
 type TimeField = "from" | "to";
 
-/** Why a typed time cannot be taken: it is none, or it is not between the points around it. */
-type Refused = "not_time" | Readonly<{ min: number; max: number }>;
-
-/** A text in a time field that the week does not hold; `refused` once the field was left. */
-type TypedText = Readonly<{ text: string; refused: Refused | undefined }>;
-
-type TypedTexts = Readonly<Partial<Record<TimeField, TypedText>>>;
-
 type SelectedPoint = PanelEvents["hm-select-point"];
 
-const TIME_FIELDS: readonly TimeField[] = ["from", "to"];
 const SNAP_MINUTES = 15;
 /** The preset select's value for a free temperature. */
 const CUSTOM = "";
@@ -50,20 +39,13 @@ function middleOf({ from, to }: Slot): number | undefined {
   return middle > from && middle < to ? middle : undefined;
 }
 
-function refusedText(refused: Refused, t: Translate): string {
-  return refused === "not_time"
-    ? t("panel.slot.not_time")
-    : t("panel.slot.out_of_order", { min: timeText(refused.min), max: timeText(refused.max) });
-}
-
 /**
  * The Presets editor of a week: a bar of slots for each block of days, and below them the selected
  * slot's times and preset. It gets the `WeekEditorProperties` and reports every change to
  * `hm-schedule-page`, which holds the week and the selection.
  *
- * Only a typed time is kept here: it is taken when its field is left or on Enter, and one that
- * cannot be taken stays with the reason beside it (S15) until `resets` changes. A slot may be too
- * small to hit, so the selected slot's row also steps through all of them (S12).
+ * Only a typed time is kept here (`TypedTexts`). A slot may be too small to hit, so the selected
+ * slot's row also steps through all of them (S12).
  */
 export class HmWeekPresets extends LitElement {
   static override properties = {
@@ -74,12 +56,12 @@ export class HmWeekPresets extends LitElement {
     locked: { attribute: false },
     language: { attribute: false },
     resets: { attribute: false },
-    typed: { state: true },
     dialog: { state: true },
   };
 
   static override styles = [
     base,
+    typedStyles,
     css`
       :host {
         display: flex;
@@ -180,14 +162,6 @@ export class HmWeekPresets extends LitElement {
       input.to {
         width: 64px;
       }
-      input[aria-invalid="true"] {
-        border-color: var(--hm-text-danger);
-      }
-      .field-error {
-        margin: 0;
-        color: var(--hm-text-danger);
-        font-size: var(--hm-font-size-small);
-      }
       .delete {
         margin-left: auto;
       }
@@ -230,8 +204,8 @@ export class HmWeekPresets extends LitElement {
   declare locked: boolean;
   declare language: Language;
   declare resets: number;
-  declare typed: TypedTexts;
   declare dialog: "split" | "copy" | undefined;
+  private readonly typed = new TypedTexts<TimeField>(this, ["from", "to"]);
   /** A button here changed the selection or the week, and may be disabled by that. */
   private pressed = false;
 
@@ -244,12 +218,10 @@ export class HmWeekPresets extends LitElement {
     this.locked = true;
     this.language = "en";
     this.resets = 0;
-    this.typed = {};
     this.dialog = undefined;
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("resets")) this.typed = {};
     // The week under the dialog went, or can no longer be changed.
     if (changed.has("resets") || this.locked) this.dialog = undefined;
   }
@@ -257,10 +229,12 @@ export class HmWeekPresets extends LitElement {
   protected override updated(changed: PropertyValues<this>): void {
     if (this.pressed && (changed.has("week") || changed.has("block") || changed.has("point"))) {
       this.pressed = false;
-      takeLostFocus(this.slotButton({ block: this.block, point: this.point }));
+      takeLostFocus(this.selectedButton());
     }
-    if (changed.has("language") && this.reason() !== undefined) this.report();
   }
+
+  private readonly selectedButton = (): HTMLElement | null =>
+    this.slotButton({ block: this.block, point: this.point });
 
   private slotButton({ block, point }: SelectedPoint): HTMLElement | null {
     return this.renderRoot.querySelector<HTMLElement>(
@@ -273,23 +247,6 @@ export class HmWeekPresets extends LitElement {
     return block === undefined ? undefined : slots(block)[this.point];
   }
 
-  private reason(): string | undefined {
-    const t = translator(this.language);
-    return TIME_FIELDS.flatMap((field) => {
-      const refused = this.typed[field]?.refused;
-      return refused === undefined ? [] : [refusedText(refused, t)];
-    })[0];
-  }
-
-  private report(): void {
-    emit(this, "hm-invalid-text", { reason: this.reason() });
-  }
-
-  private clearTyped(): void {
-    this.typed = {};
-    this.report();
-  }
-
   private edit(week: DraftWeek): void {
     if (week !== this.week) emit(this, "hm-edit-week", { week });
   }
@@ -298,40 +255,14 @@ export class HmWeekPresets extends LitElement {
     emit(this, "hm-select-point", to);
   }
 
-  /** The week with a typed time in it, or why it cannot be taken. */
-  private taken(
-    week: DraftWeek,
-    field: TimeField,
-    text: string,
-  ): Readonly<{ week: DraftWeek }> | Readonly<{ refused: Refused }> {
-    const minute = typedMinute(text);
-    if (minute === undefined) return { refused: "not_time" };
-    // "To" is where the next slot starts.
-    const point = field === "from" ? this.point : this.point + 1;
-    const block = week[this.block];
-    const range = block === undefined ? undefined : moveRange(block, point);
-    if (range === undefined) return { week };
-    if (minute < range.min || minute > range.max) return { refused: range };
-    return { week: movePoint(week, this.block, point, minute) };
+  /** Takes what is typed, as leaving its field does; the page asks for it before it saves. */
+  takeText(): void {
+    this.typed.take();
   }
 
-  /** Takes the field's text, then one that was refused in the other: it may be in order now. */
-  private commit(field: TimeField): void {
-    if (this.typed[field] === undefined) return;
-    let { week } = this;
-    let left: TypedTexts = {};
-    if (!this.locked) {
-      for (const name of [field, ...TIME_FIELDS.filter((other) => other !== field)]) {
-        const typed = this.typed[name];
-        if (typed === undefined) continue;
-        const result = this.taken(week, name, typed.text);
-        if ("week" in result) week = result.week;
-        else left = { ...left, [name]: { text: typed.text, refused: result.refused } };
-      }
-    }
-    this.typed = left;
-    this.report();
-    this.edit(week);
+  taken(week: DraftWeek, field: TimeField, text: string): Taken {
+    // "To" is where the next slot starts.
+    return takeTime(week, this.block, field === "from" ? this.point : this.point + 1, text);
   }
 
   private step(to: SelectedPoint): void {
@@ -343,7 +274,7 @@ export class HmWeekPresets extends LitElement {
     const split = this.week[this.block]?.points[slot.point]?.preset;
     const preset: PresetName = split === "comfort" ? "eco" : "comfort";
     this.pressed = true;
-    this.clearTyped();
+    this.typed.clear();
     this.edit(addPoint(this.week, this.block, minute, { preset, temperature: undefined }));
     this.select({ block: this.block, point: slot.point + 1 });
   }
@@ -351,7 +282,7 @@ export class HmWeekPresets extends LitElement {
   /** The slot before runs on and gets the selection; after the first, the one that takes its place. */
   private deleteSlot(point: number): void {
     const before = { block: this.block, point: Math.max(0, point - 1) };
-    this.clearTyped();
+    this.typed.clear();
     this.edit(removePoint(this.week, this.block, point));
     this.select(before);
     this.slotButton(before)?.focus({ preventScroll: true });
@@ -439,43 +370,10 @@ export class HmWeekPresets extends LitElement {
     fixed: boolean,
     t: Translate,
   ): TemplateResult {
-    const typed = this.typed[field];
-    const invalid = typed?.refused !== undefined;
-    return html`<label>
-      ${t(`panel.slot.${field}`)}
-      <input
-        type="text"
-        class=${field}
-        autocomplete="off"
-        maxlength="8"
-        .value=${live(typed?.text ?? timeText(minute))}
-        ?disabled=${fixed || this.locked}
-        aria-invalid=${invalid ? "true" : "false"}
-        aria-describedby=${invalid ? `${field}-error` : nothing}
-        @input=${({ target }: Event) => {
-          if (!(target instanceof HTMLInputElement)) return;
-          const refused = this.typed[field]?.refused;
-          this.typed = { ...this.typed, [field]: { text: target.value, refused } };
-        }}
-        @blur=${() => {
-          this.commit(field);
-        }}
-        @keydown=${(event: KeyboardEvent) => {
-          if (event.key === "Enter" && !event.isComposing) this.commit(field);
-        }}
-      />
-    </label>`;
-  }
-
-  private timeErrors(t: Translate): readonly TemplateResult[] {
-    return TIME_FIELDS.flatMap((field) => {
-      const refused = this.typed[field]?.refused;
-      if (refused === undefined) return [];
-      return [
-        html`<p class="field-error" id="${field}-error" role="alert">
-          ${refusedText(refused, t)}
-        </p>`,
-      ];
+    return this.typed.input(field, {
+      shown: timeText(minute),
+      disabled: fixed,
+      label: t(`panel.slot.${field}`),
     });
   }
 
@@ -549,7 +447,7 @@ export class HmWeekPresets extends LitElement {
           ${t("panel.slot.delete")}
         </button>
       </div>
-      ${this.timeErrors(t)}
+      ${this.typed.errors()}
     </div>`;
   }
 
@@ -614,6 +512,7 @@ export class HmWeekPresets extends LitElement {
         .block=${this.block}
         .point=${this.point}
         .language=${this.language}
+        .next=${this.selectedButton}
         @hm-close-days=${() => {
           this.dialog = undefined;
         }}

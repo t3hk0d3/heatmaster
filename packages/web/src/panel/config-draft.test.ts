@@ -26,14 +26,20 @@ import { splitDays, weekOf } from "./week.ts";
 
 /** An element that only holds a form, as `hm-room-setup` and the schedule page do. */
 class DraftHost extends LitElement {
-  static override properties = { state: { attribute: false }, invalid: { attribute: false } };
+  static override properties = {
+    state: { attribute: false },
+    invalid: { attribute: false },
+    typing: { attribute: false },
+  };
   declare state: StateView | undefined;
   declare invalid: boolean;
+  declare typing: boolean;
 
   constructor() {
     super();
     this.state = undefined;
     this.invalid = false;
+    this.typing = false;
   }
 }
 customElements.define("test-draft-host", DraftHost);
@@ -91,6 +97,7 @@ async function mount<Form, Field>(id: string, config: RawDocument, parts: Parts<
     state: () => host.state,
     error: () => undefined,
     invalid: () => host.invalid,
+    typing: () => host.typing,
     key: roomSetupKey,
   });
   const reports: PanelEvents["hm-draft-changed"][] = [];
@@ -234,6 +241,19 @@ describe("config-draft", () => {
         expect(form.base?.revision).toBe(4);
       });
     });
+    describe("With a text being typed and no draft", () => {
+      it("keeps the base until the text is taken or cleared", async () => {
+        const { server, host, form, push } = await mountRoom();
+        host.typing = true;
+        await settled(host);
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 21 } }));
+        await push(4);
+        expect(form.base?.revision).toBe(3);
+        host.typing = false;
+        await settled(host);
+        expect(form.base?.revision).toBe(4);
+      });
+    });
     describe("With a read still on its way when a save is made", () => {
       it("drops the older answer", async () => {
         const { server, form, host, edit } = await mountRoom();
@@ -286,6 +306,17 @@ describe("config-draft", () => {
         await settled(host);
         expect(reports).toEqual([{ changed: true, dropped: false }]);
         expect(form.canSave).toBe(false);
+        await save();
+        expect(server.client.apply).not.toHaveBeenCalled();
+      });
+    });
+    describe("With a text being typed and no other change", () => {
+      it("counts as unsaved with Save enabled, and saves nothing that is not in the form", async () => {
+        const { server, host, form, reports, save } = await mountRoom();
+        host.typing = true;
+        await settled(host);
+        expect(reports).toEqual([{ changed: true, dropped: false }]);
+        expect(form.canSave).toBe(true);
         await save();
         expect(server.client.apply).not.toHaveBeenCalled();
       });
@@ -643,6 +674,7 @@ describe("config-draft", () => {
         state: () => host.state,
         error: () => undefined,
         invalid: () => false,
+        typing: () => false,
         key: roomSetupKey,
       });
       host.addEventListener("hm-load-config", (event) => {

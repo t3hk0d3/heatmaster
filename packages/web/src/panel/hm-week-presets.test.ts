@@ -46,6 +46,7 @@ async function mount(over: Partial<Element> = {}) {
   const selected: PanelEvents["hm-select-point"][] = [];
   const advanced: PanelEvents["hm-show-advanced"][] = [];
   const reasons: (string | undefined)[] = [];
+  const typing: boolean[] = [];
   element.addEventListener("hm-edit-week", ({ detail }) => {
     weeks.push(detail.week);
     element.week = detail.week;
@@ -56,6 +57,7 @@ async function mount(over: Partial<Element> = {}) {
     element.point = detail.point;
   });
   element.addEventListener("hm-show-advanced", ({ detail }) => advanced.push(detail));
+  element.addEventListener("hm-typing-text", ({ detail }) => typing.push(detail.typing));
   element.addEventListener("hm-invalid-text", ({ detail }) => reasons.push(detail.reason));
   document.body.append(element);
   await settled(element);
@@ -72,6 +74,7 @@ async function mount(over: Partial<Element> = {}) {
     selected,
     advanced,
     reasons,
+    typing,
     input,
     /** Types a text without leaving the field. */
     half,
@@ -205,6 +208,39 @@ describe("hm-week-presets", () => {
         expect(reasons.at(-1)).toBeUndefined();
         expect(maybe(element, ".field-error")).toBeUndefined();
         expect(weeks).toEqual([movePoint(WEEK, 0, 2, 600)]);
+      });
+    });
+
+    describe("With a time typed, typed back, and typed and taken", () => {
+      it("reports whether a field holds a text that the week does not", async () => {
+        const { typing, half, type } = await mount({ point: 1 });
+        await half("to", "09:3");
+        expect(typing.at(-1)).toBe(true);
+        await half("to", "09:00");
+        expect(typing.at(-1)).toBe(false);
+        await half("to", "09:30");
+        expect(typing.at(-1)).toBe(true);
+        await type("to", "09:30");
+        expect(typing.at(-1)).toBe(false);
+      });
+    });
+
+    describe("With takeText called while both times are typed", () => {
+      it("takes them, whichever of them has to go first", async () => {
+        const { element, weeks, typing, half } = await mount({ point: 1 });
+        await half("from", "10:00");
+        await half("to", "11:00");
+        element.takeText();
+        expect(weeks).toEqual([movePoint(movePoint(WEEK, 0, 2, 660), 0, 1, 600)]);
+        expect(typing.at(-1)).toBe(false);
+      });
+    });
+
+    describe("With takeText called and nothing typed", () => {
+      it("changes nothing", async () => {
+        const { element, weeks } = await mount({ point: 1 });
+        element.takeText();
+        expect(weeks).toEqual([]);
       });
     });
 
@@ -367,11 +403,13 @@ describe("hm-week-presets", () => {
   describe("Split days and Copy a day", () => {
     it("open the dialog for the selected slot's days", async () => {
       const { element, click } = await mount({ block: 1 });
+      find(element, "button.split").focus();
       await click("button.split");
       expect(deepText(find(element, "hm-days-dialog", "h2"))).toBe("Split days off Sat–Sun");
       find(element, "hm-days-dialog", "button.close").click();
       await settled(element);
       expect(maybe(element, "hm-days-dialog", "dialog")).toBeUndefined();
+      expect(deepActive(document)).toBe(find(element, "button.split"));
       await click("button.copy");
       expect(deepText(find(element, "hm-days-dialog", "h2"))).toBe("Copy Sat–Sun to other days");
     });
@@ -427,6 +465,25 @@ describe("hm-week-presets", () => {
         expect(weeks).toEqual([]);
         expect(input("to").value).toBe("09:00");
       });
+    });
+  });
+
+  describe("leaving the page", () => {
+    it("lets go of a typed text and tells the element it was in", async () => {
+      const outer = document.createElement("div");
+      const root = outer.attachShadow({ mode: "open" });
+      document.body.append(outer);
+      const heard: boolean[] = [];
+      outer.addEventListener("hm-typing-text", ({ detail }) => heard.push(detail.typing));
+      const { element, half, input } = await mount({ point: 1 });
+      root.append(element);
+      await half("to", "09:3");
+      expect(heard.at(-1)).toBe(true);
+      element.remove();
+      expect(heard.at(-1)).toBe(false);
+      root.append(element);
+      await settled(element);
+      expect(input("to").value).toBe("09:00");
     });
   });
 

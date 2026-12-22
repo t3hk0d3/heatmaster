@@ -12,7 +12,7 @@ import "./hm-schedule-year.ts";
 import "./hm-week-presets.ts";
 import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
-import type { WeekEditorProperties } from "./panel-events.ts";
+import type { WeekEditorMethods, WeekEditorProperties } from "./panel-events.ts";
 import {
   placeScheduleRefusal,
   scheduleEdit,
@@ -49,7 +49,7 @@ const VIEWS = Object.keys(VIEW_TEXTS) as readonly View[];
  * `ConfigDraft` holds the draft, as in room setup. A family member sees the state's document with
  * every control locked, and so does an admin until the config is read. The week editors get
  * `editor` and report changes with the events of `WeekEditorProperties`; the selected block and
- * point, and a typed text that is not valid (S15), are kept here.
+ * point, and that a text is typed or not valid (S15), are kept here.
  */
 export class HmSchedulePage extends LitElement {
   static override properties = {
@@ -63,6 +63,7 @@ export class HmSchedulePage extends LitElement {
     block: { state: true },
     point: { state: true },
     invalid: { state: true },
+    typing: { state: true },
     resets: { state: true },
   };
 
@@ -121,6 +122,8 @@ export class HmSchedulePage extends LitElement {
   declare point: number;
   /** Why a typed text in the editor is not valid; undefined: there is none. */
   declare invalid: string | undefined;
+  /** A field of the editor holds a text that the week does not. */
+  declare typing: boolean;
   /** Counts the times the editor is told to clear such a text. */
   declare resets: number;
   private readonly form: ConfigDraft<ScheduleForm, ScheduleField>;
@@ -140,6 +143,7 @@ export class HmSchedulePage extends LitElement {
     this.block = 0;
     this.point = 0;
     this.invalid = undefined;
+    this.typing = false;
     this.resets = 0;
     this.form = new ConfigDraft<ScheduleForm, ScheduleField>(this, {
       id: () => this.scheduleId,
@@ -147,6 +151,7 @@ export class HmSchedulePage extends LitElement {
       state: () => this.state,
       error: () => this.error,
       invalid: () => this.invalid !== undefined,
+      typing: () => this.typing,
       key: scheduleKey,
       missing: (config, id) => scheduleIn(config, id) === undefined,
       read: (config, id) => {
@@ -177,6 +182,9 @@ export class HmSchedulePage extends LitElement {
       void this.updateComplete.then(() => {
         takeLostFocus(this.renderRoot.querySelector<HTMLElement>('[data-view="advanced"]'));
       });
+    });
+    this.addEventListener("hm-typing-text", (event) => {
+      this.typing = event.detail.typing;
     });
     this.addEventListener("hm-invalid-text", (event) => {
       this.invalid = event.detail.reason;
@@ -232,7 +240,7 @@ export class HmSchedulePage extends LitElement {
       this.weekFor = "default";
       this.block = 0;
       this.point = 0;
-      this.clearInvalid();
+      this.clearText();
     }
     const { schedule, state } = this;
     if (this.view === undefined && schedule !== undefined) {
@@ -257,8 +265,10 @@ export class HmSchedulePage extends LitElement {
     }
   }
 
-  private clearInvalid(): void {
+  /** Lets go of what is typed in the editor and not in the draft. */
+  private clearText(): void {
     this.invalid = undefined;
+    this.typing = false;
     this.resets += 1;
   }
 
@@ -266,13 +276,13 @@ export class HmSchedulePage extends LitElement {
     if (block === this.block && point === this.point) return;
     this.block = block;
     this.point = point;
-    this.clearInvalid();
+    this.clearText();
   }
 
   private show(view: View): void {
     if (view === this.view) return;
     this.view = view;
-    this.clearInvalid();
+    this.clearText();
   }
 
   private chooseWeek(weekFor: WeekFor): void {
@@ -280,7 +290,7 @@ export class HmSchedulePage extends LitElement {
     this.weekFor = weekFor;
     this.block = 0;
     this.point = 0;
-    this.clearInvalid();
+    this.clearText();
   }
 
   /** An editor's change of the shown week; a season without its own week takes none. */
@@ -292,7 +302,7 @@ export class HmSchedulePage extends LitElement {
     // may hold another point. A half-typed text goes then, as when another block is chosen.
     const points = (of: DraftWeek): number => of[block]?.points.length ?? 0;
     if (week.length !== editor.week.length || points(week) < points(editor.week)) {
-      this.clearInvalid();
+      this.clearText();
     }
     if (this.weekFor === "default") this.form.edit({ ...form, week });
     else this.setSeason(this.weekFor, { kind: "week", week });
@@ -308,7 +318,7 @@ export class HmSchedulePage extends LitElement {
     const form = this.form.form;
     if (form === undefined) return;
     const { week } = form.seasons[season];
-    this.clearInvalid();
+    this.clearText();
     // A week drawn before stays in the draft, also while another kind is chosen.
     this.setSeason(season, { kind, week: kind === "week" ? (week ?? form.week) : week });
   }
@@ -316,19 +326,25 @@ export class HmSchedulePage extends LitElement {
   private copyDefault(season: Season): void {
     const form = this.form.form;
     if (form === undefined) return;
-    this.clearInvalid();
+    this.clearText();
     this.setSeason(season, { kind: "week", week: form.week });
   }
 
+  /** A field that was not left yet may hold a text that the draft does not. */
+  private save(): void {
+    this.renderRoot.querySelector<HTMLElement & WeekEditorMethods>(".week-editor")?.takeText();
+    this.form.save();
+  }
+
   private readonly discard = (): void => {
-    this.clearInvalid();
+    this.clearText();
     this.form.discard();
   };
 
   private readonly answers = {
     useTheirs: (part: ScheduleField): void => {
       // The week under a typed text is replaced.
-      if (part === (this.weekFor === "default" ? "week" : this.weekFor)) this.clearInvalid();
+      if (part === (this.weekFor === "default" ? "week" : this.weekFor)) this.clearText();
       this.form.useTheirs(part);
     },
     keepMine: (part: ScheduleField): void => {
@@ -358,6 +374,7 @@ export class HmSchedulePage extends LitElement {
     // Advanced shows the week in small until it has its editor.
     return this.view === "presets"
       ? html`<hm-week-presets
+          class="week-editor"
           .week=${editor.week}
           .presets=${editor.presets}
           .block=${editor.block}
@@ -457,7 +474,13 @@ export class HmSchedulePage extends LitElement {
   /** In view while a draft is held, also one with nothing to save: it keeps the page from following. */
   private bar(name: string, t: Translate): TemplateResult {
     return saveBar(
-      this.form,
+      {
+        busy: this.form.busy,
+        canSave: this.form.canSave,
+        save: () => {
+          this.save();
+        },
+      },
       { title: name, note: this.barNote(t), save: t("panel.schedule.save") },
       this.discard,
       t,

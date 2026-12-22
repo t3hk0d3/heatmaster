@@ -206,7 +206,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - A dialog is a native `<dialog>` that its element renders only while it is open, driven by
   `Modal` and framed by `modalStyles` (`modal.ts`): modal, focus on its heading, closed by Escape,
   and by a tap outside only while nothing was changed in it. Nothing closes it while its call is in
-  flight. The focus goes back to its opener, or to the heading marked `data-page-title`. `hm-app`
+  flight. The focus goes back to its opener, or to the heading marked `data-page-title`; after a
+  change that may disable the opener, to what `Modal.next` names. `hm-app`
   closes the quick change, Add room and Add valve when the route changes or their room is gone, so
   none opens by itself later. The YAML editor stays open: it may hold text that is not applied.
 - A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
@@ -230,6 +231,9 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   border (`--hm-border-control`) 3:1 in both schemes; `theme.test.ts` computes them.
 - A draft (anything a person typed or dragged) lives in the element that edits it. New properties
   never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
+- A text that is taken only when its field is left is told to the form's owner from the first key on
+  (`hm-typing-text`, `TypedTexts` in `typed-texts.ts`): it counts as unsaved and holds the base, and
+  Save takes it first.
 - A form over the config that is not in a dialog holds its base, draft and saving in a
   `ConfigDraft` (`config-draft.ts`); its element only renders and says how the form is read,
   compared and written. A conflict keeps the draft: fields only someone else changed take their

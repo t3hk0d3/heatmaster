@@ -15,6 +15,11 @@ export type DraftOwner<Form, Field> = Readonly<{
   error(): ApiError | undefined;
   /** A typed text that cannot be in the form is on screen: it counts as unsaved. */
   invalid(): boolean;
+  /**
+   * A text is typed that is not in the form yet: it counts as unsaved too, and may be saved. The
+   * host takes it into the form before it calls `save`.
+   */
+  typing(): boolean;
   key(id: string): ActionKey;
   /** The config no longer holds the thing; `read` is not called for such a config. */
   missing(config: RawDocument, id: string): boolean;
@@ -49,8 +54,8 @@ type Held<Form, Field> = Readonly<{
  * Holds a form over the config for the element that shows it: the config it was read from (the
  * base), the draft, saving, and conflicts.
  *
- * The base is read again on a new revision only while there is no draft and no invalid text, so a
- * state message never resets what a person typed. A save sends the draft's changes as one edit
+ * The base is read again on a new revision only while there is no draft and no text that is typed or
+ * invalid, so a state message never resets what a person typed. A save sends the draft's changes as one edit
  * (`saveEdit`). When someone else changed one of the same values, the draft stays, the fresh config
  * becomes the base, and each field both changed is in `conflict` until `useTheirs` or `keepMine`
  * answers it; nothing is saved before that. `hm-app` hears of unsaved changes through
@@ -146,14 +151,17 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
     return this.held.draft ?? this.baseline;
   }
 
-  /** Whether leaving would lose something: a change a save would write, or an invalid text. */
+  /** Whether leaving would lose something: a change a save would write, or a typed text. */
   get unsaved(): boolean {
-    return this.differs() || this.owner.invalid();
+    return this.differs() || this.owner.invalid() || this.owner.typing();
   }
 
   get canSave(): boolean {
     return (
-      !this.held.busy && this.held.conflict.length === 0 && !this.owner.invalid() && this.differs()
+      !this.held.busy &&
+      this.held.conflict.length === 0 &&
+      !this.owner.invalid() &&
+      (this.differs() || this.owner.typing())
     );
   }
 
@@ -245,7 +253,7 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
   save(): void {
     const { id, baseline, visit } = this;
     const { base, draft } = this.held;
-    if (!this.canSave) return;
+    if (!this.canSave || !this.differs()) return;
     if (id === undefined || base === undefined || baseline === undefined || draft === undefined) {
       return;
     }
@@ -293,7 +301,7 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
 
   /** Whether something on screen would be lost if the base were read again. */
   private inUse(): boolean {
-    return this.held.draft !== undefined || this.owner.invalid();
+    return this.held.draft !== undefined || this.owner.invalid() || this.owner.typing();
   }
 
   /**

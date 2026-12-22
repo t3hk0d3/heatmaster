@@ -74,6 +74,20 @@ describe("hm-days-dialog", () => {
     });
   });
 
+  describe("With a picked day that is no longer in the block", () => {
+    it("splits off the others and selects them", async () => {
+      const { element, weeks, selected, apply, press } = await mount({ mode: "split", block: 0 });
+      await press("mon", "fri");
+      const week = splitDays(WEEK, 0, ["mon"]);
+      element.week = week;
+      element.block = 1;
+      await settled(element);
+      apply().click();
+      expect(weeks).toEqual([splitDays(week, 1, ["fri"])]);
+      expect(selected).toEqual([{ block: 2, point: 1 }]);
+    });
+  });
+
   describe("copy", () => {
     describe("With Sat chosen", () => {
       it("reports the week with Sat in this block", async () => {
