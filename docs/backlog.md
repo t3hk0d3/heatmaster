@@ -284,6 +284,12 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **Room gone with a draft:** when a room leaves the state its unsaved setup goes without a word; say that the
   changes were dropped.
 - **UX-35, rest:** after Boost the length stays at 30 min when another preset is chosen.
+- **Room setup refusals:** the first edit after a refusal drops the reasons of every field, not only the edited one's.
+- **Room gone during a call:** when a room leaves the state while its quick change is being saved, a refusal is shown
+  nowhere.
+- **Untested guards in the panel** (right by reading): a season hold that dropped a change while an earlier override
+  heats; a repeated equal saved notice; the notice with only the configuration unreadable; a busy Add dialog on a route
+  change; a dialog open when leaving is declined; a busy quick change whose room goes; `settleDraft` during a save.
 
 ## Docs
 

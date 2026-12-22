@@ -262,7 +262,7 @@ export const en = {
   "panel.quick.waits.until_season": "the season's heating pause ends ({prefix})",
   "panel.quick.waits.until_house": "{mode} ends",
   "panel.quick.waits.meanwhile": "the room is held at {celsius}",
-  "panel.quick.waits.meanwhile_low": "its heating stays turned down",
+  "panel.quick.waits.meanwhile_low": "its heating is turned down",
   "panel.unsent.held":
     "Writing is stopped: the change is saved, but not sent to the valves until an admin starts it again.",
   "panel.unsent.link_down":

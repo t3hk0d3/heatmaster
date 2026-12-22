@@ -159,7 +159,7 @@ export const ru: Dictionary = {
   "panel.quick.waits.until_season": "не закончится сезонная пауза отопления ({prefix})",
   "panel.quick.waits.until_house": "не закончится режим «{mode}»",
   "panel.quick.waits.meanwhile": "в комнате будет держаться {celsius}",
-  "panel.quick.waits.meanwhile_low": "отопление комнаты останется сниженным",
+  "panel.quick.waits.meanwhile_low": "отопление комнаты будет снижено",
   "panel.unsent.held":
     "Запись остановлена: изменение сохранится, но не попадёт в клапаны, пока администратор не разрешит запись.",
   "panel.unsent.link_down":

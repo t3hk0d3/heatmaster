@@ -207,7 +207,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   `Modal` and framed by `modalStyles` (`modal.ts`): modal, focus on its heading, closed by Escape,
   and by a tap outside only while nothing was changed in it. Nothing closes it while its call is in
   flight. The focus goes back to its opener, or to the heading marked `data-page-title`. `hm-app`
-  closes a dialog when the route changes or its room is gone, so none opens by itself later.
+  closes the quick change, Add room and Add valve when the route changes or their room is gone, so
+  none opens by itself later. The YAML editor stays open: it may hold text that is not applied.
 - A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
 - An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks.
 - A text says only what the state view holds. What the room or house is doing comes from
