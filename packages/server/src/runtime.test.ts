@@ -73,7 +73,7 @@ import {
   type ThermostatStore,
 } from "./stores.ts";
 import type { DeviceInfo } from "./transport.ts";
-import { noticeText } from "./views.ts";
+import { noticeText, stateView } from "./views.ts";
 
 // ---- profile override ----------------------------------------------------------------------------
 
@@ -3801,6 +3801,51 @@ describe("runtime", () => {
         const rig = await boot({ seed: managedSeed([A]), ha });
         await rig.rt.apply(heatSeed({ armed: false, b: true }).config, APPLY);
         expect(ha.heatOutputWatches().at(-1)).toEqual(new Set([HEAT_OUTPUT, HEAT_OUTPUT_B]));
+      });
+    });
+  });
+
+  describe("apply (schedules)", () => {
+    describe("With a renamed schedule", () => {
+      it("the next state sent has the new revision, name and document", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const before = rig.rt.snapshot().revision;
+        const renamed = week().map((schedule) => ({ ...schedule, name: "Winter days" }));
+        await rig.rt.apply({ ...raw(), schedules: renamed }, APPLY);
+        const sent = rig.snapshots.at(-1);
+        if (sent === undefined) throw new Error("no snapshot");
+        const state = stateView(sent);
+        expect(state.revision).toBe(before + 1);
+        expect(state.schedules).toEqual([
+          { id: "main", name: "Winter days", document: renamed[0] },
+        ]);
+      });
+    });
+  });
+
+  describe("snapshot (schedules and presets)", () => {
+    describe("With an unreadable config", () => {
+      it("has no schedule, no default schedule and no presets, for the house or a room", async () => {
+        const rig = await boot({ seed: { config: "unreadable" } });
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.configState).toBe("unreadable");
+        expect(snapshot.schedules).toEqual([]);
+        expect(snapshot.defaultScheduleId).toBeUndefined();
+        expect(snapshot.presets).toBeUndefined();
+        expect(snapshot.rooms.map((room) => room.presets)).toEqual(
+          snapshot.rooms.map(() => undefined),
+        );
+      });
+    });
+
+    describe("With house Comfort 20 and a room with its own Comfort 21", () => {
+      it("has the house's presets and the room's own over them", async () => {
+        const config: RawConfig = { ...raw(), rooms: { living: { presets: { comfort: 21 } } } };
+        const rig = await boot({ seed: { config }, house: DEFAULT_HOUSE });
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.defaultScheduleId).toBe("main");
+        expect(snapshot.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
+        expect(snapshot.rooms[0]?.presets).toEqual({ comfort: 21, eco: 17, frost: 7, boost: 23 });
       });
     });
   });

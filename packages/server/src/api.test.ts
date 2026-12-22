@@ -65,6 +65,8 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     areaNames: {},
     entityNames: {},
     schedules: [],
+    defaultScheduleId: undefined,
+    presets: undefined,
     season: undefined,
     houseMode: undefined,
     childLock: undefined,

@@ -53,6 +53,10 @@ import { createMqttClient, type MqttEvent, type MqttState } from "./mqtt.ts";
 const OPTIONS: DiscoveryOptions = { prefix: "homeassistant", version: "1.2.3" };
 const WAIT = { timeout: 10 * 1000, interval: 5 };
 
+function schedule(id: string, name: string): StateView["schedules"][number] {
+  return { id, name, document: { id, name, week: [] } };
+}
+
 function room(id: string, extra: Partial<RoomView> = {}): RoomView {
   return {
     roomId: id,
@@ -533,10 +537,7 @@ describe("discovery", () => {
       overrideEnd: "manual",
       scheduleName: "Weekdays",
     });
-    const schedules = [
-      { id: "weekdays", name: "Weekdays" },
-      { id: "weekend", name: "Weekend" },
-    ];
+    const schedules = [schedule("weekdays", "Weekdays"), schedule("weekend", "Weekend")];
     const configOf = (state: StateView): Config =>
       parse(configMessages(state, OPTIONS).get(roomConfigTopic("homeassistant", "a")));
 
@@ -2166,10 +2167,7 @@ describe("discovery (createDiscovery)", () => {
   });
 
   describe("commands", () => {
-    const SCHEDULES = [
-      { id: "wd", name: "Weekdays" },
-      { id: "we", name: "Weekend" },
-    ];
+    const SCHEDULES = [schedule("wd", "Weekdays"), schedule("we", "Weekend")];
     async function ready() {
       const roomCommand = vi.fn<(roomId: string, command: ThermostatCommand) => Promise<unknown>>(
         () => Promise.resolve(),

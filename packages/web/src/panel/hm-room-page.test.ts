@@ -9,6 +9,7 @@ import {
   fail,
   houseHoldView,
   roomView,
+  scheduleView,
   sensorView,
   stateView,
   valveView,
@@ -61,10 +62,7 @@ function living(over: Partial<RoomView> = {}): RoomView {
 function house(room: RoomView = living()): StateView {
   return stateView({
     rooms: [room],
-    schedules: [
-      { id: "home", name: "Home" },
-      { id: "work", name: "Work" },
-    ],
+    schedules: [scheduleView(), scheduleView({ id: "work", name: "Work" })],
     childLock: "off",
     valves: [
       valveView({

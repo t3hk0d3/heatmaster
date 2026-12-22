@@ -409,6 +409,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "savedWeek",
   "scheduleLabelId",
   "scheduleLabelName",
+  "scheduleToRaw",
   "scheduledAuto",
   "seasonByDates",
   "seasonCommand",

@@ -24,6 +24,7 @@ import {
   configToRaw,
   describeValue,
   entityIdOf,
+  effectivePresets,
   findProfile,
   forgetValve as coreForgetValve,
   houseModeCommand as coreHouseModeCommand,
@@ -50,6 +51,7 @@ import {
   sameMembership,
   seasonCommand as coreSeasonCommand,
   sensorId,
+  scheduleToRaw,
   storedToRaw,
   strandedValve,
   thermostatCommand,
@@ -106,10 +108,12 @@ import type {
   OverrideLimits,
   Pending,
   PlannedVacation,
+  Presets,
   Problem,
   Room,
   RoomChoice,
   RoomHouseModes,
+  ScheduleView,
   RoomStatus,
   SeasonChoice,
   SeasonOffSettings,
@@ -236,6 +240,8 @@ export type RoomSnapshot = Readonly<{
    * The room entry's own child-lock policy; undefined when it has none or the config is unreadable.
    */
   childLockSetting: ChildLockPolicy | undefined;
+  /** The room's own presets over the house's; undefined while the room is not resolved. */
+  presets: Presets | undefined;
   status: RoomStatusSnapshot | undefined;
 }>;
 
@@ -326,7 +332,11 @@ export type Snapshot = Readonly<{
    */
   entityNames: Readonly<Record<string, string>>;
   /** The config's schedules in config order; empty while the config is unreadable. */
-  schedules: readonly Readonly<{ id: string; name: string }>[];
+  schedules: readonly ScheduleView[];
+  /** Undefined when the config has none or is unreadable. */
+  defaultScheduleId: string | undefined;
+  /** The house's presets; undefined while the config is unreadable. */
+  presets: Presets | undefined;
   /** The house's season as the last tick found it; undefined before it or with no config. */
   season: SeasonStatus | undefined;
   /**
@@ -2191,6 +2201,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           seasonOff: room?.seasonOff,
           houseModeChange: room?.houseModeChange,
           childLockSetting: entry?.childLock,
+          presets:
+            room === undefined || readable === undefined
+              ? undefined
+              : effectivePresets(readable.config, room),
           status: snapshotStatus(lastTick?.rooms.get(areaId)),
         };
       },
@@ -2304,7 +2318,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       transportFaults: faults(),
       areaNames,
       entityNames,
-      schedules: config.schedules.map(({ id, name }) => ({ id, name })),
+      schedules: config.schedules.map((schedule) => ({
+        id: schedule.id,
+        name: schedule.name,
+        document: scheduleToRaw(schedule),
+      })),
+      defaultScheduleId: config.defaultScheduleId,
+      presets: readable?.config.presets,
       season: lastTick?.season,
       houseMode: lastTick?.house,
       childLock: readable?.config.settings.childLock,
