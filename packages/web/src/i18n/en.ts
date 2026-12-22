@@ -371,7 +371,15 @@ export const en = {
   "panel.setup.discard": "Discard",
   "panel.setup.saved": "Saved · revision {revision}",
   "panel.setup.changed_elsewhere":
-    "Changed elsewhere while you edited. The form shows the new values; make your change again.",
+    "Changed elsewhere while you edited. The form shows the new values and keeps your changes.",
+  "panel.setup.limits_range": "{min} to {max}",
+  "panel.setup.presets_house": "the house values",
+  "panel.conflict.theirs": "Changed elsewhere: {value}",
+  "panel.conflict.empty": "the list is empty",
+  "panel.conflict.use_theirs": "Use theirs",
+  "panel.conflict.keep_mine": "Keep mine",
+  "panel.conflict.choose":
+    "Someone else changed the same setting. Choose which value to keep, then save.",
   "panel.setup.add_valve": "Add valve",
   "panel.setup.resync": "Resync valves",
   "panel.picker.sensor_title": "Add a temperature sensor to {name}",

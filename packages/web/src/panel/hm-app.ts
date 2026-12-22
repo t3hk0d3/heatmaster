@@ -292,7 +292,7 @@ export class HmApp extends LitElement {
       const store = this.panel?.store;
       const outcome: Promise<EditOutcome> =
         store === undefined
-          ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR })
+          ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR, config: undefined })
           : store.saveConfig(key, base, edit);
       void outcome.then((answer) => {
         done(answer);

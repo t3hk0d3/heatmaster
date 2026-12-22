@@ -8,6 +8,7 @@ import {
   entityView,
   fail,
   ok,
+  planView,
   roomView,
   sensorView,
   stateView,
@@ -210,30 +211,160 @@ describe("hm-room-setup", () => {
   });
 
   describe("conflict (Review Focus 3)", () => {
-    describe("With another admin's change to the limits before the save", () => {
-      it("shows Changed elsewhere and the new values", async () => {
-        const fresh = {
-          rooms: { living: { ...CONFIG.rooms.living, limits: { min_c: 18, max_c: 21 } } },
-        };
-        const config = vi
+    /** A client on which another admin has saved `entry` as living's before this form's save. */
+    const conflicting = (entry: unknown, first: Readonly<Record<string, unknown>> = CONFIG) => {
+      const fresh = { ...first, rooms: entry === undefined ? {} : { living: entry } };
+      return {
+        config: vi
           .fn<ApiClient["config"]>()
-          .mockResolvedValueOnce(ok(configView({ revision: 3, config: CONFIG })))
-          .mockResolvedValue(ok(configView({ revision: 4, config: fresh })));
-        const { setup, client } = await openSetup(ADMIN, {
-          config,
-          apply: vi.fn<ApiClient["apply"]>(() =>
-            Promise.resolve(fail("revision_conflict", { expected: "3", actual: "4" })),
+          .mockResolvedValueOnce(ok(configView({ revision: 3, config: first })))
+          .mockResolvedValue(ok(configView({ revision: 4, config: fresh }))),
+        apply: vi.fn<ApiClient["apply"]>((request) =>
+          Promise.resolve(
+            request.expectedRevision === 4
+              ? ok(planView({ revision: 5 }))
+              : fail("revision_conflict", { expected: "3", actual: "4" }),
           ),
+        ),
+      };
+    };
+    const LIMITS_ELSEWHERE = { ...CONFIG.rooms.living, limits: { min_c: 18, max_c: 21 } };
+    const addSensor = async (setup: HTMLElement): Promise<void> => {
+      find(setup, "hm-room-sensors", "button.add").click();
+      await settled(setup);
+      setup.dispatchEvent(
+        new CustomEvent("hm-pick-entity", { detail: { entityId: "sensor.bookshelf" } }),
+      );
+      await settled(setup);
+    };
+    const SENSORS = [
+      { ref: "ha:sensor.sofa", weight: 2 },
+      { ref: "ha:sensor.bookshelf", weight: 1 },
+    ];
+
+    describe("With a limit changed elsewhere while the sensors were edited", () => {
+      it("keeps the edited sensors", async () => {
+        const { setup, client } = await openSetup(ADMIN, conflicting(LIMITS_ELSEWHERE));
+        await addSensor(setup);
+        await save(setup);
+        expect(savedEntry(client)).toMatchObject({
+          sensors: SENSORS,
+          limits: { min_c: 18, max_c: 21 },
         });
-        type(find(setup, "input.max"), "24");
-        await settled(setup);
+        expect((find(setup, "input.max") as HTMLInputElement).value).toBe("21");
+      });
+    });
+
+    describe("With the room's whole entry removed elsewhere while the sensors were edited", () => {
+      it("keeps the edited sensors", async () => {
+        const { setup, client } = await openSetup(ADMIN, conflicting(undefined));
+        await addSensor(setup);
         await save(setup);
         expect(client.apply).toHaveBeenCalledTimes(1);
+        expect(findAll(setup, "hm-room-sensors", ".sensor")).toHaveLength(2);
+        find(setup, '.conflict[data-field="sensors"] button.keep-mine').click();
+        await settled(setup);
+        await save(setup);
+        expect(savedEntry(client).sensors).toEqual(SENSORS);
+      });
+    });
+
+    describe("With the same limit changed elsewhere", () => {
+      const both = async () => {
+        const panel = await openSetup(ADMIN, conflicting(LIMITS_ELSEWHERE));
+        type(find(panel.setup, "input.max"), "24");
+        await settled(panel.setup);
+        find(panel.setup, "button.save").focus();
+        await save(panel.setup);
+        return panel;
+      };
+      const saveButton = (setup: HTMLElement) => find(setup, "button.save") as HTMLButtonElement;
+
+      it("shows the other value, and Save is disabled until one is chosen", async () => {
+        const { setup, client } = await both();
+        expect(client.apply).toHaveBeenCalledTimes(1);
+        expect((find(setup, "input.max") as HTMLInputElement).value).toBe("24");
         expect(deepText(find(setup, ".changed-elsewhere"))).toBe(
           en["panel.setup.changed_elsewhere"],
         );
+        const asked = find(setup, '.conflict[data-field="limits"]');
+        expect(deepText(asked)).toContain("18.0 °C to 21.0 °C");
+        expect(saveButton(setup).disabled).toBe(true);
+        expect(deepText(find(setup, ".bar"))).toContain(en["panel.conflict.choose"]);
+        find(asked, "button.keep-mine").click();
+        await settled(setup);
+        expect(saveButton(setup).disabled).toBe(false);
+      });
+      it("Use theirs puts their limits into the form", async () => {
+        const { setup } = await both();
+        find(setup, ".conflict button.use-theirs").click();
+        await settled(setup);
         expect((find(setup, "input.min") as HTMLInputElement).value).toBe("18");
         expect((find(setup, "input.max") as HTMLInputElement).value).toBe("21");
+        expect(maybe(setup, ".bar")).toBeUndefined();
+      });
+      it("Use theirs shows in a select whose value was picked by hand before", async () => {
+        const theirs = { ...CONFIG.rooms.living, override_max_h: 4 };
+        const { setup } = await openSetup(ADMIN, conflicting(theirs));
+        const longest = find(setup, "select.longest") as HTMLSelectElement;
+        choose(longest, "4");
+        await settled(setup);
+        choose(longest, "8");
+        await settled(setup);
+        await save(setup);
+        find(setup, ".conflict button.use-theirs").click();
+        await settled(setup);
+        expect(longest.value).toBe("4");
+      });
+      it("the focus goes from Save to the question, and after the answer back to Save", async () => {
+        const { setup } = await both();
+        expect(deepActive(document)).toBe(find(setup, ".conflict button.use-theirs"));
+        find(setup, ".conflict button.keep-mine").focus();
+        find(setup, ".conflict button.keep-mine").click();
+        await settled(setup);
+        expect(deepActive(document)).toBe(saveButton(setup));
+      });
+    });
+
+    describe("With several fields changed on both sides", () => {
+      it("shows the other person's value of each as text", async () => {
+        const networks = [
+          { id: "a", name: "Wing A" },
+          { id: "b", name: "Wing B" },
+        ];
+        const theirs = {
+          contacts: [{ ref: "ha:binary_sensor.garden_door", role: "inner_door" }],
+          limits: { min_c: 18, max_c: 21 },
+          override_max_h: 4,
+          heat_network: "a",
+          presets: { comfort: 21 },
+        };
+        const { setup } = await openSetup(
+          ADMIN,
+          conflicting(theirs, { ...CONFIG, heat_networks: networks }),
+        );
+        await addSensor(setup);
+        find(setup, "hm-room-contacts", "button.remove").click();
+        type(find(setup, "input.max"), "24");
+        choose(find(setup, "select.longest"), "8");
+        choose(find(setup, "select.heat-network"), "b");
+        type(find(setup, 'input[data-preset="comfort"]'), "20");
+        await settled(setup);
+        await save(setup);
+        const shown = Object.fromEntries(
+          findAll(setup, ".conflict").map(
+            (asked) => [asked.dataset.field ?? "", deepText(find(asked, ".theirs"))] as const,
+          ),
+        );
+        const elsewhere = (value: string) => en["panel.conflict.theirs"].replace("{value}", value);
+        expect(shown).toEqual({
+          sensors: elsewhere(en["panel.conflict.empty"]),
+          contacts: elsewhere(`Garden door · ${en["panel.contacts.role.inner_door"]}`),
+          limits: elsewhere("18.0 °C to 21.0 °C"),
+          longest: elsewhere("4 h"),
+          heat_network: elsewhere("Wing A"),
+          presets: elsewhere("Comfort 21.0 °C"),
+        });
       });
     });
   });

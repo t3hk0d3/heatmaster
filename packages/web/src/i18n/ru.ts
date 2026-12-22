@@ -268,7 +268,15 @@ export const ru: Dictionary = {
   "panel.setup.discard": "Отменить",
   "panel.setup.saved": "Сохранено · редакция {revision}",
   "panel.setup.changed_elsewhere":
-    "Пока вы редактировали, это изменили в другом месте. Форма показывает новые значения; внесите своё изменение ещё раз.",
+    "Пока вы редактировали, настройки изменили в другом месте. Форма показывает новые значения и не теряет ваши изменения.",
+  "panel.setup.limits_range": "от {min} до {max}",
+  "panel.setup.presets_house": "значения дома",
+  "panel.conflict.theirs": "Изменено в другом месте: {value}",
+  "panel.conflict.empty": "список пуст",
+  "panel.conflict.use_theirs": "Принять их значение",
+  "panel.conflict.keep_mine": "Оставить моё",
+  "panel.conflict.choose":
+    "То же самое изменили в другом месте. Выберите, какое значение оставить, затем сохраните.",
   "panel.setup.add_valve": "Добавить клапан",
   "panel.setup.resync": "Пересинхронизировать клапаны",
   "panel.picker.sensor_title": "Добавить датчик температуры: {name}",

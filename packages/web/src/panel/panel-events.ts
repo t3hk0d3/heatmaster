@@ -75,8 +75,12 @@ export interface PanelEvents {
     edit: ConfigEdit;
     done: (outcome: EditOutcome) => void;
   }>;
-  /** The room setup got its first change, or holds none any more (saved, discarded or gone). */
-  "hm-draft-changed": Readonly<{ changed: boolean }>;
+  /**
+   * A form over the config got its first unsaved change, or holds none any more (saved, discarded
+   * or gone from the page). `dropped`: a save found that the config no longer has what the form
+   * edits, so its changes are lost.
+   */
+  "hm-draft-changed": Readonly<{ changed: boolean; dropped: boolean }>;
   /** A picker reads the entities that fit its filter into the store. */
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */

@@ -1,0 +1,443 @@
+import type { StateView } from "@heatmaster/core";
+import { LitElement } from "lit";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient } from "../api.ts";
+import {
+  apiError,
+  configView,
+  fail,
+  fakeClient,
+  ok,
+  planView,
+  stateView,
+} from "../../test/builders.ts";
+import { settled } from "../../test/dom.ts";
+import { ConfigDraft } from "./config-draft.ts";
+import type { DraftOwner } from "./config-draft.ts";
+import { changedFields, roomEdit, roomForm, saveEdit, takeField } from "./config-form.ts";
+import type { RawDocument, RoomForm, SetupField } from "./config-form.ts";
+import type { PanelEvents } from "./panel-events.ts";
+import { roomSetupKey } from "./store.ts";
+
+/** An element that only holds a form, as `hm-room-setup` and the schedule page do. */
+class DraftHost extends LitElement {
+  static override properties = { state: { attribute: false }, invalid: { attribute: false } };
+  declare state: StateView | undefined;
+  declare invalid: boolean;
+
+  constructor() {
+    super();
+    this.state = undefined;
+    this.invalid = false;
+  }
+}
+customElements.define("test-draft-host", DraftHost);
+
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+/** A server that holds one configuration and refuses a save made on an older revision. */
+function configServer(config: RawDocument) {
+  const held: { revision: number; config: RawDocument; refusal: string | undefined } = {
+    revision: 3,
+    config,
+    refusal: undefined,
+  };
+  const client = fakeClient({
+    config: vi.fn(() =>
+      Promise.resolve(ok(configView({ revision: held.revision, config: held.config }))),
+    ),
+    apply: vi.fn<ApiClient["apply"]>((request) => {
+      if (held.refusal !== undefined) return Promise.resolve(fail(held.refusal));
+      if (request.expectedRevision !== held.revision) {
+        return Promise.resolve(fail("revision_conflict"));
+      }
+      held.config = request.config ?? {};
+      held.revision += 1;
+      return Promise.resolve(ok(planView({ revision: held.revision })));
+    }),
+  });
+  return {
+    held,
+    client,
+    /** Another admin saves `next`. */
+    elsewhere(next: RawDocument): void {
+      held.config = next;
+      held.revision += 1;
+    },
+  };
+}
+
+type Parts<Form, Field> = Pick<
+  DraftOwner<Form, Field>,
+  "missing" | "read" | "edit" | "same" | "changed" | "take"
+>;
+
+/** Mounts a form for the thing `id` and waits until it has read the configuration. */
+async function mount<Form, Field>(id: string, config: RawDocument, parts: Parts<Form, Field>) {
+  const server = configServer(config);
+  const host = document.createElement("test-draft-host") as DraftHost;
+  const thing = { id };
+  const form = new ConfigDraft<Form, Field>(host, {
+    ...parts,
+    id: () => thing.id,
+    admin: () => true,
+    state: () => host.state,
+    error: () => undefined,
+    invalid: () => host.invalid,
+    key: roomSetupKey,
+  });
+  const reports: PanelEvents["hm-draft-changed"][] = [];
+  document.body.addEventListener("hm-draft-changed", (event) => {
+    reports.push(event.detail);
+  });
+  host.addEventListener("hm-load-config", (event) => {
+    void server.client.config().then(event.detail.done);
+  });
+  host.addEventListener("hm-save-config", (event) => {
+    const { base, edit, done } = event.detail;
+    void saveEdit(server.client, base, edit).then(done);
+  });
+  host.state = stateView({ revision: 3 });
+  document.body.append(host);
+  await settled(host);
+  return {
+    server,
+    host,
+    form,
+    reports,
+    thing,
+    push: async (revision: number) => {
+      host.state = stateView({ revision });
+      await settled(host);
+    },
+    edit: async (change: (now: Form) => Form, typing = false) => {
+      if (form.form === undefined) throw new Error("the form is not read yet");
+      form.edit(change(form.form), typing);
+      await settled(host);
+    },
+    save: async () => {
+      form.save();
+      await settled(host);
+    },
+  };
+}
+
+const CONFIG = {
+  rooms: {
+    living: {
+      sensors: [{ ref: "ha:sensor.sofa", weight: 1 }],
+      limits: { min_c: 16, max_c: 22 },
+      house_modes: "follow",
+    },
+  },
+};
+
+/** CONFIG with other values in the room's entry. */
+const living = (over: Readonly<Record<string, unknown>>): RawDocument => ({
+  rooms: { living: { ...CONFIG.rooms.living, ...over } },
+});
+
+const ROOM: Parts<RoomForm, SetupField> = {
+  missing: (config) => config.rooms === undefined,
+  read: roomForm,
+  edit: roomEdit,
+  same: (a, b) => changedFields(a, b).length === 0,
+  changed: changedFields,
+  take: takeField,
+};
+
+const mountRoom = () => mount("living", CONFIG, ROOM);
+
+const maxC = (value: string) => (form: RoomForm) => ({ ...form, maxC: value });
+const ignoreHouse = (form: RoomForm): RoomForm => ({ ...form, houseModes: "ignore" });
+
+describe("config-draft", () => {
+  describe("follow", () => {
+    describe("With a new revision and no draft", () => {
+      it("reads the config again", async () => {
+        const { server, form, push } = await mountRoom();
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 21 } }));
+        await push(4);
+        expect(form.base?.revision).toBe(4);
+        expect(form.form?.maxC).toBe("21");
+      });
+    });
+    describe("With a draft", () => {
+      it("keeps the draft and the base", async () => {
+        const { server, form, push, edit } = await mountRoom();
+        await edit(maxC("24"));
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 21 } }));
+        await push(4);
+        expect(form.form?.maxC).toBe("24");
+        expect(form.base?.revision).toBe(3);
+      });
+    });
+    describe("With an invalid text and no draft", () => {
+      it("keeps the base until the text is cleared", async () => {
+        const { server, host, form, push } = await mountRoom();
+        host.invalid = true;
+        await settled(host);
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 21 } }));
+        await push(4);
+        expect(form.base?.revision).toBe(3);
+        host.invalid = false;
+        await settled(host);
+        expect(form.base?.revision).toBe(4);
+      });
+    });
+    describe("With a read still on its way when a save is made", () => {
+      it("drops the older answer", async () => {
+        const { server, form, host, edit } = await mountRoom();
+        let answer: () => void = () => undefined;
+        const old = ok(configView({ revision: 3, config: server.held.config }));
+        server.client.config.mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              answer = () => {
+                resolve(old);
+              };
+            }),
+        );
+        host.state = stateView({ revision: 9 });
+        await settled(host);
+        await edit(maxC("24"));
+        form.save();
+        await settled(host);
+        answer();
+        await settled(host);
+        expect(form.form?.maxC).toBe("24");
+      });
+    });
+  });
+
+  describe("edit", () => {
+    describe("With a form changed back to the base form", () => {
+      it("lets go of the draft", async () => {
+        const { form, edit } = await mountRoom();
+        await edit(maxC("24"));
+        expect(form.draft).toBeDefined();
+        await edit(maxC("22"));
+        expect(form.draft).toBeUndefined();
+      });
+    });
+    describe("With a text that may be half typed", () => {
+      it("keeps the draft until it settles", async () => {
+        const { form, edit } = await mountRoom();
+        await edit(maxC("22."), true);
+        expect(form.form?.maxC).toBe("22.");
+        expect(form.unsaved).toBe(false);
+        form.settle();
+        expect(form.draft).toBeUndefined();
+      });
+    });
+    describe("With an invalid text and no other change", () => {
+      it("counts as unsaved, and Save does nothing", async () => {
+        const { server, host, form, reports, save } = await mountRoom();
+        host.invalid = true;
+        await settled(host);
+        expect(reports).toEqual([{ changed: true, dropped: false }]);
+        expect(form.canSave).toBe(false);
+        await save();
+        expect(server.client.apply).not.toHaveBeenCalled();
+      });
+    });
+    describe("With another thing to edit", () => {
+      it("drops the draft of the one before", async () => {
+        const { host, form, thing, edit } = await mountRoom();
+        await edit(maxC("24"));
+        thing.id = "hall";
+        host.requestUpdate();
+        await settled(host);
+        expect(form.draft).toBeUndefined();
+        expect(form.form?.maxC).toBe("");
+      });
+    });
+  });
+
+  describe("save", () => {
+    describe("With success", () => {
+      it("takes the saved document as the base and drops the draft", async () => {
+        const { server, form, edit, save } = await mountRoom();
+        await edit(maxC("24"));
+        await save();
+        expect(form.base).toEqual({ revision: 4, config: server.held.config });
+        expect(form.draft).toBeUndefined();
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+        expect(form.form?.maxC).toBe("24");
+      });
+    });
+    describe("With a refusal", () => {
+      it("keeps the draft", async () => {
+        const { server, form, edit, save } = await mountRoom();
+        await edit(maxC("24"));
+        server.held.refusal = "store_locked";
+        await save();
+        expect(form.form?.maxC).toBe("24");
+        expect(form.unsaved).toBe(true);
+        expect(form.outcome).toBeUndefined();
+      });
+      it("keeps the document that was sent, to place the refusal", async () => {
+        const { server, form, edit, save } = await mountRoom();
+        await edit(maxC("24"));
+        server.held.refusal = "store_locked";
+        await save();
+        expect(form.refusedConfig).toEqual(living({ limits: { min_c: 16, max_c: 24 } }));
+      });
+    });
+    describe("With a refusal after the element left the page", () => {
+      it("does not report a draft again", async () => {
+        const { server, host, form, reports, edit } = await mountRoom();
+        await edit(maxC("24"));
+        server.held.refusal = "store_locked";
+        form.save();
+        host.remove();
+        await settled(host);
+        expect(form.busy).toBe(false);
+        expect(reports).toEqual([
+          { changed: true, dropped: false },
+          { changed: false, dropped: false },
+        ]);
+      });
+    });
+    describe("With the element put back in the page", () => {
+      it("reports its draft again", async () => {
+        const { host, reports, edit } = await mountRoom();
+        await edit(maxC("24"));
+        host.remove();
+        document.body.append(host);
+        await settled(host);
+        expect(reports.map((report) => report.changed)).toEqual([true, false, true]);
+      });
+    });
+  });
+
+  describe("conflict", () => {
+    /** Another admin saves `theirs` while this form holds `mine`, which is then saved. */
+    const conflicting = async (
+      theirs: RawDocument,
+      mine: (form: RoomForm) => RoomForm = maxC("24"),
+    ) => {
+      const panel = await mountRoom();
+      await panel.edit(mine);
+      panel.server.elsewhere(theirs);
+      await panel.save();
+      return panel;
+    };
+    const BOTH = living({ limits: { min_c: 18, max_c: 21 }, house_modes: "ignore" });
+
+    describe("With a field only the other person changed", () => {
+      it("shows their value and keeps this draft", async () => {
+        const { form } = await conflicting(BOTH);
+        expect(form.form?.houseModes).toBe("ignore");
+        expect(form.form?.maxC).toBe("24");
+        expect(form.base?.revision).toBe(4);
+      });
+    });
+    describe("With a field both changed", () => {
+      it("keeps the draft and gives the field with their value", async () => {
+        const { form } = await conflicting(BOTH);
+        expect(form.form?.maxC).toBe("24");
+        expect(form.conflict.map((item) => item.field)).toEqual(["limits"]);
+        expect(form.conflict[0]?.theirs.maxC).toBe("21");
+      });
+      it("does not save again until it is answered", async () => {
+        const { server, form, save } = await conflicting(BOTH);
+        server.client.apply.mockClear();
+        await save();
+        expect(server.client.apply).not.toHaveBeenCalled();
+        expect(form.canSave).toBe(false);
+      });
+    });
+    describe("With a field both changed to the same value", () => {
+      it("is no conflict", async () => {
+        const { form } = await conflicting(living({ limits: { min_c: 16, max_c: 24 } }));
+        expect(form.conflict).toEqual([]);
+        expect(form.draft).toBeUndefined();
+        expect(form.outcome).toEqual({ kind: "changed_elsewhere" });
+      });
+    });
+    describe("After useTheirs", () => {
+      it("takes their value for that field and keeps the others", async () => {
+        const { form } = await conflicting(living({ limits: { min_c: 18, max_c: 21 } }), (now) =>
+          ignoreHouse(maxC("24")(now)),
+        );
+        form.useTheirs("limits");
+        expect(form.conflict).toEqual([]);
+        expect(form.form).toMatchObject({ minC: "18", maxC: "21", houseModes: "ignore" });
+      });
+      it("lets go of a draft that then changes nothing", async () => {
+        const { form } = await conflicting(BOTH);
+        form.useTheirs("limits");
+        expect(form.draft).toBeUndefined();
+      });
+    });
+    describe("After keepMine and Save", () => {
+      it("applies this value on the new revision", async () => {
+        const { server, form, save } = await conflicting(BOTH);
+        form.keepMine("limits");
+        await save();
+        expect(server.client.apply.mock.calls.at(-1)?.[0].expectedRevision).toBe(4);
+        expect(server.held.config).toEqual(
+          living({ limits: { min_c: 16, max_c: 24 }, house_modes: "ignore" }),
+        );
+        expect(form.outcome).toEqual({ kind: "saved", revision: 5 });
+      });
+      it("asks again when they changed it once more", async () => {
+        const { server, form, save } = await conflicting(BOTH);
+        form.keepMine("limits");
+        server.elsewhere(living({ limits: { min_c: 18, max_c: 20 } }));
+        await save();
+        expect(form.conflict[0]?.theirs.maxC).toBe("20");
+        expect(form.form?.maxC).toBe("24");
+      });
+    });
+    describe("With Discard", () => {
+      it("drops the questions with the draft and shows their values", async () => {
+        const { form } = await conflicting(BOTH);
+        form.discard();
+        expect(form.conflict).toEqual([]);
+        expect(form.form?.maxC).toBe("21");
+      });
+    });
+    describe("With the field set to their value by hand", () => {
+      it("no longer asks", async () => {
+        const { form, edit } = await conflicting(living({ house_modes: "ignore", limits: {} }));
+        expect(form.conflict.map((item) => item.field)).toEqual(["limits"]);
+        await edit((now) => ({ ...now, minC: "", maxC: "" }));
+        expect(form.conflict).toEqual([]);
+      });
+    });
+    describe("With the thing missing from the fresh config", () => {
+      it("drops the draft and reports it gone, as dropped", async () => {
+        const { form, reports } = await conflicting({});
+        expect(form.draft).toBeUndefined();
+        expect(form.gone).toBe(true);
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: true });
+      });
+    });
+  });
+
+  describe("a failed first read", () => {
+    it("keeps its error", async () => {
+      const host = document.createElement("test-draft-host") as DraftHost;
+      const form = new ConfigDraft<RoomForm, SetupField>(host, {
+        ...ROOM,
+        id: () => "living",
+        admin: () => true,
+        state: () => host.state,
+        error: () => undefined,
+        invalid: () => false,
+        key: roomSetupKey,
+      });
+      host.addEventListener("hm-load-config", (event) => {
+        event.detail.done(fail("network"));
+      });
+      document.body.append(host);
+      await settled(host);
+      expect(form.loadError).toEqual(apiError("network"));
+      expect(form.form).toBeUndefined();
+    });
+  });
+});

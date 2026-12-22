@@ -219,7 +219,7 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Data that more than one element shows (entities, areas, …) lives in the store and its snapshot,
   never in a `done` result.
 - Logic that is not rendering lives in plain modules beside the elements (`store.ts`, `router.ts`,
-  `end-choice.ts`, `config-form.ts`) and is tested without the DOM.
+  `end-choice.ts`, `config-form.ts`, `config-draft.ts`) and is tested without the DOM.
 - Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
 - Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
   `prefers-color-scheme: dark`.
@@ -229,6 +229,11 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   border (`--hm-border-control`) 3:1 in both schemes; `theme.test.ts` computes them.
 - A draft (anything a person typed or dragged) lives in the element that edits it. New properties
   never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
+- A form over the config that is not in a dialog holds its base, draft and saving in a
+  `ConfigDraft` (`config-draft.ts`); its element only renders and says how the form is read,
+  compared and written. A conflict keeps the draft: fields only someone else changed take their
+  value, and each field both changed shows the other value with "Use theirs" and "Keep mine". Save
+  stays disabled until each is answered. A refused edit leaves the draft as it is.
 - A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
   `hm-draft-changed`, also when its element leaves the page. `hm-app` then asks before the route
   changes, puts the old address back when the answer is no, and lets the browser warn on unload.

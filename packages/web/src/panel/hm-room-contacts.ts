@@ -187,7 +187,7 @@ export class HmRoomContacts extends LitElement {
       >
         ${ROLES.map(
           (role) =>
-            html`<option value=${role} ?selected=${role === entry.role}>
+            html`<option value=${role} .selected=${role === entry.role}>
               ${t(`panel.contacts.role.${role}`)}
             </option>`,
         )}

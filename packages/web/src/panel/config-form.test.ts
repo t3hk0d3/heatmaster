@@ -3,8 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import type { Result } from "../api.ts";
 import { DICTIONARIES, translator } from "../i18n.ts";
 import { apiError, configView, fail, fakeClient, ok, planView } from "../../test/builders.ts";
-import { placeRefusal, roomEdit, roomForm, saveEdit } from "./config-form.ts";
-import type { ConfigEdit, RawDocument } from "./config-form.ts";
+import {
+  changedFields,
+  placeRefusal,
+  roomEdit,
+  roomForm,
+  saveEdit,
+  takeField,
+} from "./config-form.ts";
+import type { ConfigEdit, RawDocument, RoomForm, SetupField } from "./config-form.ts";
 
 const en = DICTIONARIES.en;
 const t = translator("en");
@@ -128,7 +135,11 @@ describe("config-form", () => {
           BASE,
         );
         const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
-        expect(outcome).toEqual({ kind: "refused", error: apiError("config_invalid", { issues }) });
+        expect(outcome).toEqual({
+          kind: "refused",
+          error: apiError("config_invalid", { issues }),
+          config: LIMITS_EDIT.change(BASE.config),
+        });
       });
     });
 
@@ -139,7 +150,27 @@ describe("config-form", () => {
           config: vi.fn(() => Promise.resolve(fail("network"))),
         });
         const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
-        expect(outcome).toEqual({ kind: "refused", error: apiError("network") });
+        expect(outcome).toEqual({
+          kind: "refused",
+          error: apiError("network"),
+          config: LIMITS_EDIT.change(BASE.config),
+        });
+      });
+    });
+
+    describe("With a refusal after a reapply", () => {
+      it("carries the document that was sent last", async () => {
+        const fresh = configView({
+          revision: 8,
+          config: { rooms: { hall: {}, ...(BASE.config.rooms as object) } },
+        });
+        const api = client([CONFLICT, fail("store_locked")], fresh);
+        const outcome = await saveEdit(api, BASE, LIMITS_EDIT);
+        expect(outcome).toEqual({
+          kind: "refused",
+          error: apiError("store_locked"),
+          config: LIMITS_EDIT.change(fresh.config),
+        });
       });
     });
   });
@@ -220,6 +251,37 @@ describe("config-form", () => {
         const edit = roomEdit("living", from, { ...from, overrideMaxH: "" });
         expect(edit.paths).toEqual([["rooms", "living", "override_max_h"]]);
         expect(living(edit.change(config))).toEqual({});
+      });
+    });
+  });
+
+  describe("takeField", () => {
+    describe.each<SetupField>([
+      "sensors",
+      "contacts",
+      "limits",
+      "longest",
+      "house_modes",
+      "heat_network",
+      "heat_request",
+      "presets",
+    ])("With %s", (field) => {
+      it("takes that field from the other form and nothing else", () => {
+        const from = roomForm({}, "living");
+        const other: RoomForm = {
+          sensors: [{ ref: "ha:sensor.a", weight: 2 }],
+          contacts: [{ ref: "ha:binary_sensor.a", role: "window" }],
+          minC: "17",
+          maxC: "23",
+          overrideMaxH: "4",
+          houseModes: "ignore",
+          heatNetwork: "a",
+          heatRequest: "ignore",
+          presets: { comfort: "21", eco: "", frost: "", boost: "" },
+        };
+        const taken = takeField(from, other, field);
+        expect(changedFields(from, taken)).toEqual([field]);
+        expect(changedFields(other, taken)).not.toContain(field);
       });
     });
   });

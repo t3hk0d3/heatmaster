@@ -296,11 +296,16 @@ describe("store", () => {
           fakeClient({ apply: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
         );
         const key = roomSetupKey("living");
-        const outcome = await store.saveConfig(key, configView(), {
+        const base = configView();
+        const outcome = await store.saveConfig(key, base, {
           paths: [["rooms"]],
           change: (raw) => raw,
         });
-        expect(outcome).toEqual({ kind: "refused", error: apiError("store_locked") });
+        expect(outcome).toEqual({
+          kind: "refused",
+          error: apiError("store_locked"),
+          config: base.config,
+        });
         expect(store.snapshot.errors.get(key)).toEqual(apiError("store_locked"));
         expect(lastError(store.snapshot.errors)).toBeUndefined();
       });

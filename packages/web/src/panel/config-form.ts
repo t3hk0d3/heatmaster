@@ -20,12 +20,13 @@ export type ConfigEdit = Readonly<{
 
 /**
  * How a save ended: saved (the revision it made and the document it applied), changed elsewhere
- * (the config as it now is, for the form's new base), or refused by the server.
+ * (the config as it now is, for the form's new base), or refused by the server; `config` is then the
+ * document of the last attempt, undefined when none was sent.
  */
 export type EditOutcome =
   | Readonly<{ kind: "saved"; revision: number; config: RawDocument }>
   | Readonly<{ kind: "changed_elsewhere"; current: ConfigBase }>
-  | Readonly<{ kind: "refused"; error: ApiError }>;
+  | Readonly<{ kind: "refused"; error: ApiError; config: RawDocument | undefined }>;
 
 export type ConfigPort = Pick<ApiClient, "config" | "apply">;
 
@@ -71,17 +72,18 @@ export async function saveEdit(
   base: ConfigBase,
   edit: ConfigEdit,
 ): Promise<EditOutcome> {
+  let config: RawDocument | undefined;
   const attempt = async (from: ConfigBase): Promise<EditOutcome | "conflict"> => {
-    const config = edit.change(from.config);
+    config = edit.change(from.config);
     const answer = await client.apply({ config, expectedRevision: from.revision });
     if (answer.ok) return { kind: "saved", revision: answer.value.revision, config };
     if (answer.error.code === "revision_conflict") return "conflict";
-    return { kind: "refused", error: answer.error };
+    return { kind: "refused", error: answer.error, config };
   };
   const first = await attempt(base);
   if (first !== "conflict") return first;
   const read = await client.config();
-  if (!read.ok) return { kind: "refused", error: read.error };
+  if (!read.ok) return { kind: "refused", error: read.error, config };
   const current: ConfigBase = { revision: read.value.revision, config: read.value.config };
   const untouched = edit.paths.every((path) =>
     sameValue(valueAt(base.config, path), valueAt(current.config, path)),
@@ -245,6 +247,28 @@ function rawField(form: RoomForm, field: SetupField): unknown {
 /** The fields whose values differ between two forms. */
 export function changedFields(from: RoomForm, to: RoomForm): readonly SetupField[] {
   return FIELDS.filter((field) => !sameValue(rawField(from, field), rawField(to, field)));
+}
+
+/** `form` with one field as `theirs` has it. */
+export function takeField(form: RoomForm, theirs: RoomForm, field: SetupField): RoomForm {
+  switch (field) {
+    case "sensors":
+      return { ...form, sensors: theirs.sensors };
+    case "contacts":
+      return { ...form, contacts: theirs.contacts };
+    case "limits":
+      return { ...form, minC: theirs.minC, maxC: theirs.maxC };
+    case "longest":
+      return { ...form, overrideMaxH: theirs.overrideMaxH };
+    case "house_modes":
+      return { ...form, houseModes: theirs.houseModes };
+    case "heat_network":
+      return { ...form, heatNetwork: theirs.heatNetwork };
+    case "heat_request":
+      return { ...form, heatRequest: theirs.heatRequest };
+    case "presets":
+      return { ...form, presets: theirs.presets };
+  }
 }
 
 /**
