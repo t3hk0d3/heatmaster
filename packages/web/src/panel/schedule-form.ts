@@ -1,0 +1,185 @@
+import type {
+  AbsenceMode,
+  ChildLockPolicy,
+  PresetName,
+  RawSchedule,
+  RawScheduleHouseModes,
+  RawScheduleSeasons,
+  Season,
+} from "@heatmaster/core";
+import { translator } from "../i18n.ts";
+import type { Language, TextKey, Translate } from "../i18n.ts";
+import { formatTemperature } from "../render.ts";
+import { sameWeek, weekOf } from "./week.ts";
+import type { DraftWeek } from "./week.ts";
+
+/** A season's setting; `week` stays in the draft while another kind is chosen. */
+export type SeasonForm = Readonly<{
+  kind: "default" | "off" | "week";
+  week: DraftWeek | undefined;
+}>;
+
+/** A house-mode setting; `preset` belongs to the kind `preset`, the typed `text` to `celsius`. */
+export type HouseModeForm = Readonly<{
+  kind: "follow" | "ignore" | "preset" | "celsius";
+  preset: PresetName | undefined;
+  text: string;
+}>;
+
+export type ScheduleForm = Readonly<{
+  week: DraftWeek;
+  seasons: Readonly<Record<Season, SeasonForm>>;
+  houseModes: Readonly<Record<AbsenceMode, HouseModeForm>>;
+  childLock: ChildLockPolicy | "house";
+}>;
+
+// The page may import only types from the core, so its lists and limits are repeated here.
+const SEASONS: readonly Season[] = ["winter", "autumn_spring", "summer"];
+const ABSENCE_MODES: readonly AbsenceMode[] = ["away", "vacation"];
+const MAX_ID_LENGTH = 32;
+
+const VIEWS: Readonly<Record<"presets" | "advanced", TextKey>> = {
+  presets: "panel.schedule.view.presets",
+  advanced: "panel.schedule.view.advanced",
+};
+
+function seasonForm(season: Season, seasons: RawScheduleSeasons): SeasonForm {
+  const raw = seasons[season] ?? (season === "summer" ? "off" : "default");
+  return typeof raw === "string"
+    ? { kind: raw, week: undefined }
+    : { kind: "week", week: weekOf(raw) };
+}
+
+function houseModeForm(raw: RawScheduleHouseModes[AbsenceMode]): HouseModeForm {
+  if (typeof raw === "number") return { kind: "celsius", preset: undefined, text: String(raw) };
+  if (raw === undefined || raw === "follow") return { kind: "follow", preset: undefined, text: "" };
+  if (raw === "ignore") return { kind: "ignore", preset: undefined, text: "" };
+  return { kind: "preset", preset: raw, text: "" };
+}
+
+export function scheduleForm(document: RawSchedule): ScheduleForm {
+  const seasons = document.seasons ?? {};
+  const houseModes = document.house_modes ?? {};
+  return {
+    week: weekOf(document.week),
+    seasons: {
+      winter: seasonForm("winter", seasons),
+      autumn_spring: seasonForm("autumn_spring", seasons),
+      summer: seasonForm("summer", seasons),
+    },
+    houseModes: {
+      away: houseModeForm(houseModes.away),
+      vacation: houseModeForm(houseModes.vacation),
+    },
+    childLock: document.child_lock ?? "house",
+  };
+}
+
+function sameSeason(a: SeasonForm, b: SeasonForm): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.week === undefined || b.week === undefined) return a.week === b.week;
+  return sameWeek(a.week, b.week);
+}
+
+function sameHouseMode(a: HouseModeForm, b: HouseModeForm): boolean {
+  return a.kind === b.kind && a.preset === b.preset && a.text === b.text;
+}
+
+/** Compares the forms whole: block structure, hidden weeks and typed texts included. */
+export function sameForm(a: ScheduleForm, b: ScheduleForm): boolean {
+  return (
+    sameWeek(a.week, b.week) &&
+    SEASONS.every((season) => sameSeason(a.seasons[season], b.seasons[season])) &&
+    ABSENCE_MODES.every((mode) => sameHouseMode(a.houseModes[mode], b.houseModes[mode])) &&
+    a.childLock === b.childLock
+  );
+}
+
+/** The default week and the seasons' own weeks. */
+function weeksOf(document: RawSchedule): readonly DraftWeek[] {
+  const own = SEASONS.flatMap((season) => {
+    const raw = document.seasons?.[season];
+    return raw === undefined || typeof raw === "string" ? [] : [weekOf(raw)];
+  });
+  return [weekOf(document.week), ...own];
+}
+
+/** A schedule with any free temperature in a week opens in Advanced. */
+export function openingView(document: RawSchedule): "presets" | "advanced" {
+  const free = weeksOf(document).some((week) =>
+    week.some((block) => block.points.some((point) => point.temperature !== undefined)),
+  );
+  return free ? "advanced" : "presets";
+}
+
+function houseModeText(
+  mode: AbsenceMode,
+  form: HouseModeForm,
+  language: Language,
+  t: Translate,
+): string | undefined {
+  const name = t(`house.mode.${mode}`);
+  if (form.kind === "follow") return undefined;
+  if (form.kind === "ignore") return t("panel.schedule.summary.ignores", { mode: name });
+  const value =
+    form.preset === undefined
+      ? formatTemperature(Number(form.text), language)
+      : t(`panel.preset.${form.preset}`);
+  return t("panel.schedule.summary.house_mode", { mode: name, value });
+}
+
+/** One line about a schedule: its view and points, then what differs from the default. */
+export function summary(document: RawSchedule, language: Language): string {
+  const t = translator(language);
+  const form = scheduleForm(document);
+  const points = Math.max(
+    ...weeksOf(document).flatMap((week) => week.map((block) => block.points.length)),
+  );
+  return [
+    t(VIEWS[openingView(document)]),
+    t("panel.schedule.summary.points", { n: points }),
+    ...SEASONS.filter((season) => form.seasons[season].kind === "week").map((season) =>
+      t("panel.schedule.summary.own_week", { season: t(`season.${season}`) }),
+    ),
+    ...ABSENCE_MODES.map((mode) => houseModeText(mode, form.houseModes[mode], language, t)),
+    form.childLock === "house"
+      ? undefined
+      : t(`panel.schedule.summary.child_lock.${form.childLock}`),
+  ]
+    .filter((part) => part !== undefined)
+    .join(" · ");
+}
+
+/** An id ending in `-<digits>` is reserved: Home Assistant numbers labels that way. */
+function unreserved(id: string): string {
+  let out = id;
+  while (/.-[0-9]+$/.test(out)) out = out.replace(/-([0-9]+)$/, "$1");
+  return out;
+}
+
+const trimmed = (id: string): string => id.replace(/^-+|-+$/g, "");
+
+/** `b` for 2, `z` for 26, then `aa`. */
+function letters(n: number): string {
+  const before = n > 26 ? letters(Math.floor((n - 1) / 26)) : "";
+  return before + String.fromCharCode("a".charCodeAt(0) + ((n - 1) % 26));
+}
+
+/** A free id for a new schedule; `-` and `_` count as the same, as in HA's labels. */
+export function newScheduleId(name: string, taken: readonly string[]): string {
+  const labelId = (id: string): string => id.replaceAll("-", "_");
+  const used = new Set(taken.map(labelId));
+  const slug = trimmed(
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .slice(0, MAX_ID_LENGTH),
+  );
+  const base = unreserved(slug) || "schedule";
+  let id = base;
+  for (let n = 2; used.has(labelId(id)); n++) {
+    const suffix = `-${letters(n)}`;
+    id = trimmed(base.slice(0, MAX_ID_LENGTH - suffix.length)) + suffix;
+  }
+  return id;
+}
