@@ -99,6 +99,25 @@ export function sameForm(a: ScheduleForm, b: ScheduleForm): boolean {
   );
 }
 
+/**
+ * What a draft holds beyond the form of its base when there is nothing to save: a season's week
+ * hidden behind another setting, or days grouped otherwise that are equal, which a save joins (S2).
+ */
+export function heldParts(
+  base: ScheduleForm,
+  draft: ScheduleForm,
+): readonly ("hidden_week" | "equal_days")[] {
+  const seasons = SEASONS.map((season) => [base.seasons[season], draft.seasons[season]] as const);
+  const hidden = seasons.some(([, { kind, week }]) => kind !== "week" && week !== undefined);
+  const regrouped =
+    !sameWeek(base.week, draft.week) ||
+    seasons.some(([from, to]) => to.kind === "week" && !sameSeason(from, to));
+  return [
+    ...(hidden ? ["hidden_week" as const] : []),
+    ...(regrouped ? ["equal_days" as const] : []),
+  ];
+}
+
 /** The default week and the seasons' own weeks. */
 function weeksOf(document: RawSchedule): readonly DraftWeek[] {
   const own = SEASONS.flatMap((season) => {
@@ -116,6 +135,17 @@ export function openingView(document: RawSchedule): "presets" | "advanced" {
   return free ? "advanced" : "presets";
 }
 
+/** What a schedule does in a house mode, in words. */
+export function houseModeValue(form: HouseModeForm, language: Language): string {
+  const t = translator(language);
+  if (form.kind === "follow" || form.kind === "ignore") {
+    return t(`panel.schedule.house_mode.${form.kind}`);
+  }
+  return form.preset === undefined
+    ? formatTemperature(Number(form.text), language)
+    : t(`panel.preset.${form.preset}`);
+}
+
 function houseModeText(
   mode: AbsenceMode,
   form: HouseModeForm,
@@ -125,11 +155,10 @@ function houseModeText(
   const name = t(`house.mode.${mode}`);
   if (form.kind === "follow") return undefined;
   if (form.kind === "ignore") return t("panel.schedule.summary.ignores", { mode: name });
-  const value =
-    form.preset === undefined
-      ? formatTemperature(Number(form.text), language)
-      : t(`panel.preset.${form.preset}`);
-  return t("panel.schedule.summary.house_mode", { mode: name, value });
+  return t("panel.schedule.summary.house_mode", {
+    mode: name,
+    value: houseModeValue(form, language),
+  });
 }
 
 /** A season that differs from its default; undefined for one left at it. */

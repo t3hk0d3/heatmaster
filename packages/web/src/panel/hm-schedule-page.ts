@@ -6,7 +6,7 @@ import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./config-draft.ts";
-import { FormFocus, formStyles, saveBar, saveNotes } from "./form-parts.ts";
+import { FormWatch, formStyles, saveBar, saveNotes } from "./form-parts.ts";
 import "./hm-mini-week.ts";
 import "./hm-schedule-year.ts";
 import { emit } from "./panel-events.ts";
@@ -19,7 +19,7 @@ import {
   takeScheduleField,
 } from "./schedule-edit.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
-import { SEASONS, openingView, sameForm, scheduleForm } from "./schedule-form.ts";
+import { SEASONS, heldParts, openingView, sameForm, scheduleForm } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { headStyles, scheduleHead } from "./schedule-head.ts";
 import { partNotes, partStyles, seasonControls } from "./schedule-parts.ts";
@@ -62,7 +62,6 @@ export class HmSchedulePage extends LitElement {
     point: { state: true },
     invalid: { state: true },
     resets: { state: true },
-    dropped: { state: true },
   };
 
   static override styles = [
@@ -122,8 +121,6 @@ export class HmSchedulePage extends LitElement {
   declare invalid: string | undefined;
   /** Counts the times the editor is told to clear such a text. */
   declare resets: number;
-  /** A save found the schedule gone, so the draft was lost. */
-  declare dropped: boolean;
   private readonly form: ConfigDraft<ScheduleForm, ScheduleField>;
   private lastSave: SaveOutcome | undefined = undefined;
   /** Nothing could be sent in any state since the last save. */
@@ -142,7 +139,6 @@ export class HmSchedulePage extends LitElement {
     this.point = 0;
     this.invalid = undefined;
     this.resets = 0;
-    this.dropped = false;
     this.form = new ConfigDraft<ScheduleForm, ScheduleField>(this, {
       id: () => this.scheduleId,
       admin: () => this.me.role === "admin",
@@ -161,7 +157,7 @@ export class HmSchedulePage extends LitElement {
       changed: scheduleFields,
       take: takeScheduleField,
     });
-    new FormFocus(
+    new FormWatch(
       this,
       () => this.renderRoot.querySelector<HTMLElement>("h2"),
       () => this.form.conflict.length,
@@ -178,9 +174,6 @@ export class HmSchedulePage extends LitElement {
     });
     this.addEventListener("hm-invalid-text", (event) => {
       this.invalid = event.detail.reason;
-    });
-    this.addEventListener("hm-draft-changed", (event) => {
-      this.dropped = event.detail.dropped;
     });
   }
 
@@ -233,7 +226,6 @@ export class HmSchedulePage extends LitElement {
       this.weekFor = "default";
       this.block = 0;
       this.point = 0;
-      this.dropped = false;
       this.clearInvalid();
     }
     const { schedule, state } = this;
@@ -242,8 +234,8 @@ export class HmSchedulePage extends LitElement {
     }
     const week = this.editor?.week;
     if (week !== undefined) {
-      this.block = Math.min(this.block, week.length - 1);
-      this.point = Math.min(this.point, (week[this.block]?.points.length ?? 1) - 1);
+      const block = Math.min(this.block, week.length - 1);
+      this.select(block, Math.min(this.point, (week[block]?.points.length ?? 1) - 1));
     }
     const { outcome } = this.form;
     if (outcome !== this.lastSave) {
@@ -288,7 +280,13 @@ export class HmSchedulePage extends LitElement {
   /** An editor's change of the shown week; a season without its own week takes none. */
   private setWeek(week: DraftWeek): void {
     const form = this.form.form;
-    if (form === undefined || this.editor?.locked !== false) return;
+    const { editor, block } = this;
+    if (form === undefined || editor?.locked !== false) return;
+    // After a block or a point went, the same place holds another point.
+    const points = (of: DraftWeek): number => of[block]?.points.length ?? 0;
+    if (week.length !== editor.week.length || points(week) < points(editor.week)) {
+      this.clearInvalid();
+    }
     if (this.weekFor === "default") this.form.edit({ ...form, week });
     else this.setSeason(this.weekFor, { kind: "week", week });
   }
@@ -418,19 +416,22 @@ export class HmSchedulePage extends LitElement {
       }`;
   }
 
+  /** Why the bar is there: what keeps Save disabled, or that changes wait for it. */
+  private barNote(t: Translate): string {
+    const { conflict, unsaved, baseline, draft } = this.form;
+    if (this.invalid !== undefined) return this.invalid;
+    if (conflict.length > 0) return t("panel.conflict.choose");
+    if (this.refusal !== undefined) return t("panel.schedule.refused");
+    if (unsaved || baseline === undefined || draft === undefined) return t("panel.setup.unsaved");
+    const held = heldParts(baseline, draft).map((part) => t(`panel.schedule.held.${part}`));
+    return [t("panel.schedule.held"), ...held].join(" ");
+  }
+
+  /** In view while a draft is held, also one with nothing to save: it keeps the page from following. */
   private bar(name: string, t: Translate): TemplateResult {
-    const note =
-      this.invalid ??
-      t(
-        this.form.conflict.length > 0
-          ? "panel.conflict.choose"
-          : this.refusal === undefined
-            ? "panel.setup.unsaved"
-            : "panel.schedule.refused",
-      );
     return saveBar(
       this.form,
-      { title: name, note, save: t("panel.schedule.save") },
+      { title: name, note: this.barNote(t), save: t("panel.schedule.save") },
       this.discard,
       t,
     );
@@ -442,7 +443,7 @@ export class HmSchedulePage extends LitElement {
     if (schedule === undefined || state === undefined || form === undefined) return nothing;
     const t = translator(this.language);
     const admin = this.me.role === "admin";
-    const { gone, loadError } = this.form;
+    const { gone, dropped, loadError } = this.form;
     const placed =
       refusal === undefined
         ? undefined
@@ -451,7 +452,7 @@ export class HmSchedulePage extends LitElement {
       ${
         gone
           ? html`<p class="gone note bad" role="alert">
-              ${t("panel.schedule.gone")} ${this.dropped ? t("panel.changes_dropped") : nothing}
+              ${t("panel.schedule.gone")} ${dropped ? t("panel.changes_dropped") : nothing}
             </p>`
           : nothing
       }
@@ -481,7 +482,11 @@ export class HmSchedulePage extends LitElement {
         .gated=${state.season?.outdoor.source !== undefined}
         .language=${this.language}
       ></hm-schedule-year>
-      ${admin && this.form.unsaved ? this.bar(schedule.name, t) : nothing}`;
+      ${
+        admin && (this.form.draft !== undefined || this.form.unsaved)
+          ? this.bar(schedule.name, t)
+          : nothing
+      }`;
   }
 }
 

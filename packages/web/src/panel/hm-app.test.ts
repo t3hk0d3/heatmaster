@@ -674,6 +674,32 @@ describe("hm-app", () => {
         });
       });
 
+      describe("With the schedule restored before any state without it arrives", () => {
+        it("no longer says it, on the page or after a later deletion without a draft", async () => {
+          const { app, page, click, elsewhere, arrive } = await drafted();
+          elsewhere();
+          await click(".bar .save");
+          expect(maybe(page(), ".gone")).toBeDefined();
+          elsewhere(WORK);
+          await arrive();
+          expect(maybe(page(), ".gone")).toBeUndefined();
+          elsewhere();
+          await arrive();
+          expect(deepText(find(app, ".not-found"))).toBe(notFound);
+        });
+      });
+
+      describe("With only an invalid text on screen", () => {
+        it("says that the changes were dropped", async () => {
+          const { app, page, elsewhere, arrive } = await mountSchedulePanel();
+          emit(page(), "hm-invalid-text", { reason: "not a time" });
+          await settled(app);
+          elsewhere();
+          await arrive();
+          expect(deepText(find(app, ".not-found"))).toContain(dropped);
+        });
+      });
+
       describe("With a config that cannot be read", () => {
         it("says only that the changes were dropped", async () => {
           const { app, arrive } = await drafted();

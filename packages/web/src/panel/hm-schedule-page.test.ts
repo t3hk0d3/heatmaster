@@ -9,12 +9,15 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
-import { weekOf } from "./week.ts";
+import { removePoint, splitDays, weekOf } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 const en = DICTIONARIES.en;
 
-afterEach(unmountPanels);
+afterEach(() => {
+  unmountPanels();
+  vi.restoreAllMocks();
+});
 
 const COLD = [{ days: "all", temperature: { "00:00": "comfort" } }] as const;
 const MILD = [{ days: "all", temperature: { "00:00": "eco" } }] as const;
@@ -373,12 +376,88 @@ describe("hm-schedule-page", () => {
       });
     });
 
+    describe("With the selected point deleted", () => {
+      it.each([
+        ["the last one", 2],
+        ["one in the middle", 1],
+      ])("clears it in the editor: %s", async (_name, point) => {
+        const { page, report } = await open();
+        await report("hm-select-point", { block: 0, point });
+        await report("hm-invalid-text", { reason: REASON });
+        const before = page().editor?.resets ?? 0;
+        await report("hm-edit-week", { week: removePoint(weekOf(WORK.week), 0, point) });
+        expect(page().editor?.resets).toBeGreaterThan(before);
+        expect(saveButton(page()).disabled).toBe(false);
+      });
+    });
+
     describe("With the selected point reported again", () => {
       it("keeps the text", async () => {
         const { page, report } = await open();
         await report("hm-invalid-text", { reason: REASON });
         await report("hm-select-point", { block: 0, point: 0 });
         expect(deepText(find(page(), ".bar"))).toContain(REASON);
+      });
+    });
+  });
+
+  describe("a draft with nothing to save", () => {
+    const hidden = async (house: ScheduleHouse = {}) => {
+      const panel = await open(house);
+      await panel.click(seasonButton("winter"));
+      await panel.choose("select.season", "week");
+      await panel.choose("select.season", "default");
+      return panel;
+    };
+    const note = (page: HTMLElement) => deepText(find(page, ".bar .unsaved-text"));
+
+    describe("With a season's week hidden behind the default one", () => {
+      it("shows the bar with Discard and a disabled Save, and says that the week is kept", async () => {
+        const { app, page } = await hidden();
+        expect((find(page(), ".bar .discard") as HTMLButtonElement).disabled).toBe(false);
+        expect(saveButton(page()).disabled).toBe(true);
+        expect(note(page())).toContain(en["panel.schedule.held.hidden_week"]);
+        expect(note(page())).not.toContain(en["panel.setup.unsaved"]);
+        expect(find(app, ".messages").classList.contains("above-bar")).toBe(true);
+      });
+
+      it("keeps the messages above the bar, however high its note makes it", async () => {
+        vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(140);
+        const { app } = await hidden();
+        const messages = find(app, ".messages");
+        expect(messages.style.getPropertyValue("--bar-height")).toBe("140px");
+      });
+
+      it("does not ask before the page is left", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash } = await hidden({ confirm });
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).not.toHaveBeenCalled();
+        expect(maybe(app, "hm-schedule-page")).toBeUndefined();
+        expect(find(app, ".messages").classList.contains("above-bar")).toBe(false);
+      });
+
+      it("follows the config again after Discard", async () => {
+        const { app, page, click, elsewhere, arrive } = await hidden();
+        await click(seasonButton("default"));
+        elsewhere({ ...WORK, week: MILD });
+        await arrive();
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        await click(".bar .discard");
+        expect(maybe(page(), ".bar")).toBeUndefined();
+        expect(shownWeek(page())).toEqual(weekOf(MILD));
+        expect(find(app, ".messages").classList.contains("above-bar")).toBe(false);
+      });
+    });
+
+    describe("With days split off that are still equal", () => {
+      it("says that equal days are joined again when saved", async () => {
+        const { page, report } = await open();
+        await report("hm-edit-week", { week: splitDays(weekOf(WORK.week), 0, ["sat", "sun"]) });
+        expect(note(page())).toContain(en["panel.schedule.held.equal_days"]);
+        expect(note(page())).not.toContain(en["panel.schedule.held.hidden_week"]);
+        expect(saveButton(page()).disabled).toBe(true);
       });
     });
   });

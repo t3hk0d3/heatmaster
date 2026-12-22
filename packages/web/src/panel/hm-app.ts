@@ -67,12 +67,13 @@ export type PanelHost = Readonly<{
 }>;
 
 /**
- * The panel: the header, the status strip, the house notice, the routed tab and the toast with the last action
- * error. It is the one element that turns the other elements' `hm-<verb>` events into store
- * actions. It renders the routed page: the Rooms tab (`hm-rooms`), a room's page
- * (`hm-room-page`), the Schedules tab (`hm-schedules`) or a schedule's page (`hm-schedule-page`). It also holds which room's quick change is open, and which of Add room and
- * Add valve is, and whether the house mode panel is, with whether their calls are in flight, and
- * closes each when its call succeeds. Every action the server accepts shows the saved notice.
+ * The panel: the header, the status strip, the house notice, the routed tab and the toast with the
+ * last action error. It is the one element that turns the other elements' `hm-<verb>` events into
+ * store actions. It renders the routed page: the Rooms tab (`hm-rooms`), a room's page
+ * (`hm-room-page`), the Schedules tab (`hm-schedules`) or a schedule's page (`hm-schedule-page`).
+ * It also holds which room's quick change is open, and which of Add room and Add valve is, and
+ * whether the house mode panel is, with whether their calls are in flight, and closes each when its
+ * call succeeds. Every action the server accepts shows the saved notice.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -88,6 +89,7 @@ export class HmApp extends LitElement {
     houseSaved: { state: true },
     drafted: { state: true },
     dropped: { state: true },
+    barHeight: { state: true },
     saved: { state: true },
   };
 
@@ -138,14 +140,8 @@ export class HmApp extends LitElement {
         gap: var(--hm-space-2);
         pointer-events: none;
       }
-      /* Clear of a form's bar. */
       .messages.above-bar {
-        bottom: calc(var(--hm-space-4) + 60px);
-      }
-      @media (max-width: 600px) {
-        .messages.above-bar {
-          bottom: calc(var(--hm-space-4) + 100px);
-        }
+        bottom: calc(var(--hm-space-2) + var(--bar-height));
       }
       .saved {
         margin: 0;
@@ -194,6 +190,8 @@ export class HmApp extends LitElement {
   declare drafted: boolean;
   /** The open room or schedule went elsewhere while it held changes, which are lost. */
   declare dropped: boolean;
+  /** The height of the open page's form bar; the messages stand above it. */
+  declare barHeight: number | undefined;
   /** The address of the shown route. */
   private address = "";
   /** The saved notice shown now; a new object for each action. */
@@ -215,6 +213,7 @@ export class HmApp extends LitElement {
     this.houseSaved = undefined;
     this.drafted = false;
     this.dropped = false;
+    this.barHeight = undefined;
     this.saved = undefined;
     this.addEventListener("hm-language", (event) => {
       this.panel?.store.setLanguage(event.detail.language);
@@ -319,7 +318,11 @@ export class HmApp extends LitElement {
     this.addEventListener("hm-draft-changed", (event) => {
       const { changed, dropped } = event.detail;
       this.drafted = changed;
-      if (changed || dropped) this.dropped = dropped;
+      // The page of a room or schedule that went reports its end too; the note must stay.
+      if (changed || dropped || !this.routeGone(this.snapshot?.state)) this.dropped = dropped;
+    });
+    this.addEventListener("hm-form-bar", (event) => {
+      this.barHeight = event.detail.height;
     });
     this.addEventListener("hm-load-entities", (event) => {
       this.panel?.store.loadEntities(event.detail.filter);
@@ -421,6 +424,7 @@ export class HmApp extends LitElement {
     const wasGone = this.routeGone(this.snapshot?.state);
     this.snapshot = snapshot;
     const gone = this.routeGone(snapshot.state);
+    if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
       this.drafted = false;
       this.dropped = true;
@@ -514,6 +518,7 @@ export class HmApp extends LitElement {
       if (leaves) {
         this.closeOverlays();
         this.dropped = false;
+        this.barHeight = undefined;
       }
       this.address = address;
       this.route = route;
@@ -772,7 +777,10 @@ export class HmApp extends LitElement {
       </div>
       ${state === undefined ? nothing : this.quickChangeSheet(snapshot, state)}
       ${state === undefined ? nothing : this.dialogs(snapshot, state)}
-      <div class="messages ${this.drafted ? "above-bar" : ""}">
+      <div
+        class="messages ${this.barHeight === undefined ? "" : "above-bar"}"
+        style="--bar-height: ${String(this.barHeight ?? 0)}px"
+      >
         ${this.savedNotice()} ${this.toast(snapshot, t)}
       </div>`;
   }

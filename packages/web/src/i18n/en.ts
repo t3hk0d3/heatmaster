@@ -480,6 +480,13 @@ export const en = {
   "panel.schedule.part.week": "Default week",
   "panel.schedule.save": "Save and sync",
   "panel.schedule.refused": "Not saved. The page shows why.",
+  "panel.schedule.held": "Nothing to save.",
+  "panel.schedule.held.hidden_week":
+    "The week you drew is kept until you leave this page or press Discard.",
+  "panel.schedule.held.equal_days": "Days that are equal are joined again when saved.",
+  "panel.schedule.house_mode.follow": "follow the house",
+  "panel.schedule.house_mode.ignore": "keep the week",
+  "panel.schedule.child_lock.house": "the house's value",
   "panel.schedule.leave_question":
     "Leave this schedule without saving? Your changes to it are lost.",
   "panel.schedule.gone": "This schedule was deleted elsewhere.",

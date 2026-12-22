@@ -1,4 +1,4 @@
-import type { Season } from "@heatmaster/core";
+import type { AbsenceMode, Season } from "@heatmaster/core";
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
@@ -8,7 +8,7 @@ import type { PlacedRefusal } from "./config-form.ts";
 import { conflictNote } from "./form-parts.ts";
 import "./hm-mini-week.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
-import { SEASONS } from "./schedule-form.ts";
+import { ABSENCE_MODES, SEASONS, houseModeValue } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import type { DraftWeek } from "./week.ts";
 
@@ -58,6 +58,9 @@ const PARTS = Object.keys(PART_TITLES) as readonly (ScheduleField | "name")[];
 const SEASON_KINDS: readonly SeasonForm["kind"][] = ["week", "default", "off"];
 
 const isSeason = (value: string): value is Season => (SEASONS as readonly string[]).includes(value);
+
+const isAbsenceMode = (value: string): value is AbsenceMode =>
+  (ABSENCE_MODES as readonly string[]).includes(value);
 
 /** What the chosen season does, with what follows from it; `admin`: who sees what can be done. */
 export function seasonControls(
@@ -113,10 +116,21 @@ export function seasonControls(
 function theirsOf(
   part: ScheduleField,
   form: ScheduleForm,
-  t: Translate,
+  language: Language,
 ): Readonly<{ value: string; week: DraftWeek | undefined }> {
+  const t = translator(language);
+  if (part === "week") return { value: t(PART_TITLES.week), week: form.week };
+  if (isAbsenceMode(part)) {
+    return { value: houseModeValue(form.houseModes[part], language), week: undefined };
+  }
   if (!isSeason(part)) {
-    return { value: t(PART_TITLES[part]), week: part === "week" ? form.week : undefined };
+    const { childLock } = form;
+    const value = t(
+      childLock === "house"
+        ? "panel.schedule.child_lock.house"
+        : `panel.choice.child_lock.${childLock}`,
+    );
+    return { value, week: undefined };
   }
   const { kind, week } = form.seasons[part];
   return {
@@ -140,7 +154,7 @@ export function partNotes(
     { field, theirs }: FieldConflict<ScheduleForm, ScheduleField>,
     title: string,
   ): TemplateResult => {
-    const { value, week } = theirsOf(field, theirs, t);
+    const { value, week } = theirsOf(field, theirs, language);
     return conflictNote(
       { field, title, value },
       {

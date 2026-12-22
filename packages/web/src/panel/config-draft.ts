@@ -76,6 +76,8 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
   private reading = false;
   /** The last state whose revision was compared with the base's. */
   private followed: StateView | undefined = undefined;
+  /** A save found the thing gone and its draft was dropped; until the config holds it again. */
+  private lost = false;
   /** The last draft state told to `hm-app`. */
   private reported = false;
   private top: HTMLElement | undefined = undefined;
@@ -126,6 +128,11 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
     return base !== undefined && this.id !== undefined && this.owner.missing(base.config, this.id);
   }
 
+  /** The thing is gone, and a draft of it was lost with it. */
+  get dropped(): boolean {
+    return this.lost && this.gone;
+  }
+
   /** The form as the base holds it. */
   get baseline(): Form | undefined {
     const { base } = this.held;
@@ -173,6 +180,7 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
     if (id !== this.id) {
       this.id = id;
       this.visit += 1;
+      this.lost = false;
       this.set({ draft: undefined, outcome: undefined, conflict: [], refusedConfig: undefined });
     }
     this.follow();
@@ -180,7 +188,12 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
 
   hostUpdated(): void {
     // A save may be answered after the host left the page, when nobody can act on its draft.
-    if (this.host.isConnected) this.report(this.owner.admin() && this.unsaved);
+    if (!this.host.isConnected) return;
+    if (this.lost && !this.gone) {
+      this.lost = false;
+      emit(this.host, "hm-draft-changed", { changed: false, dropped: false });
+    }
+    this.report(this.owner.admin() && this.unsaved);
   }
 
   /** Changes the form; `typing`: by a text that may be half typed. */
@@ -344,6 +357,7 @@ export class ConfigDraft<Form, Field> implements ReactiveController {
    */
   private rebase(id: string, from: Form, mine: Form, current: ConfigBase): void {
     if (this.owner.missing(current.config, id)) {
+      this.lost = true;
       this.set({ base: current, draft: undefined });
       if (this.host.isConnected) {
         this.reported = false;

@@ -20,7 +20,7 @@ import type { HouseValues, PlacedRefusal, RoomForm, SetupField } from "./config-
 import "./hm-entity-picker.ts";
 import "./hm-room-contacts.ts";
 import "./hm-room-sensors.ts";
-import { FormFocus, conflictNote, formStyles, saveBar, saveNotes } from "./form-parts.ts";
+import { FormWatch, conflictNote, formStyles, saveBar, saveNotes } from "./form-parts.ts";
 import { LOCK_ICON } from "./icons.ts";
 import { emit } from "./panel-events.ts";
 import { entityListKey, roomSetupKey } from "./store.ts";
@@ -190,7 +190,7 @@ export class HmRoomSetup extends LitElement {
       changed: changedFields,
       take: takeField,
     });
-    new FormFocus(
+    new FormWatch(
       this,
       () => this.renderRoot.querySelector<HTMLElement>(".setup h3"),
       () => this.form.conflict.length,

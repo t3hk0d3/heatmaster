@@ -4,6 +4,7 @@ import type { Translate } from "../i18n.ts";
 import type { ConfigDraft, SaveOutcome } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { takeLostFocus } from "./modal.ts";
+import { emit } from "./panel-events.ts";
 
 /*
  * What every form held by a `ConfigDraft` shows: the bar with Save and Discard, the question about
@@ -28,12 +29,9 @@ export const formStyles = css`
     box-shadow: var(--hm-shadow);
   }
   .bar-space {
-    height: 48px;
+    height: var(--bar-height);
   }
   @media (max-width: 600px) {
-    .bar-space {
-      height: 88px;
-    }
     .bar .unsaved-text {
       flex-basis: 100%;
     }
@@ -150,33 +148,58 @@ export function saveNotes(
 
 /**
  * Hands on the focus that the form's own controls take along: an answered question to the next one
- * or to Save, and the bar that goes to the form's heading.
+ * or to Save, and the bar that goes to the form's heading. It also tells `hm-app` and the form's
+ * own page how high the bar is, so that nothing lies under it: its note may take several lines.
  */
-export class FormFocus implements ReactiveController {
+export class FormWatch implements ReactiveController {
   private readonly host: LitElement;
   private readonly heading: () => HTMLElement | null;
   private readonly questions: () => number;
   /** As in the last render. */
-  private barShown = false;
+  private bar: HTMLElement | undefined = undefined;
+  private height: number | undefined = undefined;
   private asked = 0;
+  private readonly sizes: ResizeObserver;
 
   constructor(host: LitElement, heading: () => HTMLElement | null, questions: () => number) {
     this.host = host;
     this.heading = heading;
     this.questions = questions;
+    this.sizes = new ResizeObserver(() => {
+      this.measure();
+    });
     host.addController(this);
+  }
+
+  hostDisconnected(): void {
+    this.sizes.disconnect();
+    this.bar = undefined;
+    this.height = undefined;
   }
 
   hostUpdated(): void {
     const { renderRoot } = this.host;
-    const barShown = renderRoot.querySelector(".bar") !== null;
+    const bar = renderRoot.querySelector<HTMLElement>(".bar") ?? undefined;
     const asked = this.questions();
     if (asked !== this.asked) {
       takeLostFocus(
         renderRoot.querySelector<HTMLElement>(".conflict button, .bar .save") ?? this.heading(),
       );
-    } else if (this.barShown && !barShown) takeLostFocus(this.heading());
+    } else if (this.bar !== undefined && bar === undefined) takeLostFocus(this.heading());
     this.asked = asked;
-    this.barShown = barShown;
+    if (bar !== this.bar) {
+      this.sizes.disconnect();
+      if (bar !== undefined) this.sizes.observe(bar);
+      this.bar = bar;
+    }
+    this.measure();
+  }
+
+  private measure(): void {
+    const height = this.bar?.offsetHeight;
+    if (height === this.height) return;
+    this.height = height;
+    this.host.style.setProperty("--bar-height", `${String(height ?? 0)}px`);
+    emit(this.host, "hm-form-bar", { height });
   }
 }

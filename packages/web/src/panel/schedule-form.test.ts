@@ -1,7 +1,15 @@
 import { fc, test as fcTest } from "@fast-check/vitest";
 import type { RawSchedule, RawWeekBlock } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
-import { newScheduleId, openingView, sameForm, scheduleForm, summary } from "./schedule-form.ts";
+import {
+  heldParts,
+  newScheduleId,
+  openingView,
+  sameForm,
+  scheduleForm,
+  summary,
+} from "./schedule-form.ts";
+import { splitDays, weekOf } from "./week.ts";
 
 const WEEK: readonly RawWeekBlock[] = [
   { days: "all", temperature: { "00:00": "eco", "06:00": "comfort" } },
@@ -185,6 +193,35 @@ describe("schedule-form", () => {
           expect(accepted(id, taken), id).toBe(true);
         },
       );
+    });
+  });
+
+  describe("heldParts", () => {
+    const base = scheduleForm(document({ seasons: { winter: FREE } }));
+    const split = splitDays(weekOf(WEEK), 0, ["sun"]);
+    describe("With a season's week hidden behind another setting", () => {
+      it("names the hidden week", () => {
+        const summer = { kind: "off", week: weekOf(FREE) } as const;
+        expect(heldParts(base, { ...base, seasons: { ...base.seasons, summer } })).toEqual([
+          "hidden_week",
+        ]);
+      });
+    });
+    describe("With equal days split off, in the default week or a season's", () => {
+      it("names the equal days", () => {
+        expect(heldParts(base, { ...base, week: split })).toEqual(["equal_days"]);
+        const winter = { kind: "week", week: splitDays(weekOf(FREE), 0, ["sun"]) } as const;
+        expect(heldParts(base, { ...base, seasons: { ...base.seasons, winter } })).toEqual([
+          "equal_days",
+        ]);
+      });
+    });
+    describe("With both", () => {
+      it("names both", () => {
+        const summer = { kind: "off", week: weekOf(FREE) } as const;
+        const draft = { ...base, week: split, seasons: { ...base.seasons, summer } };
+        expect(heldParts(base, draft)).toEqual(["hidden_week", "equal_days"]);
+      });
     });
   });
 });

@@ -377,6 +377,13 @@ export const ru: Dictionary = {
   "panel.schedule.part.week": "Неделя по умолчанию",
   "panel.schedule.save": "Сохранить и отправить",
   "panel.schedule.refused": "Не сохранено. Причина указана на странице.",
+  "panel.schedule.held": "Сохранять нечего.",
+  "panel.schedule.held.hidden_week":
+    "Нарисованная неделя хранится, пока вы не закроете страницу или не нажмёте «Отменить».",
+  "panel.schedule.held.equal_days": "Одинаковые дни при сохранении снова объединятся.",
+  "panel.schedule.house_mode.follow": "как весь дом",
+  "panel.schedule.house_mode.ignore": "держать неделю",
+  "panel.schedule.child_lock.house": "как для дома",
   "panel.schedule.leave_question":
     "Закрыть расписание без сохранения? Несохранённые изменения пропадут.",
   "panel.schedule.gone": "Это расписание удалили в другом месте.",

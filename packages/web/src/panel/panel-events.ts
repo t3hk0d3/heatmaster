@@ -100,9 +100,14 @@ export interface PanelEvents {
   /**
    * A form over the config got its first unsaved change, or holds none any more (saved, discarded
    * or gone from the page). `dropped`: a save found that the config no longer has what the form
-   * edits, so its changes are lost.
+   * edits, so its changes are lost; it is told again, false, once the config has it back.
    */
   "hm-draft-changed": Readonly<{ changed: boolean; dropped: boolean }>;
+  /**
+   * How high a form's bar with Save and Discard is, in pixels; undefined once it went. What `hm-app`
+   * shows at the bottom stands above it.
+   */
+  "hm-form-bar": Readonly<{ height: number | undefined }>;
   /** A picker reads the entities that fit its filter into the store. */
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */
@@ -163,6 +168,7 @@ declare global {
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
     "hm-save-config": CustomEvent<PanelEvents["hm-save-config"]>;
     "hm-draft-changed": CustomEvent<PanelEvents["hm-draft-changed"]>;
+    "hm-form-bar": CustomEvent<PanelEvents["hm-form-bar"]>;
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;
