@@ -253,6 +253,36 @@ Known follow-ups left after 0.9.0.
   in the sketch and not built.
 - **Valve `reads`** shows "external" while the valve reports `remote_source_offline`.
 
+From the UX review of 0.11.0, not fixed in 0.11.1:
+
+- **UX-11:** another admin's save drops the whole room setup draft; keep the fields that do not conflict.
+- **UX-14:** the "Problems: 2" chip leads nowhere and house-level problems are not listed in the panel; some
+  texts name controls only the Classic page has.
+- **UX-15:** a failed `/api/me` shows an admin as family until a reload; read the role again.
+- **UX-16:** nothing shows that a card's temperature can be tapped, and tiles have no quick change.
+- **UX-17:** presets do not show their temperature (needs the preset temperatures above).
+- **UX-18:** "Turn off" in the quick change acts at once and does not state its end; make it a choice that Save
+  applies.
+- **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled.
+- **UX-20:** config refusals beside fields are untranslated codes, and an unmanaged room "does not exist".
+- **UX-21:** old refusals stay after Discard, the next edit or leaving the room.
+- **UX-24:** the house-wide child lock sits among one room's choices, and arrowing through a closed select can
+  save several times.
+- **UX-25:** Add room and Add valve offer valves that must be refused, and do not say what adding one starts.
+- **UX-26:** with the connection lost, old values look live, the notice scrolls away and ages stop.
+- **UX-27:** valve rows on a phone have no labels, and the valve grid has no table roles.
+- **UX-29:** Russian dates on another day use the wrong case ("27 май").
+- **UX-30:** Russian terms differ for one concept (зона / пространство, версия / редакция), and some are not
+  idiomatic.
+- **UX-31:** the Russian header takes three rows on a phone, and badges cut short the names in tiles.
+- **UX-32:** sizes are fixed px, so a larger default text size has no effect.
+- **UX-36:** the entity picker shows raw states without a unit, offers a valve's own sensor, and the picked name
+  is not kept.
+- **UX-37:** empty house presets in room setup show no built-in value; "Limit" and "After a set time" do not say
+  how long.
+- **UX-38:** "armed" and "dry run" in the heat sources block are jargon, and an unavailable source is not counted.
+- **UX-35, rest:** after Boost the length stays at 30 min when another preset is chosen.
+
 ## Docs
 
 - `README.md`: the "While the config cannot be saved" paragraph swallowed the next one; several lines are not wrapped.

@@ -96,7 +96,13 @@ making them configurable is planned.
 ### The Rooms tab
 
 - **Rooms** as cards or tiles, each with its temperature, target, state ("Following the schedule",
-  "Set to 21 °C until 18:00") and its problems. "Set house mode" forces Home, Away or Vacation.
+  "Set to 21 °C until 18:00") and its problems. A badge says what the room does or what holds it:
+  "Heating", "At target" (a reading no more than 0.5 °C under the target), "Below target",
+  "Override", "Window open", "Away", "Vacation", "Season off", "Off", "No reading", "Not managed" or
+  "Problem". "Set house mode" forces Home, Away or Vacation: choose one, then save it. The planned
+  vacation has its own dates and buttons there.
+- **A notice above the rooms** says when something concerns the whole house: writes are stopped, a
+  link is down, the rooms are frozen or the config cannot be read.
 - **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
   its sensors, with those that are "left out"; its contacts; its options; and the house child lock.
 - **The quick change sheet.** Pick a target or a preset, and when it ends (the next schedule change,
@@ -962,9 +968,9 @@ Each room's device gets the select "Change while away" / "Ручное изме�
 heating`, `Ignore`), a config change like "Override ends". The room's `climate` entity has the
 attribute `house_mode`: `away` or `vacation` for a hold, `resumed`, `ignored` or none.
 
-The page header shows the house mode, how long, why and who is home, and a vacation range control
-(date fields, Set and Clear). There are no mode buttons on the page; use the select. A room's status
-line gives the hold: "Away: 17 °C", "Vacation until 20 Dec 18:00: 7 °C", "Away: heating on by request",
+The panel sets the mode and the vacation range under "Set house mode". The header of the Classic page
+shows the house mode, how long, why and who is home, and a vacation range control (date fields, Set
+and Clear); it has no mode buttons. A room's status line there gives the hold: "Away: 17 °C", "Vacation until 20 Dec 18:00: 7 °C", "Away: heating on by request",
 "Away: heating stays low, the change was dropped".
 
 ### Config and state
@@ -1899,6 +1905,10 @@ same line and says where the log is.
 
 The "Stop writing" button in Home Assistant holds all writes. It cannot release the valves:
 releasing needs the page, because it needs a look at what each valve will get back.
+
+The panel has the same button for everyone. It asks first, because it stops the writes to every valve
+in the house and only an administrator can start them again. While writes are stopped, changes are
+saved but not sent, and the panel says so above the rooms.
 
 ## Time zone
 
