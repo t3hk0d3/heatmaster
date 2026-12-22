@@ -112,7 +112,7 @@ export class HmRoomPage extends LitElement {
   private header(room: RoomView, state: StateView, t: Translate): TemplateResult {
     const line = roomLine(room, state, this.language, this.nowMs);
     return html`<div class="head">
-      <a class="back" href=${routeHash({ tab: "rooms" })}>← ${t("panel.room.back")}</a>
+      <a class="back tap" href=${routeHash({ tab: "rooms" })}>← ${t("panel.room.back")}</a>
       <h2 class="name" data-page-title tabindex="-1">${room.name}</h2>
       <span class="badge ${line.badge}">${t(`panel.badge.${line.badge}`)}</span>
       <span class="now">

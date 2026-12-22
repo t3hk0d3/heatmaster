@@ -306,4 +306,75 @@ describe("hm-room-setup", () => {
       });
     });
   });
+
+  describe("a draft exists", () => {
+    const edited = async () => {
+      const panel = await openSetup(ADMIN, {
+        entities: vi.fn(() =>
+          Promise.resolve(ok({ entities: [entityView({ entityId: "sensor.bookshelf" })] })),
+        ),
+      });
+      const reports: boolean[] = [];
+      panel.app.addEventListener("hm-draft-changed", (event) => {
+        reports.push(event.detail.changed);
+      });
+      type(find(panel.setup, "input.max"), "24");
+      await settled(panel.app);
+      return { ...panel, reports };
+    };
+    it("a bar with Save and Discard stays in view and says changes are not saved", async () => {
+      const { setup } = await edited();
+      const bar = find(setup, ".bar");
+      expect(deepText(bar)).toContain(en["panel.setup.unsaved"]);
+      expect(maybe(setup, ".bar button.save")).toBeDefined();
+      expect(maybe(setup, ".bar button.discard")).toBeDefined();
+      expect(getComputedStyle(bar).position).toBe("fixed");
+    });
+    it("added sensors and contacts are marked as not saved", async () => {
+      const { app, setup } = await edited();
+      expect(maybe(setup, "hm-room-sensors", ".unsaved")).toBeUndefined();
+      for (const [list, ref] of [
+        ["hm-room-sensors", "sensor.bookshelf"],
+        ["hm-room-contacts", "binary_sensor.bay"],
+      ] as const) {
+        find(setup, list, "button.add").click();
+        await settled(app);
+        setup.dispatchEvent(new CustomEvent("hm-pick-entity", { detail: { entityId: ref } }));
+        await settled(app);
+        const marks = findAll(setup, list, ".unsaved");
+        expect(marks.map(deepText)).toEqual([en["panel.setup.new"]]);
+      }
+    });
+    it("reports the draft to hm-app (hm-draft-changed)", async () => {
+      const { app, setup, reports } = await edited();
+      expect(reports).toEqual([true]);
+      find(setup, ".bar button.discard").click();
+      await settled(app);
+      expect(reports).toEqual([true, false]);
+    });
+    it("a refused save keeps the bar and says so there", async () => {
+      const { app, setup } = await openSetup(ADMIN, {
+        apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+      });
+      type(find(setup, "input.max"), "24");
+      await settled(app);
+      await save(setup);
+      expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.refused"]);
+    });
+
+    describe("removed from the page", () => {
+      it("reports no draft", async () => {
+        const { app, reports } = await edited();
+        find(app, "hm-room-page").remove();
+        expect(reports).toEqual([true, false]);
+      });
+    });
+  });
+
+  describe("no draft", () => {
+    it("no bar", async () => {
+      const { setup } = await openSetup();
+      expect(maybe(setup, ".bar")).toBeUndefined();
+    });
+  });
 });

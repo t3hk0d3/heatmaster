@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
-import { fail, roomView, stateView, unassignedView } from "../../test/builders.ts";
+import { configView, fail, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import "./hm-app.ts";
@@ -11,6 +11,7 @@ import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
+import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
 
@@ -339,6 +340,84 @@ describe("hm-app", () => {
         expect(hash.get()).toBe("#/rooms/living");
         expect((find(app, "hm-room-page") as HmRoomPage).roomId).toBe("living");
       });
+    });
+  });
+
+  describe("route change with a draft", () => {
+    const drafted = async (yes: boolean) => {
+      const confirm = vi.fn(() => yes);
+      const panel = await setup({
+        me: { role: "admin" },
+        state: living,
+        hash: "#/rooms/living",
+        confirm,
+        client: {
+          config: vi.fn(() =>
+            Promise.resolve(ok(configView({ config: { rooms: { living: {} } } }))),
+          ),
+        },
+      });
+      const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
+      max.value = "24";
+      max.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      await settled(panel.app);
+      return { ...panel, confirm };
+    };
+    const typed = (app: HTMLElement): string =>
+      (find(app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement).value;
+
+    describe("Confirmed", () => {
+      it("opens the new route", async () => {
+        const { app, hash, confirm } = await drafted(true);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_question"]);
+        expect(maybe(app, "hm-room-page")).toBeUndefined();
+        expect(hash.get()).toBe("#/rooms");
+      });
+    });
+
+    describe("Declined", () => {
+      it("keeps the room page, the draft and the old address", async () => {
+        const { app, hash, confirm } = await drafted(false);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(hash.get()).toBe("#/rooms/living");
+        expect(typed(app)).toBe("24");
+      });
+    });
+
+    const unload = (): Event => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event;
+    };
+    describe("page unload with a draft", () => {
+      it("asks the browser to warn", async () => {
+        await drafted(true);
+        expect(unload().defaultPrevented).toBe(true);
+      });
+    });
+    describe("page unload without a draft", () => {
+      it("does not", async () => {
+        await setup({ state: living, hash: "#/rooms/living" });
+        expect(unload().defaultPrevented).toBe(false);
+      });
+    });
+  });
+
+  describe("after a room setup save", () => {
+    it("shows the saved notice", async () => {
+      const { app } = await setup({ state: living });
+      emit(app, "hm-save-config", {
+        key: roomSetupKey("living"),
+        base: { revision: 3, config: {} },
+        edit: { paths: [["rooms"]], change: (config) => config },
+        done: vi.fn(),
+      });
+      await settled(app);
+      expect(deepText(find(app, ".saved-region"))).toContain(`Living: ${en["panel.setup.title"]}`);
     });
   });
 

@@ -60,6 +60,11 @@ export function roomSetupKey(roomId: string): RoomSetupKey {
   return `room_setup:${roomId}`;
 }
 
+/** The room of a room setup's key; undefined for any other key. */
+export function setupRoomId(key: ActionKey): string | undefined {
+  return key.startsWith("room_setup:") ? key.slice("room_setup:".length) : undefined;
+}
+
 /** A list read from the server: being read, read, or failed with the server's error. */
 export type Loaded<T> =
   | Readonly<{ kind: "loading" }>

@@ -160,7 +160,7 @@ export class HmAdminMenu extends LitElement {
               <button type="button" class="editor" @click=${this.openEditor}>
                 ${t("panel.admin.editor")}
               </button>
-              <a class="diagnostics" href="api/diagnostics" download>
+              <a class="diagnostics tap" href="api/diagnostics" download>
                 ${t("panel.admin.diagnostics")}
               </a>
               ${
@@ -172,7 +172,7 @@ export class HmAdminMenu extends LitElement {
                   : nothing
               }
               <hr />
-              <a class="classic" href="classic.html">${t("panel.admin.classic")}</a>
+              <a class="classic tap" href="classic.html">${t("panel.admin.classic")}</a>
             </div>`
           : nothing
       }

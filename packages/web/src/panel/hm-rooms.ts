@@ -69,7 +69,7 @@ export class HmRooms extends LitElement {
       }
       .toolbar,
       .modes,
-      .vacation,
+      .vacation-plan,
       .add,
       .legend {
         display: flex;
@@ -95,32 +95,30 @@ export class HmRooms extends LitElement {
         background: var(--hm-surface-1);
         border-radius: var(--hm-radius);
       }
-      input {
-        font: inherit;
-        color: var(--hm-text-primary);
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius);
-        padding: 2px var(--hm-space-2);
-      }
       .modes button[aria-pressed="true"],
       .mode-save {
         background: var(--hm-bg-accent);
         color: var(--hm-text-accent);
         border-color: var(--hm-text-accent);
       }
-      .mode-save {
-        margin-left: auto;
+      .mode-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--hm-space-2);
+      }
+      .mode-row .mode-hint {
+        flex: 1 1 200px;
       }
       .mode-hint,
       .vacation-hint {
         margin: 0;
       }
-      .vacation {
+      .vacation-plan {
         border-top: 1px solid var(--hm-border);
         padding-top: var(--hm-space-2);
       }
-      .vacation h3,
+      .vacation-plan h3,
       .vacation-hint {
         flex-basis: 100%;
       }
@@ -258,6 +256,9 @@ export class HmRooms extends LitElement {
     }
     return html`<div class="modes" role="group" aria-label=${t("panel.strip.house")}>
         ${HOUSE_CHOICES.map((mode) => this.modeButton(mode, chosen, t))}
+      </div>
+      <div class="mode-row">
+        <p class="mode-hint muted" aria-live="polite">${hint}</p>
         <button
           type="button"
           class="mode-save"
@@ -267,7 +268,6 @@ export class HmRooms extends LitElement {
           ${t("panel.house.save")}
         </button>
       </div>
-      <p class="mode-hint muted" aria-live="polite">${hint}</p>
       ${
         error === undefined
           ? nothing
@@ -294,7 +294,11 @@ export class HmRooms extends LitElement {
         />
       </label>
     `;
-    return html`<div class="vacation" role="group" aria-label=${t("panel.house.vacation_range")}>
+    return html`<div
+      class="vacation-plan"
+      role="group"
+      aria-label=${t("panel.house.vacation_range")}
+    >
       <h3>${t("panel.house.vacation_range")}</h3>
       <p class="muted vacation-hint">${t("panel.house.vacation_hint")}</p>
       ${field("from")} ${field("until")}

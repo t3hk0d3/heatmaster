@@ -63,20 +63,6 @@ export class HmRoomChoices extends LitElement {
         font-size: var(--hm-font-size);
         color: var(--hm-text-primary);
       }
-      select {
-        font: inherit;
-        font-size: var(--hm-font-size);
-        color: var(--hm-text-primary);
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius);
-        padding: var(--hm-space-1) var(--hm-space-2);
-      }
-      select:focus-visible,
-      input:focus-visible {
-        outline: 2px solid var(--hm-text-accent);
-        outline-offset: 2px;
-      }
       .choice-error {
         margin: var(--hm-space-1) 0 0;
         font-size: var(--hm-font-size-small);
@@ -145,7 +131,7 @@ export class HmRoomChoices extends LitElement {
 
   private input(control: ChoiceControl, shown: string | undefined, t: Translate): TemplateResult {
     if (control.type === "switch") {
-      return html`<label class="switch">
+      return html`<label class="switch tap">
         <input
           type="checkbox"
           .checked=${live(shown === "on")}

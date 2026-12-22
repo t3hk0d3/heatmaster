@@ -42,6 +42,10 @@ const PICKERS = {
 
 type PickerKind = keyof typeof PICKERS;
 
+function refs(entries: readonly Readonly<{ ref: string }>[] = []): ReadonlySet<string> {
+  return new Set(entries.map((entry) => entry.ref));
+}
+
 /**
  * A room's setup, which admins change: its sensors (weight, remove, add through the entity
  * picker), contacts (role, remove, add), override limits, longest override, house modes, heat
@@ -51,6 +55,8 @@ type PickerKind = keyof typeof PICKERS;
  *
  * The form's base is the config read when the room's setup is shown; it is read again on a new
  * revision only while the form holds no draft, so a state message never resets a typed value.
+ * While it holds changes a bar with Save and Discard stays in view, added sensors and contacts are
+ * marked, and `hm-app` knows of the draft (`hm-draft-changed`), so that leaving asks first.
  * While a save is in flight every control is disabled, the sensors and contacts included.
  * A save sends only the changed fields (`saveEdit`): a conflict on other fields reapplies them, a
  * conflict on these shows the new values with "Changed elsewhere". A refusal is the store's
@@ -132,8 +138,39 @@ export class HmRoomSetup extends LitElement {
       .actions {
         margin-top: var(--hm-space-3);
       }
-      .actions .status {
-        margin-left: auto;
+      .status {
+        display: block;
+        margin-top: var(--hm-space-2);
+      }
+      .bar {
+        position: fixed;
+        z-index: 15;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: var(--hm-space-2) var(--hm-space-3);
+        padding: var(--hm-space-2) var(--hm-space-4);
+        background: var(--hm-surface-2);
+        border-top: 1px solid var(--hm-border-control);
+        box-shadow: var(--hm-shadow);
+      }
+      .bar-space {
+        height: 48px;
+      }
+      @media (max-width: 600px) {
+        .bar-space {
+          height: 88px;
+        }
+        .bar .unsaved-text {
+          flex-basis: 100%;
+        }
+        .bar button {
+          flex: 1;
+        }
       }
       .save {
         background: var(--hm-bg-accent);
@@ -179,6 +216,9 @@ export class HmRoomSetup extends LitElement {
   /** Counts the config reads; an answer to a read a newer one replaced is dropped. */
   private reads = 0;
   private reading = false;
+  /** The last draft state told to `hm-app`. */
+  private reported = false;
+  private top: HTMLElement | undefined = undefined;
 
   constructor() {
     super();
@@ -210,6 +250,35 @@ export class HmRoomSetup extends LitElement {
     this.addEventListener("hm-pick-entity", (event) => {
       this.pick(event.detail.entityId);
     });
+  }
+
+  override connectedCallback(): void {
+    super.connectedCallback();
+    // The outermost element around this one (hm-app): once this one is out of the page, its own
+    // events reach nobody.
+    let root = this.getRootNode();
+    let top: HTMLElement = this.ownerDocument.body;
+    while (root instanceof ShadowRoot && root.host instanceof HTMLElement) {
+      top = root.host;
+      root = top.getRootNode();
+    }
+    this.top = top;
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.report(false);
+  }
+
+  protected override updated(): void {
+    this.report(this.me.role === "admin" && this.dirty());
+  }
+
+  /** Tells `hm-app` when the form gets its first change and when it holds none any more. */
+  private report(changed: boolean): void {
+    if (changed === this.reported) return;
+    this.reported = changed;
+    emit(this.isConnected ? this : (this.top ?? this), "hm-draft-changed", { changed });
   }
 
   private baseline(): RoomForm | undefined {
@@ -524,43 +593,45 @@ export class HmRoomSetup extends LitElement {
     return nothing;
   }
 
-  private actions(placed: PlacedRefusal | undefined, t: Translate) {
-    const dirty = this.dirty();
-    return html`<div class="row actions">
+  /** How the last save ended, and a refusal that names no field. */
+  private saveNotes(placed: PlacedRefusal | undefined, t: Translate) {
+    return html`${this.status(t)}
+    ${
+      this.outcome === "changed_elsewhere"
+        ? html`<p class="changed-elsewhere" role="status">${t("panel.setup.changed_elsewhere")}</p>`
+        : nothing
+    }
+    ${
+      placed === undefined || placed.general.length === 0
+        ? nothing
+        : html`<div class="form-error" role="alert">
+            ${placed.general.map((line) => html`<div>${line}</div>`)}
+          </div>`
+    }`;
+  }
+
+  /** Save and Discard, always in view while the form holds changes; the page ends above it. */
+  private bar(t: Translate): TemplateResult {
+    const refused = this.error !== undefined;
+    return html`<div class="bar-space"></div>
+      <div class="bar" role="group" aria-label=${t("panel.setup.title")}>
+        <span class="unsaved-text" role="status">
+          ${t(refused ? "panel.setup.refused" : "panel.setup.unsaved")}
+        </span>
+        <button type="button" class="discard" ?disabled=${this.busy} @click=${this.discard}>
+          ${t("panel.setup.discard")}
+        </button>
         <button
           type="button"
           class="save"
-          ?disabled=${!dirty || this.busy}
+          ?disabled=${this.busy}
           @click=${() => {
             this.save();
           }}
         >
           ${t("panel.setup.save")}
         </button>
-        <button
-          type="button"
-          class="discard"
-          ?disabled=${!dirty || this.busy}
-          @click=${this.discard}
-        >
-          ${t("panel.setup.discard")}
-        </button>
-        ${this.status(t)}
-      </div>
-      ${
-        this.outcome === "changed_elsewhere"
-          ? html`<p class="changed-elsewhere" role="status">
-              ${t("panel.setup.changed_elsewhere")}
-            </p>`
-          : nothing
-      }
-      ${
-        placed === undefined || placed.general.length === 0
-          ? nothing
-          : html`<div class="form-error" role="alert">
-              ${placed.general.map((line) => html`<div>${line}</div>`)}
-            </div>`
-      }`;
+      </div>`;
   }
 
   private valveActions(room: RoomView, t: Translate): TemplateResult {
@@ -624,6 +695,7 @@ export class HmRoomSetup extends LitElement {
               .temperature=${room.currentTemperature}
               .locked=${!admin || this.busy}
               .draft=${form?.sensors}
+              .saved=${refs(this.baseline()?.sensors)}
               .language=${this.language}
               .nowMs=${this.nowMs}
             ></hm-room-sensors>`
@@ -637,6 +709,7 @@ export class HmRoomSetup extends LitElement {
               .problems=${state.problems}
               .locked=${!admin || this.busy}
               .draft=${form?.contacts}
+              .saved=${refs(this.baseline()?.contacts)}
               .language=${this.language}
             ></hm-room-contacts>`
           : nothing
@@ -661,10 +734,11 @@ export class HmRoomSetup extends LitElement {
             ? this.viewFields(room, t)
             : this.formFields(form, houseValues(this.base.config), placed, t)
         }
-        ${admin && form !== undefined ? this.actions(placed, t) : nothing}
+        ${admin && form !== undefined ? this.saveNotes(placed, t) : nothing}
         ${admin ? this.valveActions(room, t) : nothing}
       </section>
-      ${form === undefined ? nothing : this.pickerDialog(room, form, t)}`;
+      ${form === undefined ? nothing : this.pickerDialog(room, form, t)}
+      ${admin && this.dirty() ? this.bar(t) : nothing}`;
   }
 }
 

@@ -134,6 +134,28 @@ describe("hm-quick-change", () => {
     });
   });
 
+  describe("+ or − at the limit", () => {
+    it("the button is disabled", async () => {
+      const { sheet, press } = await openSheet({ state: house(living({ target: 23.5 })) });
+      expect(disabled(sheet(".raise"))).toBe(false);
+      await press(".raise");
+      expect(disabled(sheet(".raise"))).toBe(true);
+      expect(disabled(sheet(".lower"))).toBe(false);
+      unmountPanels();
+      const lowest = await openSheet({ state: house(living({ target: 16 })) });
+      expect(disabled(lowest.sheet(".lower"))).toBe(true);
+    });
+  });
+
+  describe("a length under an hour", () => {
+    it('reads in minutes ("For 30 min")', async () => {
+      const { sheet, press } = await openSheet();
+      await press('[data-preset="boost"]');
+      expect(deepText(sheet('[data-end="hours"]'))).toBe("For 30 min");
+      expect(deepText(sheet(".hours option"))).toBe("30 min");
+    });
+  });
+
   describe("Until a time", () => {
     describe("With 18:00 at 13:00", () => {
       it("says today", async () => {

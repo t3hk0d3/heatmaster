@@ -198,7 +198,7 @@ describe("hm-rooms", () => {
           expect(isOpen()).toBe(true);
           const from = find(app, "hm-rooms", "input.vacation-from") as HTMLInputElement;
           expect(from.value).toBe("2026-12-20T10:00");
-          expect(deepText(find(app, "hm-rooms", ".vacation .vacation-error"))).toBe(
+          expect(deepText(find(app, "hm-rooms", ".vacation-plan .vacation-error"))).toBe(
             en["error.vacation_range_invalid"],
           );
           expect(maybe(app, ".toast")).toBeUndefined();

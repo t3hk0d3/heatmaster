@@ -75,6 +75,8 @@ export interface PanelEvents {
     edit: ConfigEdit;
     done: (outcome: EditOutcome) => void;
   }>;
+  /** The room setup got its first change, or holds none any more (saved, discarded or gone). */
+  "hm-draft-changed": Readonly<{ changed: boolean }>;
   /** A picker reads the entities that fit its filter into the store. */
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */
@@ -125,6 +127,7 @@ declare global {
     "hm-house-child-lock": CustomEvent<PanelEvents["hm-house-child-lock"]>;
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
     "hm-save-config": CustomEvent<PanelEvents["hm-save-config"]>;
+    "hm-draft-changed": CustomEvent<PanelEvents["hm-draft-changed"]>;
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;

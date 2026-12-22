@@ -219,8 +219,15 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
 - Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
   `prefers-color-scheme: dark`.
+- Buttons, selects and inputs are styled once, in `base` (`theme.ts`); an element sets only their
+  layout. They are at least 44 px high under `(pointer: coarse), (max-width: 600px)`; a link or
+  label drawn as a control gets that from the class `tap`. Text reaches 4.5:1 and a control's
+  border (`--hm-border-control`) 3:1 in both schemes; `theme.test.ts` computes them.
 - A draft (anything a person typed or dragged) lives in the element that edits it. New properties
   never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
+- A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
+  `hm-draft-changed`, also when its element leaves the page. `hm-app` then asks before the route
+  changes, puts the old address back when the answer is no, and lets the browser warn on unload.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

@@ -21,7 +21,7 @@ import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
 import { savedText } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
-import { HOUSE_PANEL_KEYS, createStore, lastError } from "./store.ts";
+import { HOUSE_PANEL_KEYS, createStore, lastError, setupRoomId } from "./store.ts";
 import type { PanelSnapshot, PanelStore } from "./store.ts";
 import { base, theme } from "./theme.ts";
 
@@ -76,6 +76,7 @@ export class HmApp extends LitElement {
     dialogBusy: { state: true },
     houseOpen: { state: true },
     houseBusy: { state: true },
+    drafted: { state: true },
     saved: { state: true },
   };
 
@@ -126,6 +127,15 @@ export class HmApp extends LitElement {
         gap: var(--hm-space-2);
         pointer-events: none;
       }
+      /* Clear of the room setup's bar. */
+      .messages.above-bar {
+        bottom: calc(var(--hm-space-4) + 60px);
+      }
+      @media (max-width: 600px) {
+        .messages.above-bar {
+          bottom: calc(var(--hm-space-4) + 100px);
+        }
+      }
       .saved {
         margin: 0;
         padding: var(--hm-space-2) var(--hm-space-3);
@@ -167,6 +177,10 @@ export class HmApp extends LitElement {
   declare houseOpen: boolean;
   /** Whether a call of the house mode panel is in flight; another is not sent meanwhile. */
   declare houseBusy: boolean;
+  /** Whether the open room's setup holds changes not saved; leaving it then asks first. */
+  declare drafted: boolean;
+  /** The address of the shown route. */
+  private address = "";
   /** The saved notice shown now; a new object for each action. */
   declare saved: Readonly<{ text: string }> | undefined;
   private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
@@ -183,6 +197,7 @@ export class HmApp extends LitElement {
     this.dialogBusy = false;
     this.houseOpen = false;
     this.houseBusy = false;
+    this.drafted = false;
     this.saved = undefined;
     this.addEventListener("hm-language", (event) => {
       this.panel?.store.setLanguage(event.detail.language);
@@ -275,7 +290,16 @@ export class HmApp extends LitElement {
         store === undefined
           ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR })
           : store.saveConfig(key, base, edit);
-      void outcome.then(done);
+      void outcome.then((answer) => {
+        done(answer);
+        const roomId = setupRoomId(key);
+        if (answer.kind === "saved" && roomId !== undefined) {
+          this.announce({ kind: "room_setup", roomId });
+        }
+      });
+    });
+    this.addEventListener("hm-draft-changed", (event) => {
+      this.drafted = event.detail.changed;
     });
     this.addEventListener("hm-load-entities", (event) => {
       this.panel?.store.loadEntities(event.detail.filter);
@@ -361,17 +385,16 @@ export class HmApp extends LitElement {
   /** Runs an action that changes the house; when the server accepts it, the notice says so. */
   private async act(saved: Saved, run: Action): Promise<Result<void>> {
     const result = await this.call(run);
-    const snapshot = this.panel?.store.snapshot;
-    if (result.ok && snapshot !== undefined && this.isConnected) {
-      this.showSaved(savedText(saved, snapshot));
-    }
+    if (result.ok) this.announce(saved);
     return result;
   }
 
-  /** Shows the notice for its full time; it replaces the one before. */
-  private showSaved(text: string): void {
+  /** Shows the saved notice for its full time; it replaces the one before. */
+  private announce(saved: Saved): void {
+    const snapshot = this.panel?.store.snapshot;
+    if (snapshot === undefined || !this.isConnected) return;
     clearTimeout(this.savedTimer);
-    this.saved = { text };
+    this.saved = { text: savedText(saved, snapshot) };
     this.savedTimer = setTimeout(() => {
       this.saved = undefined;
     }, SAVED_MS);
@@ -392,13 +415,31 @@ export class HmApp extends LitElement {
       this.snapshot = panel.store.snapshot;
     };
     const readHash = (): void => {
-      this.route = parseRoute(panel.hash.get());
+      const address = panel.hash.get();
+      const route = parseRoute(address);
+      if (this.drafted && routeHash(route) !== routeHash(this.route)) {
+        const t = translator(panel.store.snapshot.language);
+        if (!panel.confirm(t("panel.setup.leave_question"))) {
+          // The address has changed already: put back the one of the page that stays.
+          panel.hash.set(this.address);
+          return;
+        }
+        this.drafted = false;
+      }
+      this.address = address;
+      this.route = route;
       // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
       if (this.route.tab !== "rooms") this.houseOpen = false;
     };
     follow();
     readHash();
-    this.unsubscribe = [panel.store.subscribe(follow), panel.hash.onChange(readHash)];
+    const page = this.ownerDocument.defaultView;
+    page?.addEventListener("beforeunload", this.onUnload);
+    this.unsubscribe = [
+      panel.store.subscribe(follow),
+      panel.hash.onChange(readHash),
+      () => page?.removeEventListener("beforeunload", this.onUnload),
+    ];
   }
 
   override disconnectedCallback(): void {
@@ -407,6 +448,11 @@ export class HmApp extends LitElement {
     for (const stop of this.unsubscribe) stop();
     this.unsubscribe = [];
   }
+
+  /** Asks the browser to warn before the page goes with a draft in it. */
+  private readonly onUnload = (event: Event): void => {
+    if (this.drafted) event.preventDefault();
+  };
 
   private releaseWrites(): void {
     const panel = this.panel;
@@ -554,6 +600,7 @@ export class HmApp extends LitElement {
         }
         <nav aria-label=${t("panel.tabs")}>
           <a
+            class="tap"
             href=${routeHash({ tab: "rooms" })}
             aria-current=${this.route.tab === "rooms" ? "page" : nothing}
             >${t("panel.tabs.rooms")}</a
@@ -582,7 +629,9 @@ export class HmApp extends LitElement {
       </div>
       ${state === undefined ? nothing : this.quickChangeSheet(snapshot, state)}
       ${state === undefined ? nothing : this.dialogs(snapshot, state)}
-      <div class="messages">${this.savedNotice()} ${this.toast(snapshot, t)}</div>`;
+      <div class="messages ${this.drafted ? "above-bar" : ""}">
+        ${this.savedNotice()} ${this.toast(snapshot, t)}
+      </div>`;
   }
 }
 

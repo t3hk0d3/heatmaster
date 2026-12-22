@@ -271,6 +271,11 @@ export class HmQuickChange extends LitElement {
     this.preset = undefined;
   }
 
+  /** A step that way changes nothing. While a preset is shown a step leaves it, so it does. */
+  private atLimit(room: RoomView, delta: 1 | -1): boolean {
+    return this.preset === undefined && stepTarget(this.target, delta, room) === this.target;
+  }
+
   private choosePreset(room: RoomView, preset: PresetName): void {
     this.touched = true;
     this.preset = preset;
@@ -339,6 +344,13 @@ export class HmQuickChange extends LitElement {
     emit(this, "hm-close-quick-change", {});
   };
 
+  /** A length in hours; under an hour in minutes. */
+  private lengthText(hours: number, t: Translate): string {
+    return hours < 1
+      ? t("room.window.minutes", { n: Math.round(hours * 60) })
+      : t("room.window.hours", { n: this.hoursText(hours) });
+  }
+
   private hoursText(hours: number): string {
     return new Intl.NumberFormat(this.language, { maximumFractionDigits: 2 }).format(hours);
   }
@@ -377,7 +389,7 @@ export class HmQuickChange extends LitElement {
           ${hours.map(
             (n) =>
               html`<option value=${String(n)} ?selected=${n === this.hours}>
-                ${this.hoursText(n)}
+                ${this.lengthText(n, t)}
               </option>`,
           )}
         </select>
@@ -434,7 +446,9 @@ export class HmQuickChange extends LitElement {
   }
 
   private endLabel(kind: EndKind, t: Translate): string {
-    if (kind === "hours") return t("panel.quick.end.hours", { hours: this.hoursText(this.hours) });
+    if (kind === "hours") {
+      return t("panel.quick.end.length", { length: this.lengthText(this.hours, t) });
+    }
     return t(`panel.quick.end.${kind}`);
   }
 
@@ -463,6 +477,7 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="lower"
+              ?disabled=${this.atLimit(room, -1)}
               aria-label=${t("panel.quick.lower")}
               @click=${() => {
                 this.step(room, -1);
@@ -492,6 +507,7 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="raise"
+              ?disabled=${this.atLimit(room, 1)}
               aria-label=${t("panel.quick.raise")}
               @click=${() => {
                 this.step(room, 1);
