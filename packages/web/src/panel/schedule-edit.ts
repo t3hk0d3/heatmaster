@@ -1,0 +1,232 @@
+import type { AbsenceMode, ApiError, RawSchedule, Season } from "@heatmaster/core";
+import type { Translate } from "../i18n.ts";
+import { isRecord, listOf, placeIssues, sameValue, typed } from "./config-form.ts";
+import type { ConfigEdit, PlacedRefusal, RawDocument } from "./config-form.ts";
+import { ABSENCE_MODES, SEASONS, seasonDefault } from "./schedule-form.ts";
+import type { HouseModeForm, ScheduleForm, SeasonForm } from "./schedule-form.ts";
+import { weekToRaw } from "./week.ts";
+import type { DraftWeek } from "./week.ts";
+
+/** A part of a schedule's form: each is saved, compared and refused on its own. */
+export type ScheduleField = "week" | Season | AbsenceMode | "child_lock";
+
+/** Each field's keys inside the schedule. */
+const FIELD_PATHS: Readonly<Record<ScheduleField, readonly [string] | readonly [string, string]>> =
+  {
+    week: ["week"],
+    winter: ["seasons", "winter"],
+    autumn_spring: ["seasons", "autumn_spring"],
+    summer: ["seasons", "summer"],
+    away: ["house_modes", "away"],
+    vacation: ["house_modes", "vacation"],
+    child_lock: ["child_lock"],
+  };
+
+const FIELDS = Object.keys(FIELD_PATHS) as readonly ScheduleField[];
+
+const isSeason = (field: ScheduleField): field is Season =>
+  (SEASONS as readonly string[]).includes(field);
+const isAbsenceMode = (field: ScheduleField): field is AbsenceMode =>
+  (ABSENCE_MODES as readonly string[]).includes(field);
+
+/** The schedule in the document; undefined when it holds none with this id. */
+export function scheduleIn(config: RawDocument, id: string): RawSchedule | undefined {
+  return listOf(config.schedules).find((item) => item.id === id) as RawSchedule | undefined;
+}
+
+function rawSeason(season: Season, { kind, week }: SeasonForm): unknown {
+  if (kind !== "week") return kind === seasonDefault(season) ? undefined : kind;
+  if (week === undefined) throw new Error("a season with its own week holds that week");
+  return weekToRaw(week);
+}
+
+function rawHouseMode({ kind, preset, text }: HouseModeForm): number | string | undefined {
+  const values: Readonly<Record<HouseModeForm["kind"], number | string | undefined>> = {
+    follow: undefined,
+    ignore: "ignore",
+    preset,
+    celsius: typed(text),
+  };
+  return values[kind];
+}
+
+/** The field's raw value; undefined: the key is left out, which means the field's default. */
+function rawField(form: ScheduleForm, field: ScheduleField): unknown {
+  if (isSeason(field)) return rawSeason(field, form.seasons[field]);
+  if (isAbsenceMode(field)) return rawHouseMode(form.houseModes[field]);
+  if (field === "week") return weekToRaw(form.week);
+  return form.childLock === "house" ? undefined : form.childLock;
+}
+
+/** The fields whose saved values differ between two forms. */
+export function scheduleFields(from: ScheduleForm, to: ScheduleForm): readonly ScheduleField[] {
+  return FIELDS.filter((field) => !sameValue(rawField(from, field), rawField(to, field)));
+}
+
+/** `form` with one field as `theirs` has it. */
+export function takeScheduleField(
+  form: ScheduleForm,
+  theirs: ScheduleForm,
+  field: ScheduleField,
+): ScheduleForm {
+  if (isSeason(field)) {
+    return { ...form, seasons: { ...form.seasons, [field]: theirs.seasons[field] } };
+  }
+  if (isAbsenceMode(field)) {
+    return { ...form, houseModes: { ...form.houseModes, [field]: theirs.houseModes[field] } };
+  }
+  return field === "week"
+    ? { ...form, week: theirs.week }
+    : { ...form, childLock: theirs.childLock };
+}
+
+/** The object with the key set, or without it for undefined. */
+function withKey(object: RawDocument, key: string, value: unknown): RawDocument {
+  const rest = Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
+  return value === undefined ? rest : { ...rest, [key]: value };
+}
+
+/** Sets a field; a `seasons` or `house_modes` left empty goes, as the server writes it. */
+function withField(schedule: RawDocument, field: ScheduleField, value: unknown): RawDocument {
+  const [key, inner] = FIELD_PATHS[field];
+  if (inner === undefined) return withKey(schedule, key, value);
+  const group = withKey(isRecord(schedule[key]) ? schedule[key] : {}, inner, value);
+  return withKey(schedule, key, Object.keys(group).length === 0 ? undefined : group);
+}
+
+/** Changes one schedule; a document without it is returned as it is. */
+function changeSchedule(
+  raw: RawDocument,
+  id: string,
+  change: (schedule: RawDocument) => RawDocument,
+): RawDocument {
+  if (scheduleIn(raw, id) === undefined) return raw;
+  const schedules = listOf(raw.schedules);
+  return { ...raw, schedules: schedules.map((item) => (item.id === id ? change(item) : item)) };
+}
+
+const idPath = (id: string): readonly string[] => ["schedules", id, "id"];
+const roomPath = (roomId: string): readonly string[] => ["rooms", roomId, "schedule"];
+
+/** The edit that makes `to` from `from`: it names and sets only the fields that differ. */
+export function scheduleEdit(id: string, from: ScheduleForm, to: ScheduleForm): ConfigEdit {
+  const fields = scheduleFields(from, to);
+  return {
+    paths: [idPath(id), ...fields.map((field) => ["schedules", id, ...FIELD_PATHS[field]])],
+    change: (raw) =>
+      changeSchedule(raw, id, (schedule) =>
+        fields.reduce((now, field) => withField(now, field, rawField(to, field)), schedule),
+      ),
+  };
+}
+
+/** Adds a schedule as the last; `asDefault`: the house's first one, which its rooms then follow. */
+export function createEdit(
+  id: string,
+  name: string,
+  week: DraftWeek,
+  asDefault: boolean,
+): ConfigEdit {
+  return {
+    paths: [idPath(id), ...(asDefault ? [["default_schedule"]] : [])],
+    change(raw) {
+      if (scheduleIn(raw, id) !== undefined) return raw;
+      const schedules = [...listOf(raw.schedules), { id, name, week: weekToRaw(week) }];
+      return { ...raw, schedules, ...(asDefault ? { default_schedule: id } : {}) };
+    },
+  };
+}
+
+/** Adds a copy of a schedule as the last, with its weeks and settings and without its rooms. */
+export function duplicateEdit(sourceId: string, id: string, name: string): ConfigEdit {
+  return {
+    paths: [idPath(sourceId), idPath(id)],
+    change(raw) {
+      const source = scheduleIn(raw, sourceId);
+      if (source === undefined || scheduleIn(raw, id) !== undefined) return raw;
+      return { ...raw, schedules: [...listOf(raw.schedules), { ...source, id, name }] };
+    },
+  };
+}
+
+export function renameEdit(id: string, name: string): ConfigEdit {
+  return {
+    paths: [idPath(id), ["schedules", id, "name"]],
+    change: (raw) => changeSchedule(raw, id, (schedule) => ({ ...schedule, name })),
+  };
+}
+
+export function deleteEdit(id: string): ConfigEdit {
+  return {
+    paths: [idPath(id)],
+    change: (raw) =>
+      scheduleIn(raw, id) === undefined
+        ? raw
+        : { ...raw, schedules: listOf(raw.schedules).filter((item) => item.id !== id) },
+  };
+}
+
+/**
+ * Puts rooms on the schedule (true) or takes them off it (false), which puts them on the default.
+ * A room on the default schedule has no key of its own, as Home Assistant's select leaves it.
+ */
+export function assignEdit(id: string, rooms: Readonly<Record<string, boolean>>): ConfigEdit {
+  return {
+    paths: [idPath(id), ["default_schedule"], ...Object.keys(rooms).map(roomPath)],
+    change(raw) {
+      if (scheduleIn(raw, id) === undefined) return raw;
+      const key = raw.default_schedule === id ? undefined : id;
+      const entries = Object.entries(rooms).reduce<RawDocument>(
+        (now, [roomId, on]) => {
+          const entry = now[roomId];
+          const known = isRecord(entry) ? entry : {};
+          // A room on another schedule, or one that has no key to remove, stays as it is.
+          if (on ? key === known.schedule : known.schedule !== id) return now;
+          return { ...now, [roomId]: withKey(known, "schedule", on ? key : undefined) };
+        },
+        isRecord(raw.rooms) ? raw.rooms : {},
+      );
+      return { ...raw, rooms: entries };
+    },
+  };
+}
+
+/**
+ * Makes the schedule the default. Every room without a key of its own moves to it, so the edit
+ * names the schedule of every room in the house: the person was told which ones move.
+ */
+export function defaultEdit(id: string, roomIds: readonly string[]): ConfigEdit {
+  return {
+    paths: [idPath(id), ["default_schedule"], ...roomIds.map(roomPath)],
+    change: (raw) => (scheduleIn(raw, id) === undefined ? raw : { ...raw, default_schedule: id }),
+  };
+}
+
+/** The field, or the name, that a path inside a schedule is about. */
+function fieldOfPath(path: string): ScheduleField | "name" | undefined {
+  const keys = path.split(/[.[]/);
+  if (keys[0] === "name") return "name";
+  return FIELDS.find((field) => FIELD_PATHS[field].every((key, i) => keys[i] === key));
+}
+
+/**
+ * Places a refusal of the schedule's form: each issue of this schedule beside the field it names,
+ * anything else in general, with the name of the schedule it is about. `config` is the document
+ * that was sent, as the issues name a schedule by its place in that list.
+ */
+export function placeScheduleRefusal(
+  id: string,
+  config: RawDocument | undefined,
+  error: ApiError,
+  t: Translate,
+): PlacedRefusal<ScheduleField | "name"> {
+  // The list as it was sent, so that every index counts.
+  const sent = Array.isArray(config?.schedules) ? (config.schedules as readonly unknown[]) : [];
+  return placeIssues(error, t, (path) => {
+    const [, index, inside] = /^schedules\[(\d+)\]\.(.+)$/.exec(path) ?? [];
+    const schedule = sent[Number(index)];
+    if (inside === undefined || !isRecord(schedule)) return { label: path };
+    const field = schedule.id === id ? fieldOfPath(inside) : undefined;
+    return field === undefined ? { label: `${String(schedule.name)}: ${inside}` } : { field };
+  });
+}

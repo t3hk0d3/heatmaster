@@ -1,4 +1,4 @@
-import type { ApplyRequest, ConfigView } from "@heatmaster/core";
+import type { ApplyRequest, ConfigView, RawSchedule } from "@heatmaster/core";
 import { describe, expect, it, vi } from "vitest";
 import type { Result } from "../api.ts";
 import { DICTIONARIES, translator } from "../i18n.ts";
@@ -12,6 +12,9 @@ import {
   takeField,
 } from "./config-form.ts";
 import type { ConfigEdit, RawDocument, RoomForm, SetupField } from "./config-form.ts";
+import { scheduleEdit } from "./schedule-edit.ts";
+import { scheduleForm } from "./schedule-form.ts";
+import { weekOf } from "./week.ts";
 
 const en = DICTIONARIES.en;
 const t = translator("en");
@@ -171,6 +174,69 @@ describe("config-form", () => {
           error: apiError("store_locked"),
           config: LIMITS_EDIT.change(fresh.config),
         });
+      });
+    });
+  });
+
+  describe("saveEdit (list items)", () => {
+    const week = (preset: string) => [{ days: "all", temperature: { "00:00": preset } }];
+    const work = { id: "work", name: "Work", week: week("eco") };
+    const home = { id: "home", name: "Home", week: week("eco") };
+    const base = { revision: 7, config: { schedules: [work, home] } };
+    const from = scheduleForm(work as RawSchedule);
+    const warm = weekOf([{ days: "all", temperature: { "00:00": "comfort" } }]);
+    const weekEdit = scheduleEdit("work", from, { ...from, week: warm });
+    /** Saves the edit after someone else saved `schedules`. */
+    const saveOver = async (schedules: readonly unknown[], edit: ConfigEdit) => {
+      const fresh = configView({ revision: 8, config: { schedules } });
+      const api = client([CONFLICT, ok(planView({ revision: 9 }))], fresh);
+      return { api, outcome: await saveEdit(api, base, edit) };
+    };
+
+    describe("With a path to a schedule by id and the list reordered elsewhere", () => {
+      it("finds the same schedule and applies once more", async () => {
+        const { api, outcome } = await saveOver([home, work], weekEdit);
+        expect(outcome.kind).toBe("saved");
+        expect(sentConfig(api.apply, 1)).toEqual({
+          schedules: [home, { ...work, week: week("comfort") }],
+        });
+      });
+    });
+    describe("With another field of that schedule changed elsewhere", () => {
+      it("keeps the other's change and applies this one", async () => {
+        const locked = { ...work, child_lock: "always" };
+        const { api, outcome } = await saveOver([locked, home], weekEdit);
+        expect(outcome.kind).toBe("saved");
+        expect(sentConfig(api.apply, 1)).toEqual({
+          schedules: [{ ...locked, week: week("comfort") }, home],
+        });
+      });
+    });
+    describe("With the schedule deleted elsewhere", () => {
+      it("answers changed_elsewhere and applies nothing", async () => {
+        const { api, outcome } = await saveOver([home], weekEdit);
+        expect(outcome.kind).toBe("changed_elsewhere");
+        expect(api.apply).toHaveBeenCalledTimes(1);
+      });
+    });
+    describe("With only Winter set for the first time and the schedule deleted elsewhere", () => {
+      it("answers changed_elsewhere and applies nothing", async () => {
+        const winter = scheduleEdit("work", from, {
+          ...from,
+          seasons: { ...from.seasons, winter: { kind: "week", week: warm } },
+        });
+        const { api, outcome } = await saveOver([home], winter);
+        expect(outcome.kind).toBe("changed_elsewhere");
+        expect(api.apply).toHaveBeenCalledTimes(1);
+      });
+    });
+    describe("With the schedule missing from the base already", () => {
+      it("answers changed_elsewhere and applies nothing", async () => {
+        const without = { revision: 7, config: { schedules: [home] } };
+        const api = client([ok(planView({ revision: 8 }))], configView());
+        const outcome = await saveEdit(api, without, weekEdit);
+        expect(outcome).toEqual({ kind: "changed_elsewhere", current: without });
+        expect(api.apply).not.toHaveBeenCalled();
       });
     });
   });

@@ -346,7 +346,7 @@ describe("hm-app", () => {
       emit(app, "hm-save-config", {
         key: roomSetupKey("living"),
         base: { revision: 3, config: {} },
-        edit: { paths: [["rooms"]], change: (config) => config },
+        edit: { paths: [["rooms"]], change: (config) => ({ ...config, rooms: {} }) },
         done: vi.fn(),
       });
       await settled(app);
@@ -548,7 +548,7 @@ describe("hm-app", () => {
       emit(app, "hm-save-config", {
         key: roomSetupKey("living"),
         base: { revision: 3, config: {} },
-        edit: { paths: [["rooms"]], change: (config) => config },
+        edit: { paths: [["rooms"]], change: (config) => ({ ...config, rooms: {} }) },
         done: vi.fn(),
       });
       await settled(app);

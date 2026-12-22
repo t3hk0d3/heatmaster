@@ -34,8 +34,8 @@ export type ScheduleForm = Readonly<{
 }>;
 
 // The page may import only types from the core, so its lists and limits are repeated here.
-const SEASONS: readonly Season[] = ["winter", "autumn_spring", "summer"];
-const ABSENCE_MODES: readonly AbsenceMode[] = ["away", "vacation"];
+export const SEASONS: readonly Season[] = ["winter", "autumn_spring", "summer"];
+export const ABSENCE_MODES: readonly AbsenceMode[] = ["away", "vacation"];
 const MAX_ID_LENGTH = 32;
 
 const VIEWS: Readonly<Record<"presets" | "advanced", TextKey>> = {
@@ -44,7 +44,7 @@ const VIEWS: Readonly<Record<"presets" | "advanced", TextKey>> = {
 };
 
 /** What a season the document does not set does. */
-const seasonDefault = (season: Season): "default" | "off" =>
+export const seasonDefault = (season: Season): "default" | "off" =>
   season === "summer" ? "off" : "default";
 
 function seasonForm(season: Season, seasons: RawScheduleSeasons): SeasonForm {

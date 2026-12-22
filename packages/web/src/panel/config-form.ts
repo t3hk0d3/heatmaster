@@ -10,8 +10,10 @@ export type RawDocument = Readonly<Record<string, unknown>>;
 export type ConfigBase = Readonly<{ revision: number; config: RawDocument }>;
 
 /**
- * A form's change: the paths of the values it sets (each a list of keys from the document's root)
- * and how it makes them in a document.
+ * A form's change: the paths of the values it sets or showed (each a list of keys from the
+ * document's root, where an item of a list goes by its `id`) and how it makes them in a document.
+ * A document in which the change cannot be made, as what it changes is gone, is returned as it is:
+ * the same object.
  */
 export type ConfigEdit = Readonly<{
   paths: readonly (readonly string[])[];
@@ -33,20 +35,22 @@ export type ConfigPort = Pick<ApiClient, "config" | "apply">;
 /** The presets a room may set its own value of, in the order the panel shows them. */
 export const PRESET_NAMES: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
 
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+export function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The value at the path; undefined when a key or a list's item is missing. */
 function valueAt(raw: RawDocument, path: readonly string[]): unknown {
   let current: unknown = raw;
   for (const key of path) {
-    if (!isRecord(current)) return undefined;
-    current = current[key];
+    if (Array.isArray(current)) current = listOf(current).find((item) => item.id === key);
+    else if (isRecord(current)) current = current[key];
+    else return undefined;
   }
   return current;
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, i) => sameValue(item, b[i]));
@@ -65,7 +69,8 @@ function sameValue(a: unknown, b: unknown): boolean {
  * Applies the edit to the form's base with the base's revision. When someone else changed the
  * config since, it reads the config again: if none of the edit's paths changed meanwhile, the edit
  * is applied once more on the fresh document; otherwise nothing is applied and the fresh config is
- * given back as changed elsewhere. A second conflict is changed elsewhere too.
+ * given back as changed elsewhere. A second conflict is changed elsewhere too, and so is an edit
+ * that cannot be made in the document: nothing is sent, so nothing is said to be saved.
  */
 export async function saveEdit(
   client: ConfigPort,
@@ -74,7 +79,9 @@ export async function saveEdit(
 ): Promise<EditOutcome> {
   let config: RawDocument | undefined;
   const attempt = async (from: ConfigBase): Promise<EditOutcome | "conflict"> => {
-    config = edit.change(from.config);
+    const changed = edit.change(from.config);
+    if (changed === from.config) return { kind: "changed_elsewhere", current: from };
+    config = changed;
     const answer = await client.apply({ config, expectedRevision: from.revision });
     if (answer.ok) return { kind: "saved", revision: answer.value.revision, config };
     if (answer.error.code === "revision_conflict") return "conflict";
@@ -150,7 +157,7 @@ function text(value: unknown): string {
   return typeof value === "number" || typeof value === "string" ? String(value) : "";
 }
 
-function listOf(value: unknown): readonly RawDocument[] {
+export function listOf(value: unknown): readonly RawDocument[] {
   return Array.isArray(value) ? value.filter(isRecord) : [];
 }
 
@@ -210,7 +217,7 @@ export function houseValues(config: RawDocument): HouseValues {
 }
 
 /** A typed number, a comma taken for the decimal point; text that is no number stays text. */
-function typed(value: string): number | string {
+export function typed(value: string): number | string {
   const trimmed = value.trim().replace(",", ".");
   const number = Number(trimmed);
   return trimmed !== "" && Number.isFinite(number) ? number : value;
@@ -293,10 +300,30 @@ export function roomEdit(roomId: string, from: RoomForm, to: RoomForm): ConfigEd
 }
 
 /** Where a refusal shows: texts beside the fields its issues name, the rest under the form. */
-export type PlacedRefusal = Readonly<{
-  fields: ReadonlyMap<SetupField, readonly string[]>;
+export type PlacedRefusal<Field = SetupField> = Readonly<{
+  fields: ReadonlyMap<Field, readonly string[]>;
   general: readonly string[];
 }>;
+
+/**
+ * Places a refusal's text under the form and each of its config issues (`code — message`) where
+ * `place` says: beside a field, or under the form after a label.
+ */
+export function placeIssues<Field>(
+  error: ApiError,
+  t: Translate,
+  place: (path: string) => Readonly<{ field: Field }> | Readonly<{ label: string }>,
+): PlacedRefusal<Field> {
+  const fields = new Map<Field, readonly string[]>();
+  const general = [errorText(error, t)];
+  for (const issue of listOf(error.data.issues)) {
+    const line = `${text(issue.code)} — ${text(issue.message)}`;
+    const placed = place(text(issue.path));
+    if ("field" in placed) fields.set(placed.field, [...(fields.get(placed.field) ?? []), line]);
+    else general.push(`${placed.label}: ${line}`);
+  }
+  return { fields, general };
+}
 
 /** The field of the room's entry that an issue path names. */
 function fieldOfPath(roomId: string, path: string): SetupField | undefined {
@@ -310,26 +337,14 @@ function fieldOfPath(roomId: string, path: string): SetupField | undefined {
 
 /**
  * Places a refusal of the room's form: `limits_outside_valves` beside the limits, each config
- * issue in the room's entry beside its field (`code — message`), anything else under the form.
+ * issue in the room's entry beside its field, anything else under the form.
  */
 export function placeRefusal(roomId: string, error: ApiError, t: Translate): PlacedRefusal {
-  const fields = new Map<SetupField, string[]>();
-  const general: string[] = [];
-  const add = (field: SetupField, line: string): void => {
-    fields.set(field, [...(fields.get(field) ?? []), line]);
-  };
   if (error.code === "limits_outside_valves") {
-    add("limits", errorText(error, t));
-    return { fields, general };
+    return { fields: new Map([["limits", [errorText(error, t)]]]), general: [] };
   }
-  general.push(errorText(error, t));
-  const issues = Array.isArray(error.data.issues) ? error.data.issues.filter(isRecord) : [];
-  for (const issue of issues) {
-    const path = text(issue.path);
-    const line = `${text(issue.code)} — ${text(issue.message)}`;
+  return placeIssues(error, t, (path) => {
     const field = fieldOfPath(roomId, path);
-    if (field === undefined) general.push(`${path}: ${line}`);
-    else add(field, line);
-  }
-  return { fields, general };
+    return field === undefined ? { label: path } : { field };
+  });
 }

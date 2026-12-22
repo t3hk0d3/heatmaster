@@ -299,12 +299,12 @@ describe("store", () => {
         const base = configView();
         const outcome = await store.saveConfig(key, base, {
           paths: [["rooms"]],
-          change: (raw) => raw,
+          change: (raw) => ({ ...raw, rooms: {} }),
         });
         expect(outcome).toEqual({
           kind: "refused",
           error: apiError("store_locked"),
-          config: base.config,
+          config: { ...base.config, rooms: {} },
         });
         expect(store.snapshot.errors.get(key)).toEqual(apiError("store_locked"));
         expect(lastError(store.snapshot.errors)).toBeUndefined();

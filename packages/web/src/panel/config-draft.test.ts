@@ -17,7 +17,12 @@ import type { DraftOwner } from "./config-draft.ts";
 import { changedFields, roomEdit, roomForm, saveEdit, takeField } from "./config-form.ts";
 import type { RawDocument, RoomForm, SetupField } from "./config-form.ts";
 import type { PanelEvents } from "./panel-events.ts";
+import { scheduleEdit, scheduleFields, scheduleIn, takeScheduleField } from "./schedule-edit.ts";
+import type { ScheduleField } from "./schedule-edit.ts";
+import { sameForm, scheduleForm } from "./schedule-form.ts";
+import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { roomSetupKey } from "./store.ts";
+import { splitDays, weekOf } from "./week.ts";
 
 /** An element that only holds a form, as `hm-room-setup` and the schedule page do. */
 class DraftHost extends LitElement {
@@ -150,6 +155,35 @@ const ROOM: Parts<RoomForm, SetupField> = {
 
 const mountRoom = () => mount("living", CONFIG, ROOM);
 
+const WORK = {
+  id: "work",
+  name: "Work",
+  week: [{ days: "all", temperature: { "00:00": "eco", "07:00": "comfort" } }],
+};
+const schedules = (...items: readonly RawDocument[]): RawDocument => ({ schedules: items });
+
+const SCHEDULE: Parts<ScheduleForm, ScheduleField> = {
+  missing: (config, id) => scheduleIn(config, id) === undefined,
+  read: (config, id) => {
+    const document = scheduleIn(config, id);
+    if (document === undefined) throw new Error(`no schedule ${id}`);
+    return scheduleForm(document);
+  },
+  edit: scheduleEdit,
+  same: sameForm,
+  changed: scheduleFields,
+  take: takeScheduleField,
+};
+
+const mountSchedule = () => mount("work", schedules(WORK), SCHEDULE);
+
+const winter =
+  (season: SeasonForm) =>
+  (form: ScheduleForm): ScheduleForm => ({
+    ...form,
+    seasons: { ...form.seasons, winter: season },
+  });
+
 const maxC = (value: string) => (form: RoomForm) => ({ ...form, maxC: value });
 const ignoreHouse = (form: RoomForm): RoomForm => ({ ...form, houseModes: "ignore" });
 
@@ -252,6 +286,71 @@ describe("config-draft", () => {
         await settled(host);
         expect(form.draft).toBeUndefined();
         expect(form.form?.maxC).toBe("");
+      });
+    });
+  });
+
+  describe("edit (a schedule)", () => {
+    describe("With a split whose days are still equal", () => {
+      it("keeps the split, and has nothing to save", async () => {
+        const { form, reports, edit } = await mountSchedule();
+        await edit((now) => ({ ...now, week: splitDays(now.week, 0, ["sat", "sun"]) }));
+        expect(form.form?.week).toHaveLength(2);
+        expect(form.draft).toBeDefined();
+        expect(form.canSave).toBe(false);
+        expect(reports).toEqual([]);
+      });
+    });
+    describe("With its own week drawn, then default, then its own week", () => {
+      it("still has the drawn week", async () => {
+        const { form, edit } = await mountSchedule();
+        const drawn = weekOf([{ days: "all", temperature: { "00:00": "comfort" } }]);
+        await edit(winter({ kind: "week", week: drawn }));
+        await edit((now) => winter({ ...now.seasons.winter, kind: "default" })(now));
+        expect(form.canSave).toBe(false);
+        await edit((now) => winter({ ...now.seasons.winter, kind: "week" })(now));
+        expect(form.form?.seasons.winter.week).toEqual(drawn);
+        expect(form.canSave).toBe(true);
+      });
+    });
+  });
+
+  describe("conflict (a schedule)", () => {
+    describe("With a week changed here and Away elsewhere, and Winter by both", () => {
+      it("keeps the week, takes Away and asks for Winter only", async () => {
+        const { server, form, edit, save } = await mountSchedule();
+        const warm = weekOf([{ days: "all", temperature: { "00:00": "comfort" } }]);
+        await edit((now) => winter({ kind: "off", week: undefined })({ ...now, week: warm }));
+        const theirs = [{ days: "all", temperature: { "00:00": "frost" } }];
+        server.elsewhere(
+          schedules({ ...WORK, seasons: { winter: theirs }, house_modes: { away: "ignore" } }),
+        );
+        await save();
+        expect(form.conflict.map((item) => item.field)).toEqual(["winter"]);
+        expect(form.form?.week).toEqual(warm);
+        expect(form.form?.houseModes.away.kind).toBe("ignore");
+        form.useTheirs("winter");
+        expect(form.form?.seasons.winter.kind).toBe("week");
+        await save();
+        expect(server.held.config).toEqual(
+          schedules({
+            ...WORK,
+            week: [{ days: "all", temperature: { "00:00": "comfort" } }],
+            seasons: { winter: theirs },
+            house_modes: { away: "ignore" },
+          }),
+        );
+      });
+    });
+    describe("With the schedule missing from the fresh config", () => {
+      it("does not bring it back, and reports it gone, as dropped", async () => {
+        const { server, form, reports, edit, save } = await mountSchedule();
+        await edit(winter({ kind: "off", week: undefined }));
+        server.elsewhere({ schedules: [] });
+        await save();
+        expect(server.held.config).toEqual({ schedules: [] });
+        expect(form.gone).toBe(true);
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: true });
       });
     });
   });
