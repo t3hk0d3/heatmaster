@@ -7,6 +7,7 @@ import {
   apiError,
   contactView,
   fail,
+  houseHoldView,
   roomView,
   sensorView,
   stateView,
@@ -151,6 +152,33 @@ describe("hm-room-page", () => {
         const row = find(app, "hm-room-page", "hm-room-setup", "hm-room-contacts", ".contact");
         expect(deepText(find(row, ".state"))).toBe(en["panel.contacts.open"]);
         expect(maybe(row, ".badge")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("render, any room", () => {
+    const page = async (over: Partial<RoomView>) => {
+      const { app } = await mountTestPanel({ state: house(living(over)), hash: "#/rooms/living" });
+      return find(app, "hm-room-page");
+    };
+    it("target comes from roomLine, never from room.target", async () => {
+      const held = await page({ house: houseHoldView({ celsius: 16 }) });
+      expect(deepText(find(held, ".head .target"))).toBe(
+        en["panel.card.target"].replace("{target}", formatTemperature(16, "en")),
+      );
+    });
+    it('text parts are separated by " · "', async () => {
+      const thermostat = { kind: "override", target: 22, rule: "manual" } as const;
+      const changed = await page({ thermostat: { ...thermostat, origin: { source: "api" } } });
+      expect(deepText(find(changed, ".head .line"))).toContain(
+        `${en["panel.line.until_cancel"]} · ${en["panel.line.origin.api"]}`,
+      );
+    });
+
+    describe("Room managed, its change not yet on the valve", () => {
+      it("says it is not on the valve yet", async () => {
+        const pending = await page({ sync: "pending" });
+        expect(deepText(find(pending, ".head .delivery"))).toBe(en["panel.line.not_on_valve"]);
       });
     });
   });

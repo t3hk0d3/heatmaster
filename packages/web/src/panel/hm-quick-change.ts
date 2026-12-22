@@ -1,4 +1,4 @@
-import type { ApiError, OverrideRequest, PresetName, RoomView } from "@heatmaster/core";
+import type { ApiError, OverrideRequest, PresetName, RoomView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
@@ -18,6 +18,8 @@ import {
 } from "./end-choice.ts";
 import type { EndPick, ResolvedEnd } from "./end-choice.ts";
 import { emit } from "./panel-events.ts";
+import { waitingNote } from "./room-line.ts";
+import { sendingBlock } from "./sending.ts";
 import { base } from "./theme.ts";
 
 type EndKind = EndPick["kind"];
@@ -44,7 +46,7 @@ export class HmQuickChange extends LitElement {
   static override properties = {
     open: { attribute: false },
     room: { attribute: false },
-    timeZone: { attribute: false },
+    state: { attribute: false },
     error: { attribute: false },
     busy: { attribute: false },
     language: { attribute: false },
@@ -149,6 +151,12 @@ export class HmQuickChange extends LitElement {
         border-radius: var(--hm-radius);
         background: var(--hm-surface-1);
       }
+      .caution {
+        padding: var(--hm-space-2) var(--hm-space-3);
+        border-radius: var(--hm-radius);
+        background: var(--hm-bg-warning);
+        color: var(--hm-text-warning);
+      }
       .error {
         margin: 0;
         color: var(--hm-text-danger);
@@ -164,8 +172,8 @@ export class HmQuickChange extends LitElement {
 
   declare open: boolean;
   declare room: RoomView | undefined;
-  /** The house's time zone: the end is shown and "until a time" read in it. */
-  declare timeZone: string;
+  /** The house: the end is shown and "until a time" read in its zone, and its holds are named. */
+  declare state: StateView | undefined;
   /** The last refusal of the sheet's calls (`quick_change` in the store), until one succeeds. */
   declare error: ApiError | undefined;
   /** Whether one of the sheet's calls is in flight: no other is sent and it cannot be closed. */
@@ -191,7 +199,7 @@ export class HmQuickChange extends LitElement {
     super();
     this.open = false;
     this.room = undefined;
-    this.timeZone = "UTC";
+    this.state = undefined;
     this.error = undefined;
     this.busy = false;
     this.language = "en";
@@ -203,6 +211,10 @@ export class HmQuickChange extends LitElement {
     this.untilTime = "";
     this.endChanged = false;
     this.now = 0;
+  }
+
+  private get timeZone(): string {
+    return this.state?.timeZone ?? "UTC";
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -417,6 +429,20 @@ export class HmQuickChange extends LitElement {
     return html`<p class="summary">${this.summary(pick, end, t)}</p>`;
   }
 
+  /** What keeps a saved change from heating now: a hold on the room, or nothing being sent. */
+  private notes(room: RoomView, t: Translate): TemplateResult | typeof nothing {
+    const state = this.state;
+    if (state === undefined) return nothing;
+    const waits = waitingNote(room, state, this.language, this.now);
+    const unsent = sendingBlock(state);
+    return html`${waits === undefined ? nothing : html`<p class="caution waits">${waits}</p>`}
+    ${
+      unsent === undefined
+        ? nothing
+        : html`<p class="caution unsent">${t(`panel.unsent.${unsent}`)}</p>`
+    }`;
+  }
+
   private endLabel(kind: EndKind, t: Translate): string {
     if (kind === "hours") return t("panel.quick.end.hours", { hours: this.hoursText(this.hours) });
     return t(`panel.quick.end.${kind}`);
@@ -520,7 +546,7 @@ export class HmQuickChange extends LitElement {
                 </button>`,
             )}
           </div>
-          ${this.endFields(room, t)} ${this.endNote(room, pick, t)}
+          ${this.endFields(room, t)} ${this.endNote(room, pick, t)} ${this.notes(room, t)}
           ${
             this.error === undefined
               ? nothing

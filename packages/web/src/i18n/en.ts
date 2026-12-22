@@ -143,6 +143,19 @@ export const en = {
   "panel.room_not_found": "There is no room “{id}”. Showing all rooms.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.toast.dismiss": "Dismiss",
+  "panel.notice.config_unreadable":
+    "The saved configuration cannot be read. Heatmaster controls no room, leaves the valves as they are and cannot save changes until an admin repairs it.",
+  "panel.notice.unlinked": "No Home Assistant link is set up, so Heatmaster controls no room.",
+  "panel.notice.held":
+    "Writing is stopped for the whole house. Changes are saved, but not sent to the valves, and heat sources are not switched. Only an admin can start it again.",
+  "panel.notice.link_down":
+    "The valves cannot be reached: the link to Zigbee2MQTT is down. Changes are saved and sent when it is back.",
+  "panel.notice.link_fault":
+    "Nothing can be sent to the valves: {reason}. Changes are saved and sent when that is fixed.",
+  "panel.notice.ha_down":
+    "The link to Home Assistant is down. Room sensors, windows and presence are not updated, heat sources are not switched, and no valve joins or leaves a room. Schedules keep running and changes are saved.",
+  "panel.notice.frozen":
+    "Home Assistant's rooms are not loaded yet. Room sensors, windows and presence may not be up to date, heat sources are not switched, and no valve joins or leaves a room. Schedules keep running and changes are saved.",
   "panel.rooms.title": "Rooms",
   "panel.rooms.view": "Rooms view",
   "panel.rooms.cards": "Cards",
@@ -155,15 +168,24 @@ export const en = {
   "panel.house.vacation_range": "Planned vacation",
   "panel.badge.heating": "Heating",
   "panel.badge.override": "Override",
-  "panel.badge.window": "Window",
+  "panel.badge.window": "Window open",
   "panel.badge.problem": "Problem",
   "panel.badge.at_target": "At target",
+  "panel.badge.below_target": "Below target",
+  "panel.badge.no_reading": "No reading",
   "panel.badge.off": "Off",
-  "panel.badge.held": "Paused",
+  "panel.badge.away": "Away",
+  "panel.badge.vacation": "Vacation",
+  "panel.badge.season_off": "Season off",
+  "panel.badge.not_managed": "Not managed",
   "panel.legend": "Legend",
   "panel.line.override": "Set to {target}",
   "panel.line.off": "Off",
   "panel.line.unknown": "State not known yet",
+  "panel.line.not_managed": "Heatmaster does not control this room",
+  "panel.line.waits": "{target} is saved and waits for this to end",
+  "panel.line.saved_until": "the saved change lasts {until}",
+  "panel.line.not_on_valve": "Not everything is on the valve yet",
   "panel.line.until": "until {end}",
   "panel.line.until_next_change": "until the next change",
   "panel.line.until_cancel": "until you cancel",
@@ -198,6 +220,15 @@ export const en = {
   "panel.quick.summary": "Save sets {what} until {end}",
   "panel.quick.summary_next": "Save sets {what} until the next change",
   "panel.quick.summary_open": "Save sets {what} until you cancel",
+  "panel.quick.waits.window": "An open window holds this room now.",
+  "panel.quick.waits.season": "{prefix}: heating is off in this room now.",
+  "panel.quick.waits.house": "House mode {mode} holds this room at {celsius} now.",
+  "panel.quick.waits.end":
+    "A temperature you save waits for that to end. If its own end comes first, it never starts.",
+  "panel.unsent.held":
+    "Writing is stopped: the change is saved, but not sent to the valves until an admin starts it again.",
+  "panel.unsent.link_down":
+    "The valves cannot be reached now: the change is saved and sent once they can.",
   "panel.quick.off": "Turn off",
   "panel.quick.resume": "Resume schedule",
   "panel.quick.save": "Save",

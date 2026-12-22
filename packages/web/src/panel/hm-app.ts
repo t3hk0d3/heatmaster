@@ -10,6 +10,7 @@ import type { EditOutcome } from "./config-form.ts";
 import "./hm-add-room.ts";
 import "./hm-add-valve.ts";
 import "./hm-header.ts";
+import "./hm-house-notice.ts";
 import "./hm-quick-change.ts";
 import "./hm-room-page.ts";
 import "./hm-rooms.ts";
@@ -49,7 +50,7 @@ export type PanelHost = Readonly<{
 }>;
 
 /**
- * The panel: the header, the status strip, the routed tab and the toast with the last action
+ * The panel: the header, the status strip, the house notice, the routed tab and the toast with the last action
  * error. It is the one element that turns the other elements' `hm-<verb>` events into store
  * actions. It renders the routed page: the Rooms tab (`hm-rooms`) or a room's page
  * (`hm-room-page`). It also holds which room's quick change is open, and which of Add room and
@@ -363,7 +364,7 @@ export class HmApp extends LitElement {
     return html`<hm-quick-change
       .open=${room !== undefined}
       .room=${room}
-      .timeZone=${state.timeZone}
+      .state=${state}
       .error=${snapshot.errors.get("quick_change")}
       .busy=${this.quickChangeBusy}
       .language=${snapshot.language}
@@ -449,6 +450,15 @@ export class HmApp extends LitElement {
           snapshot.startError === undefined
             ? nothing
             : html`<p class="note bad" role="alert">${errorText(snapshot.startError, t)}</p>`
+        }
+        ${
+          state === undefined
+            ? nothing
+            : html`<hm-house-notice
+                .state=${state}
+                .me=${snapshot.me}
+                .language=${snapshot.language}
+              ></hm-house-notice>`
         }
         ${this.page(snapshot, t)}
       </div>

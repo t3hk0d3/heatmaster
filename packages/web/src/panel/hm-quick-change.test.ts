@@ -2,7 +2,7 @@ import type { RoomView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import type { Result } from "../api.ts";
-import { fail, ok, roomView, stateView } from "../../test/builders.ts";
+import { fail, houseHoldView, ok, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
@@ -100,6 +100,36 @@ describe("hm-quick-change", () => {
         await settled(app);
         expect(isOpen()).toBe(true);
         expect(maybe(app, "hm-quick-change", ".error")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("render", () => {
+    describe('The change would wait under the hold in force (manual change is "ignore")', () => {
+      it("says so before Save, naming the hold", async () => {
+        const room = living({ house: houseHoldView({ celsius: 16 }), houseModeChange: "ignore" });
+        const { sheet } = await openSheet({ state: house(room) });
+        const note = deepText(sheet(".waits"));
+        expect(note).toContain(en["house.mode.away"]);
+        expect(note).toContain(en["panel.quick.waits.end"]);
+      });
+    });
+
+    describe("The hold in force lets a new change through", () => {
+      it("says nothing of waiting", async () => {
+        const room = living({ house: houseHoldView(), houseModeChange: "resume_heating" });
+        const { app } = await openSheet({ state: house(room) });
+        expect(maybe(app, "hm-quick-change", ".waits")).toBeUndefined();
+      });
+    });
+
+    describe("Writes held or broker down", () => {
+      it("says the change is saved but not sent yet", async () => {
+        const held = await openSheet({ state: house(living(), { held: true }) });
+        expect(deepText(held.sheet(".unsent"))).toBe(en["panel.unsent.held"]);
+        unmountPanels();
+        const down = await openSheet({ state: house(living(), { links: { z2m: false } }) });
+        expect(deepText(down.sheet(".unsent"))).toBe(en["panel.unsent.link_down"]);
       });
     });
   });

@@ -174,6 +174,10 @@ export const badges = css`
     color: var(--hm-text-warning);
   }
 
+  .badge.window,
+  .badge.away,
+  .badge.vacation,
+  .badge.season_off,
   .badge.override {
     background: var(--hm-bg-accent);
     color: var(--hm-text-accent);

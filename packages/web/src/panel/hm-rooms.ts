@@ -18,12 +18,17 @@ const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation
 
 const LEGEND: readonly RoomBadge[] = [
   "heating",
+  "at_target",
+  "below_target",
   "override",
   "window",
-  "held",
+  "away",
+  "vacation",
+  "season_off",
   "off",
+  "no_reading",
+  "not_managed",
   "problem",
-  "at_target",
 ];
 
 /** The vacation fields as typed (`datetime-local` values in the house zone). */

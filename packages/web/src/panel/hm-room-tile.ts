@@ -87,7 +87,7 @@ export class HmRoomTile extends LitElement {
     const { room, state } = this;
     if (room === undefined || state === undefined) return nothing;
     const t = translator(this.language);
-    const { badge } = roomLine(room, state, this.language, this.nowMs);
+    const { badge, target, delivery } = roomLine(room, state, this.language, this.nowMs);
     return html`
       <button type="button" class="tile ${badge}" @click=${this.open}>
         <span class="top">
@@ -97,9 +97,14 @@ export class HmRoomTile extends LitElement {
         <span class="temperature"
           >${formatTemperature(room.currentTemperature, this.language)}</span
         >
-        <span class="target muted">
-          ${t("panel.tile.target", { target: formatTemperature(room.target, this.language) })}
-        </span>
+        ${
+          target === undefined
+            ? nothing
+            : html`<span class="target muted">
+                ${t("panel.tile.target", { target: formatTemperature(target, this.language) })}
+              </span>`
+        }
+        ${delivery === undefined ? nothing : html`<span class="delivery muted">${delivery}</span>`}
       </button>
     `;
   }

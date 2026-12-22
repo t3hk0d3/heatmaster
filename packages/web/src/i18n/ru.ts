@@ -38,6 +38,20 @@ export const ru: Dictionary = {
   "panel.room_not_found": "Комнаты «{id}» нет. Показаны все комнаты.",
   "panel.connection.lost": "Связь потеряна. Значения могут быть устаревшими; переподключение…",
   "panel.toast.dismiss": "Закрыть",
+  "panel.notice.config_unreadable":
+    "Сохранённую конфигурацию не удаётся прочитать. Heatmaster не управляет комнатами, оставляет клапаны как есть и не может сохранять изменения, пока администратор её не исправит.",
+  "panel.notice.unlinked":
+    "Связь с Home Assistant не настроена, поэтому Heatmaster не управляет ни одной комнатой.",
+  "panel.notice.held":
+    "Запись остановлена для всего дома. Изменения сохраняются, но не отправляются в клапаны, а источники тепла не переключаются. Снова разрешить запись может только администратор.",
+  "panel.notice.link_down":
+    "Нет связи с клапанами: Zigbee2MQTT недоступен. Изменения сохраняются и будут отправлены, когда связь восстановится.",
+  "panel.notice.link_fault":
+    "Отправить что-либо в клапаны нельзя: {reason}. Изменения сохраняются и будут отправлены, когда это будет исправлено.",
+  "panel.notice.ha_down":
+    "Нет связи с Home Assistant. Датчики комнат, окна и присутствие не обновляются, источники тепла не переключаются, клапаны не добавляются в комнаты и не убираются из них. Расписания продолжают работать, изменения сохраняются.",
+  "panel.notice.frozen":
+    "Комнаты из Home Assistant ещё не загружены. Датчики комнат, окна и присутствие могут быть неактуальны, источники тепла не переключаются, клапаны не добавляются в комнаты и не убираются из них. Расписания продолжают работать, изменения сохраняются.",
   "panel.rooms.title": "Комнаты",
   "panel.rooms.view": "Вид комнат",
   "panel.rooms.cards": "Карточки",
@@ -50,15 +64,24 @@ export const ru: Dictionary = {
   "panel.house.vacation_range": "Запланированный отпуск",
   "panel.badge.heating": "Нагрев",
   "panel.badge.override": "Изменено",
-  "panel.badge.window": "Окно",
+  "panel.badge.window": "Окно открыто",
   "panel.badge.problem": "Проблема",
   "panel.badge.at_target": "Достигнута",
+  "panel.badge.below_target": "Ниже цели",
+  "panel.badge.no_reading": "Нет показаний",
   "panel.badge.off": "Выключено",
-  "panel.badge.held": "Пауза",
+  "panel.badge.away": "Нет дома",
+  "panel.badge.vacation": "Отпуск",
+  "panel.badge.season_off": "Вне сезона",
+  "panel.badge.not_managed": "Не управляется",
   "panel.legend": "Обозначения",
   "panel.line.override": "Задано {target}",
   "panel.line.off": "Выключено",
   "panel.line.unknown": "Состояние пока неизвестно",
+  "panel.line.not_managed": "Heatmaster не управляет этой комнатой",
+  "panel.line.waits": "Изменение на {target} сохранено и ждёт, пока это закончится",
+  "panel.line.saved_until": "сохранённое изменение действует {until}",
+  "panel.line.not_on_valve": "Не всё ещё записано в клапан",
   "panel.line.until": "до {end}",
   "panel.line.until_next_change": "до следующего изменения",
   "panel.line.until_cancel": "до отмены",
@@ -93,6 +116,15 @@ export const ru: Dictionary = {
   "panel.quick.summary": "Сохранить: {what} до {end}",
   "panel.quick.summary_next": "Сохранить: {what} до следующего изменения",
   "panel.quick.summary_open": "Сохранить: {what} до отмены",
+  "panel.quick.waits.window": "Сейчас отопление комнаты снижено из-за открытого окна.",
+  "panel.quick.waits.season": "{prefix}: сейчас отопление комнаты выключено.",
+  "panel.quick.waits.house": "Сейчас режим дома «{mode}» держит в комнате {celsius}.",
+  "panel.quick.waits.end":
+    "Сохранённая температура подождёт, пока это закончится. Если её собственный срок выйдет раньше, она не включится.",
+  "panel.unsent.held":
+    "Запись остановлена: изменение сохранится, но не попадёт в клапаны, пока администратор не разрешит запись.",
+  "panel.unsent.link_down":
+    "Сейчас нет связи с клапанами: изменение сохранится и будет отправлено, когда она появится.",
   "panel.quick.off": "Выключить",
   "panel.quick.resume": "Вернуть расписание",
   "panel.quick.save": "Сохранить",

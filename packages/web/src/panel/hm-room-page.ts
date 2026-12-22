@@ -15,7 +15,7 @@ import "./hm-room-choices.ts";
 import "./hm-room-setup.ts";
 import "./hm-room-valves.ts";
 import { emit } from "./panel-events.ts";
-import { roomLine } from "./room-line.ts";
+import { lineText, roomLine } from "./room-line.ts";
 import { routeHash } from "./router.ts";
 import { roomSetupKey } from "./store.ts";
 import type { ActionKey, Loaded } from "./store.ts";
@@ -124,17 +124,23 @@ export class HmRoomPage extends LitElement {
         >
           ${formatTemperature(room.currentTemperature, this.language)}
         </button>
-        <span class="target muted">
-          ${t("panel.card.target", { target: formatTemperature(room.target, this.language) })}
-        </span>
+        ${
+          line.target === undefined
+            ? nothing
+            : html`<span class="target muted">
+                ${t("panel.card.target", { target: formatTemperature(line.target, this.language) })}
+              </span>`
+        }
         <button type="button" class="change" @click=${this.quickChange}>
           ${t("panel.room.change")}
         </button>
       </span>
-      <p class="line muted">
-        ${[line.text, line.next].filter((part) => part !== undefined).join(" ")}
-        ${line.origin === undefined ? nothing : html`<span class="origin">· ${line.origin}</span>`}
-      </p>
+      <p class="line muted">${lineText(line)}</p>
+      ${
+        line.delivery === undefined
+          ? nothing
+          : html`<p class="line delivery muted">${line.delivery}</p>`
+      }
     </div>`;
   }
 
