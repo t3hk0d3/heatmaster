@@ -9,6 +9,8 @@ import type { SaveOutcome } from "./config-draft.ts";
 import { FormWatch, formStyles, saveBar, saveNotes } from "./form-parts.ts";
 import "./hm-mini-week.ts";
 import "./hm-schedule-year.ts";
+import "./hm-week-presets.ts";
+import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { WeekEditorProperties } from "./panel-events.ts";
 import {
@@ -171,6 +173,10 @@ export class HmSchedulePage extends LitElement {
     this.addEventListener("hm-show-advanced", (event) => {
       this.show("advanced");
       this.select(event.detail.block, event.detail.point);
+      // The button that asked goes with its editor.
+      void this.updateComplete.then(() => {
+        takeLostFocus(this.renderRoot.querySelector<HTMLElement>('[data-view="advanced"]'));
+      });
     });
     this.addEventListener("hm-invalid-text", (event) => {
       this.invalid = event.detail.reason;
@@ -282,7 +288,8 @@ export class HmSchedulePage extends LitElement {
     const form = this.form.form;
     const { editor, block } = this;
     if (form === undefined || editor?.locked !== false) return;
-    // After a block or a point went, the same place holds another point.
+    // Another number of blocks (a split too), or a point less in the selected one: the same place
+    // may hold another point. A half-typed text goes then, as when another block is chosen.
     const points = (of: DraftWeek): number => of[block]?.points.length ?? 0;
     if (week.length !== editor.week.length || points(week) < points(editor.week)) {
       this.clearInvalid();
@@ -344,6 +351,26 @@ export class HmSchedulePage extends LitElement {
       },
       t,
     );
+  }
+
+  /** The shown week in the chosen view. */
+  private weekEditor(editor: WeekEditorProperties): TemplateResult {
+    // Advanced shows the week in small until it has its editor.
+    return this.view === "presets"
+      ? html`<hm-week-presets
+          .week=${editor.week}
+          .presets=${editor.presets}
+          .block=${editor.block}
+          .point=${editor.point}
+          .locked=${editor.locked}
+          .language=${editor.language}
+          .resets=${editor.resets}
+        ></hm-week-presets>`
+      : html`<hm-mini-week
+          class="week"
+          .week=${editor.week}
+          .language=${editor.language}
+        ></hm-mini-week>`;
   }
 
   private viewChooser(t: Translate): TemplateResult {
@@ -465,15 +492,7 @@ export class HmSchedulePage extends LitElement {
         ${this.viewChooser(t)} ${this.weekChooser(t)}
         ${weekFor === "default" ? nothing : this.season(weekFor, form, t)}
         ${partNotes(placed, this.form.conflict, this.answers, this.language)}
-        ${
-          editor === undefined
-            ? nothing
-            : html`<hm-mini-week
-                class="week"
-                .week=${editor.week}
-                .language=${this.language}
-              ></hm-mini-week>`
-        }
+        ${editor === undefined ? nothing : this.weekEditor(editor)}
         ${admin ? saveNotes(this.form.outcome, placed, t) : nothing}
         <div class="after-save muted" role="status">${this.afterSave(state, t)}</div>
       </section>

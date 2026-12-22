@@ -31,10 +31,10 @@ const WEEKDAY_TEXTS: Readonly<Record<Weekday, TextKey>> = {
   sat: "panel.weekday.sat",
   sun: "panel.weekday.sun",
 };
-const WEEKDAYS = Object.keys(WEEKDAY_TEXTS) as readonly Weekday[];
+export const WEEKDAYS = Object.keys(WEEKDAY_TEXTS) as readonly Weekday[];
 const WORKDAYS: readonly Weekday[] = ["mon", "tue", "wed", "thu", "fri"];
 const WEEKEND: readonly Weekday[] = ["sat", "sun"];
-const MAX_DAY_POINTS = 6;
+export const MAX_DAY_POINTS = 6;
 const MIN_TEMPERATURE = 4;
 const MAX_TEMPERATURE = 35;
 
@@ -49,6 +49,16 @@ function inDayOrder(blocks: readonly DraftBlock[]): DraftWeek {
 
 function minuteOf(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+}
+
+/**
+ * The minute of a time of day as a person types it: `06:30`, also `6:30`, `6.30` and `6,30`;
+ * undefined for a text that is none.
+ */
+export function typedMinute(text: string): number | undefined {
+  const [, hour, minute] = /^(\d{1,2})[:.,](\d{2})$/.exec(text.trim()) ?? [];
+  if (hour === undefined || minute === undefined) return undefined;
+  return Number(hour) < 24 && Number(minute) < 60 ? Number(hour) * 60 + Number(minute) : undefined;
 }
 
 /** A minute of the day as `HH:MM`. */

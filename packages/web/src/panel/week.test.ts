@@ -12,6 +12,7 @@ import {
   setValue,
   slots,
   splitDays,
+  typedMinute,
   weekOf,
   weekToRaw,
 } from "./week.ts";
@@ -126,6 +127,22 @@ describe("week", () => {
           expect(plans(weekOf(weekToRaw(week)))).toEqual(plans(week));
         },
       );
+    });
+  });
+
+  describe("typedMinute", () => {
+    describe("With a time typed with one hour digit, a point or a comma, and spaces around", () => {
+      it("reads it", () => {
+        expect(["07:05", "7:05", " 7.05 ", "7,05"].map(typedMinute)).toEqual([425, 425, 425, 425]);
+        expect(["0:00", "23:59"].map(typedMinute)).toEqual([0, 1439]);
+      });
+    });
+
+    describe("With a text that is no time of day", () => {
+      it("is undefined", () => {
+        const texts = ["", "7", "7:5", "24:00", "12:60", "-1:00", "07:05:00", "noon"];
+        expect(texts.map(typedMinute)).toEqual(texts.map(() => undefined));
+      });
     });
   });
 

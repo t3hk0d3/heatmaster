@@ -128,6 +128,8 @@ export interface PanelEvents {
   "hm-show-advanced": Readonly<{ block: number; point: number }>;
   /** Why a typed text is no valid time or temperature; undefined once there is none. */
   "hm-invalid-text": Readonly<{ reason: string | undefined }>;
+  /** The split and copy dialog asks to be closed (handled by `hm-week-presets`). */
+  "hm-close-days": Readonly<Record<string, never>>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
   "hm-edit-sensors": Readonly<{ sensors: readonly SetupSensor[] }>;
   /** The contacts list changes the room setup's contacts (handled by `hm-room-setup`). */
@@ -182,6 +184,7 @@ declare global {
     "hm-select-point": CustomEvent<PanelEvents["hm-select-point"]>;
     "hm-show-advanced": CustomEvent<PanelEvents["hm-show-advanced"]>;
     "hm-invalid-text": CustomEvent<PanelEvents["hm-invalid-text"]>;
+    "hm-close-days": CustomEvent<PanelEvents["hm-close-days"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;
     "hm-open-picker": CustomEvent<PanelEvents["hm-open-picker"]>;

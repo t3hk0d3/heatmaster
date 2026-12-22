@@ -39,8 +39,11 @@ async function open(house: ScheduleHouse = {}) {
   };
 }
 
-const shownWeek = (page: HTMLElement): DraftWeek =>
-  (find(page, "hm-mini-week.week") as HTMLElementTagNameMap["hm-mini-week"]).week;
+/** The shown view's element: the Presets editor, or the week in small. */
+const weekElement = (page: HTMLElement) =>
+  maybe(page, "hm-week-presets") ?? maybe(page, "hm-mini-week.week");
+const shownWeek = (page: HTMLElement): DraftWeek | undefined =>
+  (weekElement(page) as HTMLElementTagNameMap["hm-mini-week"] | undefined)?.week;
 const saveButton = (page: HTMLElement) => find(page, ".bar .save") as HTMLButtonElement;
 const seasonButton = (season: string): string => `.week-for button[data-week="${season}"]`;
 const pressed = (page: HTMLElement, selector: string) =>
@@ -267,7 +270,7 @@ describe("hm-schedule-page", () => {
         await choose("select.season", "week");
         await report("hm-edit-week", { week: weekOf(COLD) });
         await choose("select.season", "off");
-        expect(maybe(page(), "hm-mini-week.week")).toBeUndefined();
+        expect(weekElement(page())).toBeUndefined();
         await choose("select.season", "week");
         expect(shownWeek(page())).toEqual(weekOf(COLD));
       });
@@ -321,6 +324,94 @@ describe("hm-schedule-page", () => {
         await report("hm-edit-week", { week: weekOf(COLD) });
         expect(page().editor).toMatchObject({ block: 0, point: 0 });
       });
+    });
+  });
+
+  describe("With Presets chosen", () => {
+    const EDITOR = "hm-week-presets";
+    const slotNames = (page: HTMLElement) =>
+      findAll(page, EDITOR, ".slot").map((slot) => slot.getAttribute("aria-label"));
+    const type = async (page: HTMLElement, name: "from" | "to", text: string) => {
+      const input = find(page, EDITOR, `input.${name}`) as HTMLInputElement;
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      input.dispatchEvent(new Event("blur"));
+      await settled(page);
+    };
+    const splitWeekend = async (panel: Awaited<ReturnType<typeof open>>) => {
+      const { page, click } = panel;
+      await click(EDITOR, "button.split");
+      for (const day of ["sat", "sun"]) {
+        await click(EDITOR, "hm-days-dialog", `input[value="${day}"]`);
+      }
+      await click(EDITOR, "hm-days-dialog", "button.apply");
+      expect(page().editor).toMatchObject({ block: 1 });
+    };
+
+    it("shows that editor for the chosen week", async () => {
+      const { page, click } = await open({ schedules: [OWN_WINTER] });
+      expect(slotNames(page())).toHaveLength(3);
+      await click(seasonButton("winter"));
+      expect(slotNames(page())).toEqual(["Every day, 00:00–24:00, Comfort"]);
+      await click('button[data-view="advanced"]');
+      expect(maybe(page(), EDITOR)).toBeUndefined();
+    });
+
+    it("takes an edit made in it into the draft, and shows the Save bar", async () => {
+      const { page, click, saved } = await open();
+      expect(maybe(page(), ".bar")).toBeUndefined();
+      await click(EDITOR, '.slot[data-point="1"]');
+      await type(page(), "to", "21:30");
+      expect(slotNames(page())[1]).toBe("Every day, 07:00–21:30, Comfort");
+      expect(saveButton(page()).disabled).toBe(false);
+      await click(".bar .save");
+      expect(saved()?.week).toEqual([
+        { days: "all", temperature: { "00:00": "eco", "07:00": "comfort", "21:30": "eco" } },
+      ]);
+    });
+
+    it("keeps a split whose days are still equal while one part is edited", async () => {
+      const panel = await open();
+      const { page, click, saved, arrive } = panel;
+      await splitWeekend(panel);
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(deepText(find(page(), ".bar"))).toContain(en["panel.schedule.held.equal_days"]);
+      await arrive();
+      expect(page().editor?.week).toHaveLength(2);
+      await click(EDITOR, '.slot[data-block="1"][data-point="1"]');
+      await type(page(), "from", "09:00");
+      expect(page().editor?.week).toHaveLength(2);
+      expect(saveButton(page()).disabled).toBe(false);
+      await click(".bar .save");
+      expect(saved()?.week).toEqual([
+        {
+          days: "weekdays",
+          temperature: { "00:00": "eco", "07:00": "comfort", "22:00": "eco" },
+        },
+        { days: "weekend", temperature: { "00:00": "eco", "09:00": "comfort", "22:00": "eco" } },
+      ]);
+    });
+
+    it("keeps Save disabled for an invalid time until Discard shows the week's again", async () => {
+      const { page, click } = await open();
+      await type(page(), "to", "25:00");
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(deepText(find(page(), ".bar"))).toContain(en["panel.slot.not_time"]);
+      await click(".bar .discard");
+      expect((find(page(), EDITOR, "input.to") as HTMLInputElement).value).toBe("07:00");
+      expect(maybe(page(), ".bar")).toBeUndefined();
+    });
+
+    it('hands the focus to the Advanced button after "Edit in Advanced"', async () => {
+      const free: RawSchedule = {
+        ...WORK,
+        week: [{ days: "all", temperature: { "00:00": 18.5 } }],
+      };
+      const { page, click } = await open({ schedules: [free] });
+      await click('button[data-view="presets"]');
+      find(page(), EDITOR, "button.advanced").focus();
+      await click(EDITOR, "button.advanced");
+      expect(deepActive(document)).toBe(find(page(), 'button[data-view="advanced"]'));
     });
   });
 
