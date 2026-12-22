@@ -20,8 +20,8 @@ import type { HouseValues, PlacedRefusal, RoomForm, SetupField } from "./config-
 import "./hm-entity-picker.ts";
 import "./hm-room-contacts.ts";
 import "./hm-room-sensors.ts";
+import { FormFocus, conflictNote, formStyles, saveBar, saveNotes } from "./form-parts.ts";
 import { LOCK_ICON } from "./icons.ts";
-import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { entityListKey, roomSetupKey } from "./store.ts";
 import type { Loaded } from "./store.ts";
@@ -83,6 +83,7 @@ export class HmRoomSetup extends LitElement {
 
   static override styles = [
     base,
+    formStyles,
     css`
       :host {
         display: flex;
@@ -144,63 +145,9 @@ export class HmRoomSetup extends LitElement {
         display: block;
         margin-top: var(--hm-space-2);
       }
-      .bar {
-        position: fixed;
-        z-index: 15;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
-        gap: var(--hm-space-2) var(--hm-space-3);
-        padding: var(--hm-space-2) var(--hm-space-4);
-        background: var(--hm-surface-2);
-        border-top: 1px solid var(--hm-border-control);
-        box-shadow: var(--hm-shadow);
-      }
-      .bar-space {
-        height: 48px;
-      }
-      @media (max-width: 600px) {
-        .bar-space {
-          height: 88px;
-        }
-        .bar .unsaved-text {
-          flex-basis: 100%;
-        }
-        .bar button {
-          flex: 1;
-        }
-      }
-      .save {
-        background: var(--hm-bg-accent);
-        color: var(--hm-text-accent);
-        border-color: var(--hm-text-accent);
-      }
-      .field-error,
-      .form-error {
-        margin: var(--hm-space-1) 0 0;
-        color: var(--hm-text-danger);
-        font-size: var(--hm-font-size-small);
-      }
       .cell {
         display: flex;
         flex-direction: column;
-      }
-      .changed-elsewhere,
-      .conflict {
-        margin: var(--hm-space-2) 0 0;
-        padding: var(--hm-space-2) var(--hm-space-3);
-        border-radius: var(--hm-radius);
-        background: var(--hm-bg-warning);
-        color: var(--hm-text-warning);
-      }
-      .conflict .theirs {
-        display: block;
-        margin-bottom: var(--hm-space-1);
-        overflow-wrap: anywhere;
       }
     `,
   ];
@@ -217,10 +164,6 @@ export class HmRoomSetup extends LitElement {
   /** The open entity picker; undefined: none is. */
   declare picker: PickerKind | undefined;
   private readonly form: ConfigDraft<RoomForm, SetupField>;
-  /** Whether the last render had the bar: its buttons lose the focus when it goes. */
-  private barShown = false;
-  /** The number of questions in the last render: an answered one takes its buttons along. */
-  private asked = 0;
 
   constructor() {
     super();
@@ -247,6 +190,11 @@ export class HmRoomSetup extends LitElement {
       changed: changedFields,
       take: takeField,
     });
+    new FormFocus(
+      this,
+      () => this.renderRoot.querySelector<HTMLElement>(".setup h3"),
+      () => this.form.conflict.length,
+    );
     this.addEventListener("hm-edit-sensors", (event) => {
       this.edit({ sensors: event.detail.sensors });
     });
@@ -268,19 +216,6 @@ export class HmRoomSetup extends LitElement {
     if (changed.has("room") && changed.get("room")?.roomId !== this.room?.roomId) {
       this.picker = undefined;
     }
-  }
-
-  protected override updated(): void {
-    const heading = this.renderRoot.querySelector<HTMLElement>(".setup h3");
-    const barShown = this.renderRoot.querySelector(".bar") !== null;
-    const asked = this.form.conflict.length;
-    if (asked !== this.asked) {
-      takeLostFocus(
-        this.renderRoot.querySelector<HTMLElement>(".conflict button, .bar .save") ?? heading,
-      );
-    } else if (this.barShown && !barShown) takeLostFocus(heading);
-    this.asked = asked;
-    this.barShown = barShown;
   }
 
   /** Changes the form; `typing`: by a text that may be half typed. */
@@ -379,34 +314,18 @@ export class HmRoomSetup extends LitElement {
     const asked = this.form.conflict.find((item) => item.field === field);
     if (asked === undefined) return nothing;
     const value = this.valueText(field, asked.theirs, house, t);
-    return html`<div
-      class="conflict"
-      role="group"
-      aria-label=${t(FIELD_TITLES[field])}
-      data-field=${field}
-    >
-      <span class="theirs">${t("panel.conflict.theirs", { value })}</span>
-      <span class="row">
-        <button
-          type="button"
-          class="use-theirs"
-          @click=${() => {
-            this.form.useTheirs(field);
-          }}
-        >
-          ${t("panel.conflict.use_theirs")}
-        </button>
-        <button
-          type="button"
-          class="keep-mine"
-          @click=${() => {
-            this.form.keepMine(field);
-          }}
-        >
-          ${t("panel.conflict.keep_mine")}
-        </button>
-      </span>
-    </div>`;
+    return conflictNote(
+      { field, title: t(FIELD_TITLES[field]), value },
+      {
+        useTheirs: () => {
+          this.form.useTheirs(field);
+        },
+        keepMine: () => {
+          this.form.keepMine(field);
+        },
+      },
+      t,
+    );
   }
 
   /** `selected` is set as a property: the attribute no longer counts once a person picked one. */
@@ -606,24 +525,6 @@ export class HmRoomSetup extends LitElement {
       : nothing;
   }
 
-  /** How the last save ended, and a refusal that names no field. */
-  private saveNotes(placed: PlacedRefusal | undefined, t: Translate) {
-    return html`${this.status(t)}
-    ${
-      this.form.outcome?.kind === "changed_elsewhere"
-        ? html`<p class="changed-elsewhere" role="status">${t("panel.setup.changed_elsewhere")}</p>`
-        : nothing
-    }
-    ${
-      placed === undefined || placed.general.length === 0
-        ? nothing
-        : html`<div class="form-error" role="alert">
-            ${placed.general.map((line) => html`<div>${line}</div>`)}
-          </div>`
-    }`;
-  }
-
-  /** Save and Discard, always in view while the form holds changes; the page ends above it. */
   private bar(t: Translate): TemplateResult {
     const note =
       this.form.conflict.length > 0
@@ -631,30 +532,14 @@ export class HmRoomSetup extends LitElement {
         : this.error === undefined
           ? "panel.setup.unsaved"
           : "panel.setup.refused";
-    return html`<div class="bar-space"></div>
-      <div class="bar" role="group" aria-label=${t("panel.setup.title")}>
-        <span class="unsaved-text" role="status"> ${t(note)} </span>
-        <button
-          type="button"
-          class="discard"
-          ?disabled=${this.form.busy}
-          @click=${() => {
-            this.form.discard();
-          }}
-        >
-          ${t("panel.setup.discard")}
-        </button>
-        <button
-          type="button"
-          class="save"
-          ?disabled=${!this.form.canSave}
-          @click=${() => {
-            this.form.save();
-          }}
-        >
-          ${t("panel.setup.save")}
-        </button>
-      </div>`;
+    return saveBar(
+      this.form,
+      { title: t("panel.setup.title"), note: t(note), save: t("panel.setup.save") },
+      () => {
+        this.form.discard();
+      },
+      t,
+    );
   }
 
   private valveActions(room: RoomView, t: Translate): TemplateResult {
@@ -761,7 +646,11 @@ export class HmRoomSetup extends LitElement {
             ? this.viewFields(room, t)
             : this.formFields(form, house, placed, t)
         }
-        ${admin && form !== undefined ? this.saveNotes(placed, t) : nothing}
+        ${
+          admin && form !== undefined
+            ? html`${this.status(t)} ${saveNotes(this.form.outcome, placed, t)}`
+            : nothing
+        }
         ${admin ? this.valveActions(room, t) : nothing}
       </section>
       ${form === undefined ? nothing : this.pickerDialog(room, form, t)}
