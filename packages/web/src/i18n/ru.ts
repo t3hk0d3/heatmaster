@@ -281,6 +281,7 @@ export const ru: Dictionary = {
   "panel.choices.windows": "Окна",
   "panel.choice.unknown": "Неизвестно",
   "panel.choice.schedule": "Расписание",
+  "panel.choice.schedule.open": "Открыть «{name}»",
   "panel.choice.override_end": "Изменение заканчивается",
   "panel.choice.override_end.next_change": "При следующей смене",
   "panel.choice.override_end.timer": "Через заданное время",

@@ -94,9 +94,9 @@ function house(room: RoomView = living()): StateView {
   });
 }
 
-async function openPage(roomChoice?: ApiClient["roomChoice"]) {
+async function openPage(roomChoice?: ApiClient["roomChoice"], state = house()) {
   return mountTestPanel({
-    state: house(),
+    state,
     hash: "#/rooms/living",
     nowMs: NOW,
     client: roomChoice === undefined ? {} : { roomChoice: vi.fn(roomChoice) },
@@ -116,6 +116,10 @@ function pick(select: HTMLSelectElement, value: string): void {
   select.value = value;
   select.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
 }
+
+/** The link beside the schedule choice; undefined while there is none. */
+const scheduleLink = (app: HTMLElement): HTMLElement | undefined =>
+  maybe(app, "hm-room-page", "hm-room-choices", '.choice[data-key="schedule"] a');
 
 describe("hm-room-page", () => {
   describe("render", () => {
@@ -150,6 +154,31 @@ describe("hm-room-page", () => {
         const row = find(app, "hm-room-page", "hm-room-setup", "hm-room-contacts", ".contact");
         expect(deepText(find(row, ".state"))).toBe(en["panel.contacts.open"]);
         expect(maybe(row, ".badge")).toBeUndefined();
+      });
+    });
+
+    describe("With a room on Bedrooms", () => {
+      it("links to the Bedrooms schedule beside the choice", async () => {
+        const state = {
+          ...house(living({ scheduleId: "bedrooms", scheduleName: "Bedrooms" })),
+          schedules: [scheduleView(), scheduleView({ id: "bedrooms", name: "Bedrooms" })],
+        };
+        const { app, client } = await openPage(undefined, state);
+        const link = scheduleLink(app);
+        expect(link?.getAttribute("href")).toBe("#/schedules/bedrooms");
+        expect(link === undefined ? undefined : deepText(link)).toBe("Open “Bedrooms”");
+        // Everyone gets the link, and it needs nothing a family member may not read.
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With a room on no schedule, or on one the state does not have", () => {
+      it("shows no link", async () => {
+        const none = await openPage(undefined, { ...house(), schedules: [] });
+        expect(scheduleLink(none.app)).toBeUndefined();
+        unmountPanels();
+        const off = await openPage(undefined, house(roomView({ roomId: "living" })));
+        expect(scheduleLink(off.app)).toBeUndefined();
       });
     });
   });
@@ -232,6 +261,17 @@ describe("hm-room-page", () => {
         expect(deepText(error)).toBe(errorText(apiError("store_locked"), translator("en")));
         expect(choice(app, "schedule").value).toBe("home");
         expect(maybe(app, ".toast")).toBeUndefined();
+      });
+    });
+
+    describe("With another schedule chosen that the room is not on yet", () => {
+      it("links to the one it follows until the state says otherwise", async () => {
+        const { app, push } = await openPage(() => new Promise<Result<void>>(() => undefined));
+        pick(choice(app, "schedule"), "work");
+        await settled(app);
+        expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/home");
+        await push(house(living({ scheduleId: "work", scheduleName: "Work" })));
+        expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/work");
       });
     });
   });

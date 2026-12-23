@@ -383,6 +383,7 @@ export const en = {
   "panel.choices.windows": "Windows",
   "panel.choice.unknown": "Not known",
   "panel.choice.schedule": "Schedule",
+  "panel.choice.schedule.open": "Open “{name}”",
   "panel.choice.override_end": "A change ends",
   "panel.choice.override_end.next_change": "At the next change",
   "panel.choice.override_end.timer": "After a set time",
