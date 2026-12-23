@@ -1,7 +1,7 @@
 import type { Translate } from "../i18n.ts";
 import { listOf } from "./config-form.ts";
 import type { ConfigEdit, RawDocument } from "./config-form.ts";
-import type { PanelEvents } from "./panel-events.ts";
+import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
   assignEdit,
   createEdit,
@@ -125,6 +125,14 @@ export function movedByDefault(
   return movedRooms(config, defaultEdit(id, []).change(config), roomIds);
 }
 
+/**
+ * Whether the action moves every room that follows the default, also one the page has not heard of:
+ * such a room is named only while the page has the house's latest state.
+ */
+export function movesFollowers(config: RawDocument, action: ScheduleAction): boolean {
+  return action === "default" || (action === "new" && isFirst(config));
+}
+
 /** The edit, which also asks again when a schedule the dialog named was renamed meanwhile. */
 function naming(edit: ConfigEdit, ...ids: readonly (string | undefined)[]): ConfigEdit {
   const names = ids.flatMap((id) => (id === undefined ? [] : [["schedules", id, "name"]]));
@@ -134,14 +142,15 @@ function naming(edit: ConfigEdit, ...ids: readonly (string | undefined)[]): Conf
 /** New and Duplicate: the schedule to add, under an id no other has. */
 function planAdded(config: RawDocument, draft: ActionDraft): PlannedAction | undefined {
   const name = draft.name.trim();
-  if (name === "") return undefined;
+  if (name === "" || isFull(config)) return undefined;
   const taken = listOf(config.schedules).map((schedule) => String(schedule.id));
   const id = newScheduleId(name, taken);
   if (draft.action === "new") {
     return { id, edit: createEdit(id, name, NEW_WEEK, isFirst(config)) };
   }
   const { scheduleId: source } = draft;
-  return source === undefined ? undefined : { id, edit: duplicateEdit(source, id, name) };
+  if (source === undefined || scheduleIn(config, source) === undefined) return undefined;
+  return { id, edit: duplicateEdit(source, id, name) };
 }
 
 /** What the dialog saves on this config for the house's rooms; undefined: there is nothing to. */
@@ -152,7 +161,7 @@ export function plannedAction(
 ): PlannedAction | undefined {
   const { action, scheduleId: id, picked } = draft;
   if (action === "new" || action === "duplicate") return planAdded(config, draft);
-  if (id === undefined) return undefined;
+  if (id === undefined || scheduleIn(config, id) === undefined) return undefined;
   switch (action) {
     case "rename": {
       const name = draft.name.trim();
@@ -170,8 +179,10 @@ export function plannedAction(
       return { id, edit: naming(edit, id, defaultOf(config)) };
     }
     case "default":
+      if (defaultOf(config) === id) return undefined;
       return { id, edit: naming(defaultEdit(id, roomIds), id, defaultOf(config)) };
     case "delete": {
+      if (inUse(config, id)) return undefined;
       const edit = naming(deleteEdit(id), id);
       // Put to use elsewhere meanwhile: then the dialog says by what, and the server is not asked.
       return { id, edit: { ...edit, change: (raw) => (inUse(raw, id) ? raw : edit.change(raw)) } };

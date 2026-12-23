@@ -127,19 +127,21 @@ export interface PanelEvents {
   "hm-add-room": Readonly<{ request: AddRoomRequest }>;
   "hm-open-add-valve": Readonly<{ roomId: string }>;
   "hm-add-valve": Readonly<{ roomId: string; valveId: string }>;
-  /** Closes the open Add room or Add valve dialog. */
+  /** Closes the open dialog: Add room, Add valve or that of a schedule's action. */
   "hm-close-dialog": Readonly<Record<string, never>>;
   "hm-resync-room": Readonly<{ roomId: string }>;
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
   "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
   /**
    * The action was saved as `revision`: `hm-app` closes its dialog and opens the page of a new
-   * schedule. `schedule` is as it was saved, or as it was before it was deleted.
+   * schedule. `schedule` is as it was saved, or as it was before it was deleted; `moved`: a room
+   * changed its schedule.
    */
   "hm-schedule-done": Readonly<{
     action: ScheduleAction;
     schedule: ScheduleView;
     revision: number;
+    moved: boolean;
   }>;
   /**
    * The house modes or the child lock of the schedule are changed (handled by `hm-schedule-page`);

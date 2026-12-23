@@ -16,6 +16,8 @@ import {
   isFirst,
   isFull,
   movedByDefault,
+  movedRooms,
+  movesFollowers,
   nameIn,
   nameProblem,
   plannedAction,
@@ -69,7 +71,8 @@ export class HmScheduleDialog extends LitElement {
     name: { state: true },
     told: { state: true },
     picked: { state: true },
-    conflicts: { state: true },
+    conflict: { state: true },
+    offline: { type: Boolean },
   };
 
   static override styles = [
@@ -123,6 +126,7 @@ export class HmScheduleDialog extends LitElement {
         color: var(--hm-text-danger);
         font-size: var(--hm-font-size-small);
       }
+      .offline,
       .changed-elsewhere {
         padding: var(--hm-space-2) var(--hm-space-3);
         border-radius: var(--hm-radius);
@@ -146,6 +150,8 @@ export class HmScheduleDialog extends LitElement {
   /** The last refusal (`schedule_action` in the store), until a save succeeds. */
   declare error: ApiError | undefined;
   declare busy: boolean;
+  /** The connection was lost and the state may lack a room that joined since. */
+  declare offline: boolean;
   declare language: Language;
   /** The config that is shown and changed; undefined until it is read. */
   declare config: ConfigBase | undefined;
@@ -156,11 +162,13 @@ export class HmScheduleDialog extends LitElement {
   declare told: boolean;
   /** The rooms' boxes the person changed: on this schedule or not. */
   declare picked: ReadonlyMap<string, boolean>;
-  /** How often a save of this opening found the config changed elsewhere. */
-  declare conflicts: number;
+  /** The last save found the config changed elsewhere; `again`: something is left to confirm. */
+  declare conflict: Readonly<{ again: boolean }> | undefined;
   /** The id and the document of the last refused save, in which its issues' paths count. */
   private refused: Readonly<{ id: string; config: RawDocument | undefined }> | undefined =
     undefined;
+  /** The schedule's last known name, for when it is gone. */
+  private called = "";
 
   constructor() {
     super();
@@ -168,13 +176,14 @@ export class HmScheduleDialog extends LitElement {
     this.state = undefined;
     this.error = undefined;
     this.busy = false;
+    this.offline = false;
     this.language = "en";
     this.config = undefined;
     this.loadError = undefined;
     this.name = "";
     this.told = false;
     this.picked = new Map();
-    this.conflicts = 0;
+    this.conflict = undefined;
     new Modal(this, {
       busy: () => this.busy,
       changed: () => this.name !== this.savedName() || this.picked.size > 0,
@@ -183,13 +192,19 @@ export class HmScheduleDialog extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (!changed.has("asked")) return;
+    if (changed.has("asked")) this.start();
+    this.called = this.knownName() ?? this.called;
+  }
+
+  /** Starts an opening: drops the draft of the one before and reads the config. */
+  private start(): void {
+    this.called = "";
     this.config = undefined;
     this.loadError = undefined;
     this.name = "";
     this.told = false;
     this.picked = new Map();
-    this.conflicts = 0;
+    this.conflict = undefined;
     this.refused = undefined;
     const { asked } = this;
     if (asked === undefined) return;
@@ -209,8 +224,12 @@ export class HmScheduleDialog extends LitElement {
   protected override updated(changed: PropertyValues<this>): void {
     if (this.asked === undefined) return;
     // A press of the button repeated on the keyboard must not answer the new question.
-    if (changed.has("conflicts") && this.conflicts > 0) {
+    if (changed.has("conflict") && this.conflict !== undefined) {
       this.renderRoot.querySelector<HTMLElement>(".changed-elsewhere")?.focus();
+    }
+    // The button had the focus and was disabled with the connection lost.
+    if (changed.has("offline") && this.offline) {
+      takeLostFocus(this.renderRoot.querySelector<HTMLElement>("h2"));
     }
     // The button had the focus and was disabled while the save was in flight.
     if (changed.has("busy") && !this.busy) {
@@ -257,9 +276,14 @@ export class HmScheduleDialog extends LitElement {
     return this.asked === undefined ? undefined : nameProblem(config, this.draft(this.asked), t);
   }
 
+  /** Whether a room this page has not heard of would move unnamed: not to be confirmed now. */
+  private blind(config: RawDocument): boolean {
+    return this.offline && this.asked !== undefined && movesFollowers(config, this.asked.action);
+  }
+
   private readonly confirm = (): void => {
     const { asked, config: from } = this;
-    if (asked === undefined || from === undefined || this.busy) return;
+    if (asked === undefined || from === undefined || this.busy || this.blind(from.config)) return;
     const planned = this.planned(from.config);
     if (planned === undefined) return;
     if (this.nameProblem(from.config, translator(this.language)) !== undefined) {
@@ -267,32 +291,44 @@ export class HmScheduleDialog extends LitElement {
       this.renderRoot.querySelector<HTMLElement>("input.name")?.focus();
       return;
     }
+    // What the edit does to this base it does to a later one too: else it is not applied there.
+    const roomIds = this.rooms().map((room) => room.roomId);
+    const moved = movedRooms(from.config, planned.edit.change(from.config), roomIds).length > 0;
     emit(this, "hm-save-config", {
       key: "schedule_action",
       base: from,
       edit: planned.edit,
       done: (outcome) => {
-        this.finish(asked.action, planned.id, from, outcome);
+        if (outcome.kind !== "saved") {
+          this.notSaved(planned.id, outcome);
+          return;
+        }
+        // A deleted one is only in the config from before.
+        const { id } = planned;
+        const document = scheduleIn(outcome.config, id) ?? scheduleIn(from.config, id);
+        if (document === undefined) return;
+        const schedule: ScheduleView = { id, name: document.name, document };
+        const { revision } = outcome;
+        emit(this, "hm-schedule-done", { action: asked.action, schedule, revision, moved });
       },
     });
   };
 
-  private finish(action: ScheduleAction, id: string, from: ConfigBase, outcome: EditOutcome): void {
+  /** Goes on from the config as it now is, so that the next press is checked against that one. */
+  private notSaved(id: string, outcome: Exclude<EditOutcome, { kind: "saved" }>): void {
+    this.told = true;
     if (outcome.kind === "refused") {
       this.refused = { id, config: outcome.config };
+      this.config = outcome.base;
       this.requestUpdate();
       return;
     }
-    if (outcome.kind === "changed_elsewhere") {
-      this.config = outcome.current;
-      this.conflicts += 1;
-      return;
-    }
-    // A deleted one is only in the config from before.
-    const document = scheduleIn(outcome.config, id) ?? scheduleIn(from.config, id);
-    if (document === undefined) return;
-    const schedule: ScheduleView = { id, name: document.name, document };
-    emit(this, "hm-schedule-done", { action, schedule, revision: outcome.revision });
+    const { current } = outcome;
+    this.config = current;
+    const again =
+      this.planned(current.config) !== undefined &&
+      this.nameProblem(current.config, translator(this.language)) === undefined;
+    this.conflict = { again };
   }
 
   private readonly onConfirm = (event: MouseEvent): void => {
@@ -521,24 +557,22 @@ export class HmScheduleDialog extends LitElement {
     return { name, other: alone ? [] : [...general, ...other] };
   }
 
-  /** Its name in the config; the state's only until that is read. */
-  private heading(asked: PanelEvents["hm-schedule-action"], t: Translate): string {
-    const { scheduleId: id } = asked;
-    const known = this.state?.schedules.find((schedule) => schedule.id === id)?.name ?? "";
-    const inConfig =
-      this.config === undefined || id === undefined
-        ? undefined
-        : scheduleIn(this.config.config, id)?.name;
-    return t(TITLES[asked.action], { name: inConfig ?? known });
+  /** The schedule's name in the config; the state's only until that is read. */
+  private knownName(): string | undefined {
+    const id = this.asked?.scheduleId;
+    if (id === undefined) return undefined;
+    const inConfig = this.config === undefined ? undefined : scheduleIn(this.config.config, id);
+    return (inConfig ?? this.state?.schedules.find((schedule) => schedule.id === id))?.name;
   }
 
   override render(): TemplateResult | typeof nothing {
     const { asked, config, loadError } = this;
     if (asked === undefined) return nothing;
     const t = translator(this.language);
-    const title = this.heading(asked, t);
+    const title = t(TITLES[asked.action], { name: this.called });
     const refusal = this.refusal(t);
     const body = config === undefined ? undefined : this.body(config.config, refusal.name, t);
+    const blind = config !== undefined && body?.offered === true && this.blind(config.config);
     const errors = loadError === undefined ? refusal.other : [errorText(loadError, t)];
     return html`<dialog aria-label=${title}>
       <div class="dialog">
@@ -549,10 +583,11 @@ export class HmScheduleDialog extends LitElement {
           </button>
         </div>
         ${
-          this.conflicts === 0
+          this.conflict === undefined
             ? nothing
             : html`<p class="changed-elsewhere" role="alert" tabindex="-1">
                 ${t("panel.schedule_dialog.changed_elsewhere")}
+                ${this.conflict.again ? t("panel.schedule_dialog.check_again") : nothing}
               </p>`
         }
         ${
@@ -569,13 +604,21 @@ export class HmScheduleDialog extends LitElement {
               </div>`
         }
         ${
+          blind
+            ? html`<p id="offline" class="offline" role="status">
+                ${t("panel.schedule_dialog.offline")}
+              </p>`
+            : nothing
+        }
+        ${
           config === undefined || body?.offered !== true
             ? nothing
             : html`<div class="row actions">
                 <button
                   type="button"
                   class="confirm ${asked.action === "delete" ? "delete" : "add"}"
-                  ?disabled=${this.busy || this.planned(config.config) === undefined}
+                  ?disabled=${this.busy || blind || this.planned(config.config) === undefined}
+                  aria-describedby=${blind ? "offline" : nothing}
                   @click=${this.onConfirm}
                 >
                   ${t(CONFIRMS[asked.action])}

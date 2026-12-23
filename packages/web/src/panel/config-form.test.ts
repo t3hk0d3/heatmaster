@@ -142,6 +142,7 @@ describe("config-form", () => {
           kind: "refused",
           error: apiError("config_invalid", { issues }),
           config: LIMITS_EDIT.change(BASE.config),
+          base: BASE,
         });
       });
     });
@@ -157,12 +158,13 @@ describe("config-form", () => {
           kind: "refused",
           error: apiError("network"),
           config: LIMITS_EDIT.change(BASE.config),
+          base: BASE,
         });
       });
     });
 
     describe("With a refusal after a reapply", () => {
-      it("carries the document that was sent last", async () => {
+      it("carries the document that was sent last and the config it was made from", async () => {
         const fresh = configView({
           revision: 8,
           config: { rooms: { hall: {}, ...(BASE.config.rooms as object) } },
@@ -173,6 +175,7 @@ describe("config-form", () => {
           kind: "refused",
           error: apiError("store_locked"),
           config: LIMITS_EDIT.change(fresh.config),
+          base: { revision: 8, config: fresh.config },
         });
       });
     });

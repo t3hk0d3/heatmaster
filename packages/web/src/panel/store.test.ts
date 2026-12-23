@@ -313,6 +313,7 @@ describe("store", () => {
           kind: "refused",
           error: apiError("store_locked"),
           config: { ...base.config, rooms: {} },
+          base,
         });
         expect(store.snapshot.errors.get(key)).toEqual(apiError("store_locked"));
         expect(lastError(store.snapshot.errors)).toBeUndefined();

@@ -20,7 +20,13 @@ export type Saved =
   | Readonly<{ kind: "off" | "resume" | "resync" | "room_setup"; roomId: string }>
   | Readonly<{ kind: "room_choice"; roomId: string; choice: RoomChoiceRequest }>
   | Readonly<{ kind: "schedule"; scheduleId: string }>
-  | Readonly<{ kind: "schedule_action"; action: ScheduleAction; name: string }>
+  | Readonly<{
+      kind: "schedule_action";
+      action: ScheduleAction;
+      name: string;
+      /** A room changed its schedule. */
+      moved: boolean;
+    }>
   | Readonly<{ kind: "house_child_lock" }>
   | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
   | Readonly<{ kind: "vacation"; from: string; until: string }>
@@ -110,14 +116,11 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
   }
 }
 
-/** The schedule actions that change what valves hold; the house's first schedule is a new one. */
-const MOVES_ROOMS: ReadonlySet<ScheduleAction> = new Set(["new", "assign", "default"]);
-
 /** Whether the saved change has something to send that cannot go out now. */
 function unsent(saved: Saved, state: StateView | undefined): boolean {
   if (state === undefined || saved.kind === "stop") return false;
-  // No room is on a new or deleted schedule (but the house's first), and a valve holds no name.
-  if (saved.kind === "schedule_action" && !MOVES_ROOMS.has(saved.action)) return false;
+  // The valves get another schedule only with their room; they hold no schedule's name.
+  if (saved.kind === "schedule_action" && !saved.moved) return false;
   // The state still says "held" just after a release; only a broken link keeps it from sending.
   return saved.kind === "release" ? transportDown(state) : sendingBlock(state) !== undefined;
 }

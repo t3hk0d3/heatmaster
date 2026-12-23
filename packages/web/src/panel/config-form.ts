@@ -23,12 +23,18 @@ export type ConfigEdit = Readonly<{
 /**
  * How a save ended: saved (the revision it made and the document it applied), changed elsewhere
  * (the config as it now is, for the form's new base), or refused by the server; `config` is then the
- * document of the last attempt, undefined when none was sent.
+ * document of the last attempt, undefined when none was sent, and `base` the one read last, from
+ * which that attempt was made.
  */
 export type EditOutcome =
   | Readonly<{ kind: "saved"; revision: number; config: RawDocument }>
   | Readonly<{ kind: "changed_elsewhere"; current: ConfigBase }>
-  | Readonly<{ kind: "refused"; error: ApiError; config: RawDocument | undefined }>;
+  | Readonly<{
+      kind: "refused";
+      error: ApiError;
+      config: RawDocument | undefined;
+      base: ConfigBase;
+    }>;
 
 export type ConfigPort = Pick<ApiClient, "config" | "apply">;
 
@@ -90,12 +96,12 @@ export async function saveEdit(
     const answer = await client.apply({ config, expectedRevision: from.revision });
     if (answer.ok) return { kind: "saved", revision: answer.value.revision, config };
     if (answer.error.code === "revision_conflict") return "conflict";
-    return { kind: "refused", error: answer.error, config };
+    return { kind: "refused", error: answer.error, config, base: from };
   };
   const first = await attempt(base);
   if (first !== "conflict") return first;
   const read = await client.config();
-  if (!read.ok) return { kind: "refused", error: read.error, config };
+  if (!read.ok) return { kind: "refused", error: read.error, config, base };
   const current: ConfigBase = { revision: read.value.revision, config: read.value.config };
   const untouched = edit.paths.every((path) =>
     sameValue(valueAt(base.config, path), valueAt(current.config, path)),

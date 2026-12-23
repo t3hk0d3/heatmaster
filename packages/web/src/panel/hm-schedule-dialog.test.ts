@@ -107,8 +107,33 @@ async function openFromMenu(action: ScheduleAction, id: string, house: ScheduleH
   };
 }
 
+/** The server refuses, as the core does, a config that `wrong` finds wrong. */
+function refuse(
+  { client }: Awaited<ReturnType<typeof open>>,
+  issue: Readonly<{ path: string; code: string; message: string }>,
+  wrong: (schedules: readonly RawSchedule[]) => boolean,
+): void {
+  const apply = client.apply.getMockImplementation();
+  if (apply === undefined) throw new Error("the server applies configs");
+  client.apply.mockImplementation(async (request) => {
+    const answer = apply(request);
+    const schedules = (request.config?.schedules ?? []) as readonly RawSchedule[];
+    // The answer to an old revision comes first.
+    if (!wrong(schedules) || request.expectedRevision === 3) return answer;
+    return fail("config_invalid", { issues: [issue] });
+  });
+}
+
 const entries = (config: Readonly<Record<string, unknown>>) =>
   config.rooms as Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+type Opening = readonly [
+  action: ScheduleAction,
+  id: string | undefined,
+  house?: ScheduleHouse,
+  name?: string,
+];
+const of = (...opening: Opening): Opening => opening;
 
 describe("hm-schedule-dialog", () => {
   describe("new", () => {
@@ -221,6 +246,28 @@ describe("hm-schedule-dialog", () => {
       });
     });
 
+    describe("With a name of exactly 64 characters", () => {
+      it("saves it", async () => {
+        const { type, confirm, config, at } = await open("new", undefined);
+        await type("é".repeat(64));
+        await confirm();
+        expect(at("dialog")).toBeUndefined();
+        expect(config().schedules).toContainEqual(
+          expect.objectContaining({ name: "é".repeat(64) }),
+        );
+      });
+    });
+
+    describe("With a control character in the name", () => {
+      it("says so and does not save", async () => {
+        const { type, confirm, need, sent } = await open("new", undefined);
+        await type("Gue\u0007sts");
+        await confirm();
+        expect(deepText(need(".field-error"))).toBe(en["panel.schedule_dialog.name_invalid"]);
+        expect(sent()).toBe(0);
+      });
+    });
+
     describe("With no name", () => {
       it("cannot be saved", async () => {
         const { type, button } = await open("new", undefined);
@@ -285,6 +332,77 @@ describe("hm-schedule-dialog", () => {
       });
     });
 
+    describe("With the name taken elsewhere under another id before the confirmation", () => {
+      it("says in words who has the name, and sends it no more", async () => {
+        const dialog = await open("new", undefined);
+        const { type, confirm, need, at, elsewhere, sent, saved } = dialog;
+        const issue = { path: "schedules[4].name", code: "name_duplicate", message: "taken" };
+        refuse(
+          dialog,
+          issue,
+          (schedules) => schedules.filter(({ name }) => name === "Guests").length > 1,
+        );
+        await type("Guests");
+        elsewhere(HOME, WORK, OLD, schedule("visit", "Guests"));
+        await confirm();
+        expect(deepText(need(".field-error"))).toBe("Another schedule is named “Guests”.");
+        expect(at(".error")).toBeUndefined();
+        const before = sent();
+        await confirm();
+        expect(sent()).toBe(before);
+        await type("Friends");
+        await confirm();
+        expect(saved("friends")).toBeDefined();
+        expect(saved("visit")).toBeDefined();
+      });
+    });
+
+    describe("With 64 schedules reached elsewhere before the confirmation", () => {
+      it("says that no more can be added", async () => {
+        const dialog = await open("new", undefined);
+        const { type, confirm, text, at, elsewhere } = dialog;
+        const issue = { path: "schedules", code: "too_many", message: "at most 64" };
+        refuse(dialog, issue, (schedules) => schedules.length > 64);
+        await type("Guests");
+        const more = Array.from({ length: 63 }, (_, i) => schedule(`s${String(i)}`, String(i)));
+        elsewhere(HOME, ...more);
+        await confirm();
+        expect(text()).toContain(en["panel.schedule_dialog.full"]);
+        expect(at("button.confirm")).toBeUndefined();
+      });
+    });
+
+    describe("With an address of a schedule that is not there", () => {
+      it.each([
+        ["another", "Guests", "guests"],
+        ["the same", "Gone", "gone"],
+      ])("opens the page of the new one (%s id)", async (_what, name, id) => {
+        const { app, type, confirm, hash } = await open("new", undefined, {
+          hash: "#/schedules/gone",
+        });
+        expect(maybe(app, ".not-found")).toBeDefined();
+        await type(name);
+        await confirm();
+        expect(hash.get()).toBe(`#/schedules/${id}`);
+        expect(maybe(app, ".not-found")).toBeUndefined();
+        expect(deepText(find(app, "hm-schedule-page", "h2"))).toBe(name);
+        expect(deepActive(document)).toBe(find(app, "hm-schedule-page", "h2"));
+      });
+    });
+
+    describe("With the id of a schedule just deleted, before a state comes", () => {
+      it("opens the page of the new one", async () => {
+        const { app, ask, type, confirm, elsewhere } = await open("new", undefined);
+        elsewhere(HOME, WORK);
+        find(app, "hm-schedule-dialog", "button.close").click();
+        await settled(app);
+        await ask();
+        await type("OLD!");
+        await confirm();
+        expect(deepText(find(app, "hm-schedule-page", "h2"))).toBe("OLD!");
+      });
+    });
+
     describe("With Enter in the name", () => {
       it("saves it", async () => {
         const { app, type, need, saved } = await open("new", undefined);
@@ -315,6 +433,18 @@ describe("hm-schedule-dialog", () => {
       expect(config().rooms).toEqual(rooms);
       expect(hash.get()).toBe("#/schedules");
       expect(notice()).toBe("Saved · copy “Work 2”");
+    });
+
+    describe("With its source deleted elsewhere before the confirmation", () => {
+      it("saves nothing and says that it is gone", async () => {
+        const { type, confirm, text, at, elsewhere, config } = await open("duplicate", "work");
+        await type("Work 2");
+        elsewhere(HOME, OLD);
+        await confirm();
+        expect(config().schedules).toEqual([HOME, OLD]);
+        expect(text()).toContain(en["panel.schedule.gone"]);
+        expect(at("button.confirm")).toBeUndefined();
+      });
     });
   });
 
@@ -615,6 +745,216 @@ describe("hm-schedule-dialog", () => {
         expect(text()).toContain(en["panel.schedule.gone"]);
         expect(at("button.confirm")).toBeUndefined();
       });
+    });
+  });
+
+  describe("a save that found the config changed elsewhere", () => {
+    const told = async (
+      action: ScheduleAction,
+      id: string,
+      change: (dialog: Awaited<ReturnType<typeof open>>) => void,
+      prepare: (dialog: Awaited<ReturnType<typeof open>>) => Promise<void> = () =>
+        Promise.resolve(),
+    ) => {
+      const dialog = await open(action, id, {
+        config: { default_schedule: "home", rooms: {} },
+      });
+      await prepare(dialog);
+      change(dialog);
+      await dialog.confirm();
+      return deepText(dialog.need(".changed-elsewhere"));
+    };
+
+    describe("With something left to confirm", () => {
+      it("says that nothing was saved and asks to check and confirm again", async () => {
+        const text = await told("default", "work", ({ changeElsewhere }) => {
+          changeElsewhere({ rooms: { attic: { schedule: "old" } } });
+        });
+        expect(text).toContain(en["panel.schedule_dialog.changed_elsewhere"]);
+        expect(text).toContain(en["panel.schedule_dialog.check_again"]);
+      });
+    });
+
+    describe("With nothing left to confirm", () => {
+      it.each([
+        ["gone", "delete", () => ({ schedules: [HOME, WORK] })],
+        ["now in use", "delete", () => ({ rooms: { attic: { schedule: "old" } } })],
+        ["already the default", "default", () => ({ default_schedule: "old" })],
+      ] as const)("does not ask to confirm again (%s)", async (_what, action, parts) => {
+        const text = await told(action, "old", ({ changeElsewhere }) => {
+          changeElsewhere(parts());
+        });
+        expect(text).toBe(en["panel.schedule_dialog.changed_elsewhere"]);
+      });
+
+      it("does not ask to confirm again (already that name)", async () => {
+        const text = await told(
+          "rename",
+          "old",
+          ({ elsewhere }) => {
+            elsewhere(HOME, WORK, schedule("old", "Office"));
+          },
+          ({ type }) => type("Office"),
+        );
+        expect(text).toBe(en["panel.schedule_dialog.changed_elsewhere"]);
+      });
+    });
+  });
+
+  describe("its schedule deleted elsewhere while a save is in flight", () => {
+    const deleted = async (answer: Awaited<ReturnType<ApiClient["apply"]>>) => {
+      let give: (result: typeof answer) => void = () => undefined;
+      const dialog = await open("rename", "work");
+      await dialog.type("Office");
+      dialog.client.apply.mockReturnValueOnce(
+        new Promise((resolve) => {
+          give = resolve;
+        }),
+      );
+      await dialog.confirm();
+      dialog.elsewhere(HOME, OLD);
+      await dialog.arrive();
+      give(answer);
+      await settled(dialog.app);
+      return dialog;
+    };
+
+    it("stays open and says that nothing was saved, until it is closed", async () => {
+      const { app, at, need, text, arrive } = await deleted(fail("revision_conflict"));
+      const told = (): void => {
+        expect(text()).toContain(en["panel.schedule_dialog.changed_elsewhere"]);
+        expect(text()).toContain(en["panel.schedule.gone"]);
+        expect(text()).toContain("Rename “Work”");
+      };
+      told();
+      expect(deepActive(document)).toBe(need(".changed-elsewhere"));
+      await arrive();
+      told();
+      need("button.close").click();
+      await settled(app);
+      expect(at("dialog")).toBeUndefined();
+      expect(deepActive(document)).toBeDefined();
+    });
+
+    it("stays open with a refusal", async () => {
+      const { need } = await deleted(fail("network"));
+      expect(deepText(need(".error"))).toBe(en["error.network"]);
+    });
+  });
+
+  describe("a lost connection", () => {
+    const FIRST: ScheduleHouse = { schedules: [], config: {} };
+
+    describe.each([
+      ["default", "work", {}],
+      ["new", undefined, FIRST],
+    ] as const)("With rooms that follow the default moving (%s)", (action, id, house) => {
+      it("cannot be confirmed, says why, and can be once the state is here again", async () => {
+        const dialog = await open(action, id, house);
+        const { app, status, push, button, at, need, names, sent, client } = dialog;
+        const before = await client.state();
+        if (!before.ok) throw new Error("the state is read");
+        if (action === "new") await dialog.type("Everyday");
+        expect(button().disabled).toBe(false);
+        await status("lost");
+        expect(button().disabled).toBe(true);
+        expect(deepText(need(".offline"))).toBe(en["panel.schedule_dialog.offline"]);
+        // The rooms that joined meanwhile come with the first state after it.
+        await status("live");
+        expect(button().disabled).toBe(true);
+        await push({ ...before.value, rooms: [...ROOMS, room("den", "Den")] });
+        expect(button().disabled).toBe(false);
+        expect(at(".offline")).toBeUndefined();
+        expect(names()).toContain("Den");
+        expect(sent()).toBe(0);
+        await dialog.confirm();
+        expect(maybe(app, "hm-schedule-dialog", "dialog")).toBeUndefined();
+      });
+    });
+
+    it("does not let Enter create the house's first schedule", async () => {
+      const { app, type, status, need, sent } = await open("new", undefined, FIRST);
+      await type("Everyday");
+      await status("lost");
+      need("input.name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await settled(app);
+      expect(sent()).toBe(0);
+    });
+
+    it("hands the focus of the disabled button on", async () => {
+      const { status, button, need } = await open("default", "work");
+      button().focus();
+      await status("lost");
+      expect(deepActive(document)).toBe(need("h2"));
+    });
+
+    it("leaves what moves no unnamed room as it is", async () => {
+      const added = await open("new", undefined);
+      await added.type("Guests");
+      await added.status("lost");
+      expect(added.button().disabled).toBe(false);
+      unmountPanels();
+      const assigned = await open("assign", "work");
+      await assigned.toggle("cellar");
+      await assigned.status("lost");
+      expect(assigned.button().disabled).toBe(false);
+      expect(assigned.at(".offline")).toBeUndefined();
+    });
+  });
+
+  describe("the notice while writes are held", () => {
+    const held = async (
+      action: ScheduleAction,
+      id: string | undefined,
+      house: ScheduleHouse = {},
+      name = "",
+    ) => {
+      const dialog = await open(action, id, {
+        ...house,
+        state: { rooms: ROOMS, ...house.state, held: true },
+      });
+      if (name !== "") await dialog.type(name);
+      if (action === "assign") await dialog.toggle("cellar");
+      await dialog.confirm();
+      return dialog.notice();
+    };
+
+    it.each([
+      ["assign", of("assign", "work")],
+      ["default", of("default", "work")],
+      ["the first new", of("new", undefined, { schedules: [], config: {} }, "Everyday")],
+    ] as const)("says that nothing was sent yet when a room moved (%s)", async (_what, args) => {
+      expect(await held(...args)).toContain(en["panel.saved.unsent"]);
+    });
+
+    it.each([
+      ["another new", of("new", undefined, {}, "Guests")],
+      [
+        "default that no room follows",
+        of("default", "work", { state: { rooms: [room("cellar", "Cellar")] } }),
+      ],
+    ] as const)("does not say it when none did (%s)", async (_what, args) => {
+      const notice = await held(...args);
+      expect(notice).toContain("Saved");
+      expect(notice).not.toContain(en["panel.saved.unsent"]);
+    });
+  });
+
+  describe("Escape", () => {
+    it("closes it and saves nothing", async () => {
+      const { app, type, need, at, sent } = await open("rename", "work");
+      await type("Office");
+      need("input.name").dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+      await settled(app);
+      expect(at("dialog")).toBeUndefined();
+      expect(sent()).toBe(0);
     });
   });
 

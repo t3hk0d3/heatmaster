@@ -6,6 +6,7 @@ import {
   isFull,
   movedByDefault,
   movedRooms,
+  movesFollowers,
   nameIn,
   nameProblem,
   plannedAction,
@@ -135,6 +136,15 @@ describe("schedule-action", () => {
     });
   });
 
+  describe("movesFollowers", () => {
+    it("is true for Make default and for the house's first schedule only", () => {
+      expect(movesFollowers(HOUSE, "default")).toBe(true);
+      expect(movesFollowers({}, "new")).toBe(true);
+      expect(movesFollowers(HOUSE, "new")).toBe(false);
+      expect(movesFollowers(HOUSE, "assign")).toBe(false);
+    });
+  });
+
   describe("plannedAction", () => {
     describe("new", () => {
       it("adds it under a free id and leaves the default as it is", () => {
@@ -158,6 +168,24 @@ describe("schedule-action", () => {
       it("adds a copy under a free id", () => {
         const { id, after } = planned({ action: "duplicate", scheduleId: "work", name: "Two" });
         expect(scheduleIn(after, id)).toEqual({ ...schedule("work", "Work"), id, name: "Two" });
+      });
+    });
+
+    describe("With nothing to confirm", () => {
+      it.each([
+        ["a 65th schedule", many(64), { name: "Guests" }],
+        ["a copy of one that is gone", HOUSE, { action: "duplicate", scheduleId: "x", name: "X" }],
+        [
+          "a new name for one that is gone",
+          HOUSE,
+          { action: "rename", scheduleId: "x", name: "X" },
+        ],
+        ["the default made the default", HOUSE, { action: "default", scheduleId: "home" }],
+        ["one that is gone made the default", HOUSE, { action: "default", scheduleId: "x" }],
+        ["one in use deleted", HOUSE, { action: "delete", scheduleId: "old" }],
+        ["one that is gone deleted", HOUSE, { action: "delete", scheduleId: "x" }],
+      ] as const)("plans nothing (%s)", (_what, config, over) => {
+        expect(plannedAction(config, draft(over), ROOMS)).toBeUndefined();
       });
     });
 

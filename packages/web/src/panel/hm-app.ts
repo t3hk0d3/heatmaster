@@ -200,6 +200,10 @@ export class HmApp extends LitElement {
   private created: Readonly<{ schedule: ScheduleView; revision: number }> | undefined = undefined;
   /** The last state `withCreated` added it to, and the result. */
   private filled: Readonly<{ from: StateView; state: StateView }> | undefined = undefined;
+  /** The schedule dialog whose last save was refused or found the config changed elsewhere. */
+  private unsaved: OpenDialog | undefined = undefined;
+  /** The state from before the connection was lost, until the first one after it. */
+  private stale: StateView | undefined = undefined;
   /** The address of the shown route. */
   private address = "";
   /** The saved notice shown now; a new object for each action. */
@@ -315,7 +319,7 @@ export class HmApp extends LitElement {
       const store = this.panel?.store;
       const outcome: Promise<EditOutcome> =
         store === undefined
-          ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR, config: undefined })
+          ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR, config: undefined, base })
           : store.saveConfig(key, base, edit);
       void outcome.then((answer) => {
         if (inDialog) this.dialogBusy = false;
@@ -325,6 +329,7 @@ export class HmApp extends LitElement {
         if (answer.kind !== "saved") this.clearSaved();
         else if (roomId !== undefined) this.announce({ kind: "room_setup", roomId });
         else if (scheduleId !== undefined) this.announce({ kind: "schedule", scheduleId });
+        if (inDialog && answer.kind !== "saved") this.unsaved = this.dialog;
         if (inDialog) this.closeOrphans();
       });
     });
@@ -357,11 +362,11 @@ export class HmApp extends LitElement {
       this.openDialog({ kind: "schedule_action", ...event.detail });
     });
     this.addEventListener("hm-schedule-done", (event) => {
-      const { action, schedule, revision } = event.detail;
+      const { action, schedule, revision, moved } = event.detail;
       this.dialog = undefined;
-      this.announce({ kind: "schedule_action", action, name: schedule.name });
+      this.announce({ kind: "schedule_action", action, name: schedule.name, moved });
       // Who went elsewhere meanwhile stays there.
-      if (action === "new" && this.route.tab === "schedules") this.openCreated(schedule, revision);
+      if (action === "new" && this.onScheduleList()) this.openCreated(schedule, revision);
     });
     this.addEventListener("hm-close-dialog", () => {
       if (!this.dialogBusy) this.dialog = undefined;
@@ -417,7 +422,7 @@ export class HmApp extends LitElement {
   /**
    * Closes the quick change, Add valve and a schedule's dialog once the state no longer holds their
    * room or schedule: kept, they would open by themselves when it returns. One with a call in flight
-   * waits for the answer.
+   * waits for the answer; a schedule's stays to say that it was not saved.
    */
   private closeOrphans(): void {
     const state = this.snapshot?.state;
@@ -431,6 +436,7 @@ export class HmApp extends LitElement {
     if (dialog === undefined || this.dialogBusy) return;
     if (dialog.kind === "add_valve" && gone(dialog.roomId)) this.dialog = undefined;
     if (dialog.kind !== "schedule_action" || dialog.scheduleId === undefined) return;
+    if (dialog === this.unsaved) return;
     if (!schedules.some(({ id }) => id === dialog.scheduleId)) this.dialog = undefined;
   }
 
@@ -459,10 +465,18 @@ export class HmApp extends LitElement {
       return snapshot;
     }
     if (this.filled?.from !== state) {
-      const schedules = [...state.schedules, created.schedule];
+      // It may still hold a deleted one whose id the new one has.
+      const others = state.schedules.filter(({ id }) => id !== created.schedule.id);
+      const schedules = [...others, created.schedule];
       this.filled = { from: state, state: { ...state, schedules } };
     }
     return { ...snapshot, state: this.filled.state };
+  }
+
+  /** Whether the Schedules tab shows its list, also under the address of one that is not there. */
+  private onScheduleList(): boolean {
+    const { tab } = this.route;
+    return tab === "schedules" || (tab === "schedule" && this.routeGone(this.snapshot?.state));
   }
 
   /** Whether the state no longer holds the room or schedule of the open page. */
@@ -478,6 +492,8 @@ export class HmApp extends LitElement {
    * page goes and its draft with it, which nobody was asked about: the note then says so.
    */
   private follow(latest: PanelSnapshot): void {
+    if (latest.status === "lost") this.stale = latest.state;
+    else if (latest.state !== this.stale) this.stale = undefined;
     const snapshot = this.withCreated(latest);
     const wasGone = this.routeGone(this.snapshot?.state);
     this.snapshot = snapshot;
@@ -755,6 +771,7 @@ export class HmApp extends LitElement {
         .state=${state}
         .error=${snapshot.errors.get("schedule_action")}
         .busy=${this.dialogBusy}
+        .offline=${this.stale !== undefined}
         .language=${snapshot.language}
       ></hm-schedule-dialog>`;
   }
