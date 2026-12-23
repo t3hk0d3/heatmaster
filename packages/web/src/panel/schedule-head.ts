@@ -90,7 +90,7 @@ function ownPresets(
   });
 }
 
-/** `sync`: undefined while the state cannot tell of the schedule as it was saved last (S10). */
+/** `sync`: the valves to count; undefined after a save, which counts them itself (S10). */
 export function scheduleHead(
   { id, name, document }: ScheduleView,
   form: ScheduleForm,

@@ -222,8 +222,11 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - What is said to be in force, or marked so, is read from the saved schedule and the state, never
   from a draft (`schedule-now.ts`); that a week applies is not that the valves have it, so the page
   counts the valves beside it. A page opens on the week in force and then stays where the person is.
-- On a touch screen only what is selected can be dragged, and it alone has `touch-action: none`: the
-  browser reads that when the finger lands. A swipe from anywhere else scrolls, and a tap selects.
+- On a touch screen only what the person chose can be dragged, by a tap, by going to it or with a
+  control, and it alone has `touch-action: none`: the browser reads that when the finger lands. A
+  swipe from anywhere else scrolls, and a tap selects. What is selected by itself is not chosen: on
+  opening, with other days or another week, in place of a deleted point (`unasked`), or after the
+  week changed elsewhere.
 - A text says only what the state view holds. What the room or house is doing comes from
   `room-line.ts` and `sending.ts`; an unknown value is left out, never guessed.
 - `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:

@@ -4,6 +4,7 @@ import type { PropertyValues, SVGTemplateResult, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
+import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { curvePath, dragged, nearest, placeOf, pointAt, scaleFor, snap, stepped } from "./plot.ts";
 import type { Place, PlotPoint, Scale } from "./plot.ts";
@@ -81,9 +82,10 @@ const scrolls = ({ pointerType }: PointerEvent): boolean =>
  * The chosen block of a week as a curve (S13), with a handle for each point. A handle is dragged
  * with the pointer or moved with the arrow keys; free space takes a tap for a new point.
  *
- * A finger drags only the selected point, and a tap selects one: a swipe that begins on any other
- * scrolls the page. The browser decides which of both it is when the finger lands, by the
- * `touch-action` of the handle under it, so that handle and no nearer one is what is dragged.
+ * A finger drags only the selected point, and only once the person chose it (`chosen`), as with a
+ * tap: a swipe that begins on any other scrolls the page. The browser decides which of both it is
+ * when the finger lands, by the `touch-action` of the handle under it, so that handle and no nearer
+ * one is what is dragged.
  *
  * A dragged point lives here until it is released: `hm-typing-text` tells that there is one, so the
  * page holds the week under it, and `hm-move-point` its place on release. Escape, a cancelled
@@ -96,6 +98,7 @@ export class HmWeekPlot extends LitElement {
     presets: { attribute: false },
     block: { attribute: false },
     point: { attribute: false },
+    chosen: { attribute: false },
     locked: { attribute: false },
     language: { attribute: false },
     resets: { attribute: false },
@@ -187,7 +190,7 @@ export class HmWeekPlot extends LitElement {
         cursor: grab;
       }
       /* Only this one keeps a finger from scrolling the page. */
-      .handle.free.selected {
+      .handle.free.chosen {
         touch-action: none;
       }
       .handle.dragged {
@@ -249,6 +252,7 @@ export class HmWeekPlot extends LitElement {
   declare presets: Presets | undefined;
   declare block: number;
   declare point: number;
+  declare chosen: boolean;
   declare locked: boolean;
   declare language: Language;
   declare resets: number;
@@ -256,6 +260,8 @@ export class HmWeekPlot extends LitElement {
   /** Why the last tap added no point. */
   declare refused: Refusal | undefined;
   private press: Press | undefined = undefined;
+  /** The handle that got the focus without the person going there. */
+  private given: EventTarget | undefined = undefined;
 
   constructor() {
     super();
@@ -263,6 +269,7 @@ export class HmWeekPlot extends LitElement {
     this.presets = undefined;
     this.block = 0;
     this.point = 0;
+    this.chosen = false;
     this.locked = true;
     this.language = "en";
     this.resets = 0;
@@ -298,6 +305,7 @@ export class HmWeekPlot extends LitElement {
   async focusHandle(point: number): Promise<boolean> {
     await this.updateComplete;
     const handle = this.handle(point);
+    this.given = handle ?? undefined;
     handle?.focus();
     return handle !== null;
   }
@@ -331,8 +339,22 @@ export class HmWeekPlot extends LitElement {
   }
 
   private select(point: number): void {
-    if (point !== this.point) emit(this, "hm-select-point", { block: this.block, point });
+    if (point === this.point && this.chosen) return;
+    emit(this, "hm-select-point", { block: this.block, point });
   }
+
+  /** A focus that `focusHandle` or the window's return gives chooses no point. */
+  private onFocus(target: EventTarget | null, point: number): void {
+    if (target === this.given) return;
+    this.given = undefined;
+    this.select(point);
+  }
+
+  private readonly onBlur = ({ target }: Event): void => {
+    // With the window the focus stays where it is; else the person went away from it.
+    if (deepActive(this.ownerDocument) === target) this.given = target;
+    else if (target === this.given) this.given = undefined;
+  };
 
   private readonly onPress = (event: PointerEvent): void => {
     const points = this.weekPoints;
@@ -354,7 +376,7 @@ export class HmWeekPlot extends LitElement {
       : undefined;
     const drags = !scrolls(event)
       ? point
-      : handle?.matches(".selected") === true
+      : handle?.matches(".chosen") === true
         ? this.point
         : undefined;
     this.press = { pointer: event.pointerId, point, drags, x, y, place };
@@ -504,6 +526,7 @@ export class HmWeekPlot extends LitElement {
         "handle",
         ...(this.locked ? [] : ["free"]),
         ...(point === this.point ? ["selected"] : []),
+        ...(point === this.point && this.chosen ? ["chosen"] : []),
         ...(point === this.drag?.point ? ["dragged"] : []),
       ];
       return html`<div
@@ -518,9 +541,10 @@ export class HmWeekPlot extends LitElement {
         aria-valuenow=${at.celsius}
         aria-valuetext=${this.placeText(at, t)}
         aria-disabled=${this.locked ? "true" : "false"}
-        @focus=${() => {
-          this.select(point);
+        @focus=${({ target }: Event) => {
+          this.onFocus(target, point);
         }}
+        @blur=${this.onBlur}
         @keydown=${(event: KeyboardEvent) => {
           this.onKey(event, point);
         }}

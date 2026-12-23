@@ -163,9 +163,9 @@ describe("week", () => {
     });
 
     describe("Without a separator, or a full hour alone (m3)", () => {
-      it("takes 0600, 600 and 23 as 06:00, 06:00 and 23:00", () => {
+      it("takes 0600, 600 and 23 as 06:00, 06:00 and 23:00, and an hour only with two digits", () => {
         expect(["0600", "600", "23"].map(typedMinute)).toEqual([360, 360, 1380]);
-        expect(["7", " 2330 ", "0"].map(typedMinute)).toEqual([420, 1410, 0]);
+        expect(["07", " 2330 ", "00"].map(typedMinute)).toEqual([420, 1410, 0]);
       });
     });
 
@@ -173,6 +173,9 @@ describe("week", () => {
       it("is undefined", () => {
         const texts = [
           "",
+          "1",
+          "7",
+          "0",
           "7:5",
           "24",
           "24:00",

@@ -392,7 +392,7 @@ describe("hm-week-presets", () => {
         const { element, weeks, selected, click } = await mount({ point: 2 });
         await click("button.delete");
         expect(weeks).toEqual([removePoint(WEEK, 0, 2)]);
-        expect(selected).toEqual([{ block: 0, point: 1 }]);
+        expect(selected).toEqual([{ block: 0, point: 1, unasked: true }]);
         expect(deepActive(document)).toBe(find(element, slot(0, 1)));
       });
     });

@@ -63,7 +63,7 @@ describe("hm-days-dialog", () => {
         await press("mon");
         apply().click();
         expect(weeks).toEqual([splitDays(WEEK, 0, ["mon"])]);
-        expect(selected).toEqual([{ block: 0, point: 1 }]);
+        expect(selected).toEqual([{ block: 0, point: 1, unasked: true }]);
         expect(closed()).toBe(1);
       });
     });
@@ -84,7 +84,7 @@ describe("hm-days-dialog", () => {
       await settled(element);
       apply().click();
       expect(weeks).toEqual([splitDays(week, 1, ["fri"])]);
-      expect(selected).toEqual([{ block: 2, point: 1 }]);
+      expect(selected).toEqual([{ block: 2, point: 1, unasked: true }]);
     });
   });
 
@@ -106,7 +106,7 @@ describe("hm-days-dialog", () => {
         const { selected, apply, press } = await mount({ mode: "copy", block: 1, point: 0 });
         await press("mon");
         apply().click();
-        expect(selected).toEqual([{ block: 0, point: 0 }]);
+        expect(selected).toEqual([{ block: 0, point: 0, unasked: true }]);
       });
     });
   });

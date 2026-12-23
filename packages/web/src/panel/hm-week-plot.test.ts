@@ -60,6 +60,7 @@ async function mount(over: Partial<Element> = {}) {
   element.addEventListener("hm-select-point", ({ detail }) => {
     selected.push(detail);
     element.point = detail.point;
+    element.chosen = detail.unasked !== true;
   });
   document.body.append(element);
   await settled(element);
@@ -365,9 +366,52 @@ describe("hm-week-plot", () => {
     });
   });
 
+  describe("A touch that starts on a selected point that nobody chose", () => {
+    it("scrolls the page and changes nothing; a tap chooses it", async () => {
+      const { by, captured, selected, moved, handle, ...on } = await mount();
+      by("touch");
+      expect(getComputedStyle(handle(0)).touchAction).not.toBe("none");
+      await on.press(0, [0, 120]);
+      await on.move([0, 60]);
+      await on.release([0, 60]);
+      expect([captured, selected, moved]).toEqual([[], [], []]);
+      await on.press(0, [0, 120]);
+      await on.release([0, 120]);
+      expect(selected).toEqual([{ block: 0, point: 0 }]);
+      expect(getComputedStyle(handle(0)).touchAction).toBe("none");
+    });
+
+    it("the focus that the editor gives it does not choose it, nor does the window's return", async () => {
+      const { element, selected, handle } = await mount({ point: 1 });
+      await element.focusHandle(1);
+      expect(deepActive(document)).toBe(handle(1));
+      handle(1).dispatchEvent(new FocusEvent("focus"));
+      expect(selected).toEqual([]);
+      handle(2).focus();
+      expect(selected).toEqual([{ block: 0, point: 2 }]);
+      element.chosen = false;
+      handle(2).dispatchEvent(new FocusEvent("blur"));
+      handle(2).dispatchEvent(new FocusEvent("focus"));
+      expect(selected).toHaveLength(1);
+    });
+  });
+
+  describe("A point that got the focus back from elsewhere", () => {
+    it("is chosen once the person returns to it", async () => {
+      const { element, selected, handle } = await mount({ point: 1 });
+      const other = document.createElement("button");
+      document.body.append(other);
+      await element.focusHandle(1);
+      other.focus();
+      expect(selected).toEqual([]);
+      handle(1).focus();
+      expect(selected).toEqual([{ block: 0, point: 1 }]);
+    });
+  });
+
   describe("A touch drag of the selected point", () => {
     it("moves it", async () => {
-      const { by, captured, moved, press, move, release } = await mount({ point: 1 });
+      const { by, captured, moved, press, move, release } = await mount({ point: 1, chosen: true });
       by("touch");
       await press(1, [420, 60]);
       expect(captured).toEqual([1]);
@@ -377,7 +421,11 @@ describe("hm-week-plot", () => {
     });
 
     describe("With another point nearer the finger", () => {
-      const close = { week: day({ "00:00": 17, "07:00": 17, "07:15": 17 }), point: 1 };
+      const close = {
+        week: day({ "00:00": 17, "07:00": 17, "07:15": 17 }),
+        point: 1,
+        chosen: true,
+      };
       it("still moves the selected one", async () => {
         const { by, moved, press, move, release } = await mount(close);
         by("touch");

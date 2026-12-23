@@ -54,6 +54,7 @@ async function mount(over: Partial<Element> = {}) {
     selected.push(detail);
     element.block = detail.block;
     element.point = detail.point;
+    element.chosen = detail.unasked !== true;
   });
   element.addEventListener("hm-typing-text", ({ detail }) => typing.push(detail.typing));
   element.addEventListener("hm-invalid-text", ({ detail }) => reasons.push(detail.reason));
@@ -190,7 +191,7 @@ describe("hm-week-advanced", () => {
       const { element, selected, click } = await mount({ point: 2 });
       expect(findAll(element, ".blocks button").map(deepText)).toEqual(["Mon–Fri", "Sat–Sun"]);
       await click('.blocks button[data-block="1"]');
-      expect(selected).toEqual([{ block: 1, point: 0 }]);
+      expect(selected).toEqual([{ block: 1, point: 0, unasked: true }]);
       expect(findAll(element, "tbody tr")).toHaveLength(2);
       expect(find(element, '.blocks [data-block="1"]').getAttribute("aria-pressed")).toBe("true");
     });
@@ -418,7 +419,7 @@ describe("hm-week-advanced", () => {
         const { element, weeks, selected, row, click } = await mount({ point: 2 });
         await click(`${row(2)} button.delete`);
         expect(weeks).toEqual([removePoint(WEEK, 0, 2)]);
-        expect(selected).toEqual([{ block: 0, point: 1 }]);
+        expect(selected).toEqual([{ block: 0, point: 1, unasked: true }]);
         expect(deepActive(document)).toBe(find(element, `${row(1)} button.delete`));
         await click(`${row(1)} button.delete`);
         expect(deepActive(document)).toBe(find(element, `${row(0)} select.snap`));
@@ -447,6 +448,15 @@ describe("hm-week-advanced", () => {
   });
 
   describe("typing", () => {
+    describe("With one digit left of a time", () => {
+      it("says why it is refused, and does not take it for a full hour", async () => {
+        const { element, weeks, type } = await mount({ point: 1 });
+        await type("time-1", "1");
+        expect(weeks).toEqual([]);
+        expect(deepText(find(element, ".field-error"))).toBe(en["panel.slot.not_time"]);
+      });
+    });
+
     describe("With 20,5", () => {
       it("sets 20.5", async () => {
         const { weeks, type, input } = await mount();
@@ -568,7 +578,7 @@ describe("hm-week-advanced", () => {
       await click('.blocks button[data-block="1"]');
       handle(1).focus();
       expect(selected).toEqual([
-        { block: 1, point: 0 },
+        { block: 1, point: 0, unasked: true },
         { block: 1, point: 1 },
       ]);
       expect(weeks).toEqual([]);

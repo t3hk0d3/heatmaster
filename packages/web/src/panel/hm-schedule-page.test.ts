@@ -244,6 +244,44 @@ describe("hm-schedule-page", () => {
       );
     });
 
+    describe("After an admin's own save, with valves not up to date yet", () => {
+      it("counts the valves once, beside the save", async () => {
+        const { page, click, choose, arrive } = await open({
+          state: {
+            rooms: [roomView({ scheduleId: "work", valveIds: ["a"] })],
+            valves: [valveView({ valveId: "a", sync: "pending" })],
+          },
+        });
+        const counts = () => deepText(page()).split("Valves up to date").length - 1;
+        expect(counts()).toBe(1);
+        await click(seasonButton("winter"));
+        await choose("select.season", "off");
+        await click(".bar .save");
+        await arrive();
+        expect(deepText(find(page(), ".after-save"))).toContain("Valves up to date: 0 of 1");
+        expect(maybe(page(), ".behind")).toBeUndefined();
+        expect(counts()).toBe(1);
+        await choose("select.season", "default");
+        expect(deepText(find(page(), ".behind"))).toBe("Valves up to date: 0 of 1");
+        expect(counts()).toBe(1);
+      });
+    });
+
+    describe("With a season that is unknown when the page opens", () => {
+      it("keeps the week shown and marks the one in force once the season is known", async () => {
+        const { page, arrive } = await open({
+          schedules: [OWN_WINTER],
+          state: { season: undefined } as never,
+        });
+        expect(pressed(page(), seasonButton("default"))).toBe("true");
+        expect(marked(page())).toEqual([]);
+        await arrive({ season: seasonView({ season: "winter" }) });
+        expect(pressed(page(), seasonButton("default"))).toBe("true");
+        expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        expect(marked(page())).toEqual(["winter"]);
+      });
+    });
+
     describe("With every valve up to date", () => {
       it("says nothing about valves", async () => {
         const { page } = await open();
@@ -877,6 +915,146 @@ describe("hm-schedule-page", () => {
         else await click(seasonButton("winter"));
         expect(maybe(page(), ".bar")).toBeUndefined();
         expect(page().typing).toBe(false);
+      });
+    });
+
+    describe("With a finger on the curve (T11e)", () => {
+      /** Swipes from a point's handle; `drags`: the point went along, else the page scrolls. */
+      const swipe = async (page: HTMLElement, point: number) => {
+        const area = plot(page);
+        area.getBoundingClientRect = () => new DOMRect(0, 0, 1440, 160);
+        const handle = find(page, EDITOR, "hm-week-plot", `.handle[data-point="${String(point)}"]`);
+        const free = getComputedStyle(handle).touchAction !== "none";
+        const x =
+          shownWeek(page)?.[(page as HTMLElementTagNameMap["hm-schedule-page"]).editor?.block ?? 0]
+            ?.points[point]?.minute ?? 0;
+        const before = shownWeek(page);
+        const send = async (type: string, on: HTMLElement, y: number) => {
+          on.dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: 1,
+              pointerType: "touch",
+              isPrimary: true,
+              clientX: x,
+              clientY: y,
+              bubbles: true,
+              composed: true,
+            }),
+          );
+          await settled(page);
+        };
+        await send("pointerdown", handle, 100);
+        await send("pointermove", area, 60);
+        await send("pointerup", area, 60);
+        const drags = shownWeek(page) !== before;
+        // The browser scrolls exactly when nothing is dragged.
+        expect(free).toBe(!drags);
+        return drags;
+      };
+      const selectedPoint = (page: HTMLElement): number =>
+        (page as HTMLElementTagNameMap["hm-schedule-page"]).editor?.point ?? -1;
+      const tap = async (page: HTMLElement, point: number) => {
+        const handle = find(page, EDITOR, "hm-week-plot", `.handle[data-point="${String(point)}"]`);
+        handle.focus();
+        await settled(page);
+      };
+
+      it("a swipe on 00:00 of a freshly opened page scrolls and changes nothing", async () => {
+        const { page } = await open({ schedules: [FREE] });
+        expect(selectedPoint(page())).toBe(0);
+        expect(await swipe(page(), 0)).toBe(false);
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+
+      describe("With a selection that the page made", () => {
+        const SPLIT: RawSchedule = {
+          ...WORK,
+          week: [
+            { days: "weekdays", temperature: { "00:00": "eco", "07:00": "comfort" } },
+            { days: "weekend", temperature: { "00:00": "eco", "09:00": "comfort" } },
+          ],
+          seasons: { winter: COLD },
+        };
+        type Panel = Awaited<ReturnType<typeof open>>;
+        const steps: readonly (readonly [string, (panel: Panel) => Promise<void>])[] = [
+          ["another week", ({ click }) => click(seasonButton("winter"))],
+          ["other days", ({ click }) => click(EDITOR, 'button[data-block="1"]')],
+          [
+            "a deleted point",
+            async ({ page, click }) => {
+              await tap(page(), 1);
+              await click(EDITOR, 'tr[data-point="1"] button.delete');
+            },
+          ],
+          [
+            "a point deleted on the curve",
+            async ({ page }) => {
+              await tap(page(), 1);
+              find(page(), EDITOR, "hm-week-plot", '.handle[data-point="1"]').dispatchEvent(
+                new KeyboardEvent("keydown", { key: "Delete", bubbles: true, composed: true }),
+              );
+              await settled(page());
+            },
+          ],
+          [
+            "the week changed elsewhere",
+            async ({ elsewhere, arrive }) => {
+              elsewhere({ ...SPLIT, week: EARLY });
+              await arrive();
+            },
+          ],
+          [
+            "a point fewer elsewhere",
+            async ({ elsewhere, arrive }) => {
+              elsewhere({ ...SPLIT, week: MILD });
+              await arrive();
+            },
+          ],
+          [
+            "Discard",
+            async ({ page, click }) => {
+              await tap(page(), 1);
+              expect(await swipe(page(), 1)).toBe(true);
+              await click(".bar .discard");
+            },
+          ],
+        ];
+        it.each(steps)("a swipe on it scrolls: %s", async (_how, step) => {
+          const panel = await openAdvanced({ schedules: [SPLIT] });
+          await panel.click(seasonButton("default"));
+          await tap(panel.page(), 1);
+          await step(panel);
+          expect(await swipe(panel.page(), selectedPoint(panel.page()))).toBe(false);
+        });
+      });
+
+      describe("With a point that the person chose", () => {
+        it("a swipe moves it, and it stays chosen after that and after Save", async () => {
+          const { page, click } = await openAdvanced();
+          await tap(page(), 1);
+          expect(await swipe(page(), 1)).toBe(true);
+          expect(await swipe(page(), 1)).toBe(true);
+          await click(".bar .save");
+          expect(await swipe(page(), 1)).toBe(true);
+        });
+
+        it("chosen in the table, with Add point, as a slot or with Edit in Advanced", async () => {
+          const table = await openAdvanced();
+          field(table.page(), "degrees-0").focus();
+          await settled(table.page());
+          expect(await swipe(table.page(), 0)).toBe(true);
+          await table.click(EDITOR, "button.add");
+          expect(await swipe(table.page(), selectedPoint(table.page()))).toBe(true);
+          unmountPanels();
+          const slot = await open();
+          await slot.click("hm-week-presets", '.slot[data-point="1"]');
+          await slot.click('button[data-view="advanced"]');
+          expect(await swipe(slot.page(), 1)).toBe(true);
+          unmountPanels();
+          const edit = await open({ schedules: [FREE] });
+          await edit.report("hm-show-advanced", { block: 0, point: 1 });
+          expect(await swipe(edit.page(), 1)).toBe(true);
+        });
       });
     });
 

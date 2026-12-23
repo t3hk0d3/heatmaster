@@ -7,6 +7,7 @@ import { PRESET_NAMES, offeredPresets } from "./config-form.ts";
 import "./hm-week-plot.ts";
 import type { HmWeekPlot } from "./hm-week-plot.ts";
 import { DELETE_ICON } from "./icons.ts";
+import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
 import { snap } from "./plot.ts";
@@ -68,6 +69,7 @@ export class HmWeekAdvanced extends LitElement {
     presets: { attribute: false },
     block: { attribute: false },
     point: { attribute: false },
+    chosen: { attribute: false },
     locked: { attribute: false },
     language: { attribute: false },
     resets: { attribute: false },
@@ -177,12 +179,15 @@ export class HmWeekAdvanced extends LitElement {
   declare presets: Presets | undefined;
   declare block: number;
   declare point: number;
+  declare chosen: boolean;
   declare locked: boolean;
   declare language: Language;
   declare resets: number;
   private readonly typed = new TypedTexts<PointField>(this, FIELDS);
   /** Moves the focus once the week with a point more or less is shown. */
   private focusNext: (() => void) | undefined = undefined;
+  /** The control of a row that got the focus without the person going there. */
+  private given: EventTarget | undefined = undefined;
 
   constructor() {
     super();
@@ -190,6 +195,7 @@ export class HmWeekAdvanced extends LitElement {
     this.presets = undefined;
     this.block = 0;
     this.point = 0;
+    this.chosen = false;
     this.locked = true;
     this.language = "en";
     this.resets = 0;
@@ -234,8 +240,22 @@ export class HmWeekAdvanced extends LitElement {
   }
 
   private select(to: PanelEvents["hm-select-point"]): void {
-    if (to.block !== this.block || to.point !== this.point) emit(this, "hm-select-point", to);
+    const same = to.block === this.block && to.point === this.point;
+    if (!same || (to.unasked !== true && !this.chosen)) emit(this, "hm-select-point", to);
   }
+
+  /** A focus that the editor or the window's return gives chooses no point. */
+  private onRowFocus(target: EventTarget | null, point: number): void {
+    if (target === this.given) return;
+    this.given = undefined;
+    this.select({ block: this.block, point });
+  }
+
+  private readonly onRowBlur = ({ target }: Event): void => {
+    // With the window the focus stays where it is; else the person went away from it.
+    if (deepActive(this.ownerDocument) === target) this.given = target;
+    else if (target === this.given) this.given = undefined;
+  };
 
   /** The drag is part of what this editor holds back from the page. */
   private readonly onDrag = (event: CustomEvent<PanelEvents["hm-typing-text"]>): void => {
@@ -314,13 +334,16 @@ export class HmWeekAdvanced extends LitElement {
       focus(point - 1);
     };
     this.edit(removePoint(this.week, this.block, point));
-    this.select({ block: this.block, point: point - 1 });
+    this.select({ block: this.block, point: point - 1, unasked: true });
   }
 
   /** Focuses the point on the curve; in the table while there is no curve. */
   private focusHandle(point: number): void {
     void this.plot?.focusHandle(point).then((focused) => {
-      if (!focused) this.rowOf(point)?.querySelector("select")?.focus();
+      if (focused) return;
+      const control = this.rowOf(point)?.querySelector("select");
+      this.given = control ?? undefined;
+      control?.focus();
     });
   }
 
@@ -333,6 +356,7 @@ export class HmWeekAdvanced extends LitElement {
     // The first point has no Delete.
     const control =
       row?.querySelector<HTMLElement>("button.delete") ?? row?.querySelector("select");
+    this.given = control ?? undefined;
     control?.focus({ preventScroll: true });
   };
 
@@ -358,7 +382,7 @@ export class HmWeekAdvanced extends LitElement {
             data-block=${block}
             aria-pressed=${block === this.block ? "true" : "false"}
             @click=${() => {
-              if (block !== this.block) this.select({ block, point: 0 });
+              if (block !== this.block) this.select({ block, point: 0, unasked: true });
             }}
           >
             ${daysText(days, this.language)}
@@ -396,9 +420,10 @@ export class HmWeekAdvanced extends LitElement {
     return html`<tr
       data-point=${point}
       aria-current=${point === this.point ? "true" : nothing}
-      @focusin=${() => {
-        this.select({ block: this.block, point });
+      @focusin=${({ target }: Event) => {
+        this.onRowFocus(target, point);
       }}
+      @focusout=${this.onRowBlur}
     >
       <td>
         ${
@@ -477,6 +502,7 @@ export class HmWeekAdvanced extends LitElement {
         .presets=${this.presets}
         .block=${this.block}
         .point=${this.point}
+        .chosen=${this.chosen}
         .locked=${this.locked}
         .language=${this.language}
         .resets=${this.resets}

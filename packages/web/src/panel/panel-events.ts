@@ -40,6 +40,8 @@ export type WeekEditorProperties = Readonly<{
   /** The selected block and its selected point, by index. */
   block: number;
   point: number;
+  /** The person chose that point; false for one selected in place of another. For Advanced (T11e). */
+  chosen: boolean;
   locked: boolean;
   language: Language;
   resets: number;
@@ -156,7 +158,8 @@ export interface PanelEvents {
   "hm-edit-schedule": Readonly<{ fields: Partial<ScheduleForm>; typing: boolean }>;
   /** A week editor changed the week (handled by `hm-schedule-page`, as the next four). */
   "hm-edit-week": Readonly<{ week: DraftWeek }>;
-  "hm-select-point": Readonly<{ block: number; point: number }>;
+  /** `unasked`: selected with a choice of days or in place of another, not chosen by the person. */
+  "hm-select-point": Readonly<{ block: number; point: number; unasked?: true }>;
   /** Presets asks to edit a point's free temperature, which Advanced does. */
   "hm-show-advanced": Readonly<{ block: number; point: number }>;
   /** Whether the week lacks a text typed in a field, from the first key on, or a dragged point. */

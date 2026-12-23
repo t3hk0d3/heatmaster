@@ -276,7 +276,7 @@ export class HmWeekPresets extends LitElement {
 
   /** The slot before runs on and gets the selection; after the first, the one that takes its place. */
   private deleteSlot(point: number): void {
-    const before = { block: this.block, point: Math.max(0, point - 1) };
+    const before = { block: this.block, point: Math.max(0, point - 1), unasked: true } as const;
     this.typed.clear();
     this.edit(removePoint(this.week, this.block, point));
     this.select(before);

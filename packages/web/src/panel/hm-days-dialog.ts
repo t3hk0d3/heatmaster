@@ -129,7 +129,7 @@ export class HmDaysDialog extends LitElement {
     if (week === this.week || kept === undefined) return;
     const block = week.findIndex((item) => item.days.includes(kept));
     emit(this, "hm-edit-week", { week });
-    emit(this, "hm-select-point", { block, point: this.point });
+    emit(this, "hm-select-point", { block, point: this.point, unasked: true });
     this.modal.next = this.next;
     this.close();
   };

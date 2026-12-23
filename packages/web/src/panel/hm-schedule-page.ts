@@ -67,7 +67,7 @@ import type { ScheduleSync } from "./schedule-sync.ts";
 import { sendingBlock } from "./sending.ts";
 import { scheduleKey } from "./store.ts";
 import { base } from "./theme.ts";
-import { samePlans } from "./week.ts";
+import { samePlans, sameWeek } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 type View = "presets" | "advanced";
@@ -100,6 +100,7 @@ export class HmSchedulePage extends LitElement {
     weekFor: { state: true },
     block: { state: true },
     point: { state: true },
+    chosen: { state: true },
     invalid: { state: true },
     typing: { state: true },
     resets: { state: true },
@@ -160,6 +161,8 @@ export class HmSchedulePage extends LitElement {
   declare weekFor: WeekFor;
   declare block: number;
   declare point: number;
+  /** The person chose that point; what the page selects itself is not to be dragged by a finger. */
+  declare chosen: boolean;
   /** Why a typed text in the editor is not valid; undefined: there is none. */
   declare invalid: string | undefined;
   /** A field of the editor holds a text that the week does not. */
@@ -169,6 +172,9 @@ export class HmSchedulePage extends LitElement {
   private readonly form: ConfigDraft<ScheduleForm, ScheduleField, Weekday>;
   /** The house mode whose temperature `hm-schedule-house` reports as being typed. */
   private houseTyping: AbsenceMode | undefined = undefined;
+  /** The week shown last, and the last one that the editor made. */
+  private shown: DraftWeek | undefined = undefined;
+  private edited: DraftWeek | undefined = undefined;
   private lastSave: SaveOutcome | undefined = undefined;
   /** Nothing could be sent in any state since the last save. */
   private unsent = false;
@@ -184,6 +190,7 @@ export class HmSchedulePage extends LitElement {
     this.weekFor = "default";
     this.block = 0;
     this.point = 0;
+    this.chosen = false;
     this.invalid = undefined;
     this.typing = false;
     this.resets = 0;
@@ -223,11 +230,12 @@ export class HmSchedulePage extends LitElement {
       this.setWeek(event.detail.week);
     });
     this.addEventListener("hm-select-point", (event) => {
-      this.select(event.detail.block, event.detail.point);
+      const { block, point, unasked } = event.detail;
+      this.select(block, point, unasked !== true);
     });
     this.addEventListener("hm-show-advanced", (event) => {
       this.show("advanced");
-      this.select(event.detail.block, event.detail.point);
+      this.select(event.detail.block, event.detail.point, true);
       // The button that asked goes with its editor.
       void this.updateComplete.then(() => {
         this.renderRoot.querySelector("hm-week-advanced")?.focusPoint();
@@ -255,6 +263,7 @@ export class HmSchedulePage extends LitElement {
       presets: this.state?.presets,
       block: this.block,
       point: this.point,
+      chosen: this.chosen,
       locked: kind !== "week" || this.locked,
       language: this.language,
       resets: this.resets,
@@ -290,6 +299,7 @@ export class HmSchedulePage extends LitElement {
       this.weekFor = "default";
       this.block = 0;
       this.point = 0;
+      this.chosen = false;
       this.clearText();
     }
     const { schedule, state } = this;
@@ -298,9 +308,14 @@ export class HmSchedulePage extends LitElement {
       this.weekFor = weekOfSeason(schedule.document, state);
     }
     const week = this.editor?.week;
+    // The same place in a week that came from elsewhere is not the point that was chosen.
+    const same = week === this.shown || week === this.edited;
+    if (week === undefined || !(same || sameWeek(week, this.shown ?? []))) this.chosen = false;
+    this.shown = week;
     if (week !== undefined) {
       const block = Math.min(this.block, week.length - 1);
-      this.select(block, Math.min(this.point, (week[block]?.points.length ?? 1) - 1));
+      const point = Math.min(this.point, (week[block]?.points.length ?? 1) - 1);
+      if (block !== this.block || point !== this.point) this.select(block, point, false);
     }
     const { outcome } = this.form;
     if (outcome !== this.lastSave) {
@@ -323,7 +338,8 @@ export class HmSchedulePage extends LitElement {
     this.resets += 1;
   }
 
-  private select(block: number, point: number): void {
+  private select(block: number, point: number, chosen: boolean): void {
+    this.chosen = chosen;
     if (block === this.block && point === this.point) return;
     this.block = block;
     this.point = point;
@@ -341,6 +357,7 @@ export class HmSchedulePage extends LitElement {
     this.weekFor = weekFor;
     this.block = 0;
     this.point = 0;
+    this.chosen = false;
     this.clearText();
   }
 
@@ -353,8 +370,10 @@ export class HmSchedulePage extends LitElement {
     // may hold another point. A half-typed text goes then, as when another block is chosen.
     const points = (of: DraftWeek): number => of[block]?.points.length ?? 0;
     if (week.length !== editor.week.length || points(week) < points(editor.week)) {
+      this.chosen = false;
       this.clearText();
     }
+    this.edited = week;
     if (this.weekFor === "default") this.form.edit({ ...form, week });
     else this.setSeason(this.weekFor, { kind: "week", week });
   }
@@ -455,6 +474,7 @@ export class HmSchedulePage extends LitElement {
           .presets=${editor.presets}
           .block=${editor.block}
           .point=${editor.point}
+          .chosen=${editor.chosen}
           .locked=${editor.locked}
           .language=${editor.language}
           .resets=${editor.resets}
@@ -623,7 +643,9 @@ export class HmSchedulePage extends LitElement {
         ? undefined
         : placeScheduleRefusal(schedule.id, this.form.refusedConfig, refusal, t);
     const sync = this.syncIn(state);
-    return html`${scheduleHead(schedule, form, state, sync, !admin, this.language)}
+    // The line after a save counts them too.
+    const headSync = this.form.outcome?.kind === "saved" ? undefined : sync;
+    return html`${scheduleHead(schedule, form, state, headSync, !admin, this.language)}
       ${
         gone
           ? html`<p class="gone note bad" role="alert">
