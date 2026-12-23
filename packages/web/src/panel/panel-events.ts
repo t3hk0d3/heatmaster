@@ -121,6 +121,10 @@ export interface PanelEvents {
    * shows at the bottom stands above it.
    */
   "hm-form-bar": Readonly<{ height: number | undefined }>;
+  /** A form over the config was changed, also by an edit after the first. */
+  "hm-form-edited": Readonly<Record<string, never>>;
+  /** A menu or a dialog opened, which the saved notice must not cover. */
+  "hm-overlay-opened": Readonly<Record<string, never>>;
   /** A picker reads the entities that fit its filter into the store. */
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */
@@ -212,6 +216,8 @@ declare global {
     "hm-save-config": CustomEvent<PanelEvents["hm-save-config"]>;
     "hm-draft-changed": CustomEvent<PanelEvents["hm-draft-changed"]>;
     "hm-form-bar": CustomEvent<PanelEvents["hm-form-bar"]>;
+    "hm-form-edited": CustomEvent<PanelEvents["hm-form-edited"]>;
+    "hm-overlay-opened": CustomEvent<PanelEvents["hm-overlay-opened"]>;
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;

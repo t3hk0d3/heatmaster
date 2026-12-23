@@ -58,6 +58,12 @@ const PART_TITLES: Readonly<Record<ScheduleField | "name", TextKey>> = {
 };
 
 const PARTS = Object.keys(PART_TITLES) as readonly (ScheduleField | "name")[];
+/** The names of the parts in one line, in the page's order. */
+export const partNames = (parts: readonly ScheduleField[], t: Translate): string =>
+  PARTS.filter((part) => part !== "name" && parts.includes(part))
+    .map((part) => t(PART_TITLES[part]))
+    .join(", ");
+
 /** The parts that `hm-schedule-house` has controls for. */
 export const HOUSE_PARTS: readonly (ScheduleField | "name")[] = ["away", "vacation", "child_lock"];
 /** The other parts, which the page shows with the week. */

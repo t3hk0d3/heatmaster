@@ -7,7 +7,7 @@ import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import type { ConfigBase, EditOutcome, RawDocument } from "./config-form.ts";
 import { dialogStyles } from "./hm-add-valve.ts";
-import { Modal, modalStyles, takeLostFocus } from "./modal.ts";
+import { Modal, deepActive, modalStyles, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
@@ -65,7 +65,8 @@ type Body = Readonly<{ content: TemplateResult; offered: boolean }>;
  * revision the dialog knows or not at all: whoever changed something since, that is shown first,
  * with what became of the lost save. What each action saves and which rooms move is in
  * `schedule-action.ts`. A refusal is the store's `schedule_action` error; a saved change is reported
- * with `hm-schedule-done`.
+ * with `hm-schedule-done`. The name field gets the focus once it is there, and rooms that would move
+ * are not dropped by Close or Escape without a question.
  */
 export class HmScheduleDialog extends LitElement {
   static override properties = {
@@ -145,6 +146,11 @@ export class HmScheduleDialog extends LitElement {
       .confirm {
         margin-left: auto;
       }
+      .moving {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
       .confirm.delete {
         background: var(--hm-bg-danger);
         color: var(--hm-text-danger);
@@ -187,6 +193,8 @@ export class HmScheduleDialog extends LitElement {
   /** The id and the document of the last refused save, in which its issues' paths count. */
   private refused: Readonly<{ id: string; config: RawDocument | undefined }> | undefined =
     undefined;
+  /** The config is still to come, and with it the name field, which then gets the focus. */
+  private opening = false;
   /** The schedule's last known name, for when it is gone. */
   private called = "";
 
@@ -229,6 +237,7 @@ export class HmScheduleDialog extends LitElement {
     this.refused = undefined;
     this.unanswered = undefined;
     this.lost = [];
+    this.opening = true;
     const { asked } = this;
     if (asked === undefined) return;
     emit(this, "hm-load-config", {
@@ -246,6 +255,13 @@ export class HmScheduleDialog extends LitElement {
 
   protected override updated(changed: PropertyValues<this>): void {
     if (this.asked === undefined) return;
+    if (this.opening && this.config !== undefined) {
+      this.opening = false;
+      // The heading had it so far; who went on to Close meanwhile stays there.
+      if (deepActive(this.ownerDocument)?.matches("h2") !== false) {
+        this.renderRoot.querySelector<HTMLElement>("input.name")?.focus();
+      }
+    }
     // A press of the button repeated on the keyboard must not answer the new question.
     if (changed.has("conflict") && this.conflict !== undefined) {
       this.renderRoot.querySelector<HTMLElement>(".changed-elsewhere")?.focus();
@@ -271,8 +287,32 @@ export class HmScheduleDialog extends LitElement {
 
   /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    emit(this, "hm-close-dialog", {});
+    const confirmed = (): void => {
+      emit(this, "hm-close-dialog", {});
+    };
+    if (this.moving().length === 0) {
+      confirmed();
+      return;
+    }
+    // One without an answer may have moved them.
+    const question =
+      this.lost.length > 0
+        ? "panel.setup.leave_unanswered"
+        : "panel.schedule_dialog.leave_question";
+    emit(this, "hm-confirm", { question: translator(this.language)(question), confirmed });
   };
+
+  /** The rooms whose changed boxes would give them another schedule. */
+  private moving(): readonly RoomView[] {
+    const { asked, config, picked } = this;
+    const id = asked?.scheduleId;
+    if (asked?.action !== "assign" || id === undefined || config === undefined) return [];
+    if (scheduleIn(config.config, id) === undefined) return [];
+    return this.rooms().filter(({ roomId }) => {
+      const { saved, on } = roomBox(config.config, id, roomId, picked);
+      return on !== saved;
+    });
+  }
 
   /** A refusal is of what was sent, not of what is there now. */
   private edited(): void {
@@ -656,6 +696,7 @@ export class HmScheduleDialog extends LitElement {
     const refusal = this.refusal(t);
     const body = config === undefined ? undefined : this.body(config.config, refusal.name, t);
     const blind = config !== undefined && body?.offered === true && this.blind(config.config);
+    const moving = this.moving().map((room) => room.name);
     const errors =
       loadError === undefined ? [...refusal.other, ...this.lostNote(t)] : [errorText(loadError, t)];
     return html`<dialog aria-label=${title}>
@@ -691,6 +732,13 @@ export class HmScheduleDialog extends LitElement {
           config === undefined || body?.offered !== true
             ? nothing
             : html`<div class="row actions">
+                ${
+                  moving.length === 0
+                    ? nothing
+                    : html`<span class="moving">
+                        ${t("panel.schedule_dialog.moving", { rooms: moving.join(", ") })}
+                      </span>`
+                }
                 <button
                   type="button"
                   class="confirm ${asked.action === "delete" ? "delete" : "add"}"

@@ -145,7 +145,8 @@ export const en = {
   "panel.tabs.rooms": "Rooms",
   "panel.room_not_found": "There is no room “{id}”. Showing all rooms.",
   "panel.tabs.schedules": "Schedules",
-  "panel.schedule_not_found": "There is no schedule “{id}”. Showing all schedules.",
+  "panel.schedule_not_found": "There is no such schedule. Showing all schedules.",
+  "panel.schedule_gone": "The schedule “{name}” is no longer there. Showing all schedules.",
   "panel.schedules.title": "Schedules",
   "panel.schedules.count": "Schedules: {n}",
   "panel.schedules.count_rooms": "Rooms: {n}",
@@ -195,6 +196,9 @@ export const en = {
   "panel.schedule_dialog.now": "Now on “{schedule}”",
   "panel.schedule_dialog.now_unchecked": "Now on “{schedule}” · moves to “{to}” when unchecked",
   "panel.schedule_dialog.moves": "Moves from “{from}” to “{to}”",
+  "panel.schedule_dialog.moving": "Rooms that move: {rooms}",
+  "panel.schedule_dialog.leave_question":
+    "Close without saving? The rooms you changed here stay on the schedules they have now.",
   "panel.schedule_dialog.locked":
     "This is the default schedule. To take a room off it, assign another schedule to that room.",
   "panel.schedule_dialog.no_rooms": "There are no rooms yet.",
@@ -453,12 +457,16 @@ export const en = {
   "panel.setup.presets": "Own presets",
   "panel.setup.presets_hint": "An empty preset takes the house value.",
   "panel.setup.unsaved": "Changes are not saved",
+  "panel.setup.unsaved_in": "Changes are not saved: {parts}",
   "panel.setup.refused": "Not saved. The room setup shows why.",
   "panel.setup.new": "not saved",
   "panel.setup.leave_question":
     "Leave this room without saving? Your changes to its setup are lost.",
   "panel.setup.save": "Save",
   "panel.setup.discard": "Discard",
+  "panel.setup.discard_question": "Discard the changes in this form? They cannot be brought back.",
+  "panel.setup.discard_unanswered":
+    "Discard the changes in this form? Your last save has no answer yet and may still go through.",
   "panel.setup.saved": "Saved · revision {revision}",
   "panel.setup.changed_same":
     "Someone else changed the same settings while you edited. The form still shows yours: choose what to keep.",
@@ -591,6 +599,7 @@ export const en = {
   "panel.schedule.season.default": "The default week",
   "panel.schedule.season.off": "Heating off",
   "panel.schedule.copy_default": "Copy from the default week",
+  "panel.schedule.copy_question": "Replace what is drawn for {season} with the default week?",
   "panel.schedule.shows_default":
     "This is the default week. To change it for every season that uses it, choose Default above.",
   "panel.schedule.summer_heats":

@@ -17,6 +17,7 @@ import type { SaveOutcome } from "./draft-outcome.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import {
   FormWatch,
+  askToDiscard,
   droppedText,
   formStyles,
   saveBar,
@@ -56,6 +57,7 @@ import type { WeekFor } from "./schedule-now.ts";
 import {
   HOUSE_PARTS,
   WEEK_PARTS,
+  partNames,
   partNotes,
   partStyles,
   seasonControls,
@@ -65,6 +67,7 @@ import type { ScheduleSync } from "./schedule-sync.ts";
 import { sendingBlock } from "./sending.ts";
 import { scheduleKey } from "./store.ts";
 import { base } from "./theme.ts";
+import { samePlans } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 type View = "presets" | "advanced";
@@ -371,11 +374,21 @@ export class HmSchedulePage extends LitElement {
     this.setSeason(season, { kind, week: kind === "week" ? (week ?? form.week) : week });
   }
 
-  private copyDefault(season: Season): void {
+  /** Replaces the season's week with the default one; asks first when a day of it changes. */
+  private copyDefault(season: Season, t: Translate): void {
     const form = this.form.form;
     if (form === undefined) return;
-    this.clearText();
-    this.setSeason(season, { kind: "week", week: form.week });
+    const { week } = form;
+    const copy = (): void => {
+      this.clearText();
+      this.setSeason(season, { kind: "week", week });
+    };
+    if (samePlans(form.seasons[season].week, week)) {
+      copy();
+      return;
+    }
+    const question = t("panel.schedule.copy_question", { season: t(`season.${season}`) });
+    emit(this, "hm-confirm", { question, confirmed: copy });
   }
 
   /** Why a typed text keeps the schedule from being saved: the week editor's first. */
@@ -416,7 +429,7 @@ export class HmSchedulePage extends LitElement {
           this.chooseKind(season, kind);
         },
         copyDefault: () => {
-          this.copyDefault(season);
+          this.copyDefault(season, t);
         },
       },
       t,
@@ -530,6 +543,15 @@ export class HmSchedulePage extends LitElement {
       }`;
   }
 
+  /** The parts with unsaved changes; a text typed in the week editor is of the shown week. */
+  private changedParts(): readonly ScheduleField[] {
+    const { baseline, draft } = this.form;
+    const changed =
+      baseline === undefined || draft === undefined ? [] : scheduleFields(baseline, draft);
+    const shown = this.weekFor === "default" ? "week" : this.weekFor;
+    return this.typing ? [...changed, shown] : changed;
+  }
+
   /** Why the bar is there: what keeps Save disabled, or that changes wait for it. */
   private barNote(t: Translate): string {
     const { conflict, unsaved, baseline, draft } = this.form;
@@ -538,7 +560,7 @@ export class HmSchedulePage extends LitElement {
     const invalid = this.invalid ?? houseModesProblem(draft, t, this.houseTyping);
     if (invalid !== undefined) return invalid;
     if (conflict.length > 0 || unsaved || baseline === undefined || draft === undefined) {
-      return waitingNote(this.form, refused, t);
+      return waitingNote(this.form, refused, t, partNames(this.changedParts(), t));
     }
     const held = heldParts(baseline, draft).map((part) => t(`panel.schedule.held.${part}`));
     return [t("panel.schedule.held"), ...held].join(" ");
@@ -582,7 +604,9 @@ export class HmSchedulePage extends LitElement {
         },
       },
       { title: name, note: this.barNote(t), save: t("panel.schedule.save") },
-      this.discard,
+      () => {
+        askToDiscard(this, this.form, this.discard, t);
+      },
       t,
     );
   }

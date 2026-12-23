@@ -79,7 +79,8 @@ export type PanelHost = Readonly<{
  * (`hm-room-page`), the Schedules tab (`hm-schedules`) or a schedule's page (`hm-schedule-page`).
  * It also holds which room's quick change is open, which dialog (`OpenDialog`) is, and
  * whether the house mode panel is, with whether their calls are in flight, and closes each when its
- * call succeeds. Every action the server accepts shows the saved notice.
+ * call succeeds. Every action the server accepts shows the saved notice, which goes with the next
+ * edit of a form and when a menu or a dialog opens.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -208,6 +209,8 @@ export class HmApp extends LitElement {
   private unsaved: OpenDialog | undefined = undefined;
   /** The state from before the connection was lost, until the first one after it. */
   private stale: StateView | undefined = undefined;
+  /** The name each schedule had last, for one that is no longer in the state. */
+  private readonly names = new Map<string, string>();
   /** The address of the shown route. */
   private address = "";
   /** The saved notice shown now; a new object for each action. */
@@ -345,6 +348,16 @@ export class HmApp extends LitElement {
       if (changed || dropped || !this.routeGone(this.snapshot?.state)) {
         this.dropped = dropped ? { unanswered } : undefined;
       }
+    });
+    // "Saved" beside a newer change, or over a menu, would be in the way.
+    this.addEventListener("hm-form-edited", () => {
+      this.clearSaved();
+    });
+    this.addEventListener("hm-typing-text", (event) => {
+      if (event.detail.typing) this.clearSaved();
+    });
+    this.addEventListener("hm-overlay-opened", () => {
+      this.clearSaved();
     });
     this.addEventListener("hm-form-bar", (event) => {
       this.barHeight = event.detail.height;
@@ -504,6 +517,7 @@ export class HmApp extends LitElement {
     const snapshot = this.withCreated(latest);
     const wasGone = this.routeGone(this.snapshot?.state);
     this.snapshot = snapshot;
+    for (const { id, name } of snapshot.state?.schedules ?? []) this.names.set(id, name);
     const gone = this.routeGone(snapshot.state);
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
@@ -522,6 +536,7 @@ export class HmApp extends LitElement {
   /** Opens or closes the house mode panel; refusals of an earlier opening go with it. */
   private setHousePanel(open: boolean): void {
     for (const key of HOUSE_PANEL_KEYS) this.panel?.store.dismissError(key);
+    if (open) this.clearSaved();
     this.houseOpen = open;
   }
 
@@ -692,7 +707,7 @@ export class HmApp extends LitElement {
         </p>`;
   }
 
-  /** One schedule's page; an id the state does not hold shows the list with a note. */
+  /** One schedule's page; an id the state does not hold shows the list with a note, never the id. */
   private schedulePage(
     scheduleId: string,
     snapshot: PanelSnapshot,
@@ -701,10 +716,13 @@ export class HmApp extends LitElement {
   ): TemplateResult {
     if (this.routeGone(state)) {
       // An unreadable config names no schedule, so it cannot say that this one is not there.
+      const name = this.names.get(scheduleId);
       const notFound =
         state.configState === "unreadable"
           ? undefined
-          : t("panel.schedule_not_found", { id: scheduleId });
+          : name === undefined
+            ? t("panel.schedule_not_found")
+            : t("panel.schedule_gone", { name });
       return html`${this.goneNote(notFound, t)} ${this.schedules(snapshot, state)}`;
     }
     return html`<hm-schedule-page

@@ -31,6 +31,7 @@ import "./hm-room-contacts.ts";
 import "./hm-room-sensors.ts";
 import {
   FormWatch,
+  askToDiscard,
   conflictNote,
   formStyles,
   saveBar,
@@ -561,7 +562,14 @@ export class HmRoomSetup extends LitElement {
         save: t("panel.setup.save"),
       },
       () => {
-        this.form.discard();
+        askToDiscard(
+          this,
+          this.form,
+          () => {
+            this.form.discard();
+          },
+          t,
+        );
       },
       t,
     );

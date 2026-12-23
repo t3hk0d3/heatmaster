@@ -218,10 +218,15 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
       emit(this.host, "hm-draft-changed", { changed: false, dropped: false, unanswered: false });
     }
     const changed = this.owner.admin() && this.unsaved;
-    // Also after a read without it: it may still arrive. A discarded one is no news of the changes
-    // made since.
-    const waiting = this.held.busy || this.sent.some((save) => !save.discarded);
-    this.report(changed, changed && waiting);
+    this.report(changed, changed && this.waiting);
+  }
+
+  /**
+   * Whether a save of the changes may be in force or still come to be, so that nothing may call them
+   * lost: also after a read without it. A discarded one is no news of the changes made since.
+   */
+  get waiting(): boolean {
+    return this.held.busy || this.sent.some((save) => !save.discarded);
   }
 
   /** Changes the form; `typing`: by a text that may be half typed. */
@@ -230,6 +235,7 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
     this.halfTyped = typing;
     this.set({ draft: form, outcome: this.stillUnanswered() });
     this.dismissRefusal();
+    emit(this.host, "hm-form-edited", {});
     if (!typing) this.settle();
   }
 

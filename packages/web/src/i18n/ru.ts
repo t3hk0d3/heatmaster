@@ -40,7 +40,8 @@ export const ru: Dictionary = {
   "panel.tabs.rooms": "Комнаты",
   "panel.room_not_found": "Комнаты «{id}» нет. Показаны все комнаты.",
   "panel.tabs.schedules": "Расписания",
-  "panel.schedule_not_found": "Расписания «{id}» нет. Показаны все расписания.",
+  "panel.schedule_not_found": "Такого расписания нет. Показаны все расписания.",
+  "panel.schedule_gone": "Расписания «{name}» больше нет. Показаны все расписания.",
   "panel.schedules.title": "Расписания",
   "panel.schedules.count": "Расписаний: {n}",
   "panel.schedules.count_rooms": "Комнат: {n}",
@@ -90,6 +91,9 @@ export const ru: Dictionary = {
   "panel.schedule_dialog.now": "Сейчас: «{schedule}»",
   "panel.schedule_dialog.now_unchecked": "Сейчас: «{schedule}» · без отметки перейдёт на «{to}»",
   "panel.schedule_dialog.moves": "Перейдёт с «{from}» на «{to}»",
+  "panel.schedule_dialog.moving": "Сменят расписание: {rooms}",
+  "panel.schedule_dialog.leave_question":
+    "Закрыть без сохранения? Комнаты, которые вы здесь изменили, останутся на нынешних расписаниях.",
   "panel.schedule_dialog.locked":
     "Это расписание по умолчанию. Чтобы снять с него комнату, назначьте ей другое расписание.",
   "panel.schedule_dialog.no_rooms": "Комнат пока нет.",
@@ -352,12 +356,16 @@ export const ru: Dictionary = {
   "panel.setup.presets": "Свои предустановки",
   "panel.setup.presets_hint": "Пустая предустановка берёт значение дома.",
   "panel.setup.unsaved": "Изменения не сохранены",
+  "panel.setup.unsaved_in": "Изменения не сохранены: {parts}",
   "panel.setup.refused": "Не сохранено. Причина указана в настройке комнаты.",
   "panel.setup.new": "не сохранено",
   "panel.setup.leave_question":
     "Закрыть настройку комнаты без сохранения? Несохранённые изменения пропадут.",
   "panel.setup.save": "Сохранить",
-  "panel.setup.discard": "Отменить",
+  "panel.setup.discard": "Сбросить",
+  "panel.setup.discard_question": "Сбросить изменения в этой форме? Вернуть их будет нельзя.",
+  "panel.setup.discard_unanswered":
+    "Сбросить изменения в этой форме? На последнее сохранение нет ответа, и оно ещё может пройти.",
   "panel.setup.saved": "Сохранено · редакция {revision}",
   "panel.setup.changed_same":
     "Пока вы редактировали, кто-то изменил те же настройки. В форме пока ваши значения: выберите, что оставить.",
@@ -491,6 +499,8 @@ export const ru: Dictionary = {
   "panel.schedule.season.default": "Неделя по умолчанию",
   "panel.schedule.season.off": "Отопление выключено",
   "panel.schedule.copy_default": "Скопировать неделю по умолчанию",
+  "panel.schedule.copy_question":
+    "Заменить то, что нарисовано для сезона «{season}», неделей по умолчанию?",
   "panel.schedule.shows_default":
     "Это неделя по умолчанию. Чтобы изменить её для всех сезонов, где она действует, выберите выше «По умолчанию».",
   "panel.schedule.summer_heats":
@@ -509,7 +519,7 @@ export const ru: Dictionary = {
   "panel.schedule.refused": "Не сохранено. Причина указана на странице.",
   "panel.schedule.held": "Сохранять нечего.",
   "panel.schedule.held.hidden_week":
-    "Нарисованная неделя хранится, пока вы не закроете страницу или не нажмёте «Отменить».",
+    "Нарисованная неделя хранится, пока вы не закроете страницу или не нажмёте «Сбросить».",
   "panel.schedule.held.equal_days": "Одинаковые дни при сохранении снова объединятся.",
   "panel.schedule.house_mode.follow": "как весь дом",
   "panel.schedule.house_mode.ignore": "держать неделю",

@@ -355,6 +355,11 @@ export function dayPlan(week: DraftWeek | undefined, day: Weekday): string | und
   return block === undefined ? undefined : planText(block.points);
 }
 
+/** Whether every day has the same plan in both weeks, however the days are grouped. */
+export function samePlans(a: DraftWeek | undefined, b: DraftWeek | undefined): boolean {
+  return WEEKDAYS.every((day) => dayPlan(a, day) === dayPlan(b, day));
+}
+
 /** Points that make the same day have the same text. */
 function planText(points: readonly DraftPoint[]): string {
   return JSON.stringify(points.map((p) => [p.minute, p.preset, p.temperature]));

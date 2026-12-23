@@ -79,9 +79,15 @@ type FormDraft = Pick<ConfigDraft<unknown, unknown, unknown>, "busy" | "conflict
 
 /**
  * Why changes wait for Save, as the notes on the page say it too; `refused`: the text of a form
- * whose last save was refused, undefined while there is no refusal.
+ * whose last save was refused, undefined while there is no refusal; `parts`: the names of what is
+ * changed, empty where the form does not name them.
  */
-export function waitingNote(form: FormDraft, refused: TextKey | undefined, t: Translate): string {
+export function waitingNote(
+  form: FormDraft,
+  refused: TextKey | undefined,
+  t: Translate,
+  parts = "",
+): string {
   const { conflict, outcome } = form;
   if (conflict.length > 0) return t("panel.conflict.choose");
   // A discarded save says nothing of the changes made since.
@@ -93,7 +99,25 @@ export function waitingNote(form: FormDraft, refused: TextKey | undefined, t: Tr
     const { last } = outcome;
     if (last?.extent === "none" && !last.discarded) return t("panel.setup.not_yet");
   }
-  return t("panel.setup.unsaved");
+  return parts === "" ? t("panel.setup.unsaved") : t("panel.setup.unsaved_in", { parts });
+}
+
+/**
+ * Discards the form's changes once the person agrees, as they cannot be brought back; at once when
+ * there is nothing that a save would write or a field still holds.
+ */
+export function askToDiscard(
+  host: HTMLElement,
+  form: Pick<ConfigDraft<unknown, unknown, unknown>, "unsaved" | "waiting">,
+  discard: () => void,
+  t: Translate,
+): void {
+  if (!form.unsaved) {
+    discard();
+    return;
+  }
+  const question = form.waiting ? "panel.setup.discard_unanswered" : "panel.setup.discard_question";
+  emit(host, "hm-confirm", { question: t(question), confirmed: discard });
 }
 
 /** What became of changes whose room or schedule went; `unanswered`: their save had no answer. */

@@ -1,5 +1,6 @@
 import type { LitElement, ReactiveController } from "lit";
 import { deepActive } from "./modal.ts";
+import { emit } from "./panel-events.ts";
 
 /** What a disclosure menu's element tells its `Menu`. */
 export type MenuOwner = Readonly<{
@@ -27,6 +28,8 @@ function within(container: Element, node: Node): boolean {
 export class Menu implements ReactiveController {
   private readonly host: LitElement;
   private readonly owner: MenuOwner;
+  /** As in the last render. */
+  private open = false;
 
   constructor(host: LitElement, owner: MenuOwner) {
     this.host = host;
@@ -42,6 +45,12 @@ export class Menu implements ReactiveController {
   hostDisconnected(): void {
     this.host.removeEventListener("keydown", this.onKey);
     this.host.ownerDocument.removeEventListener("click", this.onTap, { capture: true });
+  }
+
+  hostUpdated(): void {
+    const open = this.owner.isOpen();
+    if (open && !this.open) emit(this.host, "hm-overlay-opened", {});
+    this.open = open;
   }
 
   close(): void {

@@ -54,9 +54,14 @@ function house(over: Partial<StateView> = {}): StateView {
   return stateView({ revision: 3, rooms: [living()], ...over });
 }
 
-async function openSetup(me: MeView = ADMIN, client: Partial<ClientMocks> = {}) {
+async function openSetup(
+  me: MeView = ADMIN,
+  client: Partial<ClientMocks> = {},
+  confirm: () => boolean = () => true,
+) {
   const panel = await mountTestPanel({
     me,
+    confirm,
     state: house(),
     hash: "#/rooms/living",
     client: {
@@ -500,6 +505,23 @@ describe("hm-room-setup", () => {
         answer(fail("revision_conflict", { expected: "3", actual: "4" }));
         await settled(setup);
       });
+    });
+  });
+
+  describe("discard, with unsaved changes (M4)", () => {
+    it("asks first", async () => {
+      const confirm = vi.fn(() => false);
+      const { app, setup } = await openSetup(ADMIN, {}, confirm);
+      type(find(setup, "input.max"), "24");
+      await settled(app);
+      find(setup, ".bar button.discard").click();
+      await settled(app);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.discard_question"]);
+      expect((find(setup, "input.max") as HTMLInputElement).value).toBe("24");
+      confirm.mockReturnValue(true);
+      find(setup, ".bar button.discard").click();
+      await settled(app);
+      expect((find(setup, "input.max") as HTMLInputElement).value).toBe("22");
     });
   });
 

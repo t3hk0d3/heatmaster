@@ -402,6 +402,42 @@ describe("hm-schedule-page", () => {
         expect(saved()).toEqual(OWN_WINTER);
         expect(saveButton(page()).disabled).toBe(false);
       });
+
+      describe("With a season week that differs from it", () => {
+        it("asks first", async () => {
+          const confirm = vi.fn(() => false);
+          const { page, click } = await open({ schedules: [OWN_WINTER], confirm });
+          await click("button.copy");
+          expect(confirm).toHaveBeenCalledExactlyOnceWith(
+            "Replace what is drawn for Winter with the default week?",
+          );
+          expect(shownWeek(page())).toEqual(weekOf(COLD));
+          expect(maybe(page(), ".bar")).toBeUndefined();
+        });
+      });
+
+      describe("With a season week equal to it", () => {
+        it("does not ask", async () => {
+          const confirm = vi.fn(() => false);
+          const { page, click } = await open({
+            schedules: [
+              {
+                ...WORK,
+                seasons: {
+                  winter: [
+                    { days: "weekdays", temperature: WORK.week[0]?.temperature ?? {} },
+                    { days: "weekend", temperature: WORK.week[0]?.temperature ?? {} },
+                  ],
+                },
+              },
+            ],
+            confirm,
+          });
+          await click("button.copy");
+          expect(confirm).not.toHaveBeenCalled();
+          expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+        });
+      });
     });
 
     describe("With a week for Summer", () => {
@@ -555,7 +591,9 @@ describe("hm-schedule-page", () => {
         const confirm = vi.fn(() => false);
         const { app, page, hash } = await open({ confirm });
         await half(page(), "to", "07:3");
-        expect(deepText(find(page(), ".bar .unsaved-text"))).toBe(en["panel.setup.unsaved"]);
+        expect(deepText(find(page(), ".bar .unsaved-text"))).toBe(
+          "Changes are not saved: Default week",
+        );
         hash.set("#/rooms");
         await settled(app);
         expect(confirm).toHaveBeenCalledOnce();
@@ -947,6 +985,67 @@ describe("hm-schedule-page", () => {
         await report("hm-select-point", { block: 0, point: 0 });
         expect(deepText(find(page(), ".bar"))).toContain(REASON);
       });
+    });
+  });
+
+  describe("discard, with unsaved changes (M4)", () => {
+    const question = en["panel.setup.discard_question"];
+
+    it("asks first, and keeps the draft when the answer is no", async () => {
+      const confirm = vi.fn(() => false);
+      const { page, click, report } = await open({ confirm });
+      await report("hm-edit-week", { week: weekOf(COLD) });
+      await click(".bar .discard");
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(question);
+      expect(shownWeek(page())).toEqual(weekOf(COLD));
+      expect(maybe(page(), ".bar")).toBeDefined();
+    });
+
+    it("drops the draft when the answer is yes", async () => {
+      const { page, click, report } = await open({ confirm: () => true });
+      await report("hm-edit-week", { week: weekOf(COLD) });
+      await click(".bar .discard");
+      expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+      expect(maybe(page(), ".bar")).toBeUndefined();
+    });
+
+    describe("With a text typed and its field not left", () => {
+      it("asks too", async () => {
+        const confirm = vi.fn(() => false);
+        const { page, click, report } = await open({ confirm });
+        await report("hm-invalid-text", { reason: "Type a time such as 06:30" });
+        await click(".bar .discard");
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(question);
+        expect(maybe(page(), ".bar")).toBeDefined();
+      });
+    });
+
+    describe("With a save that has no answer", () => {
+      it("does not say that the changes are lost", async () => {
+        const confirm = vi.fn(() => false);
+        const { client, click, report, loseAnswer } = await open({ confirm });
+        await report("hm-edit-week", { week: weekOf(COLD) });
+        loseAnswer(true);
+        client.config.mockResolvedValueOnce(fail("network"));
+        await click(".bar .save");
+        await click(".bar .discard");
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.discard_unanswered"]);
+      });
+    });
+  });
+
+  describe("the bar with changes in Winter and Away (m5)", () => {
+    it("names both parts", async () => {
+      const { app, page, click, choose } = await open();
+      await click(seasonButton("winter"));
+      await choose("select.season", "off");
+      const away = find(page(), "hm-schedule-house", "select.away") as HTMLSelectElement;
+      away.value = "ignore";
+      away.dispatchEvent(new Event("change"));
+      await settled(app);
+      expect(deepText(find(page(), ".bar .unsaved-text"))).toBe(
+        "Changes are not saved: Winter, Away",
+      );
     });
   });
 
@@ -1584,8 +1683,8 @@ describe("hm-schedule-page", () => {
       await pick("away", "celsius");
       await type("2");
       expect(saveButton(page()).disabled).toBe(true);
-      expect(note()).toBe(en["panel.setup.unsaved"]);
-      degrees(page()).dispatchEvent(new Event("blur"));
+      expect(note()).toBe("Changes are not saved: Away");
+      leaveField(degrees(page()));
       await settled(page());
       expect(note()).toBe(`Away: ${en["panel.point.not_degrees"]}`);
     });

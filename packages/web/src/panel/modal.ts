@@ -1,5 +1,6 @@
 import { css } from "lit";
 import type { LitElement, ReactiveController } from "lit";
+import { emit } from "./panel-events.ts";
 
 /** What a dialog's element tells its `Modal`. */
 export type ModalOwner = Readonly<{
@@ -103,6 +104,7 @@ export class Modal implements ReactiveController {
     dialog.addEventListener("click", this.onClick);
     dialog.showModal();
     dialog.querySelector<HTMLElement>("h2")?.focus();
+    emit(this.host, "hm-overlay-opened", {});
   }
 
   private requestClose(): void {

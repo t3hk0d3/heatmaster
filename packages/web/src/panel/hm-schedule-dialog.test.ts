@@ -218,7 +218,7 @@ describe("hm-schedule-dialog", () => {
         await confirm();
         elsewhere(HOME, WORK, OLD);
         await arrive();
-        expect(deepText(find(app, ".not-found"))).toContain("guests");
+        expect(deepText(find(app, ".not-found"))).toContain("“Guests”");
       });
     });
 
@@ -1242,6 +1242,109 @@ describe("hm-schedule-dialog", () => {
       await settled(app);
       expect(at("dialog")).toBeUndefined();
       expect(sent()).toBe(0);
+    });
+  });
+
+  describe("new, rename and duplicate (m7)", () => {
+    it.each([
+      ["new", undefined],
+      ["rename", "work"],
+      ["duplicate", "work"],
+    ] as const)("open with the focus in the name field: %s", async (action, id) => {
+      const { need } = await open(action, id);
+      expect(deepActive(document)).toBe(need("input.name"));
+    });
+
+    it("leave the focus on Close when it is there before the config is", async () => {
+      let answer: () => void = () => undefined;
+      const { app, client, ask, need } = await open("rename", "work");
+      const config = await client.config();
+      need("button.close").click();
+      await settled(app);
+      client.config.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = () => {
+            resolve(config);
+          };
+        }),
+      );
+      await ask();
+      expect(deepActive(document)).toBe(need("h2"));
+      need("button.close").focus();
+      answer();
+      await settled(app);
+      expect(need("input.name")).toBeDefined();
+      expect(deepActive(document)).toBe(need("button.close"));
+    });
+  });
+
+  describe("assign, with ticks changed (m8)", () => {
+    const question = en["panel.schedule_dialog.leave_question"];
+    const escape = async ({ app, need }: Awaited<ReturnType<typeof open>>) => {
+      const key = { key: "Escape", bubbles: true, cancelable: true, composed: true };
+      need("h2").dispatchEvent(new KeyboardEvent("keydown", key));
+      await settled(app);
+    };
+
+    it("Escape does not drop them without a question", async () => {
+      const confirm = vi.fn(() => false);
+      const dialog = await open("assign", "work", { confirm });
+      await dialog.toggle("cellar");
+      await escape(dialog);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(question);
+      expect(dialog.box("cellar").checked).toBe(true);
+    });
+
+    it("closes once the answer is yes, and saves nothing", async () => {
+      const dialog = await open("assign", "work", { confirm: () => true });
+      await dialog.toggle("cellar");
+      await escape(dialog);
+      expect(dialog.at("dialog")).toBeUndefined();
+      expect(dialog.sent()).toBe(0);
+    });
+
+    it("Close and the browser's own close request ask too", async () => {
+      const confirm = vi.fn(() => false);
+      const { app, need, toggle } = await open("assign", "work", { confirm });
+      await toggle("cellar");
+      need("button.close").click();
+      need("dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+      await settled(app);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(need("dialog")).toBeDefined();
+    });
+
+    it("does not ask with the ticks put back", async () => {
+      const confirm = vi.fn(() => false);
+      const dialog = await open("assign", "work", { confirm });
+      await dialog.toggle("cellar");
+      await dialog.toggle("cellar");
+      await escape(dialog);
+      expect(confirm).not.toHaveBeenCalled();
+      expect(dialog.at("dialog")).toBeUndefined();
+    });
+
+    it("does not say that they stay where they are after a save without an answer", async () => {
+      const confirm = vi.fn(() => false);
+      const dialog = await open("assign", "work", { confirm });
+      await dialog.toggle("cellar");
+      dialog.loseAnswer(true);
+      dialog.client.config.mockResolvedValueOnce(fail("network"));
+      await dialog.confirm();
+      await escape(dialog);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+    });
+  });
+
+  describe("assign, with rooms that move (m9)", () => {
+    it("names them in one line beside Save", async () => {
+      const { need, at, toggle } = await open("assign", "work");
+      expect(at(".actions .moving")).toBeUndefined();
+      await toggle("cellar");
+      await toggle("bath");
+      expect(deepText(need(".actions .moving"))).toBe("Rooms that move: Bath, Cellar");
+      await toggle("bath");
+      expect(deepText(need(".actions .moving"))).toBe("Rooms that move: Cellar");
     });
   });
 

@@ -244,6 +244,69 @@ describe("hm-app", () => {
       });
     });
 
+    describe("the “Saved” message (m4)", () => {
+      const shownSaved = async (over: ScheduleHouse = {}) => {
+        const panel = await mountSchedulePanel(over);
+        await act(panel.app, "hm-resume-room", { roomId: "bath" });
+        expect(shown(panel.app)).toContain("Saved");
+        return panel;
+      };
+
+      it("goes with the next edit", async () => {
+        const { app, click, choose } = await shownSaved();
+        await click('.week-for button[data-week="winter"]');
+        expect(shown(app)).toContain("Saved");
+        await choose("select.season", "off");
+        expect(shown(app)).toBe("");
+      });
+
+      it("goes with a second edit after a save of the first", async () => {
+        const { app, click, choose } = await shownSaved();
+        await click('.week-for button[data-week="winter"]');
+        await choose("select.season", "off");
+        await act(app, "hm-resume-room", { roomId: "bath" });
+        expect(shown(app)).toContain("Saved");
+        await choose("select.season", "default");
+        expect(shown(app)).toBe("");
+      });
+
+      it("goes with a text that is being typed", async () => {
+        const { app, page } = await shownSaved();
+        const field = find(page(), "hm-week-presets", "input.to") as HTMLInputElement;
+        field.value = "07:3";
+        field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+
+      it("goes when a menu opens", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.options").click();
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+
+      it("goes when a dialog opens", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.new").click();
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+
+      it("stays for a dialog's own change", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.new").click();
+        await settled(app);
+        const name = find(app, "hm-schedule-dialog", "input.name") as HTMLInputElement;
+        name.value = "Guests";
+        name.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        await settled(app);
+        find(app, "hm-schedule-dialog", "button.confirm").click();
+        await settled(app);
+        expect(shown(app)).toContain("Guests");
+      });
+    });
+
     it("the region is in the page before the text is put in it", async () => {
       const { app } = await setup({ state: house });
       const before = find(app, ".saved-region");
@@ -524,10 +587,22 @@ describe("hm-app", () => {
   describe("an unknown schedule id", () => {
     it("shows the list with a not-found note", async () => {
       const { app } = await setup({ hash: "#/schedules/nope" });
-      expect(deepText(find(app, ".not-found"))).toBe(
-        en["panel.schedule_not_found"].replace("{id}", "nope"),
-      );
+      expect(deepText(find(app, ".not-found"))).toBe(en["panel.schedule_not_found"]);
       expect(maybe(app, "hm-schedules")).toBeDefined();
+    });
+  });
+
+  describe("With a schedule deleted elsewhere (m10)", () => {
+    it("names it by its last known name, never by its id", async () => {
+      const { app, elsewhere, arrive } = await mountSchedulePanel();
+      elsewhere({ ...WORK, name: "Office" });
+      await arrive();
+      elsewhere();
+      await arrive();
+      expect(deepText(find(app, ".not-found"))).toBe(
+        "The schedule “Office” is no longer there. Showing all schedules.",
+      );
+      expect(deepText(app)).not.toContain("work");
     });
   });
 
@@ -657,7 +732,7 @@ describe("hm-app", () => {
       return panel;
     };
     const dropped = en["panel.changes_dropped"];
-    const notFound = en["panel.schedule_not_found"].replace("{id}", "work");
+    const notFound = en["panel.schedule_gone"].replace("{name}", "Work");
     const choice = (page: HTMLElement) => (find(page, "select.season") as HTMLSelectElement).value;
 
     describe("leaving the page with a draft", () => {

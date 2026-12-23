@@ -14,6 +14,7 @@ import {
   sameWeek,
   setValue,
   slots,
+  samePlans,
   splitDays,
   typedDegrees,
   typedMinute,
@@ -186,6 +187,17 @@ describe("week", () => {
         ];
         expect(texts.map(typedMinute)).toEqual(texts.map(() => undefined));
       });
+    });
+  });
+
+  describe("samePlans", () => {
+    it("compares each day's plan, not how the days are grouped", () => {
+      const split: DraftWeek = [
+        { days: WORKDAYS, points: POINTS },
+        { days: WEEKEND, points: POINTS },
+      ];
+      expect(samePlans(split, [{ days: ALL, points: POINTS }])).toBe(true);
+      expect(samePlans(split, WEEK)).toBe(false);
     });
   });
 
