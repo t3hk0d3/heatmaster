@@ -1,5 +1,5 @@
 import type { Translate } from "../i18n.ts";
-import { holdsChanges, listOf } from "./config-form.ts";
+import { holdsChanges, listOf, sameValue } from "./config-form.ts";
 import type { ConfigEdit, RawDocument } from "./config-form.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
@@ -156,6 +156,27 @@ function planAdded(config: RawDocument, draft: ActionDraft): PlannedAction | und
 /** Whether `now` has all that the action was to change on `before`, exactly as it was asked. */
 export function isDone(before: RawDocument, { edit }: PlannedAction, now: RawDocument): boolean {
   return holdsChanges(before, edit.change(before), now);
+}
+
+/**
+ * Whether the lost save `sent`, made on `before`, is in force. One that only took another back
+ * changes nothing on `before`, so it cannot be told from no save at all.
+ */
+export function isInForce(before: RawDocument, sent: PlannedAction, now: RawDocument): boolean {
+  return !sameValue(sent.edit.change(before), before) && isDone(before, sent, now);
+}
+
+/** Whether the config has the name, or every changed box, as the draft of a schedule has it. */
+export function holdsDraft(
+  config: RawDocument,
+  { action, scheduleId: id, name, picked }: ActionDraft,
+  roomIds: readonly string[],
+): boolean {
+  if (id === undefined || scheduleIn(config, id) === undefined) return false;
+  if (action === "rename") return nameIn(config, id) === name.trim();
+  return [...picked].every(
+    ([roomId, on]) => !roomIds.includes(roomId) || (roomSchedule(config, roomId) === id) === on,
+  );
 }
 
 /**

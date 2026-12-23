@@ -326,17 +326,23 @@ export class HmApp extends LitElement {
       if (inDialog && this.dialogBusy) return;
       if (inDialog) this.dialogBusy = true;
       const store = this.panel?.store;
+      // Of the page's saves before this one, whose answer says nothing of them.
+      const unknownBefore = this.unanswered;
       const outcome: Promise<EditOutcome> =
         store === undefined
           ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR, config: undefined, base })
           : store.saveConfig(key, base, edit);
       void outcome.then((answer) => {
         if (inDialog) this.dialogBusy = false;
+        // A note from before the answer: the page went while the save was on its way.
+        const wentBefore = this.dropped !== undefined;
         done(answer);
         const roomId = setupRoomId(key);
         const scheduleId = savedScheduleId(key);
-        // Its page may have gone meanwhile, with a note that nobody knows what became of the save.
-        if (answer.kind === "saved" && this.isOpen(roomId, scheduleId)) this.dropped = undefined;
+        if (wentBefore && this.isOpen(roomId, scheduleId)) {
+          if (answer.kind === "saved") this.dropped = undefined;
+          else if (answer.kind !== "unanswered") this.dropped = { unanswered: unknownBefore };
+        }
         if (answer.kind !== "saved") this.clearSaved();
         else if (roomId !== undefined) this.announce({ kind: "room_setup", roomId });
         else if (scheduleId !== undefined) this.announce({ kind: "schedule", scheduleId });

@@ -883,17 +883,22 @@ describe("hm-app", () => {
     });
 
     describe("the schedule goes while its save is on the way", () => {
-      const gone = async (answer: "applied" | "network") => {
+      const gone = async (answer: "applied" | "network" | "store_locked", lostBefore = false) => {
         const panel = await drafted();
+        if (lostBefore) {
+          panel.loseAnswer(false);
+          panel.client.config.mockResolvedValueOnce(fail("network"));
+          await panel.click(".bar .save");
+        }
         const apply = panel.client.apply.getMockImplementation();
         if (apply === undefined) throw new Error("the server applies configs");
         let give: () => void = () => undefined;
         panel.client.apply.mockImplementationOnce(async (request) => {
-          const result = await apply(request);
+          const result = answer === "applied" ? await apply(request) : fail(answer);
           await new Promise<void>((resolve) => {
             give = resolve;
           });
-          return answer === "applied" ? result : fail("network");
+          return result;
         });
         await panel.click(".bar .save");
         panel.elsewhere();
@@ -908,6 +913,14 @@ describe("hm-app", () => {
         const { app, note } = await gone("applied");
         expect(note()).toBe(notFound);
         expect(deepText(find(app, ".saved-region"))).not.toBe("");
+      });
+      it("says that the changes were not saved once it is refused", async () => {
+        const { note } = await gone("store_locked");
+        expect(note()).toBe(`${notFound} ${dropped}`);
+      });
+      it("still calls it unknown when an earlier save got no answer", async () => {
+        const { note } = await gone("store_locked", true);
+        expect(note()).toBe(`${notFound} ${en["panel.changes_unknown"]}`);
       });
       it("still does when no answer came", async () => {
         const { note } = await gone("network");

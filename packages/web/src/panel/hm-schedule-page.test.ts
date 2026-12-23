@@ -727,6 +727,32 @@ describe("hm-schedule-page", () => {
       });
     });
 
+    describe("With the address changed from one schedule to another", () => {
+      const other: RawSchedule = { ...WORK, id: "other", name: "Other", week: EARLY };
+      const moved = async () => {
+        const panel = await open({ schedules: [WORK, other] });
+        panel.hash.set("#/schedules/other");
+        await settled(panel.app);
+        return panel;
+      };
+      it("keeps a half-typed time through the next state", async () => {
+        const { page, arrive } = await moved();
+        const field = find(page(), EDITOR, "input.to") as HTMLInputElement;
+        field.focus();
+        field.value = "05:3";
+        field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        await settled(page());
+        await arrive();
+        expect(field.value).toBe("05:3");
+      });
+      it("keeps the days dialog open through the next state", async () => {
+        const { page, click, arrive } = await moved();
+        await click(EDITOR, "button.split");
+        await arrive();
+        expect(maybe(page(), EDITOR, "hm-days-dialog", "button.apply")).toBeDefined();
+      });
+    });
+
     describe("With the week changed elsewhere while the days dialog is open", () => {
       const SPLIT = [
         { days: "weekdays", temperature: { "00:00": "eco" } },

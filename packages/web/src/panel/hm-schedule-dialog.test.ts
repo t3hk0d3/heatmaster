@@ -1414,6 +1414,48 @@ describe("hm-schedule-dialog", () => {
       expect(dialog.button().disabled).toBe(true);
     });
 
+    it("does not call it saved when the schedule was deleted meanwhile", async () => {
+      const dialog = await renamed(true);
+      dialog.elsewhere(HOME, OLD);
+      await dialog.confirm();
+      expect(deepText(dialog.need(".changed-elsewhere"))).toBe(
+        en["panel.schedule_dialog.not_there"],
+      );
+    });
+
+    it("does not call it saved when the schedule was made the default meanwhile", async () => {
+      const dialog = await assigned(false);
+      dialog.changeElsewhere({ default_schedule: "work", rooms: {} });
+      await dialog.confirm();
+      expect(dialog.box("cellar").checked).toBe(true);
+      expect(deepText(dialog.need(".changed-elsewhere"))).toBe(
+        en["panel.schedule_dialog.not_there"],
+      );
+    });
+
+    it("does not call a lost taking back an earlier change that is saved", async () => {
+      const dialog = await renamed(false);
+      dialog.loseAnswer(false);
+      await dialog.confirm();
+      await dialog.type("Office");
+      dialog.changeElsewhere({ settings: { language: "ru" } });
+      await dialog.confirm();
+      expect(deepText(dialog.need(".changed-elsewhere"))).toBe(
+        `${en["panel.schedule_dialog.not_there"]} ${en["panel.schedule_dialog.check_again"]}`,
+      );
+    });
+
+    it("does not call all of it saved while a room is still to be taken off", async () => {
+      const dialog = await assigned(true);
+      await dialog.toggle("attic");
+      dialog.changeElsewhere({
+        rooms: { ...entries(dialog.config()), attic: { heat_request: "count", schedule: "work" } },
+      });
+      await dialog.confirm();
+      expect(deepText(dialog.need(".changed-elsewhere"))).toBe(EARLIER);
+      expect(deepText(dialog.need(".actions .moving"))).toBe("Rooms that move: Cellar");
+    });
+
     it("asks before closing, as the rooms may still move", async () => {
       const confirm = vi.fn(() => false);
       const dialog = await open("assign", "work", { confirm });

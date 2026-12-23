@@ -317,7 +317,8 @@ export class HmSchedulePage extends LitElement {
       // Nor are its days those that an open dialog of the editor was asked for.
       if (this.shown !== undefined) this.clearText();
     }
-    this.shown = week;
+    // The form is still the one of the schedule before, so this week is not the new one's.
+    this.shown = changed.has("scheduleId") ? undefined : week;
     this.edited = undefined;
     if (week !== undefined) {
       const block = Math.min(this.block, week.length - 1);

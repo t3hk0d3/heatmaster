@@ -5,7 +5,6 @@ import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
-import { sameValue } from "./config-form.ts";
 import type { ConfigBase, EditOutcome, RawDocument } from "./config-form.ts";
 import { dialogStyles } from "./hm-add-valve.ts";
 import { Modal, deepActive, modalStyles, takeLostFocus } from "./modal.ts";
@@ -14,9 +13,11 @@ import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
   defaultOf,
   inUse,
+  holdsDraft,
   isDone,
   isFirst,
   isFull,
+  isInForce,
   movedByDefault,
   movedRooms,
   movesFollowers,
@@ -410,10 +411,8 @@ export class HmScheduleDialog extends LitElement {
     this.config = current;
     const left = this.planned(current.config, false) !== undefined;
     const again = left && this.nameProblem(current.config, translator(this.language)) === undefined;
-    // An edit that only takes an earlier one back changes nothing on `before`.
-    const takesBack = sameValue(planned.edit.change(before), before);
-    const done = takesBack ? !left : isDone(before, planned, current.config);
-    const earlier = this.lost.find((sent) => isDone(before, sent, current.config));
+    const done = this.isSaved(planned, before, current.config);
+    const earlier = this.lost.find((sent) => isInForce(before, sent, current.config));
     this.conflict = {
       found: done ? "already_saved" : this.foundOf(earlier),
       again: again && !done,
@@ -423,6 +422,16 @@ export class HmScheduleDialog extends LitElement {
           : nameIn(current.config, earlier.id),
     };
     this.lost = [];
+  }
+
+  /** Whether the config has all that is asked for, also what an earlier save changed. */
+  private isSaved(planned: PlannedAction, before: RawDocument, now: RawDocument): boolean {
+    const { asked } = this;
+    if (asked?.action !== "rename" && asked?.action !== "assign") {
+      return isDone(before, planned, now);
+    }
+    const roomIds = this.rooms().map((room) => room.roomId);
+    return holdsDraft(now, this.draft(asked), roomIds);
   }
 
   /** What to say of a config without what was asked for; `earlier`: the lost save that it has. */

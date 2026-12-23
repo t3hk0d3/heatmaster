@@ -3904,6 +3904,28 @@ describe("runtime", () => {
     });
   });
 
+  describe("snapshot (preset targets of a room with two valves)", () => {
+    const targets = async (managed: readonly string[], devices: readonly DeviceInfo[]) => {
+      const presets = { comfort: 20, eco: 17, frost: 4, boost: 35 };
+      const rig = await boot({
+        seed: { ...managedSeed(managed), config: { ...raw(), presets } },
+        devices,
+        house: { living: [A, B] },
+      });
+      return rig.rt.snapshot().rooms[0]?.presetTargets;
+    };
+    const both = [trvzb(A), trvzb(B, "TRV-ZBT")];
+
+    it("holds them to the range that both have", async () => {
+      expect(await targets([A, B], both)).toMatchObject({ frost: 5, boost: 30 });
+    });
+
+    it("leaves out one that is not managed, and one that is not there", async () => {
+      expect(await targets([A], both)).toMatchObject({ frost: 4, boost: 35 });
+      expect(await targets([A, B], [trvzb(A)])).toMatchObject({ frost: 4, boost: 35 });
+    });
+  });
+
   describe("preview", () => {
     describe("With a valid first config", () => {
       it("returns the plan apply would return", async () => {
