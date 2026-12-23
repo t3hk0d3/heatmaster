@@ -268,6 +268,8 @@ export class HmScheduleDialog extends LitElement {
   /** A refusal is of what was sent, not of what is there now. */
   private edited(): void {
     this.unanswered = undefined;
+    // That was said of what was asked for before.
+    if (this.conflict?.found === "already_saved") this.conflict = undefined;
     if (this.error !== undefined) emit(this, "hm-dismiss-error", { key: "schedule_action" });
   }
 

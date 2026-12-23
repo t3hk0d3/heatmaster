@@ -851,6 +851,15 @@ describe("hm-schedule-dialog", () => {
         expect(dialog.at(".field-error")).toBeUndefined();
         expect(dialog.at("button.confirm")).toBeUndefined();
       });
+      it("says so no longer once another name is typed", async () => {
+        const dialog = await open("rename", "work");
+        await dialog.type("Office");
+        await lose(dialog);
+        await dialog.confirm();
+        expect(told(dialog)).toBe(SAVED);
+        await dialog.type("Study");
+        expect(dialog.at(".changed-elsewhere")).toBeUndefined();
+      });
     });
 
     describe("With the thing there, and not as asked", () => {
