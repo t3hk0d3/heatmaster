@@ -40,7 +40,7 @@ describe("hm-add-valve", () => {
       await settled(dialog);
       find(dialog, "button.add").click();
       await settled(dialog);
-      expect(maybe(app, "hm-add-valve", '[role="dialog"]')).toBeUndefined();
+      expect(maybe(app, "hm-add-valve", "dialog")).toBeUndefined();
     });
   });
 });

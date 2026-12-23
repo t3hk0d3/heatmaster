@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
-import { contactView, roomView, sensorView, stateView } from "../../test/builders.ts";
-import { deepText, find, settled } from "../../test/dom.ts";
+import {
+  contactView,
+  houseHoldView,
+  roomView,
+  sensorView,
+  stateView,
+} from "../../test/builders.ts";
+import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import "./hm-room-card.ts";
 import type { HmRoomCard } from "./hm-room-card.ts";
 
@@ -29,10 +35,10 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function card(): Promise<HmRoomCard> {
+async function card(room = living): Promise<HmRoomCard> {
   const element = document.createElement("hm-room-card");
-  element.room = living;
-  element.state = stateView({ rooms: [living] });
+  element.room = room;
+  element.state = stateView({ rooms: [room] });
   element.language = "en";
   element.nowMs = Date.UTC(2026, 11, 17, 12);
   document.body.append(element);
@@ -54,6 +60,36 @@ describe("hm-room-card", () => {
       expect(counts).toContain(en["panel.card.valves"].replace("{n}", "2"));
       expect(counts).toContain(en["panel.card.sensors"].replace("{n}", "2"));
       expect(counts).toContain(en["panel.card.windows"].replace("{n}", "3"));
+    });
+    it("target comes from roomLine, never from room.target", async () => {
+      const element = await card({ ...living, target: 20, house: houseHoldView({ celsius: 16 }) });
+      expect(deepText(find(element, ".target"))).toBe(
+        en["panel.card.target"].replace("{target}", formatTemperature(16, "en")),
+      );
+    });
+    it("shows no target when none is known", async () => {
+      const element = await card({ ...living, managed: false });
+      expect(maybe(element, ".target")).toBeUndefined();
+    });
+    it('text parts are separated by " · "', async () => {
+      const element = await card({
+        ...living,
+        thermostat: { kind: "override", target: 22, rule: "manual", origin: { source: "api" } },
+      });
+      expect(deepText(find(element, ".line"))).toBe(
+        [
+          en["panel.line.override"].replace("{target}", formatTemperature(22, "en")),
+          en["panel.line.until_cancel"],
+          en["panel.line.origin.api"],
+        ].join(" · "),
+      );
+    });
+
+    describe("Room managed, its change not yet on the valve", () => {
+      it("says it is not on the valve yet", async () => {
+        const element = await card({ ...living, sync: "pending" });
+        expect(deepText(find(element, ".delivery"))).toBe(en["panel.line.not_on_valve"]);
+      });
     });
   });
 

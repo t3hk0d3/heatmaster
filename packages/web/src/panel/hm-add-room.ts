@@ -12,6 +12,7 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { dialogError, dialogStyles, valveChoices } from "./hm-add-valve.ts";
+import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
@@ -41,7 +42,7 @@ export class HmAddRoom extends LitElement {
     valveId: { state: true },
   };
 
-  static override styles = [base, dialogStyles];
+  static override styles = [base, modalStyles, dialogStyles];
 
   declare open: boolean;
   /** The store's Home Assistant areas; undefined until asked for. */
@@ -69,6 +70,11 @@ export class HmAddRoom extends LitElement {
     this.areaId = NEW_AREA;
     this.name = "";
     this.valveId = undefined;
+    new Modal(this, {
+      busy: () => this.busy,
+      changed: () => this.areaId !== NEW_AREA || this.name !== "" || this.valveId !== undefined,
+      close: this.close,
+    });
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -106,8 +112,9 @@ export class HmAddRoom extends LitElement {
     emit(this, "hm-add-room", { request });
   };
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (!this.busy) emit(this, "hm-close-dialog", {});
+    emit(this, "hm-close-dialog", {});
   };
 
   private readonly onArea = (event: Event): void => {
@@ -159,10 +166,10 @@ export class HmAddRoom extends LitElement {
     if (!this.open) return nothing;
     const t = translator(this.language);
     const title = t("panel.add_room.title");
-    return html`<div class="backdrop">
-      <div class="dialog" role="dialog" aria-modal="true" aria-label=${title}>
+    return html`<dialog aria-label=${title}>
+      <div class="dialog">
         <div class="row head">
-          <h2>${title}</h2>
+          <h2 tabindex="-1">${title}</h2>
           <button type="button" class="close" ?disabled=${this.busy} @click=${this.close}>
             ${t("panel.add.close")}
           </button>
@@ -196,7 +203,7 @@ export class HmAddRoom extends LitElement {
           </button>
         </div>
       </div>
-    </div>`;
+    </dialog>`;
   }
 }
 

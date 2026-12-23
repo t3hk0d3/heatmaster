@@ -4,13 +4,15 @@ import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import "./hm-yaml-editor.ts";
+import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
 /**
  * The gear in the header, for admins: the YAML editor, diagnostics (a plain download link, F11),
- * Release writes while writes are held, and the classic page until plan 5d.
+ * Release writes while writes are held, and the classic page until plan 5d. A plain disclosure:
+ * its links and buttons are ordinary ones, and Escape or a tap outside closes it.
  */
 export class HmAdminMenu extends LitElement {
   static override properties = {
@@ -94,13 +96,42 @@ export class HmAdminMenu extends LitElement {
     });
   }
 
-  private readonly openEditor = (): void => {
+  override connectedCallback(): void {
+    super.connectedCallback();
+    this.addEventListener("keydown", this.onKey);
+    this.ownerDocument.addEventListener("click", this.onTap, { capture: true });
+  }
+
+  override disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.removeEventListener("keydown", this.onKey);
+    this.ownerDocument.removeEventListener("click", this.onTap, { capture: true });
+  }
+
+  private readonly onKey = (event: KeyboardEvent): void => {
+    if (this.menuOpen && event.key === "Escape") this.closeMenu();
+  };
+
+  private readonly onTap = (event: Event): void => {
+    if (this.menuOpen && !event.composedPath().includes(this)) this.closeMenu();
+  };
+
+  /** Closes the menu; the gear takes the focus, unless another control already has it. */
+  private closeMenu(): void {
     this.menuOpen = false;
+    const active = deepActive(this.ownerDocument);
+    if (active === undefined || active.getRootNode() === this.renderRoot) {
+      this.renderRoot.querySelector<HTMLElement>(".gear")?.focus();
+    }
+  }
+
+  private readonly openEditor = (): void => {
+    this.closeMenu();
     this.editorOpen = true;
   };
 
   private readonly release = (): void => {
-    this.menuOpen = false;
+    this.closeMenu();
     emit(this, "hm-release-writes", {});
   };
 
@@ -112,7 +143,6 @@ export class HmAdminMenu extends LitElement {
         type="button"
         class="gear"
         aria-label=${t("panel.admin.menu")}
-        aria-haspopup="menu"
         aria-expanded=${this.menuOpen ? "true" : "false"}
         @click=${() => {
           this.menuOpen = !this.menuOpen;
@@ -126,23 +156,23 @@ export class HmAdminMenu extends LitElement {
       </button>
       ${
         this.menuOpen
-          ? html`<div class="menu" role="menu">
-              <button type="button" class="editor" role="menuitem" @click=${this.openEditor}>
+          ? html`<div class="menu">
+              <button type="button" class="editor" @click=${this.openEditor}>
                 ${t("panel.admin.editor")}
               </button>
-              <a class="diagnostics" role="menuitem" href="api/diagnostics" download>
+              <a class="diagnostics tap" href="api/diagnostics" download>
                 ${t("panel.admin.diagnostics")}
               </a>
               ${
                 state?.held === true
-                  ? html`<hr role="separator" />
-                      <button type="button" class="release" role="menuitem" @click=${this.release}>
+                  ? html`<hr />
+                      <button type="button" class="release" @click=${this.release}>
                         ${t("panel.admin.release")}
                       </button>`
                   : nothing
               }
-              <hr role="separator" />
-              <a class="classic" role="menuitem" href="classic.html">${t("panel.admin.classic")}</a>
+              <hr />
+              <a class="classic tap" href="classic.html">${t("panel.admin.classic")}</a>
             </div>`
           : nothing
       }

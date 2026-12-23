@@ -71,4 +71,23 @@ describe("hm-room-contacts", () => {
       });
     });
   });
+
+  describe("admin at 360 px", () => {
+    // That nothing overlaps or leaves the page is layout, checked in the browser pass.
+    it("a row's name can shrink, and its role takes a line of its own", async () => {
+      const page = window as unknown as { happyDOM: { setViewport(v: { width: number }): void } };
+      page.happyDOM.setViewport({ width: 360 });
+      const element = document.createElement("hm-room-contacts");
+      element.contacts = [contactView({ ref: WINDOW })];
+      element.draft = [{ ref: WINDOW, role: "window" }];
+      element.locked = false;
+      document.body.append(element);
+      await settled(element);
+      const columns = getComputedStyle(find(element, ".editing .row")).gridTemplateColumns;
+      const { gridColumn } = getComputedStyle(find(element, ".editing .role"));
+      page.happyDOM.setViewport({ width: 1024 });
+      expect(columns).toBe("minmax(0, 1fr) auto auto");
+      expect(gridColumn).toBe("1 / -1");
+    });
+  });
 });

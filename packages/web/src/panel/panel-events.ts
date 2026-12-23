@@ -34,6 +34,8 @@ export interface PanelEvents {
   "hm-navigate": Readonly<{ route: Route }>;
   "hm-stop-writing": Readonly<Record<string, never>>;
   "hm-release-writes": Readonly<Record<string, never>>;
+  /** Asks the person a question before something that loses their work; `confirmed` runs on yes. */
+  "hm-confirm": Readonly<{ question: string; confirmed: () => void }>;
   "hm-dismiss-error": Readonly<{ key: ActionKey }>;
   "hm-load-config": Readonly<{ done: Done<ConfigView> }>;
   "hm-preview-config": Readonly<{ request: ApplyRequest; done: Done<PlanView> }>;
@@ -43,6 +45,9 @@ export interface PanelEvents {
   /** A room's temperature was tapped: open its quick change. */
   "hm-quick-change": Readonly<{ roomId: string }>;
   "hm-set-rooms-view": Readonly<{ view: RoomsView }>;
+  /** Set house mode was tapped: open its panel on the Rooms tab. */
+  "hm-open-house-panel": Readonly<Record<string, never>>;
+  "hm-close-house-panel": Readonly<Record<string, never>>;
   "hm-set-house-mode": Readonly<{ mode: HouseChoice }>;
   /** Plans a vacation; `from` and `until` are ISO instants. */
   "hm-set-vacation": Readonly<{ from: string; until: string }>;
@@ -70,6 +75,8 @@ export interface PanelEvents {
     edit: ConfigEdit;
     done: (outcome: EditOutcome) => void;
   }>;
+  /** The room setup got its first change, or holds none any more (saved, discarded or gone). */
+  "hm-draft-changed": Readonly<{ changed: boolean }>;
   /** A picker reads the entities that fit its filter into the store. */
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */
@@ -99,6 +106,7 @@ declare global {
     "hm-navigate": CustomEvent<PanelEvents["hm-navigate"]>;
     "hm-stop-writing": CustomEvent<PanelEvents["hm-stop-writing"]>;
     "hm-release-writes": CustomEvent<PanelEvents["hm-release-writes"]>;
+    "hm-confirm": CustomEvent<PanelEvents["hm-confirm"]>;
     "hm-dismiss-error": CustomEvent<PanelEvents["hm-dismiss-error"]>;
     "hm-load-config": CustomEvent<PanelEvents["hm-load-config"]>;
     "hm-preview-config": CustomEvent<PanelEvents["hm-preview-config"]>;
@@ -106,6 +114,8 @@ declare global {
     "hm-open-room": CustomEvent<PanelEvents["hm-open-room"]>;
     "hm-quick-change": CustomEvent<PanelEvents["hm-quick-change"]>;
     "hm-set-rooms-view": CustomEvent<PanelEvents["hm-set-rooms-view"]>;
+    "hm-open-house-panel": CustomEvent<PanelEvents["hm-open-house-panel"]>;
+    "hm-close-house-panel": CustomEvent<PanelEvents["hm-close-house-panel"]>;
     "hm-set-house-mode": CustomEvent<PanelEvents["hm-set-house-mode"]>;
     "hm-set-vacation": CustomEvent<PanelEvents["hm-set-vacation"]>;
     "hm-clear-vacation": CustomEvent<PanelEvents["hm-clear-vacation"]>;
@@ -117,6 +127,7 @@ declare global {
     "hm-house-child-lock": CustomEvent<PanelEvents["hm-house-child-lock"]>;
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
     "hm-save-config": CustomEvent<PanelEvents["hm-save-config"]>;
+    "hm-draft-changed": CustomEvent<PanelEvents["hm-draft-changed"]>;
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;

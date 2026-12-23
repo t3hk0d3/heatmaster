@@ -60,6 +60,11 @@ export function roomSetupKey(roomId: string): RoomSetupKey {
   return `room_setup:${roomId}`;
 }
 
+/** The room of a room setup's key; undefined for any other key. */
+export function setupRoomId(key: ActionKey): string | undefined {
+  return key.startsWith("room_setup:") ? key.slice("room_setup:".length) : undefined;
+}
+
 /** A list read from the server: being read, read, or failed with the server's error. */
 export type Loaded<T> =
   | Readonly<{ kind: "loading" }>
@@ -188,11 +193,21 @@ function keep(storage: StoreDeps["storage"], key: string, value: string): void {
   }
 }
 
-/** The error the toast shows: the one set last, of the keys not shown in place. */
+/** The keys the house mode panel shows beside its fields while it is open. */
+export const HOUSE_PANEL_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
+  "house_mode",
+  "vacation",
+]);
+
+/**
+ * The error the toast shows: the one set last, of the keys not shown in place. `elsewhere` holds
+ * more keys that something open now shows itself.
+ */
 export function lastError(
   errors: ReadonlyMap<ActionKey, ApiError>,
+  elsewhere: ReadonlySet<ActionKey> = new Set(),
 ): Readonly<{ key: ActionKey; error: ApiError }> | undefined {
-  const last = [...errors].filter(([key]) => !shownInPlace(key)).at(-1);
+  const last = [...errors].filter(([key]) => !shownInPlace(key) && !elsewhere.has(key)).at(-1);
   return last === undefined ? undefined : { key: last[0], error: last[1] };
 }
 

@@ -1,5 +1,5 @@
 import type { ApplyRequest, PlanView } from "@heatmaster/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { apiError, configView, ok, planView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
@@ -151,6 +151,77 @@ describe("hm-yaml-editor", () => {
       });
       await setup();
       expect(dismissed).toEqual(["config_apply"]);
+    });
+  });
+
+  describe("Close, Reload or Escape", () => {
+    /** The editor with its questions answered `yes` or not, as `hm-app` would. */
+    const asked = async (yes: boolean) => {
+      const questions: string[] = [];
+      const closed = vi.fn();
+      const onConfirm = (event: Event): void => {
+        const { question, confirmed } = (event as HTMLElementEventMap["hm-confirm"]).detail;
+        questions.push(question);
+        if (yes) confirmed();
+      };
+      const context = await setup();
+      document.addEventListener("hm-confirm", onConfirm);
+      document.addEventListener("hm-close-editor", closed);
+      cleanups.push(() => {
+        document.removeEventListener("hm-confirm", onConfirm);
+        document.removeEventListener("hm-close-editor", closed);
+      });
+      const { editor } = context;
+      const ways = {
+        close: () => {
+          find(editor, "button.close").click();
+        },
+        escape: () => {
+          find(editor, "dialog").dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
+          );
+        },
+        reload: () => {
+          find(editor, "button.reload").click();
+        },
+      };
+      const act = async (way: keyof typeof ways): Promise<void> => {
+        ways[way]();
+        await settled(editor);
+      };
+      const text = (): string => (find(editor, "textarea") as HTMLTextAreaElement).value;
+      return { ...context, questions, closed, act, text };
+    };
+
+    describe("Text changed and not applied", () => {
+      it("asks first; declined keeps the text", async () => {
+        const { type, act, questions, closed, text } = await asked(false);
+        await type("version: 2\n");
+        for (const way of ["close", "escape", "reload"] as const) await act(way);
+        expect(questions).toEqual(Array(3).fill(en["panel.editor.discard_question"]));
+        expect(closed).not.toHaveBeenCalled();
+        expect(text()).toBe("version: 2\n");
+      });
+      it("agreed: acts", async () => {
+        const { type, act, closed, text } = await asked(true);
+        await type("version: 2\n");
+        await act("reload");
+        expect(text()).toBe("version: 1\n");
+        await type("version: 2\n");
+        await act("close");
+        expect(closed).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe("Text unchanged", () => {
+      it("acts at once", async () => {
+        const { act, questions, closed } = await asked(false);
+        await act("reload");
+        await act("close");
+        await act("escape");
+        expect(questions).toEqual([]);
+        expect(closed).toHaveBeenCalledTimes(2);
+      });
     });
   });
 });

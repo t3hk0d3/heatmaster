@@ -26,6 +26,7 @@ export class HmRoomContacts extends LitElement {
     problems: { attribute: false },
     locked: { attribute: false },
     draft: { attribute: false },
+    saved: { attribute: false },
     language: { attribute: false },
   };
 
@@ -82,6 +83,17 @@ export class HmRoomContacts extends LitElement {
         .role {
           grid-column: 1 / -1;
         }
+        .editing .row {
+          grid-template-columns: minmax(0, 1fr) auto auto;
+        }
+        .editing .name {
+          grid-column: 1 / 3;
+          overflow-wrap: anywhere;
+        }
+        .editing .remove {
+          grid-area: 1 / 3;
+          justify-self: end;
+        }
       }
     `,
   ];
@@ -92,6 +104,8 @@ export class HmRoomContacts extends LitElement {
   declare locked: boolean;
   /** The room setup's contacts, while an admin edits them; undefined: read-only. */
   declare draft: readonly SetupContact[] | undefined;
+  /** The refs the saved configuration has; a row of the draft without one is marked as new. */
+  declare saved: ReadonlySet<string>;
   declare language: Language;
 
   constructor() {
@@ -100,6 +114,7 @@ export class HmRoomContacts extends LitElement {
     this.problems = [];
     this.locked = true;
     this.draft = undefined;
+    this.saved = new Set();
     this.language = "en";
   }
 
@@ -111,13 +126,18 @@ export class HmRoomContacts extends LitElement {
   }
 
   /** Name, state and battery: what the house knows of the contact. */
-  private live(contact: ContactView, t: Translate): TemplateResult {
+  private live(contact: ContactView, t: Translate, added = false): TemplateResult {
     const state =
       contact.open === undefined
         ? DASH
         : t(contact.open ? "panel.contacts.open" : "panel.contacts.closed");
     const windowOpen = contact.open === true && contact.role === "window";
-    return html`<span class="name">${contact.name}</span>
+    return html`<span class="name"
+        >${contact.name}
+        ${
+          added ? html`<span class="unsaved chip warning">${t("panel.setup.new")}</span>` : nothing
+        }</span
+      >
       <span class="opening">
         <span class="state">${state}</span>
         ${windowOpen ? html`<span class="badge window">${t("panel.badge.window")}</span>` : nothing}
@@ -158,7 +178,7 @@ export class HmRoomContacts extends LitElement {
       this.edited(draft.map((item) => (item.ref === entry.ref ? { ...item, role } : item)));
     };
     return html`<div class="row contact">
-      ${this.live(live, t)}
+      ${this.live(live, t, !this.saved.has(entry.ref))}
       <select
         class="role"
         aria-label=${t("panel.contacts.role_of", { name: live.name })}

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.1
+
+Fixes to the web panel only; the config, the API and what is written to the valves are unchanged.
+
+- **Rooms say what is in force.** A room held by an open window, Away, Vacation or the season shows that, with
+  the hold's own temperature where it is known. A change that waits for a hold to end says so, and before you save
+  one the quick change says what the room gets until then. The badges are now
+  "Below target", "No reading", "Window open", "Away", "Vacation", "Season off" and "Not managed" beside the
+  earlier ones; "Paused" is gone. "At target" needs a reading no more than 0.5 °C under the target.
+- **A notice for the whole house** appears while writes are stopped, a link is down, the rooms are frozen or the
+  config cannot be read. An administrator can release the writes from it.
+- **"Stop writing" in the panel asks first.** "Set house mode" is chosen and then saved, and the planned vacation
+  has its own part and buttons.
+- **Every saved change shows a short notice.** It says that the change is saved, and that nothing was sent to the
+  valves yet when that is so.
+- **Dialogs work by keyboard:** the focus stays inside and returns, Escape closes them, and a tap outside closes
+  only one with nothing changed in it. The YAML editor asks before it drops your text.
+- **Room setup on a phone:** the sensor rows fit, Save and Discard stay in view while there are changes, and
+  leaving the room or the page asks first. Controls are at least 44 px high on touch and narrow screens.
+
 ## 0.11.0
 
 - **A web panel.** The page is a Lit panel with a Rooms tab: rooms as cards or tiles, a room page (valves

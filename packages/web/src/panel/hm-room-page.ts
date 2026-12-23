@@ -15,7 +15,7 @@ import "./hm-room-choices.ts";
 import "./hm-room-setup.ts";
 import "./hm-room-valves.ts";
 import { emit } from "./panel-events.ts";
-import { roomLine } from "./room-line.ts";
+import { lineText, roomLine } from "./room-line.ts";
 import { routeHash } from "./router.ts";
 import { roomSetupKey } from "./store.ts";
 import type { ActionKey, Loaded } from "./store.ts";
@@ -112,8 +112,8 @@ export class HmRoomPage extends LitElement {
   private header(room: RoomView, state: StateView, t: Translate): TemplateResult {
     const line = roomLine(room, state, this.language, this.nowMs);
     return html`<div class="head">
-      <a class="back" href=${routeHash({ tab: "rooms" })}>← ${t("panel.room.back")}</a>
-      <h2 class="name">${room.name}</h2>
+      <a class="back tap" href=${routeHash({ tab: "rooms" })}>← ${t("panel.room.back")}</a>
+      <h2 class="name" data-page-title tabindex="-1">${room.name}</h2>
       <span class="badge ${line.badge}">${t(`panel.badge.${line.badge}`)}</span>
       <span class="now">
         <button
@@ -124,17 +124,23 @@ export class HmRoomPage extends LitElement {
         >
           ${formatTemperature(room.currentTemperature, this.language)}
         </button>
-        <span class="target muted">
-          ${t("panel.card.target", { target: formatTemperature(room.target, this.language) })}
-        </span>
+        ${
+          line.target === undefined
+            ? nothing
+            : html`<span class="target muted">
+                ${t("panel.card.target", { target: formatTemperature(line.target, this.language) })}
+              </span>`
+        }
         <button type="button" class="change" @click=${this.quickChange}>
           ${t("panel.room.change")}
         </button>
       </span>
-      <p class="line muted">
-        ${[line.text, line.next].filter((part) => part !== undefined).join(" ")}
-        ${line.origin === undefined ? nothing : html`<span class="origin">· ${line.origin}</span>`}
-      </p>
+      <p class="line muted">${lineText(line)}</p>
+      ${
+        line.delivery === undefined
+          ? nothing
+          : html`<p class="line delivery muted">${line.delivery}</p>`
+      }
     </div>`;
   }
 

@@ -9,7 +9,13 @@ import "./hm-room-sensors.ts";
 const en = DICTIONARIES.en;
 const NOW = Date.UTC(2026, 11, 17, 12);
 
+const viewport = (width: number): void => {
+  (window as unknown as { happyDOM: { setViewport(v: { width: number }): void } }).happyDOM //
+    .setViewport({ width });
+};
+
 afterEach(() => {
+  viewport(1024);
   document.body.replaceChildren();
 });
 
@@ -52,6 +58,21 @@ describe("hm-room-sensors", () => {
         const element = await sensors([sensorView()], false);
         expect(maybe(element, ".lock-hint")).toBeUndefined();
       });
+    });
+  });
+
+  describe("admin at 360 px", () => {
+    // That nothing overlaps or leaves the page is layout, checked in the browser pass.
+    it("rows use the two-column phone layout", async () => {
+      viewport(360);
+      const element = document.createElement("hm-room-sensors");
+      element.sensors = [sensorView({ ref: "ha:sensor.sofa" })];
+      element.draft = [{ ref: "ha:sensor.sofa", weight: 1 }];
+      element.locked = false;
+      document.body.append(element);
+      await settled(element);
+      const columns = getComputedStyle(find(element, ".editing .row")).gridTemplateColumns;
+      expect(columns).toBe("repeat(2, minmax(0, 1fr))");
     });
   });
 });

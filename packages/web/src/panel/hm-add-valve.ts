@@ -4,49 +4,20 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { codeText, translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
 
-/** The dialog frame Add room and Add valve share. */
+/** The rows and fields Add room and Add valve share. */
 export const dialogStyles = css`
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.35);
-    display: flex;
-    align-items: flex-start;
-    justify-content: center;
-    padding: var(--hm-space-5) var(--hm-space-4);
-    overflow-y: auto;
-    z-index: 10;
-  }
-  .dialog {
-    background: var(--hm-surface-2);
-    border: 1px solid var(--hm-border);
-    border-radius: var(--hm-radius-large);
-    box-shadow: var(--hm-shadow);
-    padding: var(--hm-space-4);
-    width: 480px;
-    max-width: 100%;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: var(--hm-space-2);
-  }
   .row {
     display: flex;
     align-items: center;
     gap: var(--hm-space-2);
     flex-wrap: wrap;
   }
-  .head .close,
   .actions .add {
     margin-left: auto;
-  }
-  h2 {
-    font-size: var(--hm-font-size-title);
-    font-weight: 500;
-    margin: 0;
   }
   .section {
     color: var(--hm-text-secondary);
@@ -143,7 +114,7 @@ export class HmAddValve extends LitElement {
     valveId: { state: true },
   };
 
-  static override styles = [base, dialogStyles];
+  static override styles = [base, modalStyles, dialogStyles];
 
   declare open: boolean;
   declare room: RoomView | undefined;
@@ -163,14 +134,20 @@ export class HmAddValve extends LitElement {
     this.busy = false;
     this.language = "en";
     this.valveId = undefined;
+    new Modal(this, {
+      busy: () => this.busy,
+      changed: () => this.valveId !== undefined,
+      close: this.close,
+    });
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("open") && this.open) this.valveId = undefined;
   }
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (!this.busy) emit(this, "hm-close-dialog", {});
+    emit(this, "hm-close-dialog", {});
   };
 
   private add(room: RoomView): void {
@@ -184,10 +161,10 @@ export class HmAddValve extends LitElement {
     if (!this.open || room === undefined) return nothing;
     const t = translator(this.language);
     const title = t("panel.add_valve.title", { name: room.name });
-    return html`<div class="backdrop">
-      <div class="dialog" role="dialog" aria-modal="true" aria-label=${title}>
+    return html`<dialog aria-label=${title}>
+      <div class="dialog">
         <div class="row head">
-          <h2>${title}</h2>
+          <h2 tabindex="-1">${title}</h2>
           <button type="button" class="close" ?disabled=${this.busy} @click=${this.close}>
             ${t("panel.add.close")}
           </button>
@@ -220,7 +197,7 @@ export class HmAddValve extends LitElement {
           </button>
         </div>
       </div>
-    </div>`;
+    </dialog>`;
   }
 }
 

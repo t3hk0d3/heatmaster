@@ -19,6 +19,7 @@ import type { EditorState } from "../editor.ts";
 import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import { renderError, renderPlan } from "../render.ts";
+import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
 
@@ -26,7 +27,8 @@ const NO_CONFIG: ConfigView = { revision: 0, config: {}, yaml: "" };
 
 /**
  * The config as YAML, in a dialog: today's editor (`editor.ts`) with Preview, Apply and
- * overwrite-unreadable. The typed text is a draft: it is reset only when the dialog opens. While
+ * overwrite-unreadable. The typed text is a draft: it is reset only when the dialog opens, and
+ * Close, Escape and Reload ask before they drop it. While
  * it is open a new `revision` reloads an untouched text and only flags a typed one.
  */
 export class HmYamlEditor extends LitElement {
@@ -42,45 +44,16 @@ export class HmYamlEditor extends LitElement {
 
   static override styles = [
     base,
+    modalStyles,
     css`
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.35);
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        padding: var(--hm-space-5) var(--hm-space-4);
-        overflow-y: auto;
-        z-index: 10;
-      }
-      .dialog {
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius-large);
-        box-shadow: var(--hm-shadow);
-        padding: var(--hm-space-4);
+      dialog {
         width: 720px;
-        max-width: 100%;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-2);
       }
-      .head,
       .controls {
         display: flex;
         align-items: center;
         gap: var(--hm-space-2);
         flex-wrap: wrap;
-      }
-      .head .close {
-        margin-left: auto;
-      }
-      h2 {
-        font-size: var(--hm-font-size-title);
-        font-weight: 500;
-        margin: 0;
       }
       textarea {
         font:
@@ -126,6 +99,11 @@ export class HmYamlEditor extends LitElement {
     this.language = "en";
     this.editor = loaded(NO_CONFIG);
     this.busy = false;
+    new Modal(this, {
+      busy: () => this.busy,
+      changed: () => this.editor.dirty,
+      close: this.close,
+    });
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -195,8 +173,29 @@ export class HmYamlEditor extends LitElement {
     }
   };
 
+  /** Does what would lose the typed text: at once when there is none, else only when agreed. */
+  private leave(act: () => void): void {
+    if (!this.editor.dirty) {
+      act();
+      return;
+    }
+    emit(this, "hm-confirm", {
+      question: translator(this.language)("panel.editor.discard_question"),
+      confirmed: act,
+    });
+  }
+
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    emit(this, "hm-close-editor", {});
+    this.leave(() => {
+      emit(this, "hm-close-editor", {});
+    });
+  };
+
+  private readonly reload = (): void => {
+    this.leave(() => {
+      this.load(false);
+    });
   };
 
   override render(): TemplateResult | typeof nothing {
@@ -206,14 +205,14 @@ export class HmYamlEditor extends LitElement {
     // A load or preview refusal is the reducer's; Apply's is also the store's, shown once.
     const error: ApiError | undefined = editor.error ?? this.applyError;
     return html`
-      <div class="backdrop">
-        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="title">
+      <dialog aria-labelledby="title">
+        <div class="dialog">
           <div class="head">
-            <h2 id="title">${t("editor.title")}</h2>
+            <h2 id="title" tabindex="-1">${t("editor.title")}</h2>
             <span class="muted">
               ${t("panel.editor.revision", { revision: editor.baseRevision })}
             </span>
-            <button type="button" class="close" @click=${this.close}>
+            <button type="button" class="close" ?disabled=${this.busy} @click=${this.close}>
               ${t("panel.editor.close")}
             </button>
           </div>
@@ -245,14 +244,7 @@ export class HmYamlEditor extends LitElement {
             >
               ${t("editor.apply")}
             </button>
-            <button
-              type="button"
-              class="reload"
-              ?disabled=${this.busy}
-              @click=${() => {
-                this.load(false);
-              }}
-            >
+            <button type="button" class="reload" ?disabled=${this.busy} @click=${this.reload}>
               ${t("editor.reload")}
             </button>
             ${
@@ -285,7 +277,7 @@ export class HmYamlEditor extends LitElement {
           ${editor.plan === undefined ? nothing : renderPlan(editor.plan, t)}
           ${error === undefined ? nothing : renderError(error, t)}
         </div>
-      </div>
+      </dialog>
     `;
   }
 }

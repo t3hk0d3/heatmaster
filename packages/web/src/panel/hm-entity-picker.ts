@@ -6,6 +6,7 @@ import type { EntityFilter } from "../api.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
@@ -31,43 +32,10 @@ export class HmEntityPicker extends LitElement {
 
   static override styles = [
     base,
+    modalStyles,
     css`
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.35);
-        display: flex;
-        align-items: flex-start;
-        justify-content: center;
-        padding: var(--hm-space-5) var(--hm-space-4);
-        overflow-y: auto;
-        z-index: 10;
-      }
-      .dialog {
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius-large);
-        box-shadow: var(--hm-shadow);
-        padding: var(--hm-space-4);
+      dialog {
         width: 520px;
-        max-width: 100%;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-2);
-      }
-      .head {
-        display: flex;
-        align-items: center;
-        gap: var(--hm-space-2);
-      }
-      .head .close {
-        margin-left: auto;
-      }
-      h2 {
-        font-size: var(--hm-font-size-title);
-        font-weight: 500;
-        margin: 0;
       }
       .search {
         width: 100%;
@@ -119,6 +87,11 @@ export class HmEntityPicker extends LitElement {
     this.areaId = undefined;
     this.language = "en";
     this.search = "";
+    new Modal(this, {
+      busy: () => false,
+      changed: () => this.search !== "",
+      close: this.close,
+    });
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -184,10 +157,10 @@ export class HmEntityPicker extends LitElement {
   override render(): TemplateResult | typeof nothing {
     if (!this.open) return nothing;
     const t = translator(this.language);
-    return html`<div class="backdrop">
-      <div class="dialog" role="dialog" aria-modal="true" aria-label=${this.heading}>
+    return html`<dialog aria-label=${this.heading}>
+      <div class="dialog">
         <div class="head">
-          <h2>${this.heading}</h2>
+          <h2 tabindex="-1">${this.heading}</h2>
           <button type="button" class="close" @click=${this.close}>
             ${t("panel.picker.close")}
           </button>
@@ -202,7 +175,7 @@ export class HmEntityPicker extends LitElement {
         />
         ${this.body(t)}
       </div>
-    </div>`;
+    </dialog>`;
   }
 }
 

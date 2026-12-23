@@ -1,4 +1,4 @@
-import type { ApiError, OverrideRequest, PresetName, RoomView } from "@heatmaster/core";
+import type { ApiError, OverrideRequest, PresetName, RoomView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
@@ -17,7 +17,10 @@ import {
   untilDay,
 } from "./end-choice.ts";
 import type { EndPick, ResolvedEnd } from "./end-choice.ts";
+import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
+import { waitingNote } from "./room-line.ts";
+import { sendingBlock } from "./sending.ts";
 import { base } from "./theme.ts";
 
 type EndKind = EndPick["kind"];
@@ -44,7 +47,7 @@ export class HmQuickChange extends LitElement {
   static override properties = {
     open: { attribute: false },
     room: { attribute: false },
-    timeZone: { attribute: false },
+    state: { attribute: false },
     error: { attribute: false },
     busy: { attribute: false },
     language: { attribute: false },
@@ -60,37 +63,25 @@ export class HmQuickChange extends LitElement {
 
   static override styles = [
     base,
+    modalStyles,
     css`
-      .backdrop {
-        position: fixed;
-        inset: 0;
-        background: rgba(0, 0, 0, 0.35);
-        display: flex;
-        align-items: flex-end;
-        justify-content: center;
-        z-index: 10;
-      }
-      .sheet {
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
-        box-shadow: var(--hm-shadow);
-        padding: var(--hm-space-4);
+      dialog {
         width: 420px;
-        max-width: 100%;
-        max-height: 100%;
-        overflow-y: auto;
-        box-sizing: border-box;
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-2);
+      }
+      @media (max-width: 599px) {
+        dialog {
+          width: 100%;
+          max-width: 100%;
+          margin: auto auto 0;
+          border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
+        }
+        .dialog {
+          border-radius: var(--hm-radius-large) var(--hm-radius-large) 0 0;
+        }
       }
       @media (min-width: 600px) {
-        .backdrop {
-          align-items: center;
-        }
-        .sheet {
-          border-radius: var(--hm-radius-large);
+        dialog {
+          margin: auto;
         }
       }
       .row,
@@ -102,14 +93,6 @@ export class HmQuickChange extends LitElement {
       }
       .seg {
         justify-content: center;
-      }
-      .head .close {
-        margin-left: auto;
-      }
-      h2 {
-        font-size: var(--hm-font-size-title);
-        font-weight: 500;
-        margin: 0;
       }
       .stepper {
         display: flex;
@@ -149,6 +132,12 @@ export class HmQuickChange extends LitElement {
         border-radius: var(--hm-radius);
         background: var(--hm-surface-1);
       }
+      .caution {
+        padding: var(--hm-space-2) var(--hm-space-3);
+        border-radius: var(--hm-radius);
+        background: var(--hm-bg-warning);
+        color: var(--hm-text-warning);
+      }
       .error {
         margin: 0;
         color: var(--hm-text-danger);
@@ -164,8 +153,8 @@ export class HmQuickChange extends LitElement {
 
   declare open: boolean;
   declare room: RoomView | undefined;
-  /** The house's time zone: the end is shown and "until a time" read in it. */
-  declare timeZone: string;
+  /** The house: the end is shown and "until a time" read in its zone, and its holds are named. */
+  declare state: StateView | undefined;
   /** The last refusal of the sheet's calls (`quick_change` in the store), until one succeeds. */
   declare error: ApiError | undefined;
   /** Whether one of the sheet's calls is in flight: no other is sent and it cannot be closed. */
@@ -185,13 +174,15 @@ export class HmQuickChange extends LitElement {
   declare now: number;
   /** The room the draft was made for. */
   private draftRoomId: string | undefined = undefined;
+  /** Whether the person changed anything since the sheet opened. */
+  private touched = false;
   private ticker: ReturnType<typeof setInterval> | undefined = undefined;
 
   constructor() {
     super();
     this.open = false;
     this.room = undefined;
-    this.timeZone = "UTC";
+    this.state = undefined;
     this.error = undefined;
     this.busy = false;
     this.language = "en";
@@ -203,6 +194,15 @@ export class HmQuickChange extends LitElement {
     this.untilTime = "";
     this.endChanged = false;
     this.now = 0;
+    new Modal(this, {
+      busy: () => this.busy,
+      changed: () => this.touched,
+      close: this.close,
+    });
+  }
+
+  private get timeZone(): string {
+    return this.state?.timeZone ?? "UTC";
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -223,6 +223,7 @@ export class HmQuickChange extends LitElement {
   /** A new draft from the room, and a clock that keeps the shown end current. */
   private reset(room: RoomView): void {
     this.draftRoomId = room.roomId;
+    this.touched = false;
     this.now = this.clock();
     this.target = fitTarget(room.target ?? room.thermostat?.target ?? FALLBACK_TARGET, room);
     this.preset = undefined;
@@ -264,23 +265,32 @@ export class HmQuickChange extends LitElement {
   }
 
   private step(room: RoomView, delta: 1 | -1): void {
+    this.touched = true;
     this.target = stepTarget(this.target, delta, room);
     if (this.preset !== undefined && !this.endChanged) this.showEnd(defaultPick(room, undefined));
     this.preset = undefined;
   }
 
+  /** A step that way changes nothing. While a preset is shown a step leaves it, so it does. */
+  private atLimit(room: RoomView, delta: 1 | -1): boolean {
+    return this.preset === undefined && stepTarget(this.target, delta, room) === this.target;
+  }
+
   private choosePreset(room: RoomView, preset: PresetName): void {
+    this.touched = true;
     this.preset = preset;
     if (!this.endChanged) this.showEnd(defaultPick(room, preset));
   }
 
   private chooseEnd(kind: EndKind): void {
+    this.touched = true;
     this.endKind = kind;
     this.endChanged = true;
   }
 
   private readonly onHours = (event: Event): void => {
     if (event.target instanceof HTMLSelectElement) {
+      this.touched = true;
       this.hours = Number(event.target.value);
       this.endChanged = true;
     }
@@ -288,6 +298,7 @@ export class HmQuickChange extends LitElement {
 
   private readonly onUntil = (event: Event): void => {
     if (event.target instanceof HTMLInputElement) {
+      this.touched = true;
       this.untilTime = event.target.value;
       this.endChanged = true;
     }
@@ -328,14 +339,17 @@ export class HmQuickChange extends LitElement {
     if (!this.busy) emit(this, "hm-resume-room", { roomId: room.roomId });
   }
 
+  /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
-    if (this.busy) return;
     emit(this, "hm-close-quick-change", {});
   };
 
-  private readonly onBackdrop = (event: Event): void => {
-    if (event.target === event.currentTarget) this.close();
-  };
+  /** A length in hours; under an hour in minutes. */
+  private lengthText(hours: number, t: Translate): string {
+    return hours < 1
+      ? t("room.window.minutes", { n: Math.round(hours * 60) })
+      : t("room.window.hours", { n: this.hoursText(hours) });
+  }
 
   private hoursText(hours: number): string {
     return new Intl.NumberFormat(this.language, { maximumFractionDigits: 2 }).format(hours);
@@ -375,7 +389,7 @@ export class HmQuickChange extends LitElement {
           ${hours.map(
             (n) =>
               html`<option value=${String(n)} ?selected=${n === this.hours}>
-                ${this.hoursText(n)}
+                ${this.lengthText(n, t)}
               </option>`,
           )}
         </select>
@@ -417,8 +431,24 @@ export class HmQuickChange extends LitElement {
     return html`<p class="summary">${this.summary(pick, end, t)}</p>`;
   }
 
+  /** What keeps a saved change from heating now: a hold on the room, or nothing being sent. */
+  private notes(room: RoomView, t: Translate): TemplateResult | typeof nothing {
+    const state = this.state;
+    if (state === undefined) return nothing;
+    const waits = waitingNote(room, state, this.language, this.now);
+    const unsent = sendingBlock(state);
+    return html`${waits === undefined ? nothing : html`<p class="caution waits">${waits}</p>`}
+    ${
+      unsent === undefined
+        ? nothing
+        : html`<p class="caution unsent">${t(`panel.unsent.${unsent}`)}</p>`
+    }`;
+  }
+
   private endLabel(kind: EndKind, t: Translate): string {
-    if (kind === "hours") return t("panel.quick.end.hours", { hours: this.hoursText(this.hours) });
+    if (kind === "hours") {
+      return t("panel.quick.end.length", { length: this.lengthText(this.hours, t) });
+    }
     return t(`panel.quick.end.${kind}`);
   }
 
@@ -430,15 +460,10 @@ export class HmQuickChange extends LitElement {
     const tooLate = pick !== undefined && resolvedEnd(pick, room, this.now).kind === "too_late";
     const { minTemp, maxTemp } = room;
     return html`
-      <div class="backdrop" @click=${this.onBackdrop}>
-        <div
-          class="sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-label=${t("panel.quick.title", { name: room.name })}
-        >
+      <dialog aria-label=${t("panel.quick.title", { name: room.name })}>
+        <div class="dialog sheet">
           <div class="row head">
-            <h2>${room.name}</h2>
+            <h2 tabindex="-1">${room.name}</h2>
             <span class="muted">
               ${t("panel.quick.now", {
                 temperature: formatTemperature(room.currentTemperature, this.language),
@@ -452,6 +477,7 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="lower"
+              ?disabled=${this.atLimit(room, -1)}
               aria-label=${t("panel.quick.lower")}
               @click=${() => {
                 this.step(room, -1);
@@ -481,6 +507,7 @@ export class HmQuickChange extends LitElement {
             <button
               type="button"
               class="raise"
+              ?disabled=${this.atLimit(room, 1)}
               aria-label=${t("panel.quick.raise")}
               @click=${() => {
                 this.step(room, 1);
@@ -520,7 +547,7 @@ export class HmQuickChange extends LitElement {
                 </button>`,
             )}
           </div>
-          ${this.endFields(room, t)} ${this.endNote(room, pick, t)}
+          ${this.endFields(room, t)} ${this.endNote(room, pick, t)} ${this.notes(room, t)}
           ${
             this.error === undefined
               ? nothing
@@ -559,7 +586,7 @@ export class HmQuickChange extends LitElement {
             </button>
           </div>
         </div>
-      </div>
+      </dialog>
     `;
   }
 }

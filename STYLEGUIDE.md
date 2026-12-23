@@ -197,6 +197,22 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   reads its own key's error to stay open on a refusal, and its key is not shown in the toast. A
   control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
   left out of the toast.
+- Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
+  for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
+  adds that nothing was sent yet while writes are held or the valves cannot be reached. A refusal
+  takes an earlier notice away.
+- A change to the whole house is never one tap: it is chosen and then saved, or it asks first
+  through `PanelHost.confirm`.
+- A dialog is a native `<dialog>` that its element renders only while it is open, driven by
+  `Modal` and framed by `modalStyles` (`modal.ts`): modal, focus on its heading, closed by Escape,
+  and by a tap outside only while nothing was changed in it. Nothing closes it while its call is in
+  flight. The focus goes back to its opener, or to the heading marked `data-page-title`. `hm-app`
+  closes the quick change, Add room and Add valve when the route changes or their room is gone, so
+  none opens by itself later. The YAML editor stays open: it may hold text that is not applied.
+- A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
+- An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks.
+- A text says only what the state view holds. What the room or house is doing comes from
+  `room-line.ts` and `sending.ts`; an unknown value is left out, never guessed.
 - `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:
   the config text, a plan, or the form base a conflict check needs. `hm-app` calls it with the
   store's `Result`; it is called even when the call cannot be made.
@@ -207,8 +223,15 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
 - Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
   `prefers-color-scheme: dark`.
+- Buttons, selects and inputs are styled once, in `base` (`theme.ts`); an element sets only their
+  layout. They are at least 44 px high under `(pointer: coarse), (max-width: 600px)`; a link or
+  label drawn as a control gets that from the class `tap`. Text reaches 4.5:1 and a control's
+  border (`--hm-border-control`) 3:1 in both schemes; `theme.test.ts` computes them.
 - A draft (anything a person typed or dragged) lives in the element that edits it. New properties
   never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
+- A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
+  `hm-draft-changed`, also when its element leaves the page. `hm-app` then asks before the route
+  changes, puts the old address back when the answer is no, and lets the browser warn on unload.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

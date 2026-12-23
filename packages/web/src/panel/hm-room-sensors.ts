@@ -25,6 +25,7 @@ export class HmRoomSensors extends LitElement {
     temperature: { attribute: false },
     locked: { attribute: false },
     draft: { attribute: false },
+    saved: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
   };
@@ -55,6 +56,7 @@ export class HmRoomSensors extends LitElement {
       .name {
         font-weight: 500;
       }
+      .name,
       .ref {
         overflow-wrap: anywhere;
       }
@@ -81,11 +83,19 @@ export class HmRoomSensors extends LitElement {
         margin-top: var(--hm-space-2);
       }
       @media (max-width: 600px) {
+        .editing .row,
         .row {
-          grid-template-columns: 1fr 1fr;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
         }
         .row > :first-child {
           grid-column: 1 / -1;
+        }
+        .editing .row > :first-child {
+          grid-column: 1;
+        }
+        .editing .remove {
+          grid-area: 1 / 2;
+          justify-self: end;
         }
       }
     `,
@@ -97,6 +107,8 @@ export class HmRoomSensors extends LitElement {
   declare locked: boolean;
   /** The room setup's sensors, while an admin edits them; undefined: read-only. */
   declare draft: readonly SetupSensor[] | undefined;
+  /** The refs the saved configuration has; a row of the draft without one is marked as new. */
+  declare saved: ReadonlySet<string>;
   declare language: Language;
   declare nowMs: number;
 
@@ -106,6 +118,7 @@ export class HmRoomSensors extends LitElement {
     this.temperature = undefined;
     this.locked = true;
     this.draft = undefined;
+    this.saved = new Set();
     this.language = "en";
     this.nowMs = 0;
   }
@@ -154,6 +167,11 @@ export class HmRoomSensors extends LitElement {
     return html`<div class="row sensor ${live?.leftOut === true ? "left" : ""}">
       <div>
         <div class="name">${name}</div>
+        ${
+          this.saved.has(entry.ref)
+            ? nothing
+            : html`<span class="unsaved chip warning">${t("panel.setup.new")}</span>`
+        }
         <div class="ref muted">${entry.ref.replace(/^ha:/, "")}</div>
       </div>
       <span class="value">

@@ -5,7 +5,7 @@ import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import { formatTemperature, problemText } from "../render.ts";
 import { emit } from "./panel-events.ts";
-import { roomLine, worstProblem } from "./room-line.ts";
+import { lineText, roomLine, worstProblem } from "./room-line.ts";
 import { badges, base } from "./theme.ts";
 
 /**
@@ -117,14 +117,22 @@ export class HmRoomCard extends LitElement {
           >
             ${formatTemperature(room.currentTemperature, this.language)}
           </button>
-          <span class="target muted">
-            ${t("panel.card.target", { target: formatTemperature(room.target, this.language) })}
-          </span>
+          ${
+            line.target === undefined
+              ? nothing
+              : html`<span class="target muted">
+                  ${t("panel.card.target", {
+                    target: formatTemperature(line.target, this.language),
+                  })}
+                </span>`
+          }
         </div>
-        <p class="line">
-          ${[line.text, line.next].filter((part) => part !== undefined).join(" ")}
-          ${line.origin === undefined ? nothing : html`<span class="origin">· ${line.origin}</span>`}
-        </p>
+        <p class="line">${lineText(line)}</p>
+        ${
+          line.delivery === undefined
+            ? nothing
+            : html`<p class="delivery muted">${line.delivery}</p>`
+        }
         ${
           worst === undefined
             ? nothing

@@ -15,6 +15,7 @@ import {
 import type { ClientMocks } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { deepActive } from "./modal.ts";
 
 const en = DICTIONARIES.en;
 
@@ -304,6 +305,185 @@ describe("hm-room-setup", () => {
         answer(fail("revision_conflict", { expected: "3", actual: "4" }));
         await settled(setup);
       });
+    });
+  });
+
+  describe("a draft exists", () => {
+    const edited = async () => {
+      const panel = await openSetup(ADMIN, {
+        entities: vi.fn(() =>
+          Promise.resolve(ok({ entities: [entityView({ entityId: "sensor.bookshelf" })] })),
+        ),
+      });
+      const reports: boolean[] = [];
+      panel.app.addEventListener("hm-draft-changed", (event) => {
+        reports.push(event.detail.changed);
+      });
+      type(find(panel.setup, "input.max"), "24");
+      await settled(panel.app);
+      return { ...panel, reports };
+    };
+    it("a bar with Save and Discard stays in view and says changes are not saved", async () => {
+      const { setup } = await edited();
+      const bar = find(setup, ".bar");
+      expect(deepText(bar)).toContain(en["panel.setup.unsaved"]);
+      expect(maybe(setup, ".bar button.save")).toBeDefined();
+      expect(maybe(setup, ".bar button.discard")).toBeDefined();
+      expect(getComputedStyle(bar).position).toBe("fixed");
+    });
+    it("added sensors and contacts are marked as not saved", async () => {
+      const { app, setup } = await edited();
+      expect(maybe(setup, "hm-room-sensors", ".unsaved")).toBeUndefined();
+      for (const [list, ref] of [
+        ["hm-room-sensors", "sensor.bookshelf"],
+        ["hm-room-contacts", "binary_sensor.bay"],
+      ] as const) {
+        find(setup, list, "button.add").click();
+        await settled(app);
+        setup.dispatchEvent(new CustomEvent("hm-pick-entity", { detail: { entityId: ref } }));
+        await settled(app);
+        const marks = findAll(setup, list, ".unsaved");
+        expect(marks.map(deepText)).toEqual([en["panel.setup.new"]]);
+      }
+    });
+    it("reports the draft to hm-app (hm-draft-changed)", async () => {
+      const { app, setup, reports } = await edited();
+      expect(reports).toEqual([true]);
+      find(setup, ".bar button.discard").click();
+      await settled(app);
+      expect(reports).toEqual([true, false]);
+    });
+    it("a refused save keeps the bar and says so there", async () => {
+      const { app, setup } = await openSetup(ADMIN, {
+        apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+      });
+      type(find(setup, "input.max"), "24");
+      await settled(app);
+      await save(setup);
+      expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.refused"]);
+    });
+
+    describe("a new edit after a refusal", () => {
+      const refused = async () => {
+        const panel = await openSetup(ADMIN, {
+          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+        });
+        type(find(panel.setup, "input.max"), "24");
+        await settled(panel.app);
+        await save(panel.setup);
+        return panel;
+      };
+      it("is not said to be refused", async () => {
+        const { app, setup } = await refused();
+        type(find(setup, "input.max"), "25");
+        await settled(app);
+        expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.unsaved"]);
+        expect(maybe(setup, ".form-error")).toBeUndefined();
+      });
+      it("nor is one after Discard, which takes the refusal away", async () => {
+        const { app, setup } = await refused();
+        find(setup, ".bar button.discard").click();
+        await settled(app);
+        expect(maybe(setup, ".form-error")).toBeUndefined();
+        type(find(setup, "input.max"), "25");
+        await settled(app);
+        expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.unsaved"]);
+      });
+    });
+
+    describe("saved or discarded from the bar", () => {
+      it.each(["save", "discard"])("%s: the focus goes to the setup's heading", async (button) => {
+        const { app, setup } = await edited();
+        find(setup, `.bar button.${button}`).focus();
+        find(setup, `.bar button.${button}`).click();
+        await settled(app);
+        expect(maybe(setup, ".bar")).toBeUndefined();
+        expect(deepActive(document)).toBe(find(setup, ".setup h3"));
+      });
+    });
+
+    describe("taken back, so that nothing differs", () => {
+      const at = (revision: number, max: number) =>
+        ok(
+          configView({
+            revision,
+            config: {
+              rooms: { living: { ...CONFIG.rooms.living, limits: { min_c: 16, max_c: max } } },
+            },
+          }),
+        );
+      /** To another control of the form: such a move is not heard outside the shadow root. */
+      const leave = (setup: HTMLElement): void => {
+        find(setup, "select.house-modes").focus();
+      };
+      const max = (setup: HTMLElement) => find(setup, "input.max") as HTMLInputElement;
+      it("follows the configuration again once the input loses the focus", async () => {
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(at(3, 22))
+          .mockResolvedValue(at(4, 21));
+        const { app, setup, push } = await openSetup(ADMIN, { config });
+        max(setup).focus();
+        type(max(setup), "24");
+        type(max(setup), "22");
+        await settled(app);
+        await push(house({ revision: 4 }));
+        expect(max(setup).value).toBe("22");
+        leave(setup);
+        await settled(app);
+        expect(max(setup).value).toBe("21");
+      });
+      it("the same for a preset", async () => {
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(at(3, 22))
+          .mockResolvedValue(at(4, 21));
+        const { app, setup, push } = await openSetup(ADMIN, { config });
+        const eco = find(setup, 'input[data-preset="eco"]');
+        eco.focus();
+        type(eco, "18");
+        type(eco, "");
+        await settled(app);
+        await push(house({ revision: 4 }));
+        leave(setup);
+        await settled(app);
+        expect(max(setup).value).toBe("21");
+      });
+      it("a change that still differs stays", async () => {
+        const { app, setup } = await edited();
+        max(setup).focus();
+        leave(setup);
+        await settled(app);
+        expect(max(setup).value).toBe("24");
+        expect(maybe(setup, ".bar")).toBeDefined();
+      });
+      it("a select put back follows at once", async () => {
+        const config = vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(at(3, 22))
+          .mockResolvedValue(at(4, 21));
+        const { app, setup, push } = await openSetup(ADMIN, { config });
+        choose(find(setup, "select.house-modes"), "ignore");
+        choose(find(setup, "select.house-modes"), "follow");
+        await settled(app);
+        await push(house({ revision: 4 }));
+        expect(max(setup).value).toBe("21");
+      });
+    });
+
+    describe("removed from the page", () => {
+      it("reports no draft", async () => {
+        const { app, reports } = await edited();
+        find(app, "hm-room-page").remove();
+        expect(reports).toEqual([true, false]);
+      });
+    });
+  });
+
+  describe("no draft", () => {
+    it("no bar", async () => {
+      const { setup } = await openSetup();
+      expect(maybe(setup, ".bar")).toBeUndefined();
     });
   });
 });
