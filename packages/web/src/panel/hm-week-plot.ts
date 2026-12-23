@@ -288,6 +288,8 @@ export class HmWeekPlot extends LitElement {
     if (changed.has("resets") || changed.has("block")) this.refused = undefined;
     // Pressing a handle selects its point, which changes `resets`: only a drag is put back by that.
     if (this.drag !== undefined && (changed.has("resets") || this.locked)) this.putBack();
+    // A press chooses its point; once none is chosen any more, the week was replaced under it.
+    if (this.drag === undefined && changed.has("chosen") && !this.chosen) this.press = undefined;
   }
 
   /** Ends a drag as if it had not been. */

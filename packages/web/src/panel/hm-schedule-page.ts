@@ -314,6 +314,8 @@ export class HmSchedulePage extends LitElement {
     const known = [this.shown, this.edited];
     if (week === undefined || !known.some((one) => one !== undefined && sameWeek(week, one))) {
       this.chosen = false;
+      // Nor are its days those that an open dialog of the editor was asked for.
+      if (this.shown !== undefined) this.clearText();
     }
     this.shown = week;
     this.edited = undefined;

@@ -292,6 +292,12 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **Technical texts:** the text for an unreadable config names buttons that only the Classic page has (also UX-14).
 - **Russian wording:** "Клапаны актуальны", "Привязка" and "Действует своя неделя сезона" are correct but stiff
   (with UX-30).
+- **A schedule replaced under the same id.** An administrator edits a schedule; another deletes it and makes a new one
+  with the same name, so with the same id, before any state without it arrives. Save then takes the new one for the old
+  one where the edited values are the same. It needs an identity of a schedule that a new one does not share.
+- **Make default and a room that joins at that moment.** The dialog names the rooms of the last state. A room that joined
+  since, with no state in between, moves unnamed; it follows the default like any room that joins later. Naming it needs
+  the server to compare the rooms at the save.
 - **A lost save, Discard, the same value again.** The steps, with no state arriving in between: a save gets no answer and
   is delayed; Discard; the same value is set again; the delayed save arrives; the other person sets the value back; then
   Save twice. The first press stops with a note, the second writes over theirs without a question. The property test in

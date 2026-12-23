@@ -727,6 +727,42 @@ describe("hm-schedule-page", () => {
       });
     });
 
+    describe("With the week changed elsewhere while the days dialog is open", () => {
+      const SPLIT = [
+        { days: "weekdays", temperature: { "00:00": "eco" } },
+        { days: "weekend", temperature: { "00:00": "comfort" } },
+      ] as const;
+      const copying = async () => {
+        const panel = await open({ schedules: [{ ...WORK, week: SPLIT }] });
+        await panel.click(EDITOR, 'button[data-block="1"]');
+        await panel.click(EDITOR, "button.copy");
+        await panel.click(EDITOR, "hm-days-dialog", 'input[value="mon"]');
+        return panel;
+      };
+      const applyButton = (page: HTMLElement) =>
+        maybe(page, EDITOR, "hm-days-dialog", "button.apply");
+      it("closes it, as the same place may be other days", async () => {
+        const { page, elsewhere, arrive } = await copying();
+        elsewhere({
+          ...WORK,
+          week: [
+            { days: ["mon"], temperature: { "00:00": "frost" } },
+            { days: ["tue", "wed", "thu", "fri"], temperature: { "00:00": "eco" } },
+            { days: "weekend", temperature: { "00:00": "comfort" } },
+          ],
+        });
+        await arrive();
+        expect(applyButton(page())).toBeUndefined();
+        expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+      it("leaves it open for a state with the same week", async () => {
+        const { page, elsewhere, arrive } = await copying();
+        elsewhere({ ...WORK, name: "Weekdays", week: SPLIT });
+        await arrive();
+        expect(applyButton(page())).toBeDefined();
+      });
+    });
+
     it('opens Advanced at that point after "Edit in Advanced", with the focus on it', async () => {
       const { page, click } = await open({ schedules: [FREE] });
       await click('button[data-view="presets"]');

@@ -323,6 +323,11 @@ export type RoomView = Readonly<{
   childLockSetting?: ChildLockPolicy;
   /** The room's own presets over the house's; left out while the room is not resolved. */
   presets?: Presets;
+  /**
+   * The targets that choosing a preset saves: `presets` held to the range of the room's managed
+   * valves. Left out while none of them has a known range.
+   */
+  presetTargets?: Presets;
   /** Left out while no call was judged. */
   heatRequest?: HeatRequestView;
 }>;

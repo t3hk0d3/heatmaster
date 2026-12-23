@@ -3,7 +3,7 @@
 ## 0.12.0
 
 The config and what is written to the valves are unchanged. The API's state only gained fields: each schedule's
-document, the default schedule, the house's presets and each room's preset temperatures.
+document, the default schedule, the house's presets, and each room's preset temperatures and the targets they save.
 
 - **A Schedules tab in the panel.** Everyone sees every schedule, its week, the rooms that use it and whether their
   valves are up to date. Administrators can create, rename, duplicate and delete schedules, assign them to rooms and

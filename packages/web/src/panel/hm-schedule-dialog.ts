@@ -5,6 +5,7 @@ import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import { sameValue } from "./config-form.ts";
 import type { ConfigBase, EditOutcome, RawDocument } from "./config-form.ts";
 import { dialogStyles } from "./hm-add-valve.ts";
 import { Modal, deepActive, modalStyles, takeLostFocus } from "./modal.ts";
@@ -290,11 +291,12 @@ export class HmScheduleDialog extends LitElement {
     const confirmed = (): void => {
       emit(this, "hm-close-dialog", {});
     };
-    if (this.moving().length === 0) {
+    // One without an answer may have moved them, also with the boxes put back since.
+    const mayMove = this.asked?.action === "assign" && this.lost.length > 0;
+    if (this.moving().length === 0 && !mayMove) {
       confirmed();
       return;
     }
-    // One without an answer may have moved them.
     const question =
       this.lost.length > 0
         ? "panel.setup.leave_unanswered"
@@ -332,10 +334,13 @@ export class HmScheduleDialog extends LitElement {
   }
 
   /** What the button saves on this config; undefined while there is nothing to save. */
-  private planned(config: RawDocument): PlannedAction | undefined {
+  private planned(
+    config: RawDocument,
+    takesBack = this.lost.length > 0,
+  ): PlannedAction | undefined {
     if (this.asked === undefined) return undefined;
     const roomIds = this.rooms().map((room) => room.roomId);
-    return plannedAction(config, this.draft(this.asked), roomIds);
+    return plannedAction(config, this.draft(this.asked), roomIds, takesBack);
   }
 
   private nameProblem(config: RawDocument, t: Translate): string | undefined {
@@ -403,10 +408,11 @@ export class HmScheduleDialog extends LitElement {
     }
     const { current } = outcome;
     this.config = current;
-    const again =
-      this.planned(current.config) !== undefined &&
-      this.nameProblem(current.config, translator(this.language)) === undefined;
-    const done = isDone(before, planned, current.config);
+    const left = this.planned(current.config, false) !== undefined;
+    const again = left && this.nameProblem(current.config, translator(this.language)) === undefined;
+    // An edit that only takes an earlier one back changes nothing on `before`.
+    const takesBack = sameValue(planned.edit.change(before), before);
+    const done = takesBack ? !left : isDone(before, planned, current.config);
     const earlier = this.lost.find((sent) => isDone(before, sent, current.config));
     this.conflict = {
       found: done ? "already_saved" : this.foundOf(earlier),
@@ -449,7 +455,8 @@ export class HmScheduleDialog extends LitElement {
 
   private pick(roomId: string, on: boolean, saved: boolean): void {
     const picked = new Map(this.picked);
-    if (on === saved) picked.delete(roomId);
+    // After a save without an answer the config may hold the other, so this one is asked for.
+    if (on === saved && this.lost.length === 0) picked.delete(roomId);
     else picked.set(roomId, on);
     this.picked = picked;
     this.edited();

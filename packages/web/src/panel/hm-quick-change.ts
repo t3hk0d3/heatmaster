@@ -447,10 +447,12 @@ export class HmQuickChange extends LitElement {
     }`;
   }
 
-  /** A preset with the temperature it has in this room, where that is known. */
-  private presetText({ presets }: RoomView, preset: PresetName, t: Translate): string {
+  /** A preset with the temperature that choosing it saves for this room, where that is known. */
+  private presetText({ presetTargets }: RoomView, preset: PresetName, t: Translate): string {
     const name = t(`panel.preset.${preset}`);
-    return presets === undefined ? name : `${name} ${degreesText(presets[preset], this.language)}°`;
+    return presetTargets === undefined
+      ? name
+      : `${name} ${degreesText(presetTargets[preset], this.language)}°`;
   }
 
   private endLabel(kind: EndKind, t: Translate): string {

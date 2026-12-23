@@ -385,12 +385,16 @@ export function takeField(
 export const fieldParts = (field: SetupField): readonly PresetName[] =>
   field === "presets" ? PRESET_NAMES : [];
 
-/** What the form holds for one preset, or for a field as a whole. */
+/** What the form holds for one preset (undefined: the house's), or for a field as a whole. */
 export const partValue = (
   form: RoomForm,
   field: SetupField,
   preset: PresetName | undefined,
-): unknown => (preset === undefined ? rawField(form, field) : typed(form.presets[preset]));
+): unknown => {
+  if (preset === undefined) return rawField(form, field);
+  const text = form.presets[preset];
+  return text.trim() === "" ? undefined : typed(text);
+};
 
 /** The house's values that the room follows in `to` and did not in `from`. */
 function newlyFollowed(from: RoomForm, to: RoomForm): readonly Followed[] {

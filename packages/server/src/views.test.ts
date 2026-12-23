@@ -129,6 +129,7 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     houseModeChange: undefined,
     childLockSetting: undefined,
     presets: undefined,
+    presetTargets: undefined,
     status: undefined,
     ...over,
   };
@@ -1565,11 +1566,15 @@ describe("views", () => {
       const view = (): StateView =>
         viewOf({
           presets: HOUSE_PRESETS,
-          rooms: [room("living", { presets: own })],
+          rooms: [room("living", { presets: own, presetTargets: { ...own, boost: 22 } })],
         });
 
       it("sends Comfort 20 for the house", () => {
         expect(view().presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
+      });
+
+      it("sends what choosing a preset saves beside them", () => {
+        expect(view().rooms[0]?.presetTargets).toEqual({ ...own, boost: 22 });
       });
 
       it("sends Comfort 21 and the house's other presets for the room", () => {

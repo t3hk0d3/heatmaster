@@ -181,6 +181,18 @@ describe("draft-outcome", () => {
       });
     });
 
+    describe("With only spaces typed in a preset that the other person set", () => {
+      it("takes theirs without a question, as no own value was asked for", () => {
+        const merged = mergeRooms(
+          EMPTY,
+          room({ comfort: "22", eco: " " }),
+          room({ comfort: "21", eco: "16" }),
+        );
+        expect(merged.conflict.map(({ parts }) => parts)).toEqual([["comfort"]]);
+        expect(merged.draft.presets.eco).toBe("16");
+      });
+    });
+
     describe("With a field without parts changed by both", () => {
       it("asks about it as a whole", () => {
         const theirs = room({}, { minC: "17", maxC: "22" });

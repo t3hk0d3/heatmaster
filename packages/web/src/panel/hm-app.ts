@@ -202,7 +202,7 @@ export class HmApp extends LitElement {
   /** The height of the open page's form bar; the messages stand above it. */
   declare barHeight: number | undefined;
   /** A schedule made here that no state may hold yet, with the revision it was saved as. */
-  private created: Readonly<{ schedule: ScheduleView; revision: number }> | undefined = undefined;
+  private created: readonly Readonly<{ schedule: ScheduleView; revision: number }>[] = [];
   /** The last state `withCreated` added it to, and the result. */
   private filled: Readonly<{ from: StateView; state: StateView }> | undefined = undefined;
   /** A save of the open page's changes has no answer: leaving may or may not lose them. */
@@ -335,6 +335,8 @@ export class HmApp extends LitElement {
         done(answer);
         const roomId = setupRoomId(key);
         const scheduleId = savedScheduleId(key);
+        // Its page may have gone meanwhile, with a note that nobody knows what became of the save.
+        if (answer.kind === "saved" && this.isOpen(roomId, scheduleId)) this.dropped = undefined;
         if (answer.kind !== "saved") this.clearSaved();
         else if (roomId !== undefined) this.announce({ kind: "room_setup", roomId });
         else if (scheduleId !== undefined) this.announce({ kind: "schedule", scheduleId });
@@ -466,7 +468,9 @@ export class HmApp extends LitElement {
   private openCreated(schedule: ScheduleView, revision: number): void {
     const panel = this.panel;
     if (panel === undefined) return;
-    this.created = { schedule, revision };
+    const others = this.created.filter((one) => one.schedule.id !== schedule.id);
+    this.created = [...others, { schedule, revision }];
+    this.filled = undefined;
     this.follow(panel.store.snapshot);
     panel.hash.set(routeHash({ tab: "schedule", scheduleId: schedule.id }));
     // At once, not with the browser's event: the dialog closes now and gives the focus to the page.
@@ -474,22 +478,24 @@ export class HmApp extends LitElement {
   }
 
   /**
-   * The snapshot with the schedule made here, until a state of its revision or a later one comes.
+   * The snapshot with each schedule made here, until a state of its revision or a later one comes.
    * One state gives one result, so that nobody takes a repeated one for news.
    */
   private withCreated(snapshot: PanelSnapshot): PanelSnapshot {
     const { state } = snapshot;
-    const { created } = this;
-    if (created === undefined || state === undefined) return snapshot;
-    if (state.revision >= created.revision) {
-      this.created = undefined;
+    if (this.created.length === 0 || state === undefined) return snapshot;
+    const made = this.created.filter(({ revision }) => revision > state.revision);
+    if (made.length < this.created.length) {
+      this.created = made;
       this.filled = undefined;
-      return snapshot;
     }
+    if (made.length === 0) return snapshot;
     if (this.filled?.from !== state) {
-      // It may still hold a deleted one whose id the new one has.
-      const others = state.schedules.filter(({ id }) => id !== created.schedule.id);
-      const schedules = [...others, created.schedule];
+      // It may still hold a deleted one whose id a new one has.
+      const others = state.schedules.filter(
+        ({ id }) => !made.some(({ schedule }) => schedule.id === id),
+      );
+      const schedules = [...others, ...made.map(({ schedule }) => schedule)];
       this.filled = { from: state, state: { ...state, schedules } };
     }
     return { ...snapshot, state: this.filled.state };
@@ -499,6 +505,13 @@ export class HmApp extends LitElement {
   private onScheduleList(): boolean {
     const { tab } = this.route;
     return tab === "schedules" || (tab === "schedule" && this.routeGone(this.snapshot?.state));
+  }
+
+  /** Whether the open address is this room's or schedule's. */
+  private isOpen(roomId: string | undefined, scheduleId: string | undefined): boolean {
+    const { route } = this;
+    if (route.tab === "room") return route.roomId === roomId;
+    return route.tab === "schedule" && route.scheduleId === scheduleId;
   }
 
   /** Whether the state no longer holds the room or schedule of the open page. */

@@ -109,7 +109,8 @@ describe("hm-quick-change", () => {
       findAll(app, "hm-quick-change", "[data-preset]").map(deepText);
 
     describe("With the room's Comfort at 21", () => {
-      const room = living({ presets: { comfort: 21, eco: 17.5, frost: 7, boost: 24 } });
+      const own = { comfort: 21, eco: 17.5, frost: 7, boost: 24 };
+      const room = living({ presets: own, presetTargets: own });
       const state = house(room, { presets: { comfort: 20, eco: 17, frost: 7, boost: 24 } });
 
       it("shows Comfort 21°", async () => {
@@ -120,6 +121,15 @@ describe("hm-quick-change", () => {
       it("writes them the Russian way in Russian", async () => {
         const { app } = await openSheet({ state, stored: { [LANGUAGE_KEY]: "ru" } });
         expect(presetTexts(app).slice(0, 2)).toEqual(["Комфорт 21°", "Эко 17,5°"]);
+      });
+    });
+
+    describe("With Boost 35 and a valve that goes up to 30", () => {
+      it("shows the 30° that the change saves", async () => {
+        const presets = { comfort: 21, eco: 17.5, frost: 7, boost: 35 };
+        const room = living({ presets, presetTargets: { ...presets, boost: 30 } });
+        const { app } = await openSheet({ state: house(room) });
+        expect(presetTexts(app).at(-1)).toBe("Boost 30°");
       });
     });
 

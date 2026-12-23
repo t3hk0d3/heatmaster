@@ -116,10 +116,9 @@ function refuse(
   const apply = client.apply.getMockImplementation();
   if (apply === undefined) throw new Error("the server applies configs");
   client.apply.mockImplementation(async (request) => {
-    const answer = apply(request);
     const schedules = (request.config?.schedules ?? []) as readonly RawSchedule[];
     // The answer to an old revision comes first.
-    if (!wrong(schedules) || request.expectedRevision === 3) return answer;
+    if (!wrong(schedules) || request.expectedRevision === 3) return apply(request);
     return fail("config_invalid", { issues: [issue] });
   });
 }
@@ -195,6 +194,25 @@ describe("hm-schedule-dialog", () => {
         await status("lost");
         await status("live");
         expect(client.config).toHaveBeenCalledTimes(reads);
+      });
+    });
+
+    describe("With another one made before a state holds the first", () => {
+      it("opens the second one's page, and the list has both", async () => {
+        const { app, ask, type, confirm, hash } = await open("new", undefined);
+        await type("Guests");
+        await confirm();
+        hash.set("#/schedules");
+        await settled(app);
+        await ask();
+        await type("Study");
+        await confirm();
+        expect(maybe(app, ".not-found")).toBeUndefined();
+        expect(deepText(find(app, "hm-schedule-page", "h2"))).toBe("Study");
+        hash.set("#/schedules");
+        await settled(app);
+        const ids = findAll(app, "hm-schedules", ".schedule").map((row) => row.dataset.id);
+        expect(ids).toEqual(expect.arrayContaining(["guests", "study"]));
       });
     });
 
@@ -1333,6 +1351,89 @@ describe("hm-schedule-dialog", () => {
       await dialog.confirm();
       await escape(dialog);
       expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+    });
+  });
+
+  describe("With what an unanswered save asked for taken back", () => {
+    const EARLIER = `${en["panel.schedule_dialog.earlier_saved"]} ${en["panel.schedule_dialog.check_again"]}`;
+    const renamed = async (applied: boolean) => {
+      const dialog = await open("rename", "work");
+      await dialog.type("Office");
+      dialog.loseAnswer(applied);
+      await dialog.confirm();
+      await dialog.type("Work");
+      return dialog;
+    };
+    const assigned = async (applied: boolean) => {
+      const dialog = await open("assign", "work");
+      await dialog.toggle("cellar");
+      dialog.loseAnswer(applied);
+      await dialog.confirm();
+      await dialog.toggle("cellar");
+      return dialog;
+    };
+
+    it("rename: says that the earlier name is saved, and takes it back when confirmed", async () => {
+      const { button, confirm, need, saved } = await renamed(true);
+      expect(button().disabled).toBe(false);
+      await confirm();
+      expect(deepText(need(".changed-elsewhere"))).toBe(EARLIER);
+      await confirm();
+      expect(saved("work")?.name).toBe("Work");
+    });
+
+    it("assign: says that the rooms were moved, and moves them back when confirmed", async () => {
+      const { button, confirm, need, config } = await assigned(true);
+      expect(button().disabled).toBe(false);
+      await confirm();
+      expect(deepText(need(".changed-elsewhere"))).toBe(EARLIER);
+      expect(deepText(need(".actions .moving"))).toBe("Rooms that move: Cellar");
+      await confirm();
+      expect(entries(config()).cellar?.schedule).toBeUndefined();
+    });
+
+    it("saves the old value, so that the save on its way can no longer be applied", async () => {
+      const dialog = await open("rename", "work");
+      await dialog.type("Office");
+      const arrives = dialog.delaySave();
+      await dialog.confirm();
+      await dialog.type("Work");
+      await dialog.confirm();
+      expect(dialog.at("dialog")).toBeUndefined();
+      await arrives();
+      expect(dialog.saved("work")?.name).toBe("Work");
+    });
+
+    it("says that all is as asked when another change came and that save did not", async () => {
+      const dialog = await renamed(false);
+      dialog.changeElsewhere({ settings: { language: "ru" } });
+      await dialog.confirm();
+      expect(deepText(dialog.need(".changed-elsewhere"))).toBe(
+        en["panel.schedule_dialog.already_saved"],
+      );
+      expect(dialog.button().disabled).toBe(true);
+    });
+
+    it("asks before closing, as the rooms may still move", async () => {
+      const confirm = vi.fn(() => false);
+      const dialog = await open("assign", "work", { confirm });
+      await dialog.toggle("cellar");
+      dialog.loseAnswer(true);
+      await dialog.confirm();
+      await dialog.toggle("cellar");
+      dialog.need("button.close").click();
+      await settled(dialog.app);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      expect(dialog.at("dialog")).toBeDefined();
+    });
+
+    it("has nothing to save with the name put back after a refusal", async () => {
+      const dialog = await open("rename", "work");
+      await dialog.type("Office");
+      dialog.client.apply.mockResolvedValueOnce(fail("store_locked"));
+      await dialog.confirm();
+      await dialog.type("Work");
+      expect(dialog.button().disabled).toBe(true);
     });
   });
 

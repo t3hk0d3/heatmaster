@@ -882,6 +882,39 @@ describe("hm-app", () => {
       });
     });
 
+    describe("the schedule goes while its save is on the way", () => {
+      const gone = async (answer: "applied" | "network") => {
+        const panel = await drafted();
+        const apply = panel.client.apply.getMockImplementation();
+        if (apply === undefined) throw new Error("the server applies configs");
+        let give: () => void = () => undefined;
+        panel.client.apply.mockImplementationOnce(async (request) => {
+          const result = await apply(request);
+          await new Promise<void>((resolve) => {
+            give = resolve;
+          });
+          return answer === "applied" ? result : fail("network");
+        });
+        await panel.click(".bar .save");
+        panel.elsewhere();
+        await panel.arrive();
+        const note = () => deepText(find(panel.app, ".not-found"));
+        expect(note()).toBe(`${notFound} ${en["panel.changes_unknown"]}`);
+        give();
+        await settled(panel.app);
+        return { ...panel, note };
+      };
+      it("no longer calls it unknown once the save is answered", async () => {
+        const { app, note } = await gone("applied");
+        expect(note()).toBe(notFound);
+        expect(deepText(find(app, ".saved-region"))).not.toBe("");
+      });
+      it("still does when no answer came", async () => {
+        const { note } = await gone("network");
+        expect(note()).toBe(`${notFound} ${en["panel.changes_unknown"]}`);
+      });
+    });
+
     describe("the schedule goes while it has a draft (Review Focus 3)", () => {
       it("shows the list and says that the changes were dropped", async () => {
         const confirm = vi.fn(() => false);

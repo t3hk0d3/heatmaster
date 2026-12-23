@@ -284,6 +284,21 @@ describe("hm-week-plot", () => {
       });
     });
 
+    describe("With the week replaced elsewhere between the press and the first move", () => {
+      it("moves no point of the new week", async () => {
+        const { element, moved, typing, press, move, release } = await mount();
+        await press(1, [420, 60]);
+        // The page chooses no point in a week that came from elsewhere.
+        element.week = day({ "00:00": "eco", "05:00": "comfort" });
+        element.chosen = false;
+        await settled(element);
+        await move([455, 20]);
+        await release([455, 20]);
+        expect(moved).toEqual([]);
+        expect(typing).toEqual([]);
+      });
+    });
+
     describe("With new properties during it (Review Focus 1)", () => {
       it("goes on from the dragged place with the same scale", async () => {
         const { element, says, ends, moved, press, move, release } = await mount();

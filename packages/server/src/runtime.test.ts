@@ -3867,9 +3867,39 @@ describe("runtime", () => {
         expect((await own()).presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
       });
 
+      it("has no preset targets for a room without a managed valve", async () => {
+        const [living] = (await own()).rooms;
+        expect(living?.presetTargets).toBeUndefined();
+      });
+
       it("has the room's own presets over the house's", async () => {
         const [living] = (await own()).rooms;
         expect(living?.presets).toEqual({ comfort: 21, eco: 17, frost: 7, boost: 23 });
+      });
+    });
+  });
+
+  describe("snapshot (preset targets)", () => {
+    describe("With Frost 4 and Boost 35 and a managed valve that goes from 5 to 30", () => {
+      it("holds them to that range and leaves the presets as configured", async () => {
+        const seed = managedSeed([A]);
+        const presets = { comfort: 20, eco: 17, frost: 4, boost: 35 };
+        const config: RawConfig = { ...raw(), presets };
+        const rig = await boot({
+          seed: { ...seed, config },
+          devices: [trvzb(A, "TRV-ZBT")],
+          house: DEFAULT_HOUSE,
+        });
+        const [living] = rig.rt.snapshot().rooms;
+        expect(living?.presets).toEqual(presets);
+        expect(living?.presetTargets).toEqual({ comfort: 20, eco: 17, frost: 5, boost: 30 });
+        await rig.rt.roomCommand(
+          "living",
+          { kind: "set_preset", preset: "boost", end: undefined },
+          API,
+        );
+        const change = rig.rt.snapshot().rooms[0]?.status?.thermostat;
+        expect(change?.kind === "override" ? change.target : undefined).toBe(30);
       });
     });
   });

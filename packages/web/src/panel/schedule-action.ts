@@ -158,11 +158,16 @@ export function isDone(before: RawDocument, { edit }: PlannedAction, now: RawDoc
   return holdsChanges(before, edit.change(before), now);
 }
 
-/** What the dialog saves on this config for the house's rooms; undefined: there is nothing to. */
+/**
+ * What the dialog saves on this config for the house's rooms; undefined: there is nothing to.
+ * `takesBack`: an earlier save may be in force or still come, so the name and the rooms as they are
+ * in this config are something to save too.
+ */
 export function plannedAction(
   config: RawDocument,
   draft: ActionDraft,
   roomIds: readonly string[],
+  takesBack = false,
 ): PlannedAction | undefined {
   const { action, scheduleId: id, picked } = draft;
   if (action === "new" || action === "duplicate") return planAdded(config, draft);
@@ -170,7 +175,7 @@ export function plannedAction(
   switch (action) {
     case "rename": {
       const name = draft.name.trim();
-      if (name === "" || name === nameIn(config, id)) return undefined;
+      if (name === "" || (name === nameIn(config, id) && !takesBack)) return undefined;
       return { id, edit: renameEdit(id, name) };
     }
     case "assign": {
@@ -179,7 +184,7 @@ export function plannedAction(
         const { saved, on } = roomBox(config, id, roomId, picked);
         return on === saved ? [] : [[roomId, on] as const];
       });
-      if (rooms.length === 0) return undefined;
+      if (rooms.length === 0 && !takesBack) return undefined;
       const edit = assignEdit(id, Object.fromEntries(rooms));
       return { id, edit: naming(edit, id, defaultOf(config)) };
     }

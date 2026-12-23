@@ -256,6 +256,7 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     childLockSource: status?.childLockSource,
     childLockSetting: room.childLockSetting,
     presets: room.presets,
+    presetTargets: room.presetTargets,
     heatRequest:
       status?.heatRequest === undefined ? undefined : heatRequestView(status.heatRequest),
   });
