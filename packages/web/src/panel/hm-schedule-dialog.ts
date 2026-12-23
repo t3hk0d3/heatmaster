@@ -1,32 +1,29 @@
-import type { ApiError, ScheduleView, StateView } from "@heatmaster/core";
+import type { ApiError, RoomView, ScheduleView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
-import type { ConfigBase, ConfigEdit, EditOutcome, RawDocument } from "./config-form.ts";
-import { listOf } from "./config-form.ts";
+import type { ConfigBase, EditOutcome, RawDocument } from "./config-form.ts";
 import { dialogStyles } from "./hm-add-valve.ts";
 import { Modal, modalStyles, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
-  assignEdit,
-  createEdit,
-  defaultEdit,
-  deleteEdit,
-  duplicateEdit,
-  entriesOn,
-  placeScheduleRefusal,
-  renameEdit,
-  roomSchedule,
-  scheduleIn,
-} from "./schedule-edit.ts";
-import { newScheduleId } from "./schedule-form.ts";
+  defaultOf,
+  inUse,
+  isFirst,
+  isFull,
+  movedByDefault,
+  nameIn,
+  nameProblem,
+  plannedAction,
+  roomBox,
+} from "./schedule-action.ts";
+import type { ActionDraft, PlannedAction } from "./schedule-action.ts";
+import { entriesOn, placeScheduleRefusal, roomSchedule, scheduleIn } from "./schedule-edit.ts";
 import { base } from "./theme.ts";
-import { WEEKDAYS } from "./week.ts";
-import type { DraftWeek } from "./week.ts";
 
 const TITLES: Readonly<Record<ScheduleAction, TextKey>> = {
   new: "panel.schedules.new",
@@ -46,43 +43,8 @@ const CONFIRMS: Readonly<Record<ScheduleAction, TextKey>> = {
   delete: "panel.schedules.action.delete",
 };
 
-// The page may import only types from the core, so its limits are repeated here.
-const MAX_SCHEDULES = 64;
-const MAX_NAME_LENGTH = 64;
-
-/** What a new schedule starts as; `panel.schedule_dialog.new_week` says it in words. */
-const NEW_WEEK: DraftWeek = [
-  {
-    days: WEEKDAYS,
-    points: [
-      { minute: 0, preset: "eco", temperature: undefined },
-      { minute: 7 * 60, preset: "comfort", temperature: undefined },
-      { minute: 22 * 60, preset: "eco", temperature: undefined },
-    ],
-  },
-];
-
-/** What the button would save: the edit and the id of the schedule it is about. */
-type Planned = Readonly<{ id: string; edit: ConfigEdit }>;
-
 /** What a dialog shows, and whether it offers its button. */
 type Body = Readonly<{ content: TemplateResult; offered: boolean }>;
-
-const nameIn = (config: RawDocument, id: string | undefined): string =>
-  id === undefined ? "" : (scheduleIn(config, id)?.name ?? id);
-
-const defaultOf = ({ default_schedule: id }: RawDocument): string | undefined =>
-  typeof id === "string" ? id : undefined;
-
-/** The server refuses to delete the default schedule and one that a room entry names. */
-const inUse = (config: RawDocument, id: string): boolean =>
-  defaultOf(config) === id || entriesOn(config, id).length > 0;
-
-/** The edit, which also asks again when a schedule the dialog named was renamed meanwhile. */
-function naming(edit: ConfigEdit, ...ids: readonly (string | undefined)[]): ConfigEdit {
-  const names = ids.flatMap((id) => (id === undefined ? [] : [["schedules", id, "name"]]));
-  return { ...edit, paths: [...edit.paths, ...names] };
-}
 
 /**
  * The one dialog of the schedule list's actions: new, rename, duplicate, assign to rooms, make
@@ -91,8 +53,9 @@ function naming(edit: ConfigEdit, ...ids: readonly (string | undefined)[]): Conf
  * It reads the config when it opens and shows and changes only that one: which schedule a room is
  * on never comes from the state, which gives the rooms' names. So no room moves that was not named
  * with where it goes. When something it showed was changed elsewhere, nothing is saved; it then
- * shows the config as it is now and asks again. A refusal is the store's `schedule_action` error;
- * a saved change is reported with `hm-schedule-done`.
+ * shows the config as it is now and asks again. What each action saves and which rooms move is in
+ * `schedule-action.ts`. A refusal is the store's `schedule_action` error; a saved change is
+ * reported with `hm-schedule-done`.
  */
 export class HmScheduleDialog extends LitElement {
   static override properties = {
@@ -274,76 +237,24 @@ export class HmScheduleDialog extends LitElement {
     if (this.error !== undefined) emit(this, "hm-dismiss-error", { key: "schedule_action" });
   }
 
-  /** Why the server would refuse the name; undefined also for an empty one. */
-  private nameProblem(config: RawDocument, t: Translate): string | undefined {
-    const name = this.name.trim();
-    if (Array.from(name).length > MAX_NAME_LENGTH || /\p{Cc}/u.test(name)) {
-      return t("panel.schedule_dialog.name_invalid");
-    }
-    const own = this.asked?.action === "rename" ? this.asked.scheduleId : undefined;
-    const other = listOf(config.schedules)
-      .filter((schedule) => schedule.id !== own)
-      .map((schedule) => String(schedule.name))
-      .find((taken) => taken.toLowerCase() === name.toLowerCase());
-    return other === undefined ? undefined : t("panel.schedule_dialog.name_taken", { name: other });
+  private rooms(): readonly RoomView[] {
+    return this.state?.rooms ?? [];
   }
 
-  /** The rooms whose boxes stand otherwise than in the config, with where they stand. */
-  private changes(config: RawDocument, id: string): Readonly<Record<string, boolean>> {
-    // On the default schedule a room is not taken off: another schedule is given to it.
-    const locked = defaultOf(config) === id;
-    return Object.fromEntries(
-      (this.state?.rooms ?? []).flatMap(({ roomId }) => {
-        const on = roomSchedule(config, roomId) === id;
-        const pick = this.picked.get(roomId) ?? on;
-        return pick === on || (on && locked) ? [] : [[roomId, pick]];
-      }),
-    );
+  private draft(asked: PanelEvents["hm-schedule-action"]): ActionDraft {
+    const { name, picked } = this;
+    return { action: asked.action, scheduleId: asked.scheduleId, name, picked };
   }
 
   /** What the button saves on this config; undefined while there is nothing to save. */
-  private planned(config: RawDocument): Planned | undefined {
-    const { asked } = this;
-    if (asked === undefined) return undefined;
-    const { action, scheduleId: id } = asked;
-    const name = this.name.trim();
-    const schedules = listOf(config.schedules);
-    if (action === "new" || action === "duplicate") {
-      if (name === "") return undefined;
-      const added = newScheduleId(
-        name,
-        schedules.map((schedule) => String(schedule.id)),
-      );
-      if (action === "new") {
-        return { id: added, edit: createEdit(added, name, NEW_WEEK, schedules.length === 0) };
-      }
-      return id === undefined ? undefined : { id: added, edit: duplicateEdit(id, added, name) };
-    }
-    if (id === undefined) return undefined;
-    switch (action) {
-      case "rename":
-        return name === "" || name === nameIn(config, id)
-          ? undefined
-          : { id, edit: renameEdit(id, name) };
-      case "assign": {
-        const rooms = this.changes(config, id);
-        return Object.keys(rooms).length === 0
-          ? undefined
-          : { id, edit: naming(assignEdit(id, rooms), id, defaultOf(config)) };
-      }
-      case "default": {
-        const rooms = (this.state?.rooms ?? []).map((room) => room.roomId);
-        return { id, edit: naming(defaultEdit(id, rooms), id, defaultOf(config)) };
-      }
-      case "delete": {
-        const edit = naming(deleteEdit(id), id);
-        // Put to use elsewhere meanwhile: then the dialog says by what, and the server is not asked.
-        return {
-          id,
-          edit: { ...edit, change: (raw) => (inUse(raw, id) ? raw : edit.change(raw)) },
-        };
-      }
-    }
+  private planned(config: RawDocument): PlannedAction | undefined {
+    if (this.asked === undefined) return undefined;
+    const roomIds = this.rooms().map((room) => room.roomId);
+    return plannedAction(config, this.draft(this.asked), roomIds);
+  }
+
+  private nameProblem(config: RawDocument, t: Translate): string | undefined {
+    return this.asked === undefined ? undefined : nameProblem(config, this.draft(this.asked), t);
   }
 
   private readonly confirm = (): void => {
@@ -450,8 +361,7 @@ export class HmScheduleDialog extends LitElement {
 
   /** New and Duplicate: the name of the one to add, unless there are too many already. */
   private adding(config: RawDocument, nameField: TemplateResult, t: Translate): Body {
-    const count = listOf(config.schedules).length;
-    if (count >= MAX_SCHEDULES) {
+    if (isFull(config)) {
       return {
         content: html`<p class="full">${t("panel.schedule_dialog.full")}</p>`,
         offered: false,
@@ -462,11 +372,11 @@ export class HmScheduleDialog extends LitElement {
       return { content: html`${nameField} ${hint}`, offered: true };
     }
     const first = html`<p class="first">${t("panel.schedule_dialog.first")}</p>
-      ${this.names(this.state?.rooms ?? [])}`;
+      ${this.names(this.rooms())}`;
     return {
       content: html`${nameField}
         <p class="muted">${t("panel.schedule_dialog.new_week")}</p>
-        ${count === 0 ? first : nothing}`,
+        ${isFirst(config) ? first : nothing}`,
       offered: true,
     };
   }
@@ -478,13 +388,9 @@ export class HmScheduleDialog extends LitElement {
     id: string,
     t: Translate,
   ): TemplateResult {
-    const current = roomSchedule(config, roomId);
-    const saved = current === id;
-    const byDefault = defaultOf(config);
-    const locked = saved && byDefault === id;
-    const on = locked || (this.picked.get(roomId) ?? saved);
-    const from = nameIn(config, current);
-    const to = nameIn(config, saved ? byDefault : id);
+    const { saved, locked, on } = roomBox(config, id, roomId, this.picked);
+    const from = nameIn(config, roomSchedule(config, roomId));
+    const to = nameIn(config, saved ? defaultOf(config) : id);
     const moves = on !== saved;
     const text = moves
       ? t("panel.schedule_dialog.moves", { from, to })
@@ -510,7 +416,7 @@ export class HmScheduleDialog extends LitElement {
   }
 
   private assigning(config: RawDocument, id: string, t: Translate): Body {
-    const rooms = this.state?.rooms ?? [];
+    const rooms = this.rooms();
     if (rooms.length === 0) {
       return { content: html`<p>${t("panel.schedule_dialog.no_rooms")}</p>`, offered: false };
     }
@@ -529,11 +435,13 @@ export class HmScheduleDialog extends LitElement {
     if (byDefault === id) {
       return { content: html`<p>${t("panel.schedules.is_default")}</p>`, offered: false };
     }
-    const after = defaultEdit(id, []).change(config);
-    const rooms = this.state?.rooms ?? [];
-    const moving = rooms.filter(
-      ({ roomId }) => roomSchedule(after, roomId) !== roomSchedule(config, roomId),
+    const rooms = this.rooms();
+    const moved = movedByDefault(
+      config,
+      id,
+      rooms.map((room) => room.roomId),
     );
+    const moving = rooms.filter((room) => moved.includes(room.roomId));
     if (moving.length === 0) {
       return { content: html`<p>${t("panel.schedule_dialog.none_move")}</p>`, offered: true };
     }
@@ -555,7 +463,7 @@ export class HmScheduleDialog extends LitElement {
       return { content: html`<p>${t("panel.schedule_dialog.delete_sure")}</p>`, offered: true };
     }
     const entries = entriesOn(config, id);
-    const rooms = (this.state?.rooms ?? []).filter((room) => entries.includes(room.roomId));
+    const rooms = this.rooms().filter((room) => entries.includes(room.roomId));
     const unused = entries.filter((entry) => !rooms.some((room) => room.roomId === entry));
     return {
       content: html`${
