@@ -158,27 +158,37 @@ describe("hm-room-page", () => {
     });
 
     describe("With a room on Bedrooms", () => {
-      it("links to the Bedrooms schedule beside the choice", async () => {
-        const state = {
+      const bedroom = () =>
+        openPage(undefined, {
           ...house(living({ scheduleId: "bedrooms", scheduleName: "Bedrooms" })),
           schedules: [scheduleView(), scheduleView({ id: "bedrooms", name: "Bedrooms" })],
-        };
-        const { app, client } = await openPage(undefined, state);
+        });
+      it("links to the Bedrooms schedule beside the choice", async () => {
+        const { app } = await bedroom();
+        expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/bedrooms");
+      });
+      it("names the schedule in the link", async () => {
+        const { app } = await bedroom();
         const link = scheduleLink(app);
-        expect(link?.getAttribute("href")).toBe("#/schedules/bedrooms");
         expect(link === undefined ? undefined : deepText(link)).toBe("Open “Bedrooms”");
-        // Everyone gets the link, and it needs nothing a family member may not read.
+      });
+      it("needs nothing a family member may not read", async () => {
+        const { client } = await bedroom();
         expect(client.config).not.toHaveBeenCalled();
       });
     });
 
-    describe("With a room on no schedule, or on one the state does not have", () => {
+    describe("With a room on a schedule the state does not have", () => {
       it("shows no link", async () => {
-        const none = await openPage(undefined, { ...house(), schedules: [] });
-        expect(scheduleLink(none.app)).toBeUndefined();
-        unmountPanels();
-        const off = await openPage(undefined, house(roomView({ roomId: "living" })));
-        expect(scheduleLink(off.app)).toBeUndefined();
+        const { app } = await openPage(undefined, { ...house(), schedules: [] });
+        expect(scheduleLink(app)).toBeUndefined();
+      });
+    });
+
+    describe("With a room on no schedule", () => {
+      it("shows no link", async () => {
+        const { app } = await openPage(undefined, house(roomView({ roomId: "living" })));
+        expect(scheduleLink(app)).toBeUndefined();
       });
     });
   });
@@ -265,11 +275,18 @@ describe("hm-room-page", () => {
     });
 
     describe("With another schedule chosen that the room is not on yet", () => {
-      it("links to the one it follows until the state says otherwise", async () => {
-        const { app, push } = await openPage(() => new Promise<Result<void>>(() => undefined));
-        pick(choice(app, "schedule"), "work");
-        await settled(app);
+      const chosen = async () => {
+        const panel = await openPage(() => new Promise<Result<void>>(() => undefined));
+        pick(choice(panel.app, "schedule"), "work");
+        await settled(panel.app);
+        return panel;
+      };
+      it("links to the one it still follows", async () => {
+        const { app } = await chosen();
         expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/home");
+      });
+      it("links to the chosen one once the state says so", async () => {
+        const { app, push } = await chosen();
         await push(house(living({ scheduleId: "work", scheduleName: "Work" })));
         expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/work");
       });
