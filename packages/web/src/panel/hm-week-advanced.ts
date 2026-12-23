@@ -96,6 +96,9 @@ export class HmWeekAdvanced extends LitElement {
       .count {
         margin-left: auto;
       }
+      .days-hint {
+        margin: 0;
+      }
       table {
         width: 100%;
         max-width: 480px;
@@ -468,6 +471,7 @@ export class HmWeekAdvanced extends LitElement {
           ${t("panel.point.count", { n: points.length, max: MAX_DAY_POINTS })}
         </span>
       </div>
+      ${this.locked ? nothing : html`<p class="days-hint muted">${t("panel.point.days_hint")}</p>`}
       <hm-week-plot
         .week=${this.week}
         .presets=${this.presets}

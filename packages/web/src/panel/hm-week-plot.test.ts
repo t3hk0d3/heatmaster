@@ -67,10 +67,16 @@ async function mount(over: Partial<Element> = {}) {
   const area = maybe(element, ".plot") ?? element;
   area.getBoundingClientRect = () => new DOMRect(0, 0, BOX.width, BOX.height);
   const handle = (point: number) => find(element, `.handle[data-point="${String(point)}"]`);
+  let pointerType = "mouse";
+  const captured: number[] = [];
+  area.setPointerCapture = (id) => {
+    captured.push(id);
+  };
   const pointer = async (type: string, [clientX, clientY]: At, on = area, pointerId = 1) => {
     on.dispatchEvent(
       new PointerEvent(type, {
         pointerId,
+        pointerType,
         isPrimary: pointerId === 1,
         clientX,
         clientY,
@@ -88,6 +94,11 @@ async function mount(over: Partial<Element> = {}) {
     selected,
     typing,
     handle,
+    captured,
+    /** Points with a finger, or with the mouse again. */
+    by: (type: "touch" | "mouse") => {
+      pointerType = type;
+    },
     pointer,
     press: (point: number, at: At) => pointer("pointerdown", at, handle(point)),
     move: (at: At) => pointer("pointermove", at),
@@ -324,6 +335,75 @@ describe("hm-week-plot", () => {
         await press(1, [2, 120]);
         expect(selected).toEqual([{ block: 0, point: 0 }]);
       });
+    });
+  });
+
+  describe("A touch that starts on a point that is not selected (M3)", () => {
+    it("scrolls the page and changes nothing", async () => {
+      const { element, by, captured, selected, typing, moved, handle, ...on } = await mount();
+      by("touch");
+      expect(getComputedStyle(handle(1)).touchAction).not.toBe("none");
+      await on.press(1, [420, 60]);
+      await on.move([420, 90]);
+      await on.pointer("pointercancel", [420, 90]);
+      await on.press(1, [420, 60]);
+      await on.move([500, 60]);
+      await on.release([500, 60]);
+      expect([captured, selected, typing, moved]).toEqual([[], [], [], []]);
+      expect(element.point).toBe(0);
+    });
+
+    it("a tap selects the point", async () => {
+      const { by, selected, handle, press, release } = await mount();
+      by("touch");
+      await press(1, [420, 60]);
+      expect(selected).toEqual([]);
+      await release([423, 62]);
+      expect(selected).toEqual([{ block: 0, point: 1 }]);
+      expect(getComputedStyle(handle(1)).touchAction).toBe("none");
+      expect(deepActive(document)).toBe(handle(1));
+    });
+  });
+
+  describe("A touch drag of the selected point", () => {
+    it("moves it", async () => {
+      const { by, captured, moved, press, move, release } = await mount({ point: 1 });
+      by("touch");
+      await press(1, [420, 60]);
+      expect(captured).toEqual([1]);
+      await move([455, 48]);
+      await release([455, 48]);
+      expect(moved).toEqual([{ point: 1, minute: 450, celsius: 20.5 }]);
+    });
+
+    describe("With another point nearer the finger", () => {
+      const close = { week: day({ "00:00": 17, "07:00": 17, "07:15": 17 }), point: 1 };
+      it("still moves the selected one", async () => {
+        const { by, moved, press, move, release } = await mount(close);
+        by("touch");
+        await press(1, [432, 120]);
+        await move([402, 120]);
+        await release([402, 120]);
+        expect(moved).toEqual([{ point: 1, minute: 390, celsius: undefined }]);
+      });
+      it("a tap selects the nearer one", async () => {
+        const { by, selected, press, release } = await mount(close);
+        by("touch");
+        await press(1, [432, 120]);
+        await release([432, 120]);
+        expect(selected.at(-1)).toEqual({ block: 0, point: 2 });
+      });
+    });
+  });
+
+  describe("A mouse drag of any point", () => {
+    it("moves it, as before", async () => {
+      const { by, moved, press, move, release } = await mount();
+      by("mouse");
+      await press(2, [540, 120]);
+      await move([570, 120]);
+      await release([570, 120]);
+      expect(moved).toEqual([{ point: 2, minute: 570, celsius: undefined }]);
     });
   });
 

@@ -543,6 +543,7 @@ export const en = {
   "panel.slot.not_time": "Type a time such as 06:30.",
   "panel.slot.out_of_order": "Type a time from {min} to {max}, so that the slots stay in order.",
   "panel.point.days": "Days",
+  "panel.point.days_hint": "To split days or copy a day, choose Presets above.",
   "panel.point.count": "Points: {n} of {max}",
   "panel.point.time": "Time",
   "panel.point.degrees": "°C",
@@ -561,7 +562,7 @@ export const en = {
   "panel.plot.caption":
     "The valve switches at each point and holds that temperature until the next one. The curve is only a drawing.",
   "panel.plot.hint":
-    "Drag a point to move it. Tap free space to add one. The 00:00 point keeps its time and cannot be deleted.",
+    "Drag a point to move it; on a touch screen, tap it first. Tap free space to add one. The 00:00 point keeps its time and cannot be deleted.",
   "panel.days.split": "Split days…",
   "panel.days.split.title": "Split days off {days}",
   "panel.days.split.do": "Split off",

@@ -24,11 +24,13 @@ import type { DraftWeek } from "./week.ts";
 
 /**
  * A pointer that is down at `x` and `y` of the window; `point`: on that point's handle, undefined:
- * on free space, at `place` of the plot.
+ * on free space, at `place` of the plot. `drags`: the point it takes along; undefined: none, as the
+ * page scrolls with it.
  */
 type Press = Readonly<{
   pointer: number;
   point: number | undefined;
+  drags: number | undefined;
   x: number;
   y: number;
   place: Place;
@@ -71,9 +73,17 @@ const isWithin = (press: Press, event: PointerEvent, pixels: number): boolean =>
   return Math.hypot(x, y) < pixels;
 };
 
+/** Whether the browser may scroll the page with this pointer. */
+const scrolls = ({ pointerType }: PointerEvent): boolean =>
+  pointerType === "touch" || pointerType === "pen";
+
 /**
  * The chosen block of a week as a curve (S13), with a handle for each point. A handle is dragged
  * with the pointer or moved with the arrow keys; free space takes a tap for a new point.
+ *
+ * A finger drags only the selected point, and a tap selects one: a swipe that begins on any other
+ * scrolls the page. The browser decides which of both it is when the finger lands, by the
+ * `touch-action` of the handle under it, so that handle and no nearer one is what is dragged.
  *
  * A dragged point lives here until it is released: `hm-typing-text` tells that there is one, so the
  * page holds the week under it, and `hm-move-point` its place on release. Escape, a cancelled
@@ -175,7 +185,9 @@ export class HmWeekPlot extends LitElement {
       }
       .handle.free {
         cursor: grab;
-        /* Only a handle keeps a finger from scrolling the page. */
+      }
+      /* Only this one keeps a finger from scrolling the page. */
+      .handle.free.selected {
         touch-action: none;
       }
       .handle.dragged {
@@ -330,29 +342,39 @@ export class HmWeekPlot extends LitElement {
     const { target, currentTarget, clientX: x, clientY: y } = event;
     const { box } = this;
     const place = { x: ((x - box.left) / box.width) * 100, y: ((y - box.top) / box.height) * 100 };
-    const onHandle = target instanceof Element && target.closest(".handle") !== null;
+    const handle = target instanceof Element ? target.closest(".handle") : null;
     const scale = this.scaleOf(points);
-    // Handles may lie over each other: the finger means the nearest one.
-    const point = onHandle
+    // Handles may lie over each other: the pointer means the nearest one.
+    const point = handle
       ? nearest(
           points.map((item) => placeOf(item, scale)),
           place,
           box,
         )
       : undefined;
-    this.press = { pointer: event.pointerId, point, x, y, place };
-    if (point === undefined) return;
+    const drags = !scrolls(event)
+      ? point
+      : handle?.matches(".selected") === true
+        ? this.point
+        : undefined;
+    this.press = { pointer: event.pointerId, point, drags, x, y, place };
+    if (drags === undefined) return;
     if (currentTarget instanceof Element) currentTarget.setPointerCapture(event.pointerId);
+    this.choose(drags);
+  };
+
+  /** Selects a point and gives its handle the focus. */
+  private choose(point: number): void {
     // First, as a field that loses the focus by it takes its text.
     this.handle(point)?.focus({ preventScroll: true });
     this.select(point);
-  };
+  }
 
   private readonly onMove = (event: PointerEvent): void => {
     const { press } = this;
-    if (press?.point === undefined || press.pointer !== event.pointerId || this.locked) return;
+    if (press?.drags === undefined || press.pointer !== event.pointerId || this.locked) return;
     if (this.drag === undefined && isWithin(press, event, STILL_PX)) return;
-    const drag = this.drag ?? this.begin(press.point);
+    const drag = this.drag ?? this.begin(press.drags);
     if (drag === undefined) return;
     const { x, y } = travelled(press, event);
     const { width, height } = drag.size;
@@ -379,7 +401,9 @@ export class HmWeekPlot extends LitElement {
     if (press?.pointer !== event.pointerId) return;
     this.putBack();
     if (drag !== undefined) this.move(drag.point, drag.from, drag.to);
-    else if (press.point === undefined && isWithin(press, event, TAP_PX)) this.tap(press.place);
+    else if (!isWithin(press, event, TAP_PX)) return;
+    else if (press.point === undefined) this.tap(press.place);
+    else if (press.point !== press.drags) this.choose(press.point);
   };
 
   private readonly onCancel = (event: PointerEvent): void => {

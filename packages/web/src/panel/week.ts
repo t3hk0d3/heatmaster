@@ -53,12 +53,16 @@ function minuteOf(time: string): number {
 }
 
 /**
- * The minute of a time of day as a person types it: `06:30`, also `6:30`, `6.30` and `6,30`;
- * undefined for a text that is none.
+ * The minute of a time of day as a person types it: `06:30`, also `6:30`, `6.30`, `6,30`, `0630` and
+ * `630`, and `6` for a full hour; undefined for a text that is none. A half-typed time may be one
+ * too, so it is read only once its field is left.
  */
 export function typedMinute(text: string): number | undefined {
-  const [, hour, minute] = /^(\d{1,2})[:.,](\d{2})$/.exec(text.trim()) ?? [];
-  if (hour === undefined || minute === undefined) return undefined;
+  const typed = text.trim();
+  // `063` is `0630` without its last digit rather than a time after midnight.
+  if (/^0\d\d$/.test(typed)) return undefined;
+  const [, hour, minute = "0"] = /^(\d{1,2})(?:[:.,]?(\d{2}))?$/.exec(typed) ?? [];
+  if (hour === undefined) return undefined;
   return Number(hour) < 24 && Number(minute) < 60 ? Number(hour) * 60 + Number(minute) : undefined;
 }
 

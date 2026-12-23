@@ -3,6 +3,7 @@ import type { LitElement, ReactiveController, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
+import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { movePoint, moveRange, timeText, typedMinute } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
@@ -182,8 +183,9 @@ export class TypedTexts<Field extends string> implements ReactiveController {
         @input=${({ target }: Event) => {
           if (target instanceof HTMLInputElement) this.type(field, target.value, shown);
         }}
-        @blur=${() => {
-          this.leave(field);
+        @blur=${({ target }: Event) => {
+          // The window lost the focus, not the field: the text may be half typed.
+          if (deepActive(this.host.ownerDocument) !== target) this.leave(field);
         }}
         @keydown=${(event: KeyboardEvent) => {
           if (event.key === "Enter" && !event.isComposing) this.leave(field);

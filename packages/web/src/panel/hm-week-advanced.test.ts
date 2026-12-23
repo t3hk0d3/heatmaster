@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, leaveField, maybe, settled } from "../../test/dom.ts";
 import "./hm-week-advanced.ts";
 import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
@@ -81,7 +81,7 @@ async function mount(over: Partial<Element> = {}) {
     half,
     type: async (name: string, text: string) => {
       await half(name, text);
-      input(name).dispatchEvent(new Event("blur"));
+      leaveField(input(name));
       await settled(element);
     },
     plot,
@@ -145,6 +145,14 @@ describe("hm-week-advanced", () => {
     it("marks the selected point", async () => {
       const { element, row } = await mount({ point: 2 });
       expect(findAll(element, "tr[aria-current]")).toEqual([find(element, row(2))]);
+    });
+
+    it("says where days are split and copied (m2)", async () => {
+      const { element } = await mount();
+      expect(deepText(find(element, ".days-hint"))).toBe(en["panel.point.days_hint"]);
+      element.locked = true;
+      await settled(element);
+      expect(maybe(element, ".days-hint")).toBeUndefined();
     });
 
     describe("With Russian", () => {

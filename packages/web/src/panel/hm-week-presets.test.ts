@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, leaveField, maybe, settled } from "../../test/dom.ts";
 import "./hm-week-presets.ts";
 import { deepActive } from "./modal.ts";
 import type { PanelEvents } from "./panel-events.ts";
@@ -80,7 +80,7 @@ async function mount(over: Partial<Element> = {}) {
     half,
     type: async (name: "from" | "to", text: string) => {
       await half(name, text);
-      input(name).dispatchEvent(new Event("blur"));
+      leaveField(input(name));
       await settled(element);
     },
     click: async (selector: string) => {
@@ -469,11 +469,30 @@ describe("hm-week-presets", () => {
         await half("to", "09:30");
         element.locked = true;
         await settled(element);
+        // happy-dom leaves the focus on a control that is disabled.
+        find(element, ".slot").focus();
         input("to").dispatchEvent(new Event("blur"));
         await settled(element);
         expect(weeks).toEqual([]);
         expect(input("to").value).toBe("09:00");
       });
+    });
+  });
+
+  describe("With the window left while a time is half typed", () => {
+    it("takes nothing, as the field keeps the focus, and takes the finished time later", async () => {
+      const { element, weeks, half, input } = await mount({ point: 1 });
+      input("to").focus();
+      await half("to", "09");
+      input("to").dispatchEvent(new Event("blur"));
+      await settled(element);
+      expect(weeks).toEqual([]);
+      expect(input("to").value).toBe("09");
+      await half("to", "0930");
+      leaveField(input("to"));
+      await settled(element);
+      expect(weeks).toHaveLength(1);
+      expect(input("to").value).toBe("09:30");
     });
   });
 

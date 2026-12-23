@@ -10,7 +10,7 @@ import {
   seasonView,
   valveView,
 } from "../../test/builders.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, leaveField, maybe, settled } from "../../test/dom.ts";
 import { unmountPanels } from "../../test/panel.ts";
 import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
 import type { ScheduleHouse } from "../../test/schedule-panel.ts";
@@ -358,7 +358,7 @@ describe("hm-schedule-page", () => {
     };
     const type = async (page: HTMLElement, name: "from" | "to", text: string) => {
       await half(page, name, text);
-      field(page, name).dispatchEvent(new Event("blur"));
+      leaveField(field(page, name));
       await settled(page);
     };
     const splitWeekend = async (panel: Awaited<ReturnType<typeof open>>) => {
@@ -443,7 +443,7 @@ describe("hm-schedule-page", () => {
         elsewhere(THEIRS);
         await arrive();
         expect(shownWeek(page())).toEqual(weekOf(WORK.week));
-        field(page(), "from").dispatchEvent(new Event("blur"));
+        leaveField(field(page(), "from"));
         await settled(page());
         expect(shownWeek(page())).toEqual(movePoint(weekOf(WORK.week), 0, 1, 480));
         await click(".bar .save");
@@ -633,7 +633,7 @@ describe("hm-schedule-page", () => {
     it("takes an edit made in it into the draft, and shows the Save bar", async () => {
       const { page, click, saved } = await openAdvanced();
       await half(page(), "degrees-1", "20.5");
-      field(page(), "degrees-1").dispatchEvent(new Event("blur"));
+      leaveField(field(page(), "degrees-1"));
       await settled(page());
       expect(saveButton(page()).disabled).toBe(false);
       await click(".bar .save");
@@ -655,7 +655,7 @@ describe("hm-schedule-page", () => {
           });
           await arrive();
           expect(field(page(), "degrees-1").value).toBe("21");
-          field(page(), "degrees-1").dispatchEvent(new Event("blur"));
+          leaveField(field(page(), "degrees-1"));
           await settled(page());
           expect(shownWeek(page())).toEqual(
             setValue(weekOf(WORK.week), 0, 1, { preset: undefined, temperature: 21 }),
@@ -678,7 +678,7 @@ describe("hm-schedule-page", () => {
         it("keeps Save disabled with the reason until another point is chosen", async () => {
           const { page } = await openAdvanced();
           await half(page(), "degrees-1", "40");
-          field(page(), "degrees-1").dispatchEvent(new Event("blur"));
+          leaveField(field(page(), "degrees-1"));
           await settled(page());
           expect(saveButton(page()).disabled).toBe(true);
           expect(deepText(find(page(), ".bar"))).toContain(en["panel.point.not_degrees"]);
@@ -1419,7 +1419,7 @@ describe("hm-schedule-page", () => {
     await settled(page);
   };
   const leave = async (page: HTMLElement) => {
-    find(page, "hm-week-presets", "input.to").dispatchEvent(new Event("blur"));
+    leaveField(find(page, "hm-week-presets", "input.to"));
     await settled(page);
   };
 
@@ -1448,7 +1448,7 @@ describe("hm-schedule-page", () => {
       });
       await type("17");
       await type("16,0");
-      degrees(page()).dispatchEvent(new Event("blur"));
+      leaveField(degrees(page()));
       await settled(page());
       expect(maybe(page(), ".bar")).toBeUndefined();
       expect(degrees(page()).value).toBe("16");
@@ -1463,7 +1463,7 @@ describe("hm-schedule-page", () => {
       expect(note()).toBe(`Away: ${en["panel.schedule.house.needed"]}`);
       await type("eco");
       expect(saveButton(page()).disabled).toBe(true);
-      degrees(page()).dispatchEvent(new Event("blur"));
+      leaveField(degrees(page()));
       await settled(page());
       expect(note()).toBe(`Away: ${en["panel.point.not_degrees"]}`);
       await click(".bar .save");
@@ -1522,7 +1522,7 @@ describe("hm-schedule-page", () => {
       expect(saveButton(page()).disabled).toBe(false);
       await pick("away", "celsius");
       await type("16");
-      degrees(page()).dispatchEvent(new Event("blur"));
+      leaveField(degrees(page()));
       await settled(page());
       expect(maybe(page(), ".bar")).toBeUndefined();
     });
