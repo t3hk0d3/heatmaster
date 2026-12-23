@@ -3825,27 +3825,51 @@ describe("runtime", () => {
 
   describe("snapshot (schedules and presets)", () => {
     describe("With an unreadable config", () => {
-      it("has no schedule, no default schedule and no presets, for the house or a room", async () => {
-        const rig = await boot({ seed: { config: "unreadable" } });
+      const unreadable = async () => {
+        const rig = await boot({ seed: { config: "unreadable" }, house: DEFAULT_HOUSE });
         const snapshot = rig.rt.snapshot();
         expect(snapshot.configState).toBe("unreadable");
-        expect(snapshot.schedules).toEqual([]);
-        expect(snapshot.defaultScheduleId).toBeUndefined();
-        expect(snapshot.presets).toBeUndefined();
-        expect(snapshot.rooms.map((room) => room.presets)).toEqual(
-          snapshot.rooms.map(() => undefined),
-        );
+        return snapshot;
+      };
+
+      it("has no schedule", async () => {
+        expect((await unreadable()).schedules).toEqual([]);
+      });
+
+      it("has no default schedule", async () => {
+        expect((await unreadable()).defaultScheduleId).toBeUndefined();
+      });
+
+      it("has no presets for the house", async () => {
+        expect((await unreadable()).presets).toBeUndefined();
+      });
+
+      it("has no presets for a room", async () => {
+        const { rooms } = await unreadable();
+        expect(rooms.map(({ roomId, presets }) => [roomId, presets])).toEqual([
+          ["living", undefined],
+        ]);
       });
     });
 
     describe("With house Comfort 20 and a room with its own Comfort 21", () => {
-      it("has the house's presets and the room's own over them", async () => {
+      const own = async () => {
         const config: RawConfig = { ...raw(), rooms: { living: { presets: { comfort: 21 } } } };
         const rig = await boot({ seed: { config }, house: DEFAULT_HOUSE });
-        const snapshot = rig.rt.snapshot();
-        expect(snapshot.defaultScheduleId).toBe("main");
-        expect(snapshot.presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
-        expect(snapshot.rooms[0]?.presets).toEqual({ comfort: 21, eco: 17, frost: 7, boost: 23 });
+        return rig.rt.snapshot();
+      };
+
+      it("has the default schedule", async () => {
+        expect((await own()).defaultScheduleId).toBe("main");
+      });
+
+      it("has the house's presets", async () => {
+        expect((await own()).presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
+      });
+
+      it("has the room's own presets over the house's", async () => {
+        const [living] = (await own()).rooms;
+        expect(living?.presets).toEqual({ comfort: 21, eco: 17, frost: 7, boost: 23 });
       });
     });
   });
