@@ -5,6 +5,8 @@ import {
   FRESH_STORED,
   capture,
   findProfile,
+  scheduleToRaw,
+  validateConfig,
 } from "@heatmaster/core";
 import type {
   ChangePlan,
@@ -15,6 +17,7 @@ import type {
   HeatNetworkStatus,
   Problem,
   ProblemKind,
+  RawSchedule,
   RoomView,
   SeasonStatus,
   StateView,
@@ -125,6 +128,8 @@ function room(roomId: string, over: Partial<RoomSnapshot> = {}): RoomSnapshot {
     seasonOff: undefined,
     houseModeChange: undefined,
     childLockSetting: undefined,
+    presets: undefined,
+    presetTargets: undefined,
     status: undefined,
     ...over,
   };
@@ -158,12 +163,22 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     areaNames: {},
     entityNames: {},
     schedules: [],
+    defaultScheduleId: undefined,
+    presets: undefined,
     season: undefined,
     houseMode: undefined,
     childLock: undefined,
     heat: undefined,
     ...over,
   };
+}
+
+const HOUSE_PRESETS = { comfort: 20, eco: 17, frost: 7, boost: 23 };
+
+const WEEK = [{ days: "all", temperature: { "00:00": 16, "07:00": "comfort" } }] as const;
+
+function scheduleEntry(id: string, name: string): Snapshot["schedules"][number] {
+  return { id, name, document: { id, name, week: WEEK } };
 }
 
 function problem(
@@ -738,12 +753,9 @@ describe("views", () => {
     describe("With two schedules", () => {
       it("schedules lists both with id and name, in config order", () => {
         const view = viewOf({
-          schedules: [
-            { id: "weekday", name: "Weekdays" },
-            { id: "away", name: "Away" },
-          ],
+          schedules: [scheduleEntry("weekday", "Weekdays"), scheduleEntry("away", "Away")],
         });
-        expect(view.schedules).toEqual([
+        expect(view.schedules.map(({ id, name }) => ({ id, name }))).toEqual([
           { id: "weekday", name: "Weekdays" },
           { id: "away", name: "Away" },
         ]);
@@ -1493,6 +1505,80 @@ describe("views", () => {
       it("applied is true / false and revision is the plan's stored revision", () => {
         expect(planView(plan(), true, snap)).toMatchObject({ applied: true, revision: 4 });
         expect(planView(plan(), false, snap)).toMatchObject({ applied: false, revision: 4 });
+      });
+    });
+  });
+
+  describe("stateView (schedules)", () => {
+    describe("With a schedule that has a Winter week, Away ignore and a child lock", () => {
+      it("sends its document as the config document holds it", () => {
+        const document: RawSchedule = {
+          id: "main",
+          name: "Main",
+          week: WEEK,
+          seasons: { winter: [{ days: "all", temperature: { "00:00": 18, "06:30": 21.5 } }] },
+          house_modes: { away: "ignore" },
+          child_lock: "when_away",
+        };
+        const [schedule] = validateConfig({
+          schedules: [document],
+          default_schedule: "main",
+        }).schedules;
+        if (schedule === undefined) throw new Error("no schedule");
+        const view = viewOf({
+          schedules: [{ id: "main", name: "Main", document: scheduleToRaw(schedule) }],
+        });
+        expect(view.schedules).toEqual([{ id: "main", name: "Main", document }]);
+      });
+    });
+
+    describe("With a default schedule", () => {
+      it("sends defaultScheduleId", () => {
+        const view = viewOf({
+          schedules: [scheduleEntry("main", "Main")],
+          defaultScheduleId: "main",
+        });
+        expect(view.defaultScheduleId).toBe("main");
+      });
+    });
+
+    describe("With no schedule", () => {
+      it("sends an empty list and leaves defaultScheduleId out", () => {
+        const view = viewOf({ schedules: [], defaultScheduleId: undefined });
+        expect(view.schedules).toEqual([]);
+        expect(Object.hasOwn(view, "defaultScheduleId")).toBe(false);
+      });
+    });
+
+    describe("With an unreadable config", () => {
+      it("sends no schedule, no defaultScheduleId and no presets", () => {
+        const view = viewOf({ configState: "unreadable", revision: 0 });
+        expect(view.schedules).toEqual([]);
+        expect(Object.hasOwn(view, "defaultScheduleId")).toBe(false);
+        expect(Object.hasOwn(view, "presets")).toBe(false);
+      });
+    });
+  });
+
+  describe("stateView (presets)", () => {
+    describe("With house Comfort 20 and a room with its own Comfort 21", () => {
+      const own = { ...HOUSE_PRESETS, comfort: 21 };
+      const view = (): StateView =>
+        viewOf({
+          presets: HOUSE_PRESETS,
+          rooms: [room("living", { presets: own, presetTargets: { ...own, boost: 22 } })],
+        });
+
+      it("sends Comfort 20 for the house", () => {
+        expect(view().presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
+      });
+
+      it("sends what choosing a preset saves beside them", () => {
+        expect(view().rooms[0]?.presetTargets).toEqual({ ...own, boost: 22 });
+      });
+
+      it("sends Comfort 21 and the house's other presets for the room", () => {
+        expect(view().rooms[0]?.presets).toEqual({ comfort: 21, eco: 17, frost: 7, boost: 23 });
       });
     });
   });

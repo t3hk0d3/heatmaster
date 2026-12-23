@@ -11,6 +11,7 @@ import type {
   PlanView,
   ProblemView,
   RoomView,
+  ScheduleView,
   SeasonView,
   SensorView,
   StateView,
@@ -43,6 +44,13 @@ export function stateView(over: Partial<StateView> = {}): StateView {
     schedules: [],
     ...over,
   };
+}
+
+export function scheduleView(over: Partial<ScheduleView> = {}): ScheduleView {
+  const id = over.id ?? "home";
+  const name = over.name ?? "Home";
+  const week = [{ days: "all", temperature: { "00:00": 16, "07:00": "comfort" } }] as const;
+  return { id, name, document: { id, name, week }, ...over };
 }
 
 export function houseView(over: Partial<HouseView> = {}): HouseView {

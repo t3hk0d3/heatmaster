@@ -22,6 +22,7 @@ import { emit } from "./panel-events.ts";
 import { waitingNote } from "./room-line.ts";
 import { sendingBlock } from "./sending.ts";
 import { base } from "./theme.ts";
+import { degreesText } from "./week.ts";
 
 type EndKind = EndPick["kind"];
 
@@ -36,12 +37,13 @@ const TICK_MS = 15_000;
 const FALLBACK_TARGET = 20;
 
 /**
- * The quick change: a sheet for one room with ± target (steps of 0.5 °C, within the room's
- * limits), the presets, and when the change ends, showing the resolved end before Save. Also
- * "Turn off" and "Resume schedule". Everything it holds is a draft: it is reset only when the sheet
- * opens, so a state message never moves the person's target or end pick. A refusal of its calls is
- * the store's `quick_change` error, shown here (`error`). `hm-app` clears that error when it opens
- * the sheet, marks a call in flight (`busy`) and closes the sheet on success.
+ * The quick change: a sheet for one room with ± target (steps of 0.5 °C, within the room's limits),
+ * the presets with the room's temperatures, and when the change ends, showing the resolved end
+ * before Save. Also "Turn off" and "Resume schedule". Everything it holds is a draft: it is reset
+ * only when the sheet opens, so a state message never moves the person's target or end pick. A
+ * refusal of its calls is the store's `quick_change` error, shown here (`error`). `hm-app` clears
+ * that error when it opens the sheet, marks a call in flight (`busy`) and closes the sheet on
+ * success.
  */
 export class HmQuickChange extends LitElement {
   static override properties = {
@@ -445,6 +447,14 @@ export class HmQuickChange extends LitElement {
     }`;
   }
 
+  /** A preset with the temperature that choosing it saves for this room, where that is known. */
+  private presetText({ presetTargets }: RoomView, preset: PresetName, t: Translate): string {
+    const name = t(`panel.preset.${preset}`);
+    return presetTargets === undefined
+      ? name
+      : `${name} ${degreesText(presetTargets[preset], this.language)}°`;
+  }
+
   private endLabel(kind: EndKind, t: Translate): string {
     if (kind === "hours") {
       return t("panel.quick.end.length", { length: this.lengthText(this.hours, t) });
@@ -527,7 +537,7 @@ export class HmQuickChange extends LitElement {
                     this.choosePreset(room, preset);
                   }}
                 >
-                  ${t(`panel.preset.${preset}`)}
+                  ${this.presetText(room, preset, t)}
                 </button>`,
             )}
           </div>

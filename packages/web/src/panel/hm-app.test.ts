@@ -3,15 +3,26 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
-import { configView, fail, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
-import { deepText, find, maybe, settled } from "../../test/dom.ts";
+import {
+  configView,
+  fail,
+  ok,
+  roomView,
+  scheduleView,
+  stateView,
+  unassignedView,
+} from "../../test/builders.ts";
+import type { ClientMocks } from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
+import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
 import { emit } from "./panel-events.ts";
-import type { PanelEvents } from "./panel-events.ts";
+import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
@@ -233,6 +244,103 @@ describe("hm-app", () => {
       });
     });
 
+    describe("the “Saved” message (m4)", () => {
+      /** The message of another thing than the open form, and a clock to move on. */
+      const shownSaved = async (over: ScheduleHouse = {}) => {
+        let now = Date.UTC(2026, 11, 17, 12);
+        const panel = await mountSchedulePanel({ clock: () => now, ...over });
+        await act(panel.app, "hm-resume-room", { roomId: "bath" });
+        expect(shown(panel.app)).toContain("Saved");
+        return {
+          ...panel,
+          later: (ms: number) => {
+            now += ms;
+          },
+        };
+      };
+      const READ = 3000;
+
+      it("goes with the next edit once it was there long enough to be read", async () => {
+        const { app, click, choose, later } = await shownSaved();
+        await click('.week-for button[data-week="winter"]');
+        later(READ - 1);
+        await choose("select.season", "off");
+        expect(shown(app)).toContain("Saved");
+        later(1);
+        await choose("select.season", "default");
+        expect(shown(app)).toBe("");
+      });
+
+      it("of the same form goes at once with the next edit", async () => {
+        const { app, click, choose } = await mountSchedulePanel();
+        await click('.week-for button[data-week="winter"]');
+        await choose("select.season", "off");
+        await click(".bar .save");
+        expect(shown(app)).toContain("Saved");
+        await choose("select.season", "default");
+        expect(shown(app)).toBe("");
+      });
+
+      it("goes with a text that is being typed", async () => {
+        const { app, page, later } = await shownSaved();
+        const field = find(page(), "hm-week-presets", "input.to") as HTMLInputElement;
+        const type = async (text: string) => {
+          field.value = text;
+          field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          await settled(app);
+        };
+        await type("07:3");
+        expect(shown(app)).toContain("Saved");
+        later(READ);
+        await type("07:30");
+        expect(shown(app)).toBe("");
+      });
+
+      it("lies under an open menu", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.options").click();
+        find(app, "hm-header", "hm-admin-menu", "button").click();
+        await settled(app);
+        await act(app, "hm-resume-room", { roomId: "bath" });
+        expect(shown(app)).toContain("Saved");
+        const layer = (element: HTMLElement) => Number(getComputedStyle(element).zIndex);
+        const messages = layer(find(app, ".messages"));
+        find(app, "hm-schedules", "button.options").click();
+        await settled(app);
+        expect(layer(find(app, "hm-schedules", ".menu"))).toBeGreaterThan(messages);
+        find(app, "hm-header", "hm-admin-menu", "button").click();
+        await settled(app);
+        expect(layer(find(app, "hm-header", "hm-admin-menu", ".menu"))).toBeGreaterThan(messages);
+      });
+
+      it("goes when a menu opens", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.options").click();
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+
+      it("goes when a dialog opens", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.new").click();
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+
+      it("stays for a dialog's own change", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.new").click();
+        await settled(app);
+        const name = find(app, "hm-schedule-dialog", "input.name") as HTMLInputElement;
+        name.value = "Guests";
+        name.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        await settled(app);
+        find(app, "hm-schedule-dialog", "button.confirm").click();
+        await settled(app);
+        expect(shown(app)).toContain("Guests");
+      });
+    });
+
     it("the region is in the page before the text is put in it", async () => {
       const { app } = await setup({ state: house });
       const before = find(app, ".saved-region");
@@ -346,7 +454,7 @@ describe("hm-app", () => {
       emit(app, "hm-save-config", {
         key: roomSetupKey("living"),
         base: { revision: 3, config: {} },
-        edit: { paths: [["rooms"]], change: (config) => config },
+        edit: { paths: [["rooms"]], change: (config) => ({ ...config, rooms: {} }) },
         done: vi.fn(),
       });
       await settled(app);
@@ -409,6 +517,37 @@ describe("hm-app", () => {
         expect(maybe(app, ...at)).toBeUndefined();
       });
     });
+    describe("With the dialog open and its schedule gone from the state", () => {
+      const dialog = ["hm-schedule-dialog", "dialog"] as const;
+      const onList = async (action: ScheduleAction, scheduleId: string | undefined) => {
+        const panel = await mountSchedulePanel({ hash: "#/schedules" });
+        emit(find(panel.app, "hm-schedules"), "hm-schedule-action", { action, scheduleId });
+        await settled(panel.app);
+        return panel;
+      };
+      it("closes it", async () => {
+        const { app, elsewhere, arrive } = await onList("rename", "work");
+        expect(maybe(app, ...dialog)).toBeDefined();
+        elsewhere();
+        await arrive();
+        expect(maybe(app, ...dialog)).toBeUndefined();
+        elsewhere(WORK);
+        await arrive();
+        expect(maybe(app, ...dialog)).toBeUndefined();
+      });
+      it("keeps New schedule, which is about none", async () => {
+        const { app, elsewhere, arrive } = await onList("new", undefined);
+        elsewhere();
+        await arrive();
+        expect(maybe(app, ...dialog)).toBeDefined();
+      });
+      it("closes it when the route changes", async () => {
+        const { app, hash } = await onList("rename", "work");
+        hash.set("#/rooms");
+        await settled(app);
+        expect(maybe(app, ...dialog)).toBeUndefined();
+      });
+    });
     it("stays while its call is in flight, so that a refusal is seen", async () => {
       let answer: (result: Result<void>) => void = () => undefined;
       const { app, hash, open } = await opened({
@@ -459,6 +598,59 @@ describe("hm-app", () => {
     });
   });
 
+  describe("tabs", () => {
+    const house = stateView({ schedules: [scheduleView({ id: "work", name: "Work" })] });
+    const tabs = (app: Element) =>
+      findAll(app, "nav a").map((a) => [deepText(a), a.getAttribute("aria-current")]);
+
+    it("shows Rooms and Schedules, and marks the current one also on a schedule's page", async () => {
+      const { app, hash } = await setup({ state: house, hash: "#/schedules" });
+      const marked = [
+        [en["panel.tabs.rooms"], null],
+        [en["panel.tabs.schedules"], "page"],
+      ];
+      expect(tabs(app)).toEqual(marked);
+      expect(maybe(app, "hm-schedules")).toBeDefined();
+      hash.set("#/schedules/work");
+      await settled(app);
+      expect(tabs(app)).toEqual(marked);
+      expect(deepText(find(app, "hm-schedule-page", "h2[data-page-title]"))).toBe("Work");
+    });
+  });
+
+  describe("an unknown schedule id", () => {
+    it("shows the list with a not-found note", async () => {
+      const { app } = await setup({ hash: "#/schedules/nope" });
+      expect(deepText(find(app, ".not-found"))).toBe(en["panel.schedule_not_found"]);
+      expect(maybe(app, "hm-schedules")).toBeDefined();
+    });
+  });
+
+  describe("With a schedule deleted elsewhere (m10)", () => {
+    it("names it by its last known name, never by its id", async () => {
+      const { app, elsewhere, arrive } = await mountSchedulePanel();
+      elsewhere({ ...WORK, name: "Office" });
+      await arrive();
+      elsewhere();
+      await arrive();
+      expect(deepText(find(app, ".not-found"))).toBe(
+        "The schedule “Office” is no longer there. Showing all schedules.",
+      );
+      expect(deepText(app)).not.toContain("work");
+    });
+  });
+
+  describe("a schedule's address with an unreadable config", () => {
+    it("shows the list without a not-found note", async () => {
+      const { app } = await setup({
+        state: stateView({ configState: "unreadable" }),
+        hash: "#/schedules/work",
+      });
+      expect(maybe(app, "hm-schedules")).toBeDefined();
+      expect(maybe(app, ".not-found")).toBeUndefined();
+    });
+  });
+
   describe("open room", () => {
     describe("On a room card", () => {
       it("shows the room page for that room", async () => {
@@ -472,7 +664,7 @@ describe("hm-app", () => {
   });
 
   describe("route change with a draft", () => {
-    const drafted = async (yes: boolean) => {
+    const drafted = async (yes: boolean, client: Partial<ClientMocks> = {}) => {
       const confirm = vi.fn(() => yes);
       const panel = await setup({
         me: { role: "admin" },
@@ -483,6 +675,7 @@ describe("hm-app", () => {
           config: vi.fn(() =>
             Promise.resolve(ok(configView({ config: { rooms: { living: {} } } }))),
           ),
+          ...client,
         },
       });
       const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
@@ -503,6 +696,18 @@ describe("hm-app", () => {
         expect(maybe(app, "hm-room-page")).toBeUndefined();
         expect(hash.get()).toBe("#/rooms");
       });
+      it("does not say that they are lost while a save that is not there may arrive", async () => {
+        const { app, hash, confirm } = await drafted(true, {
+          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+        });
+        find(app, "hm-room-page", "hm-room-setup", ".bar .save").click();
+        await settled(app);
+        const outcome = find(app, "hm-room-page", "hm-room-setup", ".outcome");
+        expect(deepText(outcome)).toBe(en["panel.setup.not_saved"]);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      });
     });
 
     describe("Declined", () => {
@@ -513,6 +718,17 @@ describe("hm-app", () => {
         expect(confirm).toHaveBeenCalledOnce();
         expect(hash.get()).toBe("#/rooms/living");
         expect(typed(app)).toBe("24");
+      });
+    });
+
+    describe("The room goes from the state", () => {
+      it("shows the rooms and says that the changes were dropped", async () => {
+        const { app, push } = await drafted(true);
+        await push(stateView({ rooms: [roomView({ roomId: "hall", name: "Hall" })] }));
+        expect(maybe(app, "hm-rooms")).toBeDefined();
+        const note = deepText(find(app, ".not-found"));
+        expect(note).toContain(en["panel.room_not_found"].replace("{id}", "living"));
+        expect(note).toContain(en["panel.changes_dropped"]);
       });
     });
 
@@ -542,13 +758,275 @@ describe("hm-app", () => {
     });
   });
 
+  describe("a schedule's page with a draft", () => {
+    const drafted = async (house: ScheduleHouse = {}) => {
+      const panel = await mountSchedulePanel(house);
+      await panel.click('.week-for button[data-week="winter"]');
+      await panel.choose("select.season", "off");
+      return panel;
+    };
+    const dropped = en["panel.changes_dropped"];
+    const notFound = en["panel.schedule_gone"].replace("{name}", "Work");
+    const choice = (page: HTMLElement) => (find(page, "select.season") as HTMLSelectElement).value;
+
+    describe("leaving the page with a draft", () => {
+      it("asks first, and stays when the answer is no", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash, page } = await drafted({ confirm });
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.schedule.leave_question"]);
+        expect(hash.get()).toBe("#/schedules/work");
+        expect(choice(page())).toBe("off");
+      });
+      it("does not say that the changes are lost while their save has no answer", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, client, hash, click, loseAnswer } = await drafted({ confirm });
+        loseAnswer(true);
+        client.config.mockResolvedValueOnce(fail("network"));
+        await click(".bar .save");
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      });
+      it("nor after a read without that save, which may still arrive", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, page, hash, click, loseAnswer } = await drafted({ confirm });
+        loseAnswer(false);
+        await click(".bar .save");
+        expect(deepText(find(page(), ".outcome"))).toBe(en["panel.setup.not_saved"]);
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      });
+      it("says that they are lost once that save can no longer arrive", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, hash, click, loseAnswer, elsewhere, arrive } = await drafted({ confirm });
+        loseAnswer(false);
+        await click(".bar .save");
+        elsewhere({ ...WORK, child_lock: "always" });
+        await arrive();
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.schedule.leave_question"]);
+      });
+    });
+
+    describe("With a schedule that has a draft gone", () => {
+      it("draws the messages at the bottom again", async () => {
+        const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(140);
+        const { app, elsewhere, arrive } = await drafted();
+        height.mockRestore();
+        const messages = () => find(app, ".messages");
+        expect(messages().classList.contains("above-bar")).toBe(true);
+        elsewhere();
+        await arrive();
+        expect(messages().classList.contains("above-bar")).toBe(false);
+        expect(messages().style.getPropertyValue("--bar-height")).toBe("0px");
+      });
+    });
+
+    describe("the schedule goes while a save is in flight", () => {
+      it("says that it is not known whether the save went through", async () => {
+        const { app, client, click, elsewhere, arrive } = await drafted();
+        client.apply.mockReturnValueOnce(new Promise(() => undefined));
+        await click(".bar .save");
+        elsewhere();
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(
+          `${notFound} It is not known whether your last save went through. What was not saved is lost.`,
+        );
+      });
+    });
+
+    describe("leaving after a save that no answer comes to any more", () => {
+      it("says that the save may still go through, and does not speak of waiting", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash, click, loseAnswer } = await drafted({ confirm });
+        loseAnswer(false);
+        await click(".bar .save");
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(
+          "Leave now? An earlier save may still go through. What is not saved will be lost.",
+        );
+      });
+    });
+
+    describe("the schedule goes after a save without an answer", () => {
+      const unknown = en["panel.changes_unknown"];
+      const lost = async (applied: boolean) => {
+        const panel = await drafted();
+        panel.loseAnswer(applied);
+        panel.client.config.mockResolvedValueOnce(fail("network"));
+        await panel.click(".bar .save");
+        panel.elsewhere();
+        return panel;
+      };
+      it("says beside the list that nobody knows whether that save went through", async () => {
+        const { app, arrive } = await lost(true);
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(`${notFound} ${unknown}`);
+      });
+      it("says so on the page when the next Save finds it gone, and then beside the list", async () => {
+        const { app, page, click, arrive } = await lost(true);
+        await click(".bar .save");
+        expect(deepText(find(page(), ".gone"))).toBe(`${en["panel.schedule.gone"]} ${unknown}`);
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(`${notFound} ${unknown}`);
+      });
+      it("says that they were not saved when that save cannot have been applied", async () => {
+        const { page, click } = await lost(false);
+        await click(".bar .save");
+        expect(deepText(find(page(), ".gone"))).toBe(`${en["panel.schedule.gone"]} ${dropped}`);
+      });
+    });
+
+    describe("the schedule goes while its save is on the way", () => {
+      const gone = async (answer: "applied" | "network" | "store_locked", lostBefore = false) => {
+        const panel = await drafted();
+        if (lostBefore) {
+          panel.loseAnswer(false);
+          panel.client.config.mockResolvedValueOnce(fail("network"));
+          await panel.click(".bar .save");
+        }
+        const apply = panel.client.apply.getMockImplementation();
+        if (apply === undefined) throw new Error("the server applies configs");
+        let give: () => void = () => undefined;
+        panel.client.apply.mockImplementationOnce(async (request) => {
+          const result = answer === "applied" ? await apply(request) : fail(answer);
+          await new Promise<void>((resolve) => {
+            give = resolve;
+          });
+          return result;
+        });
+        await panel.click(".bar .save");
+        panel.elsewhere();
+        await panel.arrive();
+        const note = () => deepText(find(panel.app, ".not-found"));
+        expect(note()).toBe(`${notFound} ${en["panel.changes_unknown"]}`);
+        give();
+        await settled(panel.app);
+        return { ...panel, note };
+      };
+      it("no longer calls it unknown once the save is answered", async () => {
+        const { app, note } = await gone("applied");
+        expect(note()).toBe(notFound);
+        expect(deepText(find(app, ".saved-region"))).not.toBe("");
+      });
+      it("says that the changes were not saved once it is refused", async () => {
+        const { note } = await gone("store_locked");
+        expect(note()).toBe(`${notFound} ${dropped}`);
+      });
+      it("still calls it unknown when an earlier save got no answer", async () => {
+        const { note } = await gone("store_locked", true);
+        expect(note()).toBe(`${notFound} ${en["panel.changes_unknown"]}`);
+      });
+      it("still does when no answer came", async () => {
+        const { note } = await gone("network");
+        expect(note()).toBe(`${notFound} ${en["panel.changes_unknown"]}`);
+      });
+    });
+
+    describe("the schedule goes while it has a draft (Review Focus 3)", () => {
+      it("shows the list and says that the changes were dropped", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash, elsewhere, arrive } = await drafted({ confirm });
+        elsewhere();
+        await arrive();
+        expect(maybe(app, "hm-schedules")).toBeDefined();
+        const note = deepText(find(app, ".not-found"));
+        expect(note).toContain(notFound);
+        expect(note).toContain(dropped);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).not.toHaveBeenCalled();
+        hash.set("#/schedules/work");
+        await settled(app);
+        expect(deepText(find(app, ".not-found"))).toBe(notFound);
+      });
+
+      describe("With Save finding it gone before the state message arrives", () => {
+        it("says so on the page at once, and beside the list after the state arrives", async () => {
+          const { app, page, click, elsewhere, arrive, saved } = await drafted();
+          elsewhere();
+          await click(".bar .save");
+          expect(deepText(find(page(), ".gone"))).toContain(en["panel.schedule.gone"]);
+          expect(deepText(find(page(), ".gone"))).toContain(dropped);
+          expect(maybe(page(), ".bar")).toBeUndefined();
+          expect(saved()).toBeUndefined();
+          await arrive();
+          expect(maybe(app, "hm-schedules")).toBeDefined();
+          expect(deepText(find(app, ".not-found"))).toContain(dropped);
+        });
+      });
+
+      describe("With the schedule back, and gone again without a draft", () => {
+        it("does not say it again", async () => {
+          const { app, elsewhere, arrive } = await drafted();
+          elsewhere();
+          await arrive();
+          elsewhere(WORK);
+          await arrive();
+          expect(maybe(app, "hm-schedule-page")).toBeDefined();
+          elsewhere();
+          await arrive();
+          expect(deepText(find(app, ".not-found"))).toBe(notFound);
+        });
+      });
+
+      describe("With the schedule restored before any state without it arrives", () => {
+        it("no longer says it, on the page or after a later deletion without a draft", async () => {
+          const { app, page, click, elsewhere, arrive } = await drafted();
+          elsewhere();
+          await click(".bar .save");
+          expect(maybe(page(), ".gone")).toBeDefined();
+          elsewhere(WORK);
+          await arrive();
+          expect(maybe(page(), ".gone")).toBeUndefined();
+          elsewhere();
+          await arrive();
+          expect(deepText(find(app, ".not-found"))).toBe(notFound);
+        });
+      });
+
+      describe("With only an invalid text on screen", () => {
+        it("says that the changes were dropped", async () => {
+          const { app, page, elsewhere, arrive } = await mountSchedulePanel();
+          emit(page(), "hm-invalid-text", { reason: "not a time" });
+          await settled(app);
+          elsewhere();
+          await arrive();
+          expect(deepText(find(app, ".not-found"))).toContain(dropped);
+        });
+      });
+
+      describe("With a config that cannot be read", () => {
+        it("says only that the changes were dropped", async () => {
+          const { app, arrive } = await drafted();
+          await arrive({ configState: "unreadable", schedules: [] });
+          expect(deepText(find(app, ".not-found"))).toBe(dropped);
+        });
+      });
+    });
+
+    describe("the schedule goes without a draft", () => {
+      it("says nothing of changes", async () => {
+        const { app, elsewhere, arrive } = await mountSchedulePanel();
+        elsewhere();
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(notFound);
+      });
+    });
+  });
+
   describe("after a room setup save", () => {
     it("shows the saved notice", async () => {
       const { app } = await setup({ state: living });
       emit(app, "hm-save-config", {
         key: roomSetupKey("living"),
         base: { revision: 3, config: {} },
-        edit: { paths: [["rooms"]], change: (config) => config },
+        edit: { paths: [["rooms"]], change: (config) => ({ ...config, rooms: {} }) },
         done: vi.fn(),
       });
       await settled(app);

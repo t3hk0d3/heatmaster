@@ -1,5 +1,6 @@
 import { css } from "lit";
 import type { LitElement, ReactiveController } from "lit";
+import { emit } from "./panel-events.ts";
 
 /** What a dialog's element tells its `Modal`. */
 export type ModalOwner = Readonly<{
@@ -60,6 +61,8 @@ export class Modal implements ReactiveController {
   private readonly owner: ModalOwner;
   private dialog: HTMLDialogElement | undefined = undefined;
   private opener: HTMLElement | undefined = undefined;
+  /** Names what gets the focus instead of the opener, for a change that may have disabled it. */
+  next: (() => HTMLElement | null) | undefined = undefined;
   /** The last press began inside: a selection dragged out of the dialog is no tap outside. */
   private pressedInside = false;
 
@@ -72,7 +75,9 @@ export class Modal implements ReactiveController {
   hostUpdated(): void {
     const found = this.host.renderRoot.querySelector("dialog") ?? undefined;
     if (found === this.dialog) return;
-    if (this.dialog !== undefined) giveFocus(this.host.ownerDocument, this.opener);
+    if (this.dialog !== undefined) {
+      giveFocus(this.host.ownerDocument, this.next?.() ?? this.opener);
+    }
     this.dialog = found;
     if (found !== undefined) this.show(found);
   }
@@ -90,6 +95,7 @@ export class Modal implements ReactiveController {
 
   private show(dialog: HTMLDialogElement): void {
     this.opener = deepActive(this.host.ownerDocument);
+    this.next = undefined;
     this.pressedInside = false;
     dialog.addEventListener("keydown", this.onKey);
     dialog.addEventListener("cancel", this.onCancel);
@@ -98,6 +104,7 @@ export class Modal implements ReactiveController {
     dialog.addEventListener("click", this.onClick);
     dialog.showModal();
     dialog.querySelector<HTMLElement>("h2")?.focus();
+    emit(this.host, "hm-overlay-opened", {});
   }
 
   private requestClose(): void {

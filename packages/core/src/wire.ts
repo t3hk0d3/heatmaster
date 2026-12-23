@@ -23,6 +23,7 @@ import type {
   ManualChange,
   OutdoorMethod,
   PresetName,
+  Presets,
   RoomHouseModes,
   Season,
   SeasonOffAction,
@@ -31,6 +32,7 @@ import type {
   WindowEnd,
   WindowTarget,
 } from "./model.ts";
+import type { RawSchedule } from "./config/schedules.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason } from "./outdoor.ts";
 import type { Evidence, LockState, SettingKey, ValveMode } from "./settings.ts";
@@ -319,6 +321,13 @@ export type RoomView = Readonly<{
   childLockSource?: ChildLockSource;
   /** The room entry's own policy; left out when the entry has none. */
   childLockSetting?: ChildLockPolicy;
+  /** The room's own presets over the house's; left out while the room is not resolved. */
+  presets?: Presets;
+  /**
+   * The targets that choosing a preset saves: `presets` held to the range of the room's managed
+   * valves. Left out while none of them has a known range.
+   */
+  presetTargets?: Presets;
   /** Left out while no call was judged. */
   heatRequest?: HeatRequestView;
 }>;
@@ -401,6 +410,9 @@ export type ProblemView = Readonly<{
   fix: FixAction | null;
 }>;
 
+/** A schedule; `document` is it as the config document holds it, with that document's keys. */
+export type ScheduleView = Readonly<{ id: string; name: string; document: RawSchedule }>;
+
 /**
  * `house`: `live` while rooms follow Home Assistant, `frozen` while they are frozen on the saved
  * membership (`frozenReason` says why), `unlinked` without a Home Assistant link. `unusedEntries`
@@ -428,7 +440,11 @@ export type StateView = Readonly<{
   problems: readonly ProblemView[];
   haChanges: readonly HaChangeView[];
   /** The config's schedules in config order; empty while the config is unreadable. */
-  schedules: readonly Readonly<{ id: string; name: string }>[];
+  schedules: readonly ScheduleView[];
+  /** The schedule of a room that names none; left out when the config has none. */
+  defaultScheduleId?: string;
+  /** The house's preset temperatures; left out while the config is unreadable. */
+  presets?: Presets;
   /** Left out before the first tick and while the config is unreadable. */
   season?: SeasonView;
   /**

@@ -109,4 +109,24 @@ describe("theme", () => {
       expect(lowest(scheme, "--hm-border-control")).toBeGreaterThanOrEqual(3);
     });
   });
+
+  describe("preset colours", () => {
+    it.each(["light", "dark"] as const)("reach 3:1 on every surface in the %s scheme", (scheme) => {
+      for (const name of ["comfort", "eco", "frost", "boost", "custom"]) {
+        expect(lowest(scheme, `--hm-preset-${name}`), name).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    it.each(["light", "dark"] as const)(
+      "carry a slot's name at 4.5:1 in the %s scheme",
+      (scheme) => {
+        const values = tokens(scheme);
+        const text = values.get("--hm-surface-2") ?? "";
+        for (const name of ["comfort", "eco", "frost", "boost", "custom"]) {
+          const fill = values.get(`--hm-preset-${name}`) ?? "";
+          expect(contrast(fill, text), name).toBeGreaterThanOrEqual(4.5);
+        }
+      },
+    );
+  });
 });

@@ -8,14 +8,18 @@ import type { ClientMocks } from "./builders.ts";
 import { fakeClient, ok, stateView } from "./builders.ts";
 import { find, settled } from "./dom.ts";
 
-/** A location hash held in memory, telling its listeners of every change. */
-export function fakeHash(initial: string): HashPort {
+/**
+ * A location hash held in memory, telling its listeners of every change; `silent`: of none, as
+ * just after the browser's hash is set, whose event comes later.
+ */
+export function fakeHash(initial: string, silent = false): HashPort {
   let value = initial;
   const listeners = new Set<() => void>();
   return {
     get: () => value,
     set: (hash) => {
       value = hash;
+      if (silent) return;
       for (const listener of listeners) listener();
     },
     onChange: (listener) => {
@@ -29,6 +33,8 @@ export type PanelOptions = Readonly<{
   me?: MeView;
   state?: StateView;
   hash?: string;
+  /** The hash tells of no change (see `fakeHash`). */
+  silentHash?: boolean;
   /** Client calls to replace; `me` and `state` answer with the options above. */
   client?: Partial<ClientMocks>;
   /** What browser storage holds at the start. */
@@ -65,7 +71,7 @@ export async function mountTestPanel(options: PanelOptions = {}) {
   const throws = options.storageThrows === true;
   const root = document.createElement("div");
   document.body.append(root);
-  const hash = fakeHash(options.hash ?? "");
+  const hash = fakeHash(options.hash ?? "", options.silentHash);
   const panel = mountPanel(root, {
     client,
     connect: (given) => {

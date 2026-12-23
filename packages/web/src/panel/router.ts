@@ -1,19 +1,38 @@
-/** Where the panel is: the Rooms tab, or one room's page (5a shows no other tab, R7). */
-export type Route = Readonly<{ tab: "rooms" }> | Readonly<{ tab: "room"; roomId: string }>;
+/** Where the panel is: a tab's list, or one room's or schedule's page. */
+export type Route =
+  | Readonly<{ tab: "rooms" }>
+  | Readonly<{ tab: "room"; roomId: string }>
+  | Readonly<{ tab: "schedules" }>
+  | Readonly<{ tab: "schedule"; scheduleId: string }>;
 
 const ROOMS: Route = { tab: "rooms" };
 
-/** `#/rooms/<id>` is a room (its id URI-encoded); anything else, the empty hash included, is Rooms. */
+/**
+ * `#/rooms/<id>` is a room and `#/schedules/<id>` a schedule (ids URI-encoded), `#/schedules` the
+ * list of schedules; anything else, the empty hash included, is Rooms.
+ */
 export function parseRoute(hash: string): Route {
-  const match = /^#\/rooms\/([^/]+)$/.exec(hash);
-  if (match?.[1] === undefined) return ROOMS;
+  if (hash === "#/schedules") return { tab: "schedules" };
+  const match = /^#\/(rooms|schedules)\/([^/]+)$/.exec(hash);
+  if (match?.[2] === undefined) return ROOMS;
+  let id: string;
   try {
-    return { tab: "room", roomId: decodeURIComponent(match[1]) };
+    id = decodeURIComponent(match[2]);
   } catch {
     return ROOMS;
   }
+  return match[1] === "rooms" ? { tab: "room", roomId: id } : { tab: "schedule", scheduleId: id };
 }
 
 export function routeHash(route: Route): string {
-  return route.tab === "room" ? `#/rooms/${encodeURIComponent(route.roomId)}` : "#/rooms";
+  switch (route.tab) {
+    case "rooms":
+      return "#/rooms";
+    case "room":
+      return `#/rooms/${encodeURIComponent(route.roomId)}`;
+    case "schedules":
+      return "#/schedules";
+    case "schedule":
+      return `#/schedules/${encodeURIComponent(route.scheduleId)}`;
+  }
 }

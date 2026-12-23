@@ -1,6 +1,6 @@
 import type { RoomView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DICTIONARIES } from "../i18n.ts";
+import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
 import type { Result } from "../api.ts";
 import { fail, houseHoldView, ok, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
@@ -105,6 +105,43 @@ describe("hm-quick-change", () => {
   });
 
   describe("render", () => {
+    const presetTexts = (app: HTMLElement): readonly string[] =>
+      findAll(app, "hm-quick-change", "[data-preset]").map(deepText);
+
+    describe("With the room's Comfort at 21", () => {
+      const own = { comfort: 21, eco: 17.5, frost: 7, boost: 24 };
+      const room = living({ presets: own, presetTargets: own });
+      const state = house(room, { presets: { comfort: 20, eco: 17, frost: 7, boost: 24 } });
+
+      it("shows Comfort 21°", async () => {
+        const { app } = await openSheet({ state });
+        expect(presetTexts(app)).toEqual(["Comfort 21°", "Eco 17.5°", "Frost 7°", "Boost 24°"]);
+      });
+
+      it("writes them the Russian way in Russian", async () => {
+        const { app } = await openSheet({ state, stored: { [LANGUAGE_KEY]: "ru" } });
+        expect(presetTexts(app).slice(0, 2)).toEqual(["Комфорт 21°", "Эко 17,5°"]);
+      });
+    });
+
+    describe("With Boost 35 and a valve that goes up to 30", () => {
+      it("shows the 30° that the change saves", async () => {
+        const presets = { comfort: 21, eco: 17.5, frost: 7, boost: 35 };
+        const room = living({ presets, presetTargets: { ...presets, boost: 30 } });
+        const { app } = await openSheet({ state: house(room) });
+        expect(presetTexts(app).at(-1)).toBe("Boost 30°");
+      });
+    });
+
+    describe("With no presets in the state", () => {
+      it("shows the names only", async () => {
+        const { app } = await openSheet();
+        expect(presetTexts(app)).toEqual(
+          (["comfort", "eco", "frost", "boost"] as const).map((name) => en[`panel.preset.${name}`]),
+        );
+      });
+    });
+
     describe('The change would wait under the hold in force (manual change is "ignore")', () => {
       it("says so before Save, naming the hold", async () => {
         const room = living({ house: houseHoldView({ celsius: 16 }), houseModeChange: "ignore" });

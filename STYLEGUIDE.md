@@ -200,17 +200,35 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
   adds that nothing was sent yet while writes are held or the valves cannot be reached. A refusal
-  takes an earlier notice away.
+  takes an earlier notice away, and so does a menu or dialog that opens
+  (`hm-overlay-opened`, from `Menu` and `Modal`). An edit of a form (`hm-form-edited`,
+  `hm-typing-text`) takes a notice of that form away at once, another one after 3 s. An open menu
+  lies over the messages.
 - A change to the whole house is never one tap: it is chosen and then saved, or it asks first
   through `PanelHost.confirm`.
 - A dialog is a native `<dialog>` that its element renders only while it is open, driven by
   `Modal` and framed by `modalStyles` (`modal.ts`): modal, focus on its heading, closed by Escape,
-  and by a tap outside only while nothing was changed in it. Nothing closes it while its call is in
-  flight. The focus goes back to its opener, or to the heading marked `data-page-title`. `hm-app`
-  closes the quick change, Add room and Add valve when the route changes or their room is gone, so
-  none opens by itself later. The YAML editor stays open: it may hold text that is not applied.
+  and by a tap outside only while nothing was changed in it. One that is there to type a name gives
+  the focus to that field. Where a tick changes a room, closing asks first. Nothing closes it while
+  its call is in
+  flight. The focus goes back to its opener, or to the heading marked `data-page-title`; after a
+  change that may disable the opener, to what `Modal.next` names. `hm-app`
+  closes the quick change, Add room, Add valve and the dialog of a schedule's action when the route
+  changes or their room or schedule is gone, so none opens by itself later; one that has to say that
+  its save failed stays until it is closed. The YAML editor stays open: it may hold text that is not
+  applied.
 - A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
-- An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks.
+- An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks. Discard
+  (`askToDiscard`) and a copy that replaces a different week ask too. Without a yes, also where the
+  browser shows no question, nothing happens.
+- What is said to be in force, or marked so, is read from the saved schedule and the state, never
+  from a draft (`schedule-now.ts`); that a week applies is not that the valves have it, so the page
+  counts the valves beside it. A page opens on the week in force and then stays where the person is.
+- On a touch screen only what the person chose can be dragged, by a tap, by going to it or with a
+  control, and it alone has `touch-action: none`: the browser reads that when the finger lands. A
+  swipe from anywhere else scrolls, and a tap selects. What is selected by itself is not chosen: on
+  opening, with other days or another week, in place of a deleted point (`unasked`), or after the
+  week changed elsewhere.
 - A text says only what the state view holds. What the room or house is doing comes from
   `room-line.ts` and `sending.ts`; an unknown value is left out, never guessed.
 - `done(result)` in an event's detail is only for a dialog-scoped call whose answer is draft data:
@@ -219,7 +237,9 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Data that more than one element shows (entities, areas, …) lives in the store and its snapshot,
   never in a `done` result.
 - Logic that is not rendering lives in plain modules beside the elements (`store.ts`, `router.ts`,
-  `end-choice.ts`, `config-form.ts`) and is tested without the DOM.
+  `end-choice.ts`, `config-form.ts`,
+  `draft-outcome.ts`) and is tested without the DOM. A Lit controller (`modal.ts`,
+  `config-draft.ts`) is tested on an element that uses it.
 - Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
 - Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
   `prefers-color-scheme: dark`.
@@ -229,9 +249,36 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   border (`--hm-border-control`) 3:1 in both schemes; `theme.test.ts` computes them.
 - A draft (anything a person typed or dragged) lives in the element that edits it. New properties
   never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
+- A text that is taken only when its field is left is told to the form's owner from the first key on
+  (`hm-typing-text`, `TypedTexts` in `typed-texts.ts`): it counts as unsaved and holds the base, and
+  Save takes it first. Leaving the window does not leave the field. A point being dragged is told
+  the same way until it is released, but Save puts it back.
+- A form over the config that is not in a dialog holds its base, draft and saving in a
+  `ConfigDraft` (`config-draft.ts`); its element only renders and says how the form is read,
+  compared, merged and written. A conflict keeps the draft and merges the other changes into it, a
+  week day by day and presets one by one; the page says so, and nothing is saved until the next
+  Save. Only what both changed to different values is asked about: the question names it, says that
+  the form still shows this person's, and offers "Use theirs" and "Keep mine", which change nothing
+  else. Save stays disabled until each is answered. A refused edit leaves the draft as it is.
+- Where a choice in a form follows a value from somewhere else and the form shows that value (the
+  default week, the house's presets, its Away, Vacation, child lock and longest override), the edit
+  names it beside what it sets (`Followed` in `config-form.ts`), and only it: the default week for a
+  season, not every week, and for a changed default week only whether each season follows it. When it
+  changed, nothing is saved; the form shows the new value, says so, and the next Save goes on, with
+  no question. The form shows such a value from its base, as that is what the save is checked against.
+- A save without an answer (`network`, or a status without Heatmaster's error) is neither saved nor
+  refused. The config is read, at once and again with the next state while that fails, and compared
+  with what was sent (`draft-outcome.ts`); until then the texts say that it may be in force. One
+  that is not there may still arrive, so it is looked for on each new revision. The form stays
+  open, and a second Save works on the revision it knows and on no later one; the same goes for a
+  dialog's button (`hm-schedule-dialog.ts`). A person's own save is never called someone else's.
+  Where the config cannot show what happened, the text says so; of one that may still arrive it says
+  only that the configuration does not have it so far.
 - A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
-  `hm-draft-changed`, also when its element leaves the page. `hm-app` then asks before the route
-  changes, puts the old address back when the answer is no, and lets the browser warn on unload.
+  `hm-draft-changed`, also when its element leaves the page, with whether a save of it without an
+  answer may be applied or still arrive: no text then says that the changes are lost. `hm-app` asks
+  before the route changes, puts the old address back when the answer is no, and lets the browser
+  warn on unload.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

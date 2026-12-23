@@ -9,6 +9,7 @@ import { formatSinceIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
+import type { ScheduleAction } from "./panel-events.ts";
 import { roomChoices } from "./room-choices.ts";
 import { sendingBlock, transportDown } from "./sending.ts";
 import type { PanelSnapshot } from "./store.ts";
@@ -18,6 +19,14 @@ export type Saved =
   | Readonly<{ kind: "override"; roomId: string; request: OverrideRequest }>
   | Readonly<{ kind: "off" | "resume" | "resync" | "room_setup"; roomId: string }>
   | Readonly<{ kind: "room_choice"; roomId: string; choice: RoomChoiceRequest }>
+  | Readonly<{ kind: "schedule"; scheduleId: string }>
+  | Readonly<{
+      kind: "schedule_action";
+      action: ScheduleAction;
+      name: string;
+      /** A room changed its schedule. */
+      moved: boolean;
+    }>
   | Readonly<{ kind: "house_child_lock" }>
   | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
   | Readonly<{ kind: "vacation"; from: string; until: string }>
@@ -73,6 +82,13 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
       return ofRoom(saved.roomId, t("panel.setup.title"));
     case "room_choice":
       return ofRoom(saved.roomId, choiceLabel(state, saved.roomId, saved.choice, language));
+    case "schedule": {
+      const { scheduleId } = saved;
+      const schedule = state?.schedules.find((candidate) => candidate.id === scheduleId);
+      return t("panel.saved.schedule", { name: schedule?.name ?? scheduleId });
+    }
+    case "schedule_action":
+      return t(`panel.saved.schedule.${saved.action}`, { name: saved.name });
     case "house_child_lock":
       return t("panel.choice.house_child_lock");
     case "house_mode":
@@ -103,6 +119,8 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
 /** Whether the saved change has something to send that cannot go out now. */
 function unsent(saved: Saved, state: StateView | undefined): boolean {
   if (state === undefined || saved.kind === "stop") return false;
+  // The valves get another schedule only with their room; they hold no schedule's name.
+  if (saved.kind === "schedule_action" && !saved.moved) return false;
   // The state still says "held" just after a release; only a broken link keeps it from sending.
   return saved.kind === "release" ? transportDown(state) : sendingBlock(state) !== undefined;
 }

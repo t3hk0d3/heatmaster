@@ -73,7 +73,7 @@ import {
   type ThermostatStore,
 } from "./stores.ts";
 import type { DeviceInfo } from "./transport.ts";
-import { noticeText } from "./views.ts";
+import { noticeText, stateView } from "./views.ts";
 
 // ---- profile override ----------------------------------------------------------------------------
 
@@ -3802,6 +3802,127 @@ describe("runtime", () => {
         await rig.rt.apply(heatSeed({ armed: false, b: true }).config, APPLY);
         expect(ha.heatOutputWatches().at(-1)).toEqual(new Set([HEAT_OUTPUT, HEAT_OUTPUT_B]));
       });
+    });
+  });
+
+  describe("apply (schedules)", () => {
+    describe("With a renamed schedule", () => {
+      it("the next state sent has the new revision, name and document", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        const before = rig.rt.snapshot().revision;
+        const renamed = week().map((schedule) => ({ ...schedule, name: "Winter days" }));
+        await rig.rt.apply({ ...raw(), schedules: renamed }, APPLY);
+        const sent = rig.snapshots.at(-1);
+        if (sent === undefined) throw new Error("no snapshot");
+        const state = stateView(sent);
+        expect(state.revision).toBe(before + 1);
+        expect(state.schedules).toEqual([
+          { id: "main", name: "Winter days", document: renamed[0] },
+        ]);
+      });
+    });
+  });
+
+  describe("snapshot (schedules and presets)", () => {
+    describe("With an unreadable config", () => {
+      const unreadable = async () => {
+        const rig = await boot({ seed: { config: "unreadable" }, house: DEFAULT_HOUSE });
+        const snapshot = rig.rt.snapshot();
+        expect(snapshot.configState).toBe("unreadable");
+        return snapshot;
+      };
+
+      it("has no schedule", async () => {
+        expect((await unreadable()).schedules).toEqual([]);
+      });
+
+      it("has no default schedule", async () => {
+        expect((await unreadable()).defaultScheduleId).toBeUndefined();
+      });
+
+      it("has no presets for the house", async () => {
+        expect((await unreadable()).presets).toBeUndefined();
+      });
+
+      it("has no presets for a room", async () => {
+        const { rooms } = await unreadable();
+        expect(rooms.map(({ roomId, presets }) => [roomId, presets])).toEqual([
+          ["living", undefined],
+        ]);
+      });
+    });
+
+    describe("With house Comfort 20 and a room with its own Comfort 21", () => {
+      const own = async () => {
+        const config: RawConfig = { ...raw(), rooms: { living: { presets: { comfort: 21 } } } };
+        const rig = await boot({ seed: { config }, house: DEFAULT_HOUSE });
+        return rig.rt.snapshot();
+      };
+
+      it("has the default schedule", async () => {
+        expect((await own()).defaultScheduleId).toBe("main");
+      });
+
+      it("has the house's presets", async () => {
+        expect((await own()).presets).toEqual({ comfort: 20, eco: 17, frost: 7, boost: 23 });
+      });
+
+      it("has no preset targets for a room without a managed valve", async () => {
+        const [living] = (await own()).rooms;
+        expect(living?.presetTargets).toBeUndefined();
+      });
+
+      it("has the room's own presets over the house's", async () => {
+        const [living] = (await own()).rooms;
+        expect(living?.presets).toEqual({ comfort: 21, eco: 17, frost: 7, boost: 23 });
+      });
+    });
+  });
+
+  describe("snapshot (preset targets)", () => {
+    describe("With Frost 4 and Boost 35 and a managed valve that goes from 5 to 30", () => {
+      it("holds them to that range and leaves the presets as configured", async () => {
+        const seed = managedSeed([A]);
+        const presets = { comfort: 20, eco: 17, frost: 4, boost: 35 };
+        const config: RawConfig = { ...raw(), presets };
+        const rig = await boot({
+          seed: { ...seed, config },
+          devices: [trvzb(A, "TRV-ZBT")],
+          house: DEFAULT_HOUSE,
+        });
+        const [living] = rig.rt.snapshot().rooms;
+        expect(living?.presets).toEqual(presets);
+        expect(living?.presetTargets).toEqual({ comfort: 20, eco: 17, frost: 5, boost: 30 });
+        await rig.rt.roomCommand(
+          "living",
+          { kind: "set_preset", preset: "boost", end: undefined },
+          API,
+        );
+        const change = rig.rt.snapshot().rooms[0]?.status?.thermostat;
+        expect(change?.kind === "override" ? change.target : undefined).toBe(30);
+      });
+    });
+  });
+
+  describe("snapshot (preset targets of a room with two valves)", () => {
+    const targets = async (managed: readonly string[], devices: readonly DeviceInfo[]) => {
+      const presets = { comfort: 20, eco: 17, frost: 4, boost: 35 };
+      const rig = await boot({
+        seed: { ...managedSeed(managed), config: { ...raw(), presets } },
+        devices,
+        house: { living: [A, B] },
+      });
+      return rig.rt.snapshot().rooms[0]?.presetTargets;
+    };
+    const both = [trvzb(A), trvzb(B, "TRV-ZBT")];
+
+    it("holds them to the range that both have", async () => {
+      expect(await targets([A, B], both)).toMatchObject({ frost: 5, boost: 30 });
+    });
+
+    it("leaves out one that is not managed, and one that is not there", async () => {
+      expect(await targets([A], both)).toMatchObject({ frost: 4, boost: 35 });
+      expect(await targets([A, B], [trvzb(A)])).toMatchObject({ frost: 4, boost: 35 });
     });
   });
 

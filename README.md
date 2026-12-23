@@ -70,8 +70,8 @@ administrator's rights from the Supervisor; only a plain container needs this ca
 
 Since 0.11.0 the page is a panel. It is the app's sidebar entry in Home Assistant, and port 8080 of a
 plain container. The earlier page is kept as the **Classic page** (`classic.html`, from the panel's
-admin menu) until the panel has all its tabs; 0.11.0 ships the Rooms tab, and the others follow in
-0.12 to 0.14.
+admin menu) until the panel has all its tabs: Rooms came in 0.11.0 and Schedules in 0.12.0, and the
+others follow in 0.13 and 0.14.
 
 ### Who can do what
 
@@ -85,11 +85,11 @@ There are two roles. Every request has one:
 - **Family.** Every other Home Assistant user who opens the sidebar entry. Also an administrator when
   Home Assistant cannot be reached or does not list them: the app fails closed.
 
-A family member can open the panel and see every room, and can change what a household changes day to
+A family member can open the panel and see every room and schedule, and can change what a household changes day to
 day: a room's temperature (set, boost, off, resume the schedule, its room options), the house mode and
 the vacation range, the season, the house child lock, and "Stop writing" (anyone can start the hold,
 only an admin can end it). The parts that change the setup are admin-only and shown locked: room
-setup, adding a room or a valve, the YAML editor and the config, releasing and forgetting valves,
+setup, the schedules, adding a room or a valve, the YAML editor and the config, releasing and forgetting valves,
 arming a heat network, resync, diagnostics and restoring originals. Roles are fixed in 0.11.0;
 making them configurable is planned.
 
@@ -104,9 +104,11 @@ making them configurable is planned.
 - **A notice above the rooms** says when something concerns the whole house: writes are stopped, a
   link is down, the rooms are frozen or the config cannot be read.
 - **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
-  its sensors, with those that are "left out"; its contacts; its options; and the house child lock.
+  its sensors, with those that are "left out"; its contacts; its options, with a link to its schedule; and
+  the house child lock.
 - **The quick change sheet.** Pick a target or a preset, and when it ends (the next schedule change,
-  a time span, a time of day, or until cancelled), or turn the room off or resume the schedule.
+  a time span, a time of day, or until cancelled), or turn the room off or resume the schedule. Each
+  preset shows the temperature it has in this room.
 - **Room setup** (admin): the override limits, the longest override, whether the room follows the house
   modes, its heat network, whether it counts for the heat request, its own presets, and its sensors and
   contacts, picked from Home Assistant's entities.
@@ -114,6 +116,33 @@ making them configurable is planned.
   into a room.
 - **The admin menu** (admin): the YAML editor, releasing a valve's writes, diagnostics and the Classic
   page.
+
+### The Schedules tab
+
+Everyone can look at the schedules; only an administrator can change them.
+
+- **The list** shows each schedule with its week, the rooms that use it and whether their valves are up to
+  date. A schedule with a week of its own for the current season shows that week.
+- **A schedule's page** opens on the week that applies now and marks it "now". While Away, Vacation or the
+  season holds the rooms, it says so instead. Some valves may not have the current settings yet; then it
+  says how many do.
+- **Two editors for one week.** "Presets" shows the days as slots of Frost, Eco and Comfort.
+  "Advanced" shows a curve with points to drag, and a table for exact times and temperatures. Both change
+  the same draft, so you can switch between them. On a touch screen tap a point first, then drag it.
+- **Days** can be split off, joined and copied in Presets. Days that still have the same plan are joined
+  again when you save.
+- **Seasons, Away, Vacation and child lock.** For each season a schedule follows the default week, has a week
+  of its own or turns the heating off. Away, Vacation and the child lock follow the house or have a setting
+  of their own (see [What each schedule does](#what-each-schedule-does)).
+- **New, Rename, Duplicate, Assign to rooms, Make default, Delete.** A dialog that moves rooms to another
+  schedule names them, and where they go, before you confirm. The first schedule of a house becomes its
+  default. A schedule in use cannot be deleted.
+
+**When two administrators edit at once,** the panel puts both changes together, day by day for a week and
+preset by preset for a room, and asks only about what both changed. If a value that your choice follows has
+changed meanwhile, such as the default week, the first Save stores nothing and shows the new value.
+**When the answer to a save is lost,** the panel says that the change may already be saved, looks it up,
+and says which it was. Room setup works the same way.
 
 ### Room settings added in 0.11.0
 

@@ -255,6 +255,8 @@ function roomView(room: RoomSnapshot, snapshot: Snapshot): RoomView {
     childLock: status?.childLock,
     childLockSource: status?.childLockSource,
     childLockSetting: room.childLockSetting,
+    presets: room.presets,
+    presetTargets: room.presetTargets,
     heatRequest:
       status?.heatRequest === undefined ? undefined : heatRequestView(status.heatRequest),
   });
@@ -441,6 +443,8 @@ export function stateView(snapshot: Snapshot): StateView {
     problems,
     haChanges: snapshot.haChanges.map(haChangeView),
     schedules: snapshot.schedules,
+    defaultScheduleId: snapshot.defaultScheduleId,
+    presets: snapshot.presets,
     season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
     houseMode: snapshot.houseMode === undefined ? undefined : houseView(snapshot.houseMode),
     childLock: snapshot.childLock,

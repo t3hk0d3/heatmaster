@@ -10,7 +10,7 @@ import { base } from "./theme.ts";
 const DASH = "–";
 
 /** The chip colour of each sync state: good, waiting, or wrong; held and frozen stay plain. */
-const SYNC_CHIP: Readonly<Record<SyncState, string>> = {
+export const SYNC_CHIP: Readonly<Record<SyncState, string>> = {
   in_sync: "ok",
   pending: "warning",
   unverified: "warning",
@@ -60,10 +60,6 @@ export class HmRoomValves extends LitElement {
       }
       .sync-reason {
         display: block;
-      }
-      .chip.ok {
-        background: var(--hm-bg-success);
-        color: var(--hm-text-success);
       }
       @media (max-width: 600px) {
         .row {

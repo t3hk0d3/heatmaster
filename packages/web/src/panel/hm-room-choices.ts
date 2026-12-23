@@ -14,6 +14,7 @@ import {
   roomChoices,
 } from "./room-choices.ts";
 import type { ChoiceControl, ChoiceDraft, ChoiceKey } from "./room-choices.ts";
+import { routeHash } from "./router.ts";
 import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
@@ -21,7 +22,8 @@ import { base } from "./theme.ts";
  * A room's everyday choices and the window choices Home Assistant exposes (`roomChoices`), each
  * sent when it changes. The person's choice is a draft until the house shows it, so a state
  * message meanwhile does not move the control; a refusal drops the draft, shows the house's value
- * again and the error beside the control (the store keeps it under the control's key).
+ * again and the error beside the control (the store keeps it under the control's key). The schedule
+ * choice links to the page of the schedule the room is on, never to one that is only chosen.
  */
 export class HmRoomChoices extends LitElement {
   static override properties = {
@@ -62,6 +64,12 @@ export class HmRoomChoices extends LitElement {
         align-items: center;
         font-size: var(--hm-font-size);
         color: var(--hm-text-primary);
+      }
+      .open-schedule {
+        display: flex;
+        width: fit-content;
+        margin-top: var(--hm-space-1);
+        overflow-wrap: anywhere;
       }
       .choice-error {
         margin: var(--hm-space-1) 0 0;
@@ -166,11 +174,22 @@ export class HmRoomChoices extends LitElement {
     </label>`;
   }
 
+  /** The way to the schedule the room follows, by its own choice or as the default. */
+  private scheduleLink(t: Translate): TemplateResult | typeof nothing {
+    const followed = this.state?.schedules.find(({ id }) => id === this.room?.scheduleId);
+    if (followed === undefined) return nothing;
+    const href = routeHash({ tab: "schedule", scheduleId: followed.id });
+    return html`<a class="open-schedule tap" href=${href}
+      >${t("panel.choice.schedule.open", { name: followed.name })}</a
+    >`;
+  }
+
   private choice(control: ChoiceControl, t: Translate): TemplateResult {
     const shown = this.drafts.get(control.key)?.value ?? control.value;
     const error = this.error(control.key);
     return html`<div class="choice" data-key=${control.key}>
       ${this.input(control, shown, t)}
+      ${control.key === "schedule" ? this.scheduleLink(t) : nothing}
       ${
         error === undefined
           ? nothing

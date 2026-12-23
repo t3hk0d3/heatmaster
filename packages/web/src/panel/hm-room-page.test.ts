@@ -9,6 +9,7 @@ import {
   fail,
   houseHoldView,
   roomView,
+  scheduleView,
   sensorView,
   stateView,
   valveView,
@@ -61,10 +62,7 @@ function living(over: Partial<RoomView> = {}): RoomView {
 function house(room: RoomView = living()): StateView {
   return stateView({
     rooms: [room],
-    schedules: [
-      { id: "home", name: "Home" },
-      { id: "work", name: "Work" },
-    ],
+    schedules: [scheduleView(), scheduleView({ id: "work", name: "Work" })],
     childLock: "off",
     valves: [
       valveView({
@@ -96,9 +94,9 @@ function house(room: RoomView = living()): StateView {
   });
 }
 
-async function openPage(roomChoice?: ApiClient["roomChoice"]) {
+async function openPage(roomChoice?: ApiClient["roomChoice"], state = house()) {
   return mountTestPanel({
-    state: house(),
+    state,
     hash: "#/rooms/living",
     nowMs: NOW,
     client: roomChoice === undefined ? {} : { roomChoice: vi.fn(roomChoice) },
@@ -118,6 +116,10 @@ function pick(select: HTMLSelectElement, value: string): void {
   select.value = value;
   select.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
 }
+
+/** The link beside the schedule choice; undefined while there is none. */
+const scheduleLink = (app: HTMLElement): HTMLElement | undefined =>
+  maybe(app, "hm-room-page", "hm-room-choices", '.choice[data-key="schedule"] a');
 
 describe("hm-room-page", () => {
   describe("render", () => {
@@ -152,6 +154,41 @@ describe("hm-room-page", () => {
         const row = find(app, "hm-room-page", "hm-room-setup", "hm-room-contacts", ".contact");
         expect(deepText(find(row, ".state"))).toBe(en["panel.contacts.open"]);
         expect(maybe(row, ".badge")).toBeUndefined();
+      });
+    });
+
+    describe("With a room on Bedrooms", () => {
+      const bedroom = () =>
+        openPage(undefined, {
+          ...house(living({ scheduleId: "bedrooms", scheduleName: "Bedrooms" })),
+          schedules: [scheduleView(), scheduleView({ id: "bedrooms", name: "Bedrooms" })],
+        });
+      it("links to the Bedrooms schedule beside the choice", async () => {
+        const { app } = await bedroom();
+        expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/bedrooms");
+      });
+      it("names the schedule in the link", async () => {
+        const { app } = await bedroom();
+        const link = scheduleLink(app);
+        expect(link === undefined ? undefined : deepText(link)).toBe("Open “Bedrooms”");
+      });
+      it("needs nothing a family member may not read", async () => {
+        const { client } = await bedroom();
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("With a room on a schedule the state does not have", () => {
+      it("shows no link", async () => {
+        const { app } = await openPage(undefined, { ...house(), schedules: [] });
+        expect(scheduleLink(app)).toBeUndefined();
+      });
+    });
+
+    describe("With a room on no schedule", () => {
+      it("shows no link", async () => {
+        const { app } = await openPage(undefined, house(roomView({ roomId: "living" })));
+        expect(scheduleLink(app)).toBeUndefined();
       });
     });
   });
@@ -234,6 +271,24 @@ describe("hm-room-page", () => {
         expect(deepText(error)).toBe(errorText(apiError("store_locked"), translator("en")));
         expect(choice(app, "schedule").value).toBe("home");
         expect(maybe(app, ".toast")).toBeUndefined();
+      });
+    });
+
+    describe("With another schedule chosen that the room is not on yet", () => {
+      const chosen = async () => {
+        const panel = await openPage(() => new Promise<Result<void>>(() => undefined));
+        pick(choice(panel.app, "schedule"), "work");
+        await settled(panel.app);
+        return panel;
+      };
+      it("links to the one it still follows", async () => {
+        const { app } = await chosen();
+        expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/home");
+      });
+      it("links to the chosen one once the state says so", async () => {
+        const { app, push } = await chosen();
+        await push(house(living({ scheduleId: "work", scheduleName: "Work" })));
+        expect(scheduleLink(app)?.getAttribute("href")).toBe("#/schedules/work");
       });
     });
   });

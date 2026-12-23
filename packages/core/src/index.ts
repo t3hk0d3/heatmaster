@@ -120,6 +120,7 @@ export {
   MAX_SEASON_STARTS,
 } from "./config/read.ts";
 export { configToRaw, validateConfig } from "./config/config.ts";
+export { scheduleToRaw } from "./config/schedules.ts";
 export type { RawConfig } from "./config/config.ts";
 export type {
   RawHeatDemand,
@@ -651,6 +652,7 @@ export type {
   ProblemView,
   RoomChoiceRequest,
   RoomView,
+  ScheduleView,
   SeasonHoldView,
   SeasonOffSettingsView,
   SeasonView,

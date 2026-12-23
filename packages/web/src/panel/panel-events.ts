@@ -7,19 +7,54 @@ import type {
   OffRequest,
   OverrideRequest,
   PlanView,
+  Presets,
   RoomChoiceRequest,
+  ScheduleView,
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
 import type {
   ConfigBase,
-  ConfigEdit,
+  SavedEdit,
   EditOutcome,
   SetupContact,
   SetupSensor,
 } from "./config-form.ts";
 import type { Route } from "./router.ts";
+import type { ScheduleForm } from "./schedule-form.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
+import type { DraftWeek } from "./week.ts";
+
+/** What the Schedules tab asks for: New schedule, or a choice in a row's menu. */
+export type ScheduleAction = "new" | "rename" | "duplicate" | "assign" | "default" | "delete";
+
+/**
+ * What a week editor (Presets, Advanced) gets from the schedule page. It reports with
+ * `hm-edit-week`, `hm-select-point`, `hm-show-advanced`, `hm-typing-text` and `hm-invalid-text`. A
+ * change of `resets` clears a typed text: the field shows the draft's value again.
+ */
+export type WeekEditorProperties = Readonly<{
+  week: DraftWeek;
+  /** The house's preset temperatures; undefined while they are not known. */
+  presets: Presets | undefined;
+  /** The selected block and its selected point, by index. */
+  block: number;
+  point: number;
+  /** The person chose that point; false for one selected in place of another. For Advanced (T11e). */
+  chosen: boolean;
+  locked: boolean;
+  language: Language;
+  resets: number;
+}>;
+
+/** What the schedule page calls on a week editor. */
+export type WeekEditorMethods = Readonly<{
+  /**
+   * The page is about to save: takes what is typed, as leaving its field does, and puts a point that
+   * is still dragged back.
+   */
+  takeText(): void;
+}>;
 
 /** Called by `hm-app` with the outcome of the store action an event asked for. */
 export type Done<T> = (result: Result<T>) => void;
@@ -72,11 +107,26 @@ export interface PanelEvents {
   "hm-save-config": Readonly<{
     key: ActionKey;
     base: ConfigBase;
-    edit: ConfigEdit;
+    edit: SavedEdit;
     done: (outcome: EditOutcome) => void;
   }>;
-  /** The room setup got its first change, or holds none any more (saved, discarded or gone). */
-  "hm-draft-changed": Readonly<{ changed: boolean }>;
+  /**
+   * A form over the config got its first unsaved change, or holds none any more (saved, discarded
+   * or gone from the page). `dropped`: a save found that the config no longer has what the form
+   * edits, so its changes are lost; it is told again, false, once the config has it back.
+   * `unanswered`: a save of the changes has no answer and may have been applied or still arrive, so
+   * they may be saved all the same.
+   */
+  "hm-draft-changed": Readonly<{ changed: boolean; dropped: boolean; unanswered: boolean }>;
+  /**
+   * How high a form's bar with Save and Discard is, in pixels; undefined once it went. What `hm-app`
+   * shows at the bottom stands above it.
+   */
+  "hm-form-bar": Readonly<{ height: number | undefined }>;
+  /** A form over the config was changed, also by an edit after the first. */
+  "hm-form-edited": Readonly<Record<string, never>>;
+  /** A menu or a dialog opened, which the saved notice must not cover. */
+  "hm-overlay-opened": Readonly<Record<string, never>>;
   /** A picker reads the entities that fit its filter into the store. */
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */
@@ -85,9 +135,49 @@ export interface PanelEvents {
   "hm-add-room": Readonly<{ request: AddRoomRequest }>;
   "hm-open-add-valve": Readonly<{ roomId: string }>;
   "hm-add-valve": Readonly<{ roomId: string; valveId: string }>;
-  /** Closes the open Add room or Add valve dialog. */
+  /** Closes the open dialog: Add room, Add valve or that of a schedule's action. */
   "hm-close-dialog": Readonly<Record<string, never>>;
   "hm-resync-room": Readonly<{ roomId: string }>;
+  /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
+  "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
+  /**
+   * The action was saved as `revision`: `hm-app` closes its dialog and opens the page of a new
+   * schedule. `schedule` is as it was saved, or as it was before it was deleted; `moved`: a room
+   * changed its schedule.
+   */
+  "hm-schedule-done": Readonly<{
+    action: ScheduleAction;
+    schedule: ScheduleView;
+    revision: number;
+    moved: boolean;
+  }>;
+  /**
+   * The house modes or the child lock of the schedule are changed (handled by `hm-schedule-page`);
+   * `typing`: by a text that may be half typed.
+   */
+  "hm-edit-schedule": Readonly<{ fields: Partial<ScheduleForm>; typing: boolean }>;
+  /** A week editor changed the week (handled by `hm-schedule-page`, as the next four). */
+  "hm-edit-week": Readonly<{ week: DraftWeek }>;
+  /** `unasked`: selected with a choice of days or in place of another, not chosen by the person. */
+  "hm-select-point": Readonly<{ block: number; point: number; unasked?: true }>;
+  /** Presets asks to edit a point's free temperature, which Advanced does. */
+  "hm-show-advanced": Readonly<{ block: number; point: number }>;
+  /** Whether the week lacks a text typed in a field, from the first key on, or a dragged point. */
+  "hm-typing-text": Readonly<{ typing: boolean }>;
+  /** Why a typed text is no valid time or temperature; undefined once there is none. */
+  "hm-invalid-text": Readonly<{ reason: string | undefined }>;
+  /**
+   * The plot moved a point of the shown block: a drag was released, or an arrow key pressed.
+   * `celsius`: its new temperature; undefined when only the time changed. Handled by
+   * `hm-week-advanced`, as the next two.
+   */
+  "hm-move-point": Readonly<{ point: number; minute: number; celsius: number | undefined }>;
+  /** Free space on the plot was tapped. */
+  "hm-add-point": Readonly<{ minute: number; celsius: number }>;
+  /** Delete was pressed on a point of the plot. */
+  "hm-delete-point": Readonly<{ point: number }>;
+  /** The split and copy dialog asks to be closed (handled by `hm-week-presets`). */
+  "hm-close-days": Readonly<Record<string, never>>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
   "hm-edit-sensors": Readonly<{ sensors: readonly SetupSensor[] }>;
   /** The contacts list changes the room setup's contacts (handled by `hm-room-setup`). */
@@ -128,6 +218,9 @@ declare global {
     "hm-close-editor": CustomEvent<PanelEvents["hm-close-editor"]>;
     "hm-save-config": CustomEvent<PanelEvents["hm-save-config"]>;
     "hm-draft-changed": CustomEvent<PanelEvents["hm-draft-changed"]>;
+    "hm-form-bar": CustomEvent<PanelEvents["hm-form-bar"]>;
+    "hm-form-edited": CustomEvent<PanelEvents["hm-form-edited"]>;
+    "hm-overlay-opened": CustomEvent<PanelEvents["hm-overlay-opened"]>;
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;
@@ -136,6 +229,18 @@ declare global {
     "hm-add-valve": CustomEvent<PanelEvents["hm-add-valve"]>;
     "hm-close-dialog": CustomEvent<PanelEvents["hm-close-dialog"]>;
     "hm-resync-room": CustomEvent<PanelEvents["hm-resync-room"]>;
+    "hm-schedule-action": CustomEvent<PanelEvents["hm-schedule-action"]>;
+    "hm-schedule-done": CustomEvent<PanelEvents["hm-schedule-done"]>;
+    "hm-edit-schedule": CustomEvent<PanelEvents["hm-edit-schedule"]>;
+    "hm-edit-week": CustomEvent<PanelEvents["hm-edit-week"]>;
+    "hm-select-point": CustomEvent<PanelEvents["hm-select-point"]>;
+    "hm-show-advanced": CustomEvent<PanelEvents["hm-show-advanced"]>;
+    "hm-typing-text": CustomEvent<PanelEvents["hm-typing-text"]>;
+    "hm-invalid-text": CustomEvent<PanelEvents["hm-invalid-text"]>;
+    "hm-move-point": CustomEvent<PanelEvents["hm-move-point"]>;
+    "hm-add-point": CustomEvent<PanelEvents["hm-add-point"]>;
+    "hm-delete-point": CustomEvent<PanelEvents["hm-delete-point"]>;
+    "hm-close-days": CustomEvent<PanelEvents["hm-close-days"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;
     "hm-open-picker": CustomEvent<PanelEvents["hm-open-picker"]>;

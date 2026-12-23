@@ -24,6 +24,8 @@ import {
   configToRaw,
   describeValue,
   entityIdOf,
+  clampTarget,
+  effectivePresets,
   findProfile,
   forgetValve as coreForgetValve,
   houseModeCommand as coreHouseModeCommand,
@@ -47,9 +49,11 @@ import {
   restoreThermostatGroup,
   restoreValve as coreRestoreValve,
   roomsOf,
+  roomLimits,
   sameMembership,
   seasonCommand as coreSeasonCommand,
   sensorId,
+  scheduleToRaw,
   storedToRaw,
   strandedValve,
   thermostatCommand,
@@ -106,10 +110,12 @@ import type {
   OverrideLimits,
   Pending,
   PlannedVacation,
+  Presets,
   Problem,
   Room,
   RoomChoice,
   RoomHouseModes,
+  ScheduleView,
   RoomStatus,
   SeasonChoice,
   SeasonOffSettings,
@@ -121,6 +127,7 @@ import type {
   SensorSource,
   SettingKey,
   StoredConfig,
+  RoomLimits,
   ThermostatCommand,
   ThermostatState,
   TickResult,
@@ -236,6 +243,10 @@ export type RoomSnapshot = Readonly<{
    * The room entry's own child-lock policy; undefined when it has none or the config is unreadable.
    */
   childLockSetting: ChildLockPolicy | undefined;
+  /** The room's own presets over the house's; undefined while the room is not resolved. */
+  presets: Presets | undefined;
+  /** `presets` held to the range of the room's managed valves; undefined while that is not known. */
+  presetTargets: Presets | undefined;
   status: RoomStatusSnapshot | undefined;
 }>;
 
@@ -326,7 +337,11 @@ export type Snapshot = Readonly<{
    */
   entityNames: Readonly<Record<string, string>>;
   /** The config's schedules in config order; empty while the config is unreadable. */
-  schedules: readonly Readonly<{ id: string; name: string }>[];
+  schedules: readonly ScheduleView[];
+  /** Undefined when the config has none or is unreadable. */
+  defaultScheduleId: string | undefined;
+  /** The house's presets; undefined while the config is unreadable. */
+  presets: Presets | undefined;
   /** The house's season as the last tick found it; undefined before it or with no config. */
   season: SeasonStatus | undefined;
   /**
@@ -804,6 +819,17 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
   };
 }
 
+/** What choosing each preset saves, by the rule of `set_preset`; undefined without a range. */
+function presetTargets(presets: Presets, range: RoomLimits | undefined): Presets | undefined {
+  if (range === undefined) return undefined;
+  return {
+    comfort: clampTarget(presets.comfort, range),
+    eco: clampTarget(presets.eco, range),
+    frost: clampTarget(presets.frost, range),
+    boost: clampTarget(presets.boost, range),
+  };
+}
+
 function sorted<T>(items: Iterable<T>, key: (item: T) => string): T[] {
   return [...items].sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
@@ -1026,6 +1052,15 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   function profileOf(deviceId: string): Profiled | undefined {
     const found = listed(deviceId);
     return found === undefined ? undefined : findProfile(found.info.modelId, found.transport.key);
+  }
+
+  /** The range that the managed ones of these valves share, as a preset's change is held to it. */
+  function valveRange(
+    valveIds: readonly string[],
+    kinds: ReadonlyMap<string, Membership>,
+  ): RoomLimits | undefined {
+    const managed = valveIds.filter((id) => kinds.get(id) === "managed" && isFollowed(id));
+    return roomLimits(managed.flatMap((id) => profileOf(id)?.spec ?? []));
   }
 
   function isFollowed(deviceId: string): boolean {
@@ -2171,6 +2206,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         const room = resolvedById.get(areaId);
         const entry = config.rooms.get(areaId);
         const scheduleId = room?.scheduleId;
+        const presets =
+          room === undefined || readable === undefined
+            ? undefined
+            : effectivePresets(readable.config, room);
         return {
           roomId: areaId,
           name: area.name,
@@ -2191,6 +2230,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           seasonOff: room?.seasonOff,
           houseModeChange: room?.houseModeChange,
           childLockSetting: entry?.childLock,
+          presets,
+          presetTargets: presets && presetTargets(presets, valveRange(area.valveIds, kinds)),
           status: snapshotStatus(lastTick?.rooms.get(areaId)),
         };
       },
@@ -2304,7 +2345,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       transportFaults: faults(),
       areaNames,
       entityNames,
-      schedules: config.schedules.map(({ id, name }) => ({ id, name })),
+      schedules: config.schedules.map((schedule) => ({
+        id: schedule.id,
+        name: schedule.name,
+        document: scheduleToRaw(schedule),
+      })),
+      defaultScheduleId: config.defaultScheduleId,
+      presets: readable?.config.presets,
       season: lastTick?.season,
       houseMode: lastTick?.house,
       childLock: readable?.config.settings.childLock,

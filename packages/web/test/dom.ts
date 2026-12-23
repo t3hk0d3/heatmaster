@@ -66,6 +66,12 @@ export function deepText(node: Node): string {
   return parts.join(" ").replace(/\s+/g, " ").trim();
 }
 
+/** Leaves the field, as a person who goes on to another control does. */
+export function leaveField(field: HTMLElement): void {
+  field.focus();
+  field.blur();
+}
+
 /** Lets pending promise callbacks run (fake API answers resolve in microtasks). */
 async function microtasks(): Promise<void> {
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
