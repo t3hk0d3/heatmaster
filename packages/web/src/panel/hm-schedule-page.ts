@@ -44,6 +44,7 @@ import {
   ABSENCE_MODES,
   SEASONS,
   heldParts,
+  houseLock,
   houseModesProblem,
   houseTarget,
   openingView,
@@ -172,7 +173,7 @@ export class HmSchedulePage extends LitElement {
   private readonly form: ConfigDraft<ScheduleForm, ScheduleField, Weekday>;
   /** The house mode whose temperature `hm-schedule-house` reports as being typed. */
   private houseTyping: AbsenceMode | undefined = undefined;
-  /** The week shown last, and the last one that the editor made. */
+  /** The week shown last, and the one that the editor made since. */
   private shown: DraftWeek | undefined = undefined;
   private edited: DraftWeek | undefined = undefined;
   private lastSave: SaveOutcome | undefined = undefined;
@@ -309,9 +310,13 @@ export class HmSchedulePage extends LitElement {
     }
     const week = this.editor?.week;
     // The same place in a week that came from elsewhere is not the point that was chosen.
-    const same = week === this.shown || week === this.edited;
-    if (week === undefined || !(same || sameWeek(week, this.shown ?? []))) this.chosen = false;
+    // An edit back to the saved week is let go of, so that week is compared by its value.
+    const known = [this.shown, this.edited];
+    if (week === undefined || !known.some((one) => one !== undefined && sameWeek(week, one))) {
+      this.chosen = false;
+    }
     this.shown = week;
+    this.edited = undefined;
     if (week !== undefined) {
       const block = Math.min(this.block, week.length - 1);
       const point = Math.min(this.point, (week[block]?.points.length ?? 1) - 1);
@@ -603,7 +608,8 @@ export class HmSchedulePage extends LitElement {
       .house=${{
         away: houseTarget(config, "away"),
         vacation: houseTarget(config, "vacation"),
-        childLock: state.childLock,
+        // As the other two: what a save relies on is the form's config, not a later state.
+        childLock: houseLock(config) ?? state.childLock,
       }}
       .ignoring=${ignoring}
       .locked=${this.locked}

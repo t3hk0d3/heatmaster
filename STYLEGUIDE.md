@@ -260,6 +260,12 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   Save. Only what both changed to different values is asked about: the question names it, says that
   the form still shows this person's, and offers "Use theirs" and "Keep mine", which change nothing
   else. Save stays disabled until each is answered. A refused edit leaves the draft as it is.
+- Where a choice in a form follows a value from somewhere else and the form shows that value (the
+  default week, the house's presets, its Away, Vacation, child lock and longest override), the edit
+  names it beside what it sets (`Followed` in `config-form.ts`), and only it: the default week for a
+  season, not every week, and for a changed default week only whether each season follows it. When it
+  changed, nothing is saved; the form shows the new value, says so, and the next Save goes on, with
+  no question. The form shows such a value from its base, as that is what the save is checked against.
 - A save without an answer (`network`, or a status without Heatmaster's error) is neither saved nor
   refused. The config is read, at once and again with the next state while that fails, and compared
   with what was sent (`draft-outcome.ts`); until then the texts say that it may be in force. One

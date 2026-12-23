@@ -1,10 +1,10 @@
 import type { AbsenceMode, ApiError, RawSchedule, Season, Weekday } from "@heatmaster/core";
 import type { Translate } from "../i18n.ts";
-import { isRecord, listOf, placeIssues, sameValue, typed } from "./config-form.ts";
-import type { ConfigEdit, PlacedRefusal, RawDocument } from "./config-form.ts";
-import { ABSENCE_MODES, SEASONS, seasonDefault } from "./schedule-form.ts";
+import { houseValue, isRecord, listOf, placeIssues, sameValue, typed } from "./config-form.ts";
+import type { ConfigEdit, Followed, PlacedRefusal, RawDocument } from "./config-form.ts";
+import { SEASONS, isAbsenceMode, isSeason, seasonDefault } from "./schedule-form.ts";
 import type { HouseModeForm, ScheduleForm, SeasonForm } from "./schedule-form.ts";
-import { WEEKDAYS, dayPlan, takeDays, weekToRaw } from "./week.ts";
+import { WEEKDAYS, dayPlan, takeDays, weekOf, weekToRaw } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 /** A part of a schedule's form: each is saved, compared and refused on its own. */
@@ -23,11 +23,6 @@ const FIELD_PATHS: Readonly<Record<ScheduleField, readonly [string] | readonly [
   };
 
 const FIELDS = Object.keys(FIELD_PATHS) as readonly ScheduleField[];
-
-const isSeason = (field: ScheduleField): field is Season =>
-  (SEASONS as readonly string[]).includes(field);
-const isAbsenceMode = (field: ScheduleField): field is AbsenceMode =>
-  (ABSENCE_MODES as readonly string[]).includes(field);
 
 /** The schedule in the document; undefined when it holds none with this id. */
 export function scheduleIn(config: RawDocument, id: string): RawSchedule | undefined {
@@ -159,11 +154,53 @@ function changeSchedule(
 const idPath = (id: string): readonly string[] => ["schedules", id, "id"];
 const roomPath = (roomId: string): readonly string[] => ["rooms", roomId, "schedule"];
 
-/** The edit that makes `to` from `from`: it names and sets only the fields that differ. */
+/** The schedule's default week, which a season follows; the grouping of its days does not count. */
+const followedWeek = (id: string): Followed => ({
+  value(raw) {
+    const schedule = scheduleIn(raw, id);
+    return schedule === undefined ? undefined : weekToRaw(weekOf(schedule.week));
+  },
+  news: (_now, t) => t("panel.followed.week"),
+});
+
+/** Whether the season follows the default week; what else it does is not relied on. */
+const followsDefault = (id: string, season: Season): Followed => ({
+  value(raw) {
+    const schedule = scheduleIn(raw, id);
+    if (schedule === undefined) return undefined;
+    return (schedule.seasons?.[season] ?? seasonDefault(season)) === "default";
+  },
+  news: (now, t) =>
+    t(now === true ? "panel.followed.season" : "panel.followed.season_left", {
+      what: t(`season.${season}`),
+    }),
+});
+
+/** What the form shows of values that a changed field follows, or that follow a changed one. */
+function followedBy(id: string, field: ScheduleField, to: ScheduleForm): readonly Followed[] {
+  if (field === "week") return SEASONS.map((season) => followsDefault(id, season));
+  if (isSeason(field)) return to.seasons[field].kind === "default" ? [followedWeek(id)] : [];
+  if (isAbsenceMode(field)) {
+    const path = ["settings", "house_modes", field, "target"];
+    return to.houseModes[field].kind === "follow" ? [houseValue(`house.mode.${field}`, path)] : [];
+  }
+  return to.childLock === "house"
+    ? [houseValue("panel.choice.child_lock", ["settings", "child_lock"])]
+    : [];
+}
+
+/**
+ * The edit that makes `to` from `from`: it sets only the fields that differ, and names besides
+ * them only what the form showed because of a choice made in them.
+ */
 export function scheduleEdit(id: string, from: ScheduleForm, to: ScheduleForm): ConfigEdit {
   const fields = scheduleFields(from, to);
   return {
-    paths: [idPath(id), ...fields.map((field) => ["schedules", id, ...FIELD_PATHS[field]])],
+    paths: [
+      idPath(id),
+      ...fields.map((field) => ["schedules", id, ...FIELD_PATHS[field]]),
+      ...fields.flatMap((field) => followedBy(id, field, to)),
+    ],
     change: (raw) =>
       changeSchedule(raw, id, (schedule) =>
         fields.reduce((now, field) => withField(now, field, rawField(to, field)), schedule),

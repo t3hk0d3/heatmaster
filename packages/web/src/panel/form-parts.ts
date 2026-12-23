@@ -75,7 +75,10 @@ export const formStyles = css`
 `;
 
 /** Any form's draft, as far as its texts and controls need it. */
-type FormDraft = Pick<ConfigDraft<unknown, unknown, unknown>, "busy" | "conflict" | "outcome">;
+type FormDraft = Pick<
+  ConfigDraft<unknown, unknown, unknown>,
+  "busy" | "conflict" | "news" | "outcome"
+>;
 
 /**
  * Why changes wait for Save, as the notes on the page say it too; `refused`: the text of a form
@@ -88,13 +91,13 @@ export function waitingNote(
   t: Translate,
   parts = "",
 ): string {
-  const { conflict, outcome } = form;
+  const { conflict, news, outcome } = form;
   if (conflict.length > 0) return t("panel.conflict.choose");
   // A discarded save says nothing of the changes made since.
   if (outcome?.kind === "unanswered" && !outcome.discarded) return t("panel.setup.unanswered");
   if (refused !== undefined) return t(refused);
   if (outcome?.kind === "checked") {
-    if (outcome.added) return t("panel.setup.save_again");
+    if (outcome.added || news.length > 0) return t("panel.setup.save_again");
     // It may still arrive, so it is not called unsaved.
     const { last } = outcome;
     if (last?.extent === "none" && !last.discarded) return t("panel.setup.not_yet");
@@ -195,9 +198,14 @@ const DISCARDED_SAVE = {
   unclear: "panel.setup.discarded.not_saved",
 } as const satisfies Readonly<Record<Extent, TextKey>>;
 
-/** What became of the last save, where that is not simply saved or refused. */
-function outcomeText({ outcome, conflict }: FormDraft, t: Translate): string | undefined {
-  if (outcome === undefined || outcome.kind === "saved") return undefined;
+/**
+ * What became of the last save, where that is not simply saved or refused, and what the form
+ * follows that has changed: also when it is saved, as the person has not seen it yet.
+ */
+function outcomeText(form: FormDraft, t: Translate): string | undefined {
+  const { outcome, conflict } = form;
+  const news = form.news.map((text) => text(t));
+  if (outcome === undefined || outcome.kind === "saved") return news.join(" ") || undefined;
   if (outcome.kind === "unanswered") {
     const now = outcome.discarded ? "panel.setup.discarded.unanswered" : "panel.setup.maybe_saved";
     return `${errorText(outcome.error, t)} ${t(now)}`;
@@ -210,10 +218,7 @@ function outcomeText({ outcome, conflict }: FormDraft, t: Translate): string | u
     added && (asks ? "panel.setup.others_added" : "panel.setup.changes_added"),
   ];
   return (
-    texts
-      .filter((key) => key !== false)
-      .map((key) => t(key))
-      .join(" ") || undefined
+    [...texts.filter((key) => key !== false).map((key) => t(key)), ...news].join(" ") || undefined
   );
 }
 

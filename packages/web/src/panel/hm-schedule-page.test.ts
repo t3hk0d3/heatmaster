@@ -1038,6 +1038,40 @@ describe("hm-schedule-page", () => {
           expect(await swipe(page(), 1)).toBe(true);
         });
 
+        describe("With the week set elsewhere to one that the person drew before", () => {
+          it("a swipe scrolls again", async () => {
+            const { page, report, click, elsewhere, arrive } = await openAdvanced();
+            await report("hm-edit-week", { week: weekOf(EARLY) });
+            await click(".bar .save");
+            elsewhere(WORK);
+            await arrive();
+            await tap(page(), 1);
+            elsewhere({ ...WORK, week: EARLY });
+            await arrive();
+            expect(shownWeek(page())).toEqual(weekOf(EARLY));
+            expect(await swipe(page(), 1)).toBe(false);
+          });
+        });
+
+        describe("With a point dragged back to its saved place", () => {
+          it("lets a finger drag it again", async () => {
+            const { page } = await openAdvanced();
+            await tap(page(), 1);
+            for (const [from, to] of [
+              [420, 480],
+              [480, 420],
+            ] as const) {
+              plot(page()).getBoundingClientRect = () => new DOMRect(0, 0, 1440, 160);
+              await pointer(page(), "pointerdown", from, 60);
+              await pointer(page(), "pointermove", to, 60);
+              await pointer(page(), "pointerup", to, 60);
+              expect(shownWeek(page())?.[0]?.points[1]?.minute).toBe(to);
+            }
+            expect(maybe(page(), ".bar")).toBeUndefined();
+            expect(await swipe(page(), 1)).toBe(true);
+          });
+        });
+
         it("chosen in the table, with Add point, as a slot or with Edit in Advanced", async () => {
           const table = await openAdvanced();
           field(table.page(), "degrees-0").focus();
@@ -1525,7 +1559,11 @@ describe("hm-schedule-page", () => {
     it("says that the discarded change is in force and shows it in the form", async () => {
       const { page, arrive } = await edited();
       await arrive();
-      expect(deepText(find(page(), ".outcome"))).toBe(en["panel.setup.discarded.saved"]);
+      // The default week is what this person edits, so the page also says who follows it.
+      const left = en["panel.followed.season_left"].replace("{what}", en["season.winter"]);
+      expect(deepText(find(page(), ".outcome"))).toBe(
+        `${en["panel.setup.discarded.saved"]} ${left}`,
+      );
       expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("off");
     });
 
@@ -1743,6 +1781,92 @@ describe("hm-schedule-page", () => {
           { days: "weekdays", temperature: { "00:00": "comfort" } },
           { days: "weekend", temperature: { "00:00": "eco", "07:00": "frost", "22:00": "eco" } },
         ]);
+      });
+    });
+
+    describe("With Winter set to the default week, and that week changed elsewhere", () => {
+      describe.each<[string, RawSchedule]>([
+        ["from its own week", OWN_WINTER],
+        ["from off", { ...WORK, seasons: { winter: "off" } }],
+      ])("%s", (_from, schedule) => {
+        const stopped = async () => {
+          const panel = await open({ schedules: [schedule] });
+          await panel.click(seasonButton("winter"));
+          await panel.choose("select.season", "default");
+          expect(shownWeek(panel.page())).toEqual(weekOf(WORK.week));
+          panel.elsewhere({ ...schedule, week: EARLY });
+          await panel.click(".bar .save");
+          return panel;
+        };
+        it("saves nothing at first, shows the new week and says that it changed", async () => {
+          const { page, saved } = await stopped();
+          expect(saved()?.seasons).toEqual(schedule.seasons);
+          expect(shownWeek(page())).toEqual(weekOf(EARLY));
+          expect(deepText(find(page(), ".outcome"))).toContain(en["panel.followed.week"]);
+          expect(maybe(page(), ".conflict")).toBeUndefined();
+          expect(deepText(find(page(), ".bar"))).toContain(en["panel.setup.save_again"]);
+        });
+        it("saves at the next press", async () => {
+          const { page, click, saved } = await stopped();
+          await click(".bar .save");
+          expect(saved()).toEqual({ ...WORK, week: EARLY });
+          expect(maybe(page(), ".bar")).toBeUndefined();
+          expect(maybe(page(), ".outcome")).toBeUndefined();
+        });
+      });
+    });
+
+    describe("With Winter set to follow the default week elsewhere, while the default week is edited", () => {
+      const now = (key: "panel.followed.season" | "panel.followed.season_left") =>
+        en[key].replace("{what}", en["season.winter"]);
+      const edited = async (before: RawSchedule, after: RawSchedule) => {
+        const panel = await open({ schedules: [before] });
+        await panel.click(seasonButton("default"));
+        await panel.report("hm-edit-week", { week: weekOf(COLD) });
+        panel.elsewhere(after);
+        await panel.click(".bar .save");
+        return panel;
+      };
+      it("saves nothing at first, and says that Winter follows it now", async () => {
+        const { page, click, saved } = await edited(OWN_WINTER, WORK);
+        expect(saved()).toEqual(WORK);
+        expect(deepText(find(page(), ".outcome"))).toContain(now("panel.followed.season"));
+        await click(".bar .save");
+        expect(saved()).toEqual({ ...WORK, week: COLD });
+      });
+      it("the other way round it says that Winter no longer follows it", async () => {
+        const { page, saved } = await edited(WORK, OWN_WINTER);
+        expect(saved()).toEqual(OWN_WINTER);
+        expect(deepText(find(page(), ".outcome"))).toContain(now("panel.followed.season_left"));
+      });
+    });
+
+    describe("With the child lock set to the house's, which changed elsewhere", () => {
+      const settings = (lock: string) => ({ settings: { child_lock: lock } });
+      const first = (page: HTMLElement) =>
+        (
+          find(page, "hm-schedule-house", "select.child-lock") as HTMLSelectElement
+        ).options[0]?.textContent.trim();
+      it("saves nothing at first, says so and shows the new value, before the state has it", async () => {
+        const { page, click, app, changeElsewhere, saved } = await open({
+          schedules: [{ ...WORK, child_lock: "always" }],
+          config: settings("off"),
+          state: { childLock: "off" },
+        });
+        const lock = find(page(), "hm-schedule-house", "select.child-lock") as HTMLSelectElement;
+        lock.value = "house";
+        lock.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+        await settled(app);
+        expect(first(page())).toBe("As the house says (Off)");
+        changeElsewhere(settings("when_away"));
+        await click(".bar .save");
+        expect(saved()?.child_lock).toBe("always");
+        expect(deepText(find(page(), ".outcome"))).toBe(
+          `${en["panel.setup.not_saved"]} ${en["panel.followed.house"].replace("{what}", "Child lock")}`,
+        );
+        expect(first(page())).toBe("As the house says (When away)");
+        await click(".bar .save");
+        expect(saved()).toEqual(WORK);
       });
     });
 

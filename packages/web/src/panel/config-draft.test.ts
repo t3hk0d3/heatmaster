@@ -13,6 +13,8 @@ import {
   stateView,
 } from "../../test/builders.ts";
 import { settled } from "../../test/dom.ts";
+import { translator } from "../i18n.ts";
+import type { Translate } from "../i18n.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { DraftOwner } from "./config-draft.ts";
 import {
@@ -833,6 +835,82 @@ describe("config-draft", () => {
     });
   });
 
+  describe("a value that the draft follows", () => {
+    const followed = winter({ kind: "default", week: undefined });
+    const WEEK_NEWS = [translator("en")("panel.followed.week")];
+    const news = ({ news: told }: Readonly<{ news: readonly ((t: Translate) => string)[] }>) =>
+      told.map((text) => text(translator("en")));
+    const off = { seasons: { winter: "off" } };
+    const open = () => mount("work", work("usual", "usual", "usual", off), SCHEDULE);
+
+    describe("With only that changed elsewhere", () => {
+      it("saves nothing, tells of it without a question, and saves at the next press", async () => {
+        const { form, server, edit, save } = await open();
+        await edit(followed);
+        server.elsewhere(work("late", "usual", "usual", off));
+        await save();
+        expect(server.held.config).toEqual(work("late", "usual", "usual", off));
+        expect(news(form)).toEqual(WEEK_NEWS);
+        expect(form.conflict).toEqual([]);
+        await save();
+        expect(server.held.config).toEqual(work("late", "usual", "usual"));
+        expect(form.outcome?.kind).toBe("saved");
+        expect(news(form)).toEqual([]);
+      });
+      it("no longer tells of it after the next edit", async () => {
+        const { form, server, edit, save } = await open();
+        await edit(followed);
+        server.elsewhere(work("late", "usual", "usual", off));
+        await save();
+        await edit((now) => ({ ...now, childLock: "always" }));
+        expect(news(form)).toEqual([]);
+      });
+    });
+    describe("With the same choice made elsewhere, and that value changed", () => {
+      it("ends as saved, and still tells of it", async () => {
+        const { form, server, edit, save } = await open();
+        await edit(followed);
+        server.elsewhere(work("late", "usual", "usual"));
+        await save();
+        expect(form.outcome?.kind).toBe("saved");
+        expect(form.draft).toBeUndefined();
+        expect(news(form)).toEqual(WEEK_NEWS);
+      });
+    });
+    describe("With the choice in a save without an answer, and that value changed after it", () => {
+      it("says that it is saved, and tells of the value", async () => {
+        const { form, server, edit, save, push } = await open();
+        await edit(followed);
+        server.held.lost = "answer";
+        server.held.unread = true;
+        await save();
+        server.elsewhere(work("late", "usual", "usual"));
+        server.held.unread = false;
+        await push(5);
+        expect(form.outcome?.kind).toBe("saved");
+        expect(news(form)).toEqual(WEEK_NEWS);
+      });
+    });
+    describe("With this person's own week in force that had no answer", () => {
+      it("does not tell of it while the form shows another one", async () => {
+        const { form, server, edit, save } = await open();
+        await edit(drawn("early", "usual", "usual"));
+        server.held.lost = "answer";
+        server.held.unread = true;
+        await save();
+        await edit(drawn("usual", "usual", "usual"));
+        await edit(followed);
+        server.held.lost = undefined;
+        server.held.unread = false;
+        await save();
+        expect(form.outcome?.kind).toBe("checked");
+        expect(news(form)).toEqual([]);
+        await save();
+        expect(server.held.config).toEqual(work("usual", "usual", "usual"));
+      });
+    });
+  });
+
   describe("a save without an answer", () => {
     /** Saves a later end of the limits; no answer comes. */
     const lose = async (how: "answer" | "save", unread = false) => {
@@ -1196,6 +1274,8 @@ describe("config-draft", () => {
         childLock: form.childLock,
       };
     };
+    const lockOf = (config: RawDocument | undefined): unknown =>
+      (config?.settings as RawDocument | undefined)?.child_lock;
     const inConfig = (config: RawDocument): Values => valuesOf(SCHEDULE.read(config, "work"));
     const apart = (a: Values, b: Values): readonly Setting[] =>
       SETTINGS.filter((setting) => a[setting] !== b[setting]);
@@ -1224,6 +1304,13 @@ describe("config-draft", () => {
         arbitrary: fc.record({
           act: fc.constant("back" as const),
           which: fc.integer({ min: 0, max: SETTINGS.length - 1 }),
+        }),
+      },
+      {
+        weight: 2,
+        arbitrary: fc.record({
+          act: fc.constant("house lock" as const),
+          lock: fc.constantFrom("off", "always"),
         }),
       },
       { weight: 4, arbitrary: fc.constant({ act: "state" as const }) },
@@ -1261,7 +1348,7 @@ describe("config-draft", () => {
     /** Plays the steps against a server that knows who made each change, and checks every text. */
     const play = async (steps: readonly Step[]): Promise<void> => {
       unmount();
-      const server = configServer(documentOf(START));
+      const server = configServer({ ...documentOf(START), settings: { child_lock: "off" } });
       const { held, client } = server;
       const { form, push, edit, save, host } = await mount("work", held.config, SCHEDULE, server);
 
@@ -1313,11 +1400,32 @@ describe("config-draft", () => {
       /** The other person saves one value. */
       const other = (setting: Setting, value: string): void => {
         const config = inConfig(held.config);
-        if (config[setting] !== value) accept(documentOf({ ...config, [setting]: value }), false);
+        if (config[setting] === value) return;
+        const { settings } = held.config;
+        accept({ ...documentOf({ ...config, [setting]: value }), settings }, false);
+      };
+      /** The choices sent while a value that they follow was not the one that the form showed. */
+      const unseen: Setting[] = [];
+      const checkFollowed = (config: RawDocument): void => {
+        if (form.base === undefined || form.draft === undefined) throw new Error("nothing to save");
+        const shown = valuesOf(form.draft);
+        const to = inConfig(config);
+        const mine = apart(inConfig(form.base.config), shown);
+        const week = mine.filter((setting) => setting === "weekdays" || setting === "sat");
+        const otherWeek = apart(shown, to).some((s) => s === "weekdays" || s === "sat");
+        const otherFollows = (shown.winter === "default") !== (to.winter === "default");
+        if (mine.includes("winter") && shown.winter === "default" && otherWeek) {
+          unseen.push("winter");
+        }
+        if (otherFollows) unseen.push(...week);
+        if (mine.includes("childLock") && shown.childLock === "house") {
+          if (lockOf(config) !== lockOf(form.base.config)) unseen.push("childLock");
+        }
       };
       client.apply.mockImplementation(({ expectedRevision, config = {} }) => {
         if (expectedRevision !== held.revision) return Promise.resolve(fail("revision_conflict"));
         if (fate === "refused") return Promise.resolve(fail("store_locked"));
+        checkFollowed(config);
         const to = inConfig(config);
         const own = apart(inConfig(held.config), to);
         for (const setting of own) {
@@ -1336,7 +1444,8 @@ describe("config-draft", () => {
         if (form.base === undefined || form.form === undefined) throw new Error("not read");
         const { revision, config } = form.base;
         const drafted = form.draft !== undefined;
-        return { revision, config: inConfig(config), form: valuesOf(form.form), drafted };
+        const lock = lockOf(config);
+        return { revision, config: inConfig(config), form: valuesOf(form.form), drafted, lock };
       };
       const decide = (settings: readonly Setting[]): void => {
         const { revision, config } = known();
@@ -1352,6 +1461,7 @@ describe("config-draft", () => {
         const { outcome } = form;
         const wanted = apart(before.config, before.form);
         expect(undone, "undone unasked").toEqual([]);
+        expect(unseen, "saved with a followed value that was not shown").toEqual([]);
         const found = unknown.map(({ to, own }) =>
           own.filter((setting) => to[setting] === now.config[setting]),
         );
@@ -1397,6 +1507,16 @@ describe("config-draft", () => {
           const said = outcome?.kind === "checked" && outcome.added;
           expect(others.length === 0 || said, "others' changes are told of").toBe(true);
         }
+        if (act === "save" || act === "state") {
+          // What the form shows for a choice made in it did not change without a word.
+          const chosen = (setting: Setting, value: string): boolean =>
+            before.drafted && wanted.includes(setting) && now.form[setting] === value;
+          const other =
+            (chosen("winter", "default") &&
+              apart(before.form, now.form).some((s) => s === "weekdays" || s === "sat")) ||
+            (chosen("childLock", "house") && before.lock !== now.lock);
+          if (other) expect(form.news, "a followed value is told of").not.toEqual([]);
+        }
         const resolved = unknown.filter(({ revision }) => revision < now.revision);
         if (resolved.length > 0 && whole) {
           const said =
@@ -1436,6 +1556,11 @@ describe("config-draft", () => {
           }
           case "other":
             other(next.change.setting, next.change.value);
+            break;
+          case "house lock":
+            if (lockOf(held.config) === next.lock) break;
+            held.config = { ...held.config, settings: { child_lock: next.lock } };
+            held.revision += 1;
             break;
           case "back": {
             const back = replaced[next.which % Math.max(replaced.length, 1)];
@@ -1481,6 +1606,15 @@ describe("config-draft", () => {
       expect(form.outcome?.kind).not.toBe("unanswered");
       expect(unknown.filter(({ revision }) => revision < held.revision)).toEqual([]);
       if (form.draft === undefined) expect(known().config).toEqual(inConfig(held.config));
+      // Nobody else changes anything now: a stop is told of once, and the next press saves. What
+      // becomes of a save without an answer is looked at above.
+      if (steps.some((next) => next.act === "save" && !["answered", "refused"].includes(next.fate)))
+        return;
+      for (let press = 0; press < 2 && form.canSave; press += 1) {
+        await run({ act: "save", fate: "answered" });
+        if (form.conflict.length > 0) return;
+      }
+      expect(form.canSave, "saved by the second press").toBe(false);
     };
 
     fcTest.prop([story], { numRuns: 2000 })(

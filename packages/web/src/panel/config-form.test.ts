@@ -344,8 +344,65 @@ describe("config-form", () => {
         const config = { rooms: { living: { override_max_h: 4 } } };
         const from = roomForm(config, "living");
         const edit = roomEdit("living", from, { ...from, overrideMaxH: "" });
-        expect(edit.paths).toEqual([["rooms", "living", "override_max_h"]]);
+        expect(edit.paths).toContainEqual(["rooms", "living", "override_max_h"]);
         expect(living(edit.change(config))).toEqual({});
+      });
+    });
+
+    describe("a value of the house that the room then follows", () => {
+      const own = { override_max_h: 4, presets: { comfort: 21, eco: 16 } };
+      const HOUSE = {
+        presets: { comfort: 20, eco: 17 },
+        settings: { override_max_h: 12, child_lock: "off" },
+      };
+      /** Saves `change` of the room's form after someone else changed the house to `after`. */
+      const saveOver = async (
+        change: Partial<RoomForm>,
+        after: RawDocument,
+        before: RawDocument = HOUSE,
+      ) => {
+        const config = { ...before, rooms: { living: own } };
+        const from = roomForm(config, "living");
+        const fresh = configView({ revision: 8, config: { ...config, ...after } });
+        const api = client([CONFLICT, ok(planView({ revision: 9 }))], fresh);
+        const edit = roomEdit("living", from, { ...from, ...change });
+        const outcome = await saveEdit(api, { revision: 7, config }, edit);
+        return { kind: outcome.kind, applies: api.apply.mock.calls.length };
+      };
+      const presets = { comfort: "21", eco: "16", frost: "", boost: "" };
+      const STOPPED = { kind: "changed_elsewhere", applies: 1 };
+      const SAVED = { kind: "saved", applies: 2 };
+
+      describe("With a preset cleared", () => {
+        const cleared = { presets: { ...presets, comfort: "" } };
+        it("names the house's preset", async () => {
+          expect(await saveOver(cleared, { presets: { comfort: 26, eco: 17 } })).toEqual(STOPPED);
+        });
+        it("is not stopped by another preset, or by any where none is cleared", async () => {
+          expect(await saveOver(cleared, { presets: { comfort: 20, eco: 9 } })).toEqual(SAVED);
+          const raised = { presets: { ...presets, comfort: "22" } };
+          expect(await saveOver(raised, { presets: { comfort: 26, eco: 9 } })).toEqual(SAVED);
+        });
+        it("is not stopped where the form showed no value of the house", async () => {
+          expect(await saveOver(cleared, { presets: { comfort: 26 } }, {})).toEqual(SAVED);
+        });
+      });
+
+      describe("With the longest change cleared", () => {
+        const cleared = { overrideMaxH: "" };
+        it("names the house's setting", async () => {
+          expect(await saveOver(cleared, { settings: { override_max_h: 48 } })).toEqual(STOPPED);
+          expect(await saveOver(cleared, { settings: {} })).toEqual(STOPPED);
+        });
+        it("the same where the house had no limit, which the form says", async () => {
+          const before = { settings: {} };
+          const after = { settings: { override_max_h: 2 } };
+          expect(await saveOver(cleared, after, before)).toEqual(STOPPED);
+        });
+        it("is not stopped by another setting of the house", async () => {
+          const after = { settings: { ...HOUSE.settings, child_lock: "always" } };
+          expect(await saveOver(cleared, after)).toEqual(SAVED);
+        });
       });
     });
   });

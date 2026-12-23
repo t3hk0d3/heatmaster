@@ -1,5 +1,7 @@
 import type { ApiError, StateView } from "@heatmaster/core";
 import type { LitElement, ReactiveController } from "lit";
+import type { Translate } from "../i18n.ts";
+import { followedNews } from "./config-form.ts";
 import type { ConfigBase, ConfigEdit, RawDocument } from "./config-form.ts";
 import { lastSave, openQuestions, rebase, stillOnTheirWay } from "./draft-outcome.ts";
 import type { FieldConflict, FormFields, SaveOutcome, SentForm } from "./draft-outcome.ts";
@@ -41,6 +43,8 @@ type Held<Form, Field, Part> = Readonly<{
   draft: Form | undefined;
   busy: boolean;
   outcome: SaveOutcome | undefined;
+  /** Goes with the outcome. */
+  news: readonly ((t: Translate) => string)[];
   conflict: readonly FieldConflict<Form, Field, Part>[];
   refusedConfig: RawDocument | undefined;
 }>;
@@ -53,7 +57,9 @@ type Held<Form, Field, Part> = Readonly<{
  * invalid, so a state message never resets what a person typed. A save sends the draft's changes as
  * one edit (`saveEdit`). When someone else changed one of the same fields, the draft stays, the
  * fresh config becomes the base, what only they changed is put into the draft, and what both changed
- * is in `conflict` until `useTheirs` or `keepMine` answers it; nothing is saved before that.
+ * is in `conflict` until `useTheirs` or `keepMine` answers it; nothing is saved before that. A
+ * value that the draft only follows (`Followed`) stops a save in the same way when it changed: the
+ * form then shows the new one, `news` says so, and there is no question, so the next save goes on.
  *
  * A save without an answer may have been applied. The config is then read, at once and again with
  * each state while that fails, and compared with what was sent (`draft-outcome.ts`), so that this
@@ -71,6 +77,7 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
     draft: undefined,
     busy: false,
     outcome: undefined,
+    news: [],
     conflict: [],
     refusedConfig: undefined,
   };
@@ -123,6 +130,11 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
 
   get outcome(): SaveOutcome | undefined {
     return this.held.outcome;
+  }
+
+  /** What to say of values that a choice in the draft follows and that the config read has changed. */
+  get news(): readonly ((t: Translate) => string)[] {
+    return this.held.news;
   }
 
   /** The questions still open after a save found the config changed elsewhere. */
@@ -335,7 +347,8 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
   }
 
   private set(change: Partial<Held<Form, Field, Part>>): void {
-    this.held = { ...this.held, ...change };
+    const news = "outcome" in change ? [] : this.held.news;
+    this.held = { ...this.held, news, ...change };
     this.host.requestUpdate();
   }
 
@@ -439,10 +452,10 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
    */
   private compare(id: string, current: ConfigBase): void {
     const { baseline: base, sent } = this;
-    const { draft, outcome } = this.held;
+    const { base: shownOn, draft, outcome } = this.held;
     const { revision } = current;
     this.passStates(revision);
-    if (base === undefined || this.owner.missing(current.config, id)) {
+    if (shownOn === undefined || base === undefined || this.owner.missing(current.config, id)) {
       // Only one save makes the very next revision: that one took the thing away.
       const applied = sent.some((save) => !save.discarded && revision > save.revision + 1);
       this.sent = [];
@@ -462,11 +475,18 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
       return;
     }
     const rebased = rebase(this.owner, { base, draft, theirs, revision, sent });
+    // Compared as the form shows them, before and now: a week that it still shows as drawn is no news.
+    const edit = this.owner.edit(id, base, draft);
+    const news = followedNews(
+      edit,
+      edit.change(shownOn.config),
+      this.owner.edit(id, theirs, rebased.draft).change(current.config),
+    );
     const saved = rebased.outcome.kind === "saved";
     const done = saved || this.owner.same(theirs, rebased.draft);
     if (saved) this.sent = [];
     else if (done) this.letGo();
-    this.set({ ...rebased, base: current, draft: done ? undefined : rebased.draft });
+    this.set({ ...rebased, news, base: current, draft: done ? undefined : rebased.draft });
     // One of a later try has nothing left that it is about.
     if (done) this.dismissRefusal();
   }

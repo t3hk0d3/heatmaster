@@ -1,4 +1,10 @@
-import type { ApplyRequest, RawSchedule, RawWeekBlock } from "@heatmaster/core";
+import type {
+  AbsenceMode,
+  ApplyRequest,
+  RawSchedule,
+  RawWeekBlock,
+  Season,
+} from "@heatmaster/core";
 import { describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api.ts";
 import { DICTIONARIES, translator } from "../i18n.ts";
@@ -45,6 +51,9 @@ const config = (work: Partial<RawSchedule> = {}, over: RawDocument = {}): RawDoc
   rooms: { hall: { schedule: "work", heat_request: "count" }, attic: { schedule: "home" } },
   ...over,
 });
+
+/** What a schedule document sets for a season. */
+type RawSeasonChoice = "default" | "off" | readonly RawWeekBlock[];
 
 const list = (raw: RawDocument) => raw.schedules as readonly RawSchedule[];
 const rooms = (raw: RawDocument) => raw.rooms;
@@ -99,14 +108,122 @@ describe("schedule-edit", () => {
       });
     });
     describe("With the default week changed", () => {
-      it("names and writes week only", () => {
+      const warmWeek = (form: ScheduleForm): ScheduleForm => ({ ...form, week: weekOf(WARM) });
+      it("names and writes week, and no other value", () => {
         const raw = config();
-        const edit = editOf(raw, (form) => ({ ...form, week: weekOf(WARM) }));
-        expect(edit.paths).toEqual([
-          ["schedules", "work", "id"],
-          ["schedules", "work", "week"],
-        ]);
+        const edit = editOf(raw, warmWeek);
+        expect(edit.paths).toContainEqual(["schedules", "work", "week"]);
         expect(edit.change(raw)).toEqual(config({ week: WARM }));
+      });
+      describe("names whether each season follows it", () => {
+        const setting = { winter: WEEK, autumn_spring: "off", summer: "default" } as const;
+        it.each<[Season, RawSeasonChoice]>([
+          ["winter", "default"],
+          ["autumn_spring", "default"],
+          ["summer", "off"],
+          ["summer", WARM],
+        ])("%s, set to %j elsewhere", async (season, choice) => {
+          const raw = config({ seasons: setting });
+          const after = config({ seasons: { ...setting, [season]: choice } });
+          const { outcome, sent } = await saveOver(raw, after, editOf(raw, warmWeek));
+          expect(outcome.kind).toBe("changed_elsewhere");
+          expect(sent).toHaveLength(1);
+        });
+        it("also one that the document has no key for", async () => {
+          const after = config({ seasons: { summer: "default" } });
+          const { outcome } = await saveOver(config(), after, editOf(config(), warmWeek));
+          expect(outcome.kind).toBe("changed_elsewhere");
+        });
+      });
+      it.each<[string, RawSeasonChoice]>([
+        ["its own week", WARM],
+        ["off", "off"],
+      ])("is not stopped by a change to a season's own week: %s", async (_to, choice) => {
+        const raw = config({ seasons: { winter: WEEK } });
+        const after = config({ seasons: { winter: choice } });
+        const { outcome, sent } = await saveOver(raw, after, editOf(raw, warmWeek));
+        expect(outcome.kind).toBe("saved");
+        expect(sent.at(-1)).toEqual(config({ week: WARM, seasons: { winter: choice } }));
+      });
+    });
+    describe("With a season set to the default week", () => {
+      const followed = (form: ScheduleForm): ScheduleForm => ({
+        ...form,
+        seasons: { ...form.seasons, winter: { ...form.seasons.winter, kind: "default" } },
+      });
+      describe.each<[string, RawSeasonChoice]>([
+        ["from its own week", WEEK],
+        ["from off", "off"],
+      ])("%s", (_from, choice) => {
+        const raw = config({ seasons: { winter: choice } });
+        it("names the default week too", async () => {
+          const after = config({ seasons: { winter: choice }, week: WARM });
+          const { outcome, sent } = await saveOver(raw, after, editOf(raw, followed));
+          expect(outcome.kind).toBe("changed_elsewhere");
+          expect(sent).toHaveLength(1);
+        });
+        it("is not stopped by a change to another season", async () => {
+          const after = config({ seasons: { winter: choice, summer: WARM } });
+          const { outcome, sent } = await saveOver(raw, after, editOf(raw, followed));
+          expect(outcome.kind).toBe("saved");
+          expect(sent.at(-1)).toEqual(config({ seasons: { summer: WARM } }));
+        });
+      });
+      it("does not name it for a season that followed it before", async () => {
+        const raw = config();
+        const { outcome } = await saveOver(raw, config({ week: WARM }), editOf(raw, winterWeek));
+        expect(outcome.kind).toBe("saved");
+      });
+    });
+    describe("With Away, Vacation or child lock set to follow the house", () => {
+      const own = { house_modes: { away: "eco", vacation: "ignore" }, child_lock: "off" } as const;
+      const mode = (form: ScheduleForm, name: AbsenceMode): ScheduleForm => ({
+        ...form,
+        houseModes: { ...form.houseModes, [name]: { kind: "follow", ...PLAIN_AWAY } },
+      });
+      const HOUSE = {
+        house_modes: { away: { target: 16, delay_min: 5 }, vacation: { target: "frost" } },
+        child_lock: "always",
+      };
+      const AWAY = { ...HOUSE.house_modes, away: { target: 12, delay_min: 5 } };
+      const VACATION = { ...HOUSE.house_modes, vacation: { target: 10 } };
+      const DELAY = { ...HOUSE.house_modes, away: { target: 16, delay_min: 30 } };
+      const over = (settings: RawDocument) => config(own, { settings: { ...HOUSE, ...settings } });
+      const choices = {
+        away: (form: ScheduleForm) => mode(form, "away"),
+        vacation: (form: ScheduleForm) => mode(form, "vacation"),
+        "child lock": (form: ScheduleForm): ScheduleForm => ({ ...form, childLock: "house" }),
+      } as const;
+      const changes = {
+        away: { house_modes: AWAY },
+        vacation: { house_modes: VACATION },
+        "child lock": { child_lock: "off" },
+      } as const;
+      const names = Object.keys(choices) as readonly (keyof typeof choices)[];
+      describe.each(names)("%s", (name) => {
+        const raw = over({});
+        it("names the house's setting where the form shows its value", async () => {
+          const { outcome, sent } = await saveOver(
+            raw,
+            over(changes[name]),
+            editOf(raw, choices[name]),
+          );
+          expect(outcome.kind).toBe("changed_elsewhere");
+          expect(sent).toHaveLength(1);
+        });
+        it("is not stopped by any other setting of the house", async () => {
+          const others = names.filter((other) => other !== name).map((other) => changes[other]);
+          for (const change of [...others, { house_modes: DELAY }, { sensor_stale_min: 90 }]) {
+            const { outcome } = await saveOver(raw, over(change), editOf(raw, choices[name]));
+            expect(outcome.kind).toBe("saved");
+          }
+        });
+      });
+      it("names nothing where the config holds no value to show", async () => {
+        const raw = config(own);
+        const after = config(own, { settings: HOUSE });
+        const { outcome } = await saveOver(raw, after, editOf(raw, choices.away));
+        expect(outcome.kind).toBe("saved");
       });
     });
     describe("With Summer put back to off where the document had no key", () => {

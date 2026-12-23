@@ -1,4 +1,4 @@
-import type { AbsenceMode, Season, Weekday } from "@heatmaster/core";
+import type { Season, Weekday } from "@heatmaster/core";
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
@@ -8,7 +8,7 @@ import type { PlacedRefusal } from "./config-form.ts";
 import { conflictNote } from "./form-parts.ts";
 import { blockText } from "./hm-mini-week.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
-import { ABSENCE_MODES, SEASONS, houseModeValue } from "./schedule-form.ts";
+import { houseModeValue, isAbsenceMode, isSeason } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { daysText } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
@@ -70,11 +70,6 @@ export const HOUSE_PARTS: readonly (ScheduleField | "name")[] = ["away", "vacati
 export const WEEK_PARTS = PARTS.filter((part) => !HOUSE_PARTS.includes(part));
 
 const SEASON_KINDS: readonly SeasonForm["kind"][] = ["week", "default", "off"];
-
-const isSeason = (value: string): value is Season => (SEASONS as readonly string[]).includes(value);
-
-const isAbsenceMode = (value: string): value is AbsenceMode =>
-  (ABSENCE_MODES as readonly string[]).includes(value);
 
 /** What the chosen season does, with what follows from it; `admin`: who sees what can be done. */
 export function seasonControls(

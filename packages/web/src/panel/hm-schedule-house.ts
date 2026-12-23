@@ -7,7 +7,7 @@ import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import { PRESET_NAMES, offeredPresets } from "./config-form.ts";
 import { emit } from "./panel-events.ts";
-import { ABSENCE_MODES, degreesProblem } from "./schedule-form.ts";
+import { ABSENCE_MODES, CHILD_LOCKS, degreesProblem } from "./schedule-form.ts";
 import type { HouseModeForm, ScheduleForm } from "./schedule-form.ts";
 import { base } from "./theme.ts";
 import { typedStyles } from "./typed-texts.ts";
@@ -19,9 +19,6 @@ export type HouseSettings = Readonly<{
   vacation: number | PresetName | undefined;
   childLock: ChildLockPolicy | undefined;
 }>;
-
-// The page may import only types from the core, so its list is repeated here.
-const LOCKS: readonly ChildLockPolicy[] = ["off", "always", "when_away"];
 
 /** A typed temperature as the form holds it: a comma is taken for the decimal point. */
 const dotted = (text: string): string => text.trim().replace(",", ".");
@@ -259,12 +256,12 @@ export class HmScheduleHouse extends LitElement {
           ?disabled=${this.locked}
           @change=${({ target }: Event) => {
             if (!(target instanceof HTMLSelectElement)) return;
-            const chosen = LOCKS.find((lock) => lock === target.value) ?? "house";
+            const chosen = CHILD_LOCKS.find((lock) => lock === target.value) ?? "house";
             emit(this, "hm-edit-schedule", { fields: { childLock: chosen }, typing: false });
           }}
         >
           ${this.option("house", house, childLock)}
-          ${LOCKS.map((lock) => this.option(lock, t(`panel.choice.child_lock.${lock}`), childLock))}
+          ${CHILD_LOCKS.map((lock) => this.option(lock, t(`panel.choice.child_lock.${lock}`), childLock))}
         </select>
       </label>
       <slot name="child_lock"></slot>

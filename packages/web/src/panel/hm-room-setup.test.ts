@@ -395,6 +395,44 @@ describe("hm-room-setup", () => {
       });
     });
 
+    describe("With Comfort cleared, and the house's Comfort raised elsewhere", () => {
+      const comfort = (setup: HTMLElement) =>
+        find(setup, 'input.preset[data-preset="comfort"]') as HTMLInputElement;
+      const cleared = async () => {
+        const entry = { ...CONFIG.rooms.living, presets: { comfort: 21 } };
+        const first = { presets: { comfort: 20 }, rooms: { living: entry } };
+        const mocks = conflicting(entry, first);
+        mocks.config.mockResolvedValue(
+          ok(configView({ revision: 4, config: { ...first, presets: { comfort: 26 } } })),
+        );
+        const panel = await openSetup(ADMIN, mocks);
+        type(comfort(panel.setup), "");
+        await settled(panel.setup);
+        expect(comfort(panel.setup).placeholder).toBe("20");
+        await save(panel.setup);
+        return panel;
+      };
+
+      it("saves nothing at first, and shows the new value", async () => {
+        const { setup, client } = await cleared();
+        expect(client.apply).toHaveBeenCalledTimes(1);
+        expect(comfort(setup).value).toBe("");
+        expect(comfort(setup).placeholder).toBe("26");
+        expect(deepText(find(setup, ".outcome"))).toBe(
+          `${en["panel.setup.not_saved"]} ${en["panel.followed.house"].replace("{what}", "Comfort")}`,
+        );
+        expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.save_again"]);
+      });
+
+      it("saves at the next press", async () => {
+        const { setup, client } = await cleared();
+        await save(setup);
+        expect(client.apply).toHaveBeenCalledTimes(2);
+        expect(savedEntry(client).presets).toBeUndefined();
+        expect(maybe(setup, ".bar")).toBeUndefined();
+      });
+    });
+
     describe("With several fields changed on both sides", () => {
       it("shows the other person's value of each as text", async () => {
         const networks = [

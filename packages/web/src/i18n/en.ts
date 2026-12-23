@@ -466,13 +466,18 @@ export const en = {
   "panel.setup.discard": "Discard",
   "panel.setup.discard_question": "Discard the changes in this form? They cannot be brought back.",
   "panel.setup.discard_unanswered":
-    "Discard the changes in this form? Your last save may still go through.",
+    "Discard the changes in this form? An earlier save may still go through.",
   "panel.setup.saved": "Saved · revision {revision}",
   "panel.setup.changed_same":
     "Someone else changed the same settings while you edited. The form still shows yours: choose what to keep.",
   "panel.setup.changes_added":
     "Someone else changed other settings while you edited. Their changes were added to the form.",
   "panel.setup.others_added": "Their other changes were added to the form.",
+  "panel.followed.week": "The default week, which your choice follows, has changed meanwhile.",
+  "panel.followed.season": "{what} follows the default week now.",
+  "panel.followed.season_left": "{what} no longer follows the default week.",
+  "panel.followed.house":
+    "The house's value that your choice follows has changed meanwhile: {what}. The form shows the new one.",
   "panel.setup.save_again": "Not in the configuration so far. Check the form, then save again.",
   "panel.setup.not_yet": "Not in the configuration so far",
   "panel.setup.unanswered": "No answer. What you saved last may already be in force.",
@@ -493,7 +498,7 @@ export const en = {
     "The configuration has a part of the changes you discarded, so that part applies. Your next save keeps it, except where the form shows something else.",
   "panel.setup.discarded.not_saved": "The configuration does not have the changes you discarded.",
   "panel.setup.leave_unanswered":
-    "Leave now? Your last save may still go through. What is not saved will be lost.",
+    "Leave now? An earlier save may still go through. What is not saved will be lost.",
   "panel.setup.limits_range": "{min} to {max}",
   "panel.setup.preset_house": "as in the house",
   "panel.conflict.mine": "Also changed by someone else: {what}. The form still shows yours.",

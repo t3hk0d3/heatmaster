@@ -812,6 +812,20 @@ describe("hm-app", () => {
       });
     });
 
+    describe("With a schedule that has a draft gone", () => {
+      it("draws the messages at the bottom again", async () => {
+        const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(140);
+        const { app, elsewhere, arrive } = await drafted();
+        height.mockRestore();
+        const messages = () => find(app, ".messages");
+        expect(messages().classList.contains("above-bar")).toBe(true);
+        elsewhere();
+        await arrive();
+        expect(messages().classList.contains("above-bar")).toBe(false);
+        expect(messages().style.getPropertyValue("--bar-height")).toBe("0px");
+      });
+    });
+
     describe("the schedule goes while a save is in flight", () => {
       it("says that it is not known whether the save went through", async () => {
         const { app, client, click, elsewhere, arrive } = await drafted();
@@ -834,7 +848,7 @@ describe("hm-app", () => {
         hash.set("#/schedules");
         await settled(app);
         expect(confirm).toHaveBeenCalledExactlyOnceWith(
-          "Leave now? Your last save may still go through. What is not saved will be lost.",
+          "Leave now? An earlier save may still go through. What is not saved will be lost.",
         );
       });
     });

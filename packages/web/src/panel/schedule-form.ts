@@ -38,7 +38,13 @@ export type ScheduleForm = Readonly<{
 // The page may import only types from the core, so its lists and limits are repeated here.
 export const SEASONS: readonly Season[] = ["winter", "autumn_spring", "summer"];
 export const ABSENCE_MODES: readonly AbsenceMode[] = ["away", "vacation"];
+export const CHILD_LOCKS: readonly ChildLockPolicy[] = ["off", "always", "when_away"];
 const MAX_ID_LENGTH = 32;
+
+export const isSeason = (value: string): value is Season =>
+  (SEASONS as readonly string[]).includes(value);
+export const isAbsenceMode = (value: string): value is AbsenceMode =>
+  (ABSENCE_MODES as readonly string[]).includes(value);
 
 const VIEWS: Readonly<Record<"presets" | "advanced", TextKey>> = {
   presets: "panel.schedule.view.presets",
@@ -158,6 +164,13 @@ export function houseTarget(
   const own = isRecord(modes) ? modes[mode] : undefined;
   const target = isRecord(own) ? own.target : undefined;
   return typeof target === "number" ? target : PRESET_NAMES.find((name) => name === target);
+}
+
+/** The child lock that the config document sets for the house; undefined when it holds none. */
+export function houseLock(config: RawDocument | undefined): ChildLockPolicy | undefined {
+  const settings = config?.settings;
+  const lock = isRecord(settings) ? settings.child_lock : undefined;
+  return CHILD_LOCKS.find((policy) => policy === lock);
 }
 
 /** Why the setting's temperature cannot be saved; undefined when it can, or has none. */

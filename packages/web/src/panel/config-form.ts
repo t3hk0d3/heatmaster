@@ -1,6 +1,6 @@
 import type { ApiError, ContactRole, PresetName, RoomHouseModes } from "@heatmaster/core";
 import type { ApiClient } from "../api.ts";
-import type { Translate } from "../i18n.ts";
+import type { TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 
 /** A raw config document, as `ConfigView.config` holds it. */
@@ -10,13 +10,25 @@ export type RawDocument = Readonly<Record<string, unknown>>;
 export type ConfigBase = Readonly<{ revision: number; config: RawDocument }>;
 
 /**
+ * A value that a form shows without setting it, because a choice made in the form follows it: the
+ * default week for a season, a value of the house for a room or a schedule.
+ */
+export type Followed = Readonly<{
+  /** What a form over the document shows of it; undefined: nothing, so nothing was relied on. */
+  value(raw: RawDocument): unknown;
+  /** Says that the form now shows it as `now`. */
+  news(now: unknown, t: Translate): string;
+}>;
+
+/**
  * A form's change: the paths of the values it sets or showed (each a list of keys from the
- * document's root, where an item of a list goes by its `id`) and how it makes them in a document.
+ * document's root, where an item of a list goes by its `id`, or a value that a choice in the form
+ * follows) and how it makes them in a document.
  * A document in which the change cannot be made, as what it changes is gone, is returned as it is:
  * the same object.
  */
 export type ConfigEdit = Readonly<{
-  paths: readonly (readonly string[])[];
+  paths: readonly (readonly string[] | Followed)[];
   change(raw: RawDocument): RawDocument;
 }>;
 
@@ -81,6 +93,34 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return false;
 }
 
+/** A value of the house that a choice follows; `name`: what the form calls it. */
+export const houseValue = (
+  name: TextKey,
+  path: readonly string[],
+  unset?: "shown_as_none",
+): Followed => ({
+  value: (raw) => valueAt(raw, path) ?? unset,
+  news: (_now, t) => t("panel.followed.house", { what: t(name) }),
+});
+
+const isOther = (followed: Followed, before: RawDocument, after: RawDocument): boolean => {
+  const shown = followed.value(before);
+  return shown !== undefined && !sameValue(shown, followed.value(after));
+};
+
+/** What to say of the values that the edit's form follows and shows otherwise in `after`. */
+export function followedNews(
+  { paths }: ConfigEdit,
+  before: RawDocument,
+  after: RawDocument,
+): readonly ((t: Translate) => string)[] {
+  return paths.flatMap((path) =>
+    "value" in path && isOther(path, before, after)
+      ? [(t: Translate) => path.news(path.value(after), t)]
+      : [],
+  );
+}
+
 /**
  * Whether `now` holds every value that differs between `from` and `to` as `to` has it, however the
  * rest changed. The items of a list go by their `id`.
@@ -140,7 +180,9 @@ export async function saveEdit(
   if (!read.ok) return { kind: "refused", error: read.error, config, base };
   const current: ConfigBase = { revision: read.value.revision, config: read.value.config };
   const untouched = edit.paths?.every((path) =>
-    sameValue(valueAt(base.config, path), valueAt(current.config, path)),
+    "value" in path
+      ? !isOther(path, base.config, current.config)
+      : sameValue(valueAt(base.config, path), valueAt(current.config, path)),
   );
   if (untouched !== true) return { kind: "changed_elsewhere", current };
   const second = await attempt(current);
@@ -350,14 +392,33 @@ export const partValue = (
   preset: PresetName | undefined,
 ): unknown => (preset === undefined ? rawField(form, field) : typed(form.presets[preset]));
 
+/** The house's values that the room follows in `to` and did not in `from`. */
+function newlyFollowed(from: RoomForm, to: RoomForm): readonly Followed[] {
+  const cleared = (before: string, after: string): boolean =>
+    before.trim() !== "" && after.trim() === "";
+  return [
+    ...PRESET_NAMES.filter((name) => cleared(from.presets[name], to.presets[name])).map((name) =>
+      houseValue(`panel.preset.${name}`, ["presets", name]),
+    ),
+    ...(cleared(from.overrideMaxH, to.overrideMaxH)
+      ? // Without one the form shows that there is no limit.
+        [houseValue("panel.setup.longest", ["settings", "override_max_h"], "shown_as_none")]
+      : []),
+  ];
+}
+
 /**
- * The edit that makes `to` from `from` in the room's entry: it names and sets only the fields
- * that differ, so a reapply on a fresh document keeps everyone else's values.
+ * The edit that makes `to` from `from` in the room's entry: it sets only the fields that differ,
+ * so a reapply on a fresh document keeps everyone else's values, and names besides them only the
+ * house's values that the room comes to follow.
  */
 export function roomEdit(roomId: string, from: RoomForm, to: RoomForm): ConfigEdit {
   const fields = changedFields(from, to);
   return {
-    paths: fields.map((field) => ["rooms", roomId, FIELD_KEYS[field]]),
+    paths: [
+      ...fields.map((field) => ["rooms", roomId, FIELD_KEYS[field]]),
+      ...newlyFollowed(from, to),
+    ],
     change(raw) {
       const rooms = isRecord(raw.rooms) ? raw.rooms : {};
       const keys = new Set(fields.map((field) => FIELD_KEYS[field]));
