@@ -100,8 +100,10 @@ be asked about is family. Needs Supervisor 2026.10.4 or newer.
 change sheet) and, for administrators, room setup, Add room, Add valve and an admin menu. A room can
 have override `limits`, a longest override (`override_max_h`), `house_modes: ignore` and an `inner_door`
 role for a contact. Since 0.11.1 the panel asks before "Stop writing", since that stops writes to every
-valve and only an administrator can release them, and a house mode is chosen and then saved. The
-earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app's
+valve and only an administrator can release them, and a house mode is chosen and then saved. From
+0.12.0 it has a Schedules tab: everyone sees each schedule's week, and administrators edit it (presets or a
+curve, a week per season, Away, Vacation and child lock), assign schedules to rooms and choose the default.
+The earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app's
 backup restored.**
 
 **When the app halts.** If the server fails five times within 15 minutes the container stops (exit

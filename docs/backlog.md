@@ -246,21 +246,17 @@ Known follow-ups left after 0.9.0.
   and setpoint..." fails with seed 1779643787. Predates the panel; propose it as its own fix.
 - **Core-sent Boost end and the 7-day until limit.** The page copies `BOOST_MS` and `UNTIL_MAX_MS`; send them in the
   view instead.
-- **Preset temperatures on `RoomView`.** The sketch shows "Comfort 20°"; the panel has no value to show.
 - **Family view of own presets, heat network and heat request.** Admins edit them in room setup, but `RoomView`
   does not carry them, so a family member's read-only room setup does not show them.
-- **Conflict view and Add room.** The conflict view's "Keep theirs / Use mine" and Add room's "Schedule" select are
-  in the sketch and not built.
+- **Add room** has no "Schedule" select, which is in the sketch; a new room follows the default schedule.
 - **Valve `reads`** shows "external" while the valve reports `remote_source_offline`.
 
 From the UX review of 0.11.0, not fixed in 0.11.1:
 
-- **UX-11:** another admin's save drops the whole room setup draft; keep the fields that do not conflict.
 - **UX-14:** the "Problems: 2" chip leads nowhere and house-level problems are not listed in the panel; some
   texts name controls only the Classic page has.
 - **UX-15:** a failed `/api/me` shows an admin as family until a reload; read the role again.
 - **UX-16:** nothing shows that a card's temperature can be tapped, and tiles have no quick change.
-- **UX-17:** presets do not show their temperature (needs the preset temperatures above).
 - **UX-18:** "Turn off" in the quick change acts at once and does not state its end; make it a choice that Save
   applies.
 - **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled.
@@ -281,8 +277,6 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **UX-37:** empty house presets in room setup show no built-in value; "Limit" and "After a set time" do not say
   how long.
 - **UX-38:** "armed" and "dry run" in the heat sources block are jargon, and an unavailable source is not counted.
-- **Room gone with a draft:** when a room leaves the state its unsaved setup goes without a word; say that the
-  changes were dropped.
 - **UX-35, rest:** after Boost the length stays at 30 min when another preset is chosen.
 - **Room setup refusals:** the first edit after a refusal drops the reasons of every field, not only the edited one's.
 - **Room gone during a call:** when a room leaves the state while its quick change is being saved, a refusal is shown
@@ -290,6 +284,23 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **Untested guards in the panel** (right by reading): a season hold that dropped a change while an earlier override
   heats; a repeated equal saved notice; the notice with only the configuration unreadable; a busy Add dialog on a route
   change; a dialog open when leaving is declined; a busy quick change whose room goes; `settleDraft` during a save.
+
+## Web panel, Schedules (plan 5b, 0.12.0)
+
+- **Small week bars:** the list, "across the year" and the conflict note show weeks without hours or an axis, and every
+  free temperature has one colour. Add a 00 to 24 axis, and the times on tap.
+- **Technical texts:** the text for an unreadable config names buttons that only the Classic page has (also UX-14).
+- **Russian wording:** "Клапаны актуальны", "Привязка" and "Действует своя неделя сезона" are correct but stiff
+  (with UX-30).
+- **A lost save, Discard, the same value again:** if the discarded save then arrives late and the other person sets the
+  value back, the next Save writes over theirs without a question. A random seed of the property test in
+  `config-draft.test.ts` finds it, rarely; the CI seed does not.
+- **A lost assign or rename that went through** cannot be taken back in the same dialog; opening it again helps.
+- **Browser Back** closes "Assign to rooms" with changed ticks without a question; Escape and Close ask.
+- **News about a followed setting** (Away, Vacation, child lock) stands under the week, not beside its control.
+- **A room that is gone** is still named by its id in the panel's note (`panel.room_not_found`).
+- **Yes or no questions use the browser's `confirm`.** Where a frame or an app blocks it, Discard and leaving do
+  nothing; then the panel should draw the question itself.
 
 ## Docs
 
