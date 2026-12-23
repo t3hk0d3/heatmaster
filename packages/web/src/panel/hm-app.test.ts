@@ -21,7 +21,7 @@ import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
 import { emit } from "./panel-events.ts";
-import type { PanelEvents } from "./panel-events.ts";
+import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
@@ -417,6 +417,37 @@ describe("hm-app", () => {
         hash.set("#/rooms");
         await settled(app);
         expect(maybe(app, ...at)).toBeUndefined();
+      });
+    });
+    describe("With the dialog open and its schedule gone from the state", () => {
+      const dialog = ["hm-schedule-dialog", "dialog"] as const;
+      const onList = async (action: ScheduleAction, scheduleId: string | undefined) => {
+        const panel = await mountSchedulePanel({ hash: "#/schedules" });
+        emit(find(panel.app, "hm-schedules"), "hm-schedule-action", { action, scheduleId });
+        await settled(panel.app);
+        return panel;
+      };
+      it("closes it", async () => {
+        const { app, elsewhere, arrive } = await onList("rename", "work");
+        expect(maybe(app, ...dialog)).toBeDefined();
+        elsewhere();
+        await arrive();
+        expect(maybe(app, ...dialog)).toBeUndefined();
+        elsewhere(WORK);
+        await arrive();
+        expect(maybe(app, ...dialog)).toBeUndefined();
+      });
+      it("keeps New schedule, which is about none", async () => {
+        const { app, elsewhere, arrive } = await onList("new", undefined);
+        elsewhere();
+        await arrive();
+        expect(maybe(app, ...dialog)).toBeDefined();
+      });
+      it("closes it when the route changes", async () => {
+        const { app, hash } = await onList("rename", "work");
+        hash.set("#/rooms");
+        await settled(app);
+        expect(maybe(app, ...dialog)).toBeUndefined();
       });
     });
     it("stays while its call is in flight, so that a refusal is seen", async () => {

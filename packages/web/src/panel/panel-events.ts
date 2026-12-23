@@ -9,6 +9,7 @@ import type {
   PlanView,
   Presets,
   RoomChoiceRequest,
+  ScheduleView,
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
@@ -132,6 +133,15 @@ export interface PanelEvents {
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
   "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
   /**
+   * The action was saved as `revision`: `hm-app` closes its dialog and opens the page of a new
+   * schedule. `schedule` is as it was saved, or as it was before it was deleted.
+   */
+  "hm-schedule-done": Readonly<{
+    action: ScheduleAction;
+    schedule: ScheduleView;
+    revision: number;
+  }>;
+  /**
    * The house modes or the child lock of the schedule are changed (handled by `hm-schedule-page`);
    * `typing`: by a text that may be half typed.
    */
@@ -207,6 +217,7 @@ declare global {
     "hm-close-dialog": CustomEvent<PanelEvents["hm-close-dialog"]>;
     "hm-resync-room": CustomEvent<PanelEvents["hm-resync-room"]>;
     "hm-schedule-action": CustomEvent<PanelEvents["hm-schedule-action"]>;
+    "hm-schedule-done": CustomEvent<PanelEvents["hm-schedule-done"]>;
     "hm-edit-schedule": CustomEvent<PanelEvents["hm-edit-schedule"]>;
     "hm-edit-week": CustomEvent<PanelEvents["hm-edit-week"]>;
     "hm-select-point": CustomEvent<PanelEvents["hm-select-point"]>;

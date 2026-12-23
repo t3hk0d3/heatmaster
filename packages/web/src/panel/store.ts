@@ -52,6 +52,7 @@ export type ActionKey =
   | "add_room"
   | "add_valve"
   | "resync"
+  | "schedule_action"
   | RoomChoiceKey
   | RoomSetupKey
   | ScheduleKey;
@@ -100,6 +101,7 @@ export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
   "quick_change",
   "add_room",
   "add_valve",
+  "schedule_action",
 ]);
 
 /**

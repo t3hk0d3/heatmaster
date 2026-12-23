@@ -1,0 +1,786 @@
+import type { RawSchedule, RoomView } from "@heatmaster/core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiClient, Result } from "../api.ts";
+import { DICTIONARIES } from "../i18n.ts";
+import { fail, ok, planView, roomView } from "../../test/builders.ts";
+import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { unmountPanels } from "../../test/panel.ts";
+import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
+import type { ScheduleHouse } from "../../test/schedule-panel.ts";
+import { deepActive } from "./modal.ts";
+import { emit } from "./panel-events.ts";
+import type { ScheduleAction } from "./panel-events.ts";
+
+const en = DICTIONARIES.en;
+
+afterEach(() => {
+  unmountPanels();
+  vi.restoreAllMocks();
+});
+
+const schedule = (id: string, name: string): RawSchedule => ({ ...WORK, id, name });
+const HOME = schedule("home", "Home");
+const OLD = schedule("old", "Old");
+
+/** What the state says of a room's schedule is wrong on purpose: only the config counts. */
+const room = (roomId: string, name: string): RoomView =>
+  roomView({ roomId, name, scheduleId: "nowhere" });
+const ROOMS = [room("attic", "Attic"), room("bath", "Bath"), room("cellar", "Cellar")];
+
+/** The attic follows the default (Home), the bath is on Work and the cellar on Old. */
+const HOUSE: ScheduleHouse = {
+  hash: "#/schedules",
+  schedules: [HOME, WORK, OLD],
+  config: {
+    settings: { language: "en" },
+    default_schedule: "home",
+    rooms: {
+      attic: { heat_request: "count" },
+      bath: { schedule: "work", heat_request: "ignore" },
+      cellar: { schedule: "old" },
+    },
+  },
+  state: { rooms: ROOMS },
+};
+
+async function open(
+  action: ScheduleAction,
+  scheduleId: string | undefined,
+  house: ScheduleHouse = {},
+) {
+  const panel = await mountSchedulePanel({ ...HOUSE, ...house });
+  const { app, client } = panel;
+  const at = (...path: readonly string[]) => maybe(app, "hm-schedule-dialog", ...path);
+  const need = (...path: readonly string[]) => find(app, "hm-schedule-dialog", ...path);
+  const ask = async (): Promise<void> => {
+    emit(find(app, "hm-schedules"), "hm-schedule-action", { action, scheduleId });
+    await settled(app);
+  };
+  await ask();
+  return {
+    ...panel,
+    ask,
+    at,
+    need,
+    text: () => deepText(need("dialog")),
+    names: () => findAll(app, "hm-schedule-dialog", ".room-name").map(deepText),
+    button: () => need("button.confirm") as HTMLButtonElement,
+    confirm: async () => {
+      need("button.confirm").click();
+      await settled(app);
+    },
+    type: async (name: string) => {
+      const input = need("input.name") as HTMLInputElement;
+      input.value = name;
+      input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      await settled(app);
+    },
+    row: (roomId: string) => deepText(need(`label[data-room="${roomId}"]`)),
+    box: (roomId: string) => need(`label[data-room="${roomId}"] input`) as HTMLInputElement,
+    toggle: async (roomId: string) => {
+      need(`label[data-room="${roomId}"] input`).click();
+      await settled(app);
+    },
+    sent: () => client.apply.mock.calls.length,
+    notice: () => deepText(find(app, ".saved-region")),
+  };
+}
+
+/** Opens the action from its row's menu, as a person does. */
+async function openFromMenu(action: ScheduleAction, id: string, house: ScheduleHouse = {}) {
+  const panel = await mountSchedulePanel({ ...HOUSE, ...house });
+  const { app } = panel;
+  const click = async (...path: readonly string[]): Promise<void> => {
+    const target = find(app, ...path);
+    target.focus();
+    target.click();
+    await settled(app);
+  };
+  const options = `.schedule[data-id="${id}"] button.options`;
+  await click("hm-schedules", options);
+  await click("hm-schedules", `.menu button[data-action="${action}"]`);
+  return {
+    ...panel,
+    options: () => maybe(app, "hm-schedules", options),
+    confirm: () => click("hm-schedule-dialog", "button.confirm"),
+    active: () => deepActive(document),
+  };
+}
+
+const entries = (config: Readonly<Record<string, unknown>>) =>
+  config.rooms as Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+
+describe("hm-schedule-dialog", () => {
+  describe("new", () => {
+    describe('With the name "Guests"', () => {
+      it("saves it with id guests and opens its page", async () => {
+        const { app, type, confirm, saved, hash, at, notice, arrive } = await open(
+          "new",
+          undefined,
+        );
+        await type(" Guests ");
+        await confirm();
+        expect(saved("guests")).toEqual({
+          id: "guests",
+          name: "Guests",
+          week: [
+            {
+              days: "all",
+              temperature: { "00:00": "eco", "07:00": "comfort", "22:00": "eco" },
+            },
+          ],
+        });
+        expect(hash.get()).toBe("#/schedules/guests");
+        expect(at("dialog")).toBeUndefined();
+        expect(notice()).toBe("Saved · new schedule “Guests”");
+        // No state holds it yet.
+        expect(maybe(app, ".not-found")).toBeUndefined();
+        expect(deepText(find(app, "hm-schedule-page", "h2"))).toBe("Guests");
+        expect(deepActive(document)).toBe(find(app, "hm-schedule-page", "h2"));
+        await arrive();
+        expect(deepText(find(app, "hm-schedule-page", "h2"))).toBe("Guests");
+        expect(deepActive(document)).toBe(find(app, "hm-schedule-page", "h2"));
+      });
+
+      it("leaves the default schedule and every room as they are", async () => {
+        const { type, confirm, config } = await open("new", undefined);
+        const { rooms } = config();
+        await type("Guests");
+        await confirm();
+        expect(config().rooms).toEqual(rooms);
+        expect(config().default_schedule).toBe("home");
+      });
+    });
+
+    describe("With the browser's event of the new address still to come", () => {
+      it("opens its page at once and gives it the focus", async () => {
+        const { app, type, confirm } = await open("new", undefined, { silentHash: true });
+        await type("Guests");
+        await confirm();
+        expect(deepActive(document)).toBe(find(app, "hm-schedule-page", "h2"));
+      });
+    });
+
+    describe("With news of something else before a state holds it", () => {
+      it("does not read the config again each time", async () => {
+        const { type, confirm, status, client } = await open("new", undefined);
+        await type("Guests");
+        await confirm();
+        const reads = client.config.mock.calls.length;
+        await status("lost");
+        await status("live");
+        expect(client.config).toHaveBeenCalledTimes(reads);
+      });
+    });
+
+    describe("With an older state after it is saved", () => {
+      it("keeps its page open", async () => {
+        const { app, type, confirm, push, client } = await open("new", undefined);
+        const before = await client.state();
+        if (!before.ok) throw new Error("the state is read");
+        await type("Guests");
+        await confirm();
+        await push({ ...before.value });
+        expect(maybe(app, ".not-found")).toBeUndefined();
+        expect(maybe(app, "hm-schedule-page")).toBeDefined();
+      });
+    });
+
+    describe("With it deleted elsewhere before a state holds it", () => {
+      it("says that there is no such schedule", async () => {
+        const { app, type, confirm, elsewhere, arrive } = await open("new", undefined);
+        await type("Guests");
+        await confirm();
+        elsewhere(HOME, WORK, OLD);
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toContain("guests");
+      });
+    });
+
+    describe("With a name another schedule has in other letter case", () => {
+      it("says so and does not save", async () => {
+        const { type, confirm, need, at, sent } = await open("new", undefined);
+        await type("wORK");
+        // It may be half typed ("Workshop"), so it is not called wrong yet.
+        expect(at(".field-error")).toBeUndefined();
+        await confirm();
+        expect(deepText(need(".field-error"))).toBe("Another schedule is named “Work”.");
+        expect(sent()).toBe(0);
+        await type("Workshop");
+        expect(at(".field-error")).toBeUndefined();
+      });
+    });
+
+    describe("With a name of more than 64 characters", () => {
+      it("says so and does not save", async () => {
+        const { type, confirm, need, sent } = await open("new", undefined);
+        await type("é".repeat(65));
+        await confirm();
+        expect(deepText(need(".field-error"))).toBe(en["panel.schedule_dialog.name_invalid"]);
+        expect(sent()).toBe(0);
+      });
+    });
+
+    describe("With no name", () => {
+      it("cannot be saved", async () => {
+        const { type, button } = await open("new", undefined);
+        expect(button().disabled).toBe(true);
+        await type("  ");
+        expect(button().disabled).toBe(true);
+      });
+    });
+
+    describe("With no schedule in the config (Review Focus 4)", () => {
+      const first: ScheduleHouse = { schedules: [], config: {} };
+      it("says that every room will follow it, and saves it as the default", async () => {
+        const { type, confirm, text, names, config } = await open("new", undefined, first);
+        expect(text()).toContain(en["panel.schedule_dialog.first"]);
+        expect(names()).toEqual(["Attic", "Bath", "Cellar"]);
+        await type("Everyday");
+        await confirm();
+        expect(config().default_schedule).toBe("everyday");
+      });
+
+      describe("With another schedule made the default elsewhere before the confirmation", () => {
+        it("saves nothing and no longer says that the rooms will follow it", async () => {
+          const { type, confirm, text, changeElsewhere, config, at } = await open(
+            "new",
+            undefined,
+            first,
+          );
+          await type("Everyday");
+          changeElsewhere({ schedules: [HOME], default_schedule: "home" });
+          await confirm();
+          expect(config().schedules).toEqual([HOME]);
+          expect(at(".changed-elsewhere")).toBeDefined();
+          expect(text()).not.toContain(en["panel.schedule_dialog.first"]);
+          await confirm();
+          expect(config().default_schedule).toBe("home");
+          expect(config().schedules).toHaveLength(2);
+        });
+      });
+    });
+
+    describe("With 64 schedules", () => {
+      it("says that no more can be added", async () => {
+        const schedules = Array.from({ length: 64 }, (_, i) =>
+          i === 0 ? HOME : schedule(`s${String(i)}`, `S${String(i)}`),
+        );
+        const { text, at } = await open("new", undefined, { schedules });
+        expect(text()).toContain(en["panel.schedule_dialog.full"]);
+        expect(at("button.confirm")).toBeUndefined();
+        expect(at("input.name")).toBeUndefined();
+      });
+    });
+
+    describe("With the same name saved elsewhere before the confirmation", () => {
+      it("does not save, and says that the name is taken", async () => {
+        const { type, confirm, need, elsewhere, config } = await open("new", undefined);
+        await type("Guests");
+        elsewhere(HOME, WORK, OLD, schedule("guests", "Guests"));
+        await confirm();
+        await confirm();
+        expect(config().schedules).toHaveLength(4);
+        expect(deepText(need(".field-error"))).toContain("Guests");
+      });
+    });
+
+    describe("With Enter in the name", () => {
+      it("saves it", async () => {
+        const { app, type, need, saved } = await open("new", undefined);
+        await type("Guests");
+        need("input.name").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        await settled(app);
+        expect(saved("guests")).toBeDefined();
+      });
+    });
+  });
+
+  describe("duplicate", () => {
+    it("copies the weeks and settings under a new id and name, with no room", async () => {
+      const full: RawSchedule = {
+        ...WORK,
+        seasons: { summer: "default" },
+        house_modes: { away: 16.5 },
+        child_lock: "always",
+      };
+      const { type, confirm, saved, config, hash, notice } = await open("duplicate", "work", {
+        schedules: [HOME, full, OLD],
+      });
+      const { rooms } = config();
+      await type("Work 2");
+      await confirm();
+      expect(saved("work2")).toEqual({ ...full, id: "work2", name: "Work 2" });
+      expect(saved("work")).toEqual(full);
+      expect(config().rooms).toEqual(rooms);
+      expect(hash.get()).toBe("#/schedules");
+      expect(notice()).toBe("Saved · copy “Work 2”");
+    });
+  });
+
+  describe("rename", () => {
+    it("changes the name and keeps the id", async () => {
+      const { type, confirm, saved, need, button, config } = await open("rename", "work");
+      expect((need("input.name") as HTMLInputElement).value).toBe("Work");
+      expect(button().disabled).toBe(true);
+      const { rooms } = config();
+      await type("Office");
+      await confirm();
+      expect(saved("work")).toEqual({ ...WORK, name: "Office" });
+      expect(config().rooms).toEqual(rooms);
+    });
+
+    describe("With only the letter case changed", () => {
+      it("saves it", async () => {
+        const { type, confirm, saved } = await open("rename", "work");
+        await type("WORK");
+        await confirm();
+        expect(saved("work")?.name).toBe("WORK");
+      });
+    });
+
+    describe("With it renamed elsewhere before the confirmation", () => {
+      it("saves nothing, shows the new name, keeps the typed one and asks again", async () => {
+        const { type, confirm, saved, elsewhere, need, text } = await open("rename", "work");
+        await type("Office");
+        elsewhere(HOME, schedule("work", "Study"), OLD);
+        await confirm();
+        expect(saved("work")?.name).toBe("Study");
+        expect(text()).toContain("Rename “Study”");
+        expect((need("input.name") as HTMLInputElement).value).toBe("Office");
+        expect(deepActive(document)).toBe(need(".changed-elsewhere"));
+        await confirm();
+        expect(saved("work")?.name).toBe("Office");
+      });
+    });
+
+    describe("With another part of the config changed elsewhere", () => {
+      it("applies it over and keeps the other change", async () => {
+        const { type, confirm, saved, changeElsewhere, config } = await open("rename", "work");
+        await type("Office");
+        changeElsewhere({ presets: { comfort: 21 } });
+        await confirm();
+        expect(saved("work")?.name).toBe("Office");
+        expect(config().presets).toEqual({ comfort: 21 });
+      });
+    });
+  });
+
+  describe("assign", () => {
+    describe("With a room checked and another unchecked", () => {
+      it("saves both in one apply", async () => {
+        const { toggle, confirm, config, sent, button } = await open("assign", "work");
+        expect(button().disabled).toBe(true);
+        await toggle("cellar");
+        await toggle("bath");
+        await confirm();
+        expect(sent()).toBe(1);
+        expect(config().rooms).toEqual({
+          attic: { heat_request: "count" },
+          bath: { heat_request: "ignore" },
+          cellar: { schedule: "work" },
+        });
+      });
+    });
+
+    describe("With a room checked and unchecked again", () => {
+      it("has nothing to save", async () => {
+        const { toggle, button } = await open("assign", "work");
+        await toggle("cellar");
+        expect(button().disabled).toBe(false);
+        await toggle("cellar");
+        expect(button().disabled).toBe(true);
+      });
+    });
+
+    describe("With a room that follows the default, on the default schedule", () => {
+      it("shows it checked and locked, and says where to change it", async () => {
+        const { box, text } = await open("assign", "home");
+        expect(box("attic").checked).toBe(true);
+        expect(box("attic").disabled).toBe(true);
+        expect(box("bath").checked).toBe(false);
+        expect(box("bath").disabled).toBe(false);
+        expect(text()).toContain(en["panel.schedule_dialog.locked"]);
+      });
+    });
+
+    describe("With a room that has its own key for the default schedule", () => {
+      it("shows it checked and locked too", async () => {
+        const { box } = await open("assign", "home", {
+          config: { default_schedule: "home", rooms: { bath: { schedule: "home" } } },
+        });
+        expect(box("bath").checked).toBe(true);
+        expect(box("bath").disabled).toBe(true);
+      });
+    });
+
+    describe("With a room on this schedule, not the default", () => {
+      it("names the default schedule as where unchecking moves it", async () => {
+        const { row, toggle, text } = await open("assign", "work");
+        expect(row("bath")).toContain("Now on “Work”");
+        expect(row("bath")).toContain("“Home”");
+        await toggle("bath");
+        expect(row("bath")).toContain("Moves from “Work” to “Home”");
+        expect(text()).not.toContain(en["panel.schedule_dialog.locked"]);
+      });
+    });
+
+    describe("With a room on another schedule", () => {
+      it("names that schedule in its row", async () => {
+        const { row, toggle } = await open("assign", "work");
+        expect(row("cellar")).toContain("Now on “Old”");
+        expect(row("attic")).toContain("Now on “Home”");
+        await toggle("cellar");
+        expect(row("cellar")).toContain("Moves from “Old” to “Work”");
+      });
+    });
+
+    describe("With another room changed elsewhere", () => {
+      it("applies it over and keeps the other change", async () => {
+        const { toggle, confirm, changeElsewhere, config } = await open("assign", "work");
+        await toggle("cellar");
+        changeElsewhere({ rooms: { ...entries(config()), attic: { schedule: "old" } } });
+        await confirm();
+        expect(entries(config()).attic).toEqual({ schedule: "old" });
+        expect(entries(config()).cellar).toEqual({ schedule: "work" });
+      });
+    });
+
+    describe("With the default schedule changed elsewhere before the confirmation", () => {
+      it("saves nothing, names the new default and asks again", async () => {
+        const { toggle, confirm, changeElsewhere, config, row } = await open("assign", "work");
+        await toggle("bath");
+        changeElsewhere({ default_schedule: "old" });
+        await confirm();
+        expect(entries(config()).bath?.schedule).toBe("work");
+        expect(row("bath")).toContain("Moves from “Work” to “Old”");
+        await confirm();
+        expect(entries(config()).bath?.schedule).toBeUndefined();
+      });
+
+      it("locks an unchecked room when this schedule is the new default", async () => {
+        const { toggle, confirm, changeElsewhere, box, button } = await open("assign", "work");
+        await toggle("bath");
+        changeElsewhere({ default_schedule: "work" });
+        await confirm();
+        expect(box("bath").checked).toBe(true);
+        expect(box("bath").disabled).toBe(true);
+        expect(button().disabled).toBe(true);
+      });
+    });
+  });
+
+  describe("default", () => {
+    const two: ScheduleHouse = {
+      config: { default_schedule: "home", rooms: { cellar: { schedule: "old" } } },
+    };
+
+    describe("With two rooms that follow the default", () => {
+      it("names them as moving to this schedule before saving", async () => {
+        const { names, text, confirm, config } = await open("default", "work", two);
+        expect(names()).toEqual(["Attic", "Bath"]);
+        expect(text()).toContain("move from “Home” to “Work”");
+        const { rooms } = config();
+        await confirm();
+        expect(config().default_schedule).toBe("work");
+        expect(config().rooms).toEqual(rooms);
+      });
+    });
+
+    describe("With a third room put on the default elsewhere before the confirmation", () => {
+      it("saves nothing, names all three and asks again", async () => {
+        const { names, confirm, changeElsewhere, config, at } = await open("default", "work", two);
+        changeElsewhere({ rooms: {} });
+        await confirm();
+        expect(config().default_schedule).toBe("home");
+        expect(names()).toEqual(["Attic", "Bath", "Cellar"]);
+        expect(at(".changed-elsewhere")).toBeDefined();
+        await confirm();
+        expect(config().default_schedule).toBe("work");
+      });
+
+      it("does not take the second click of a double click for the new answer", async () => {
+        const { app, need, changeElsewhere, config } = await open("default", "work", two);
+        changeElsewhere({ rooms: {} });
+        for (const detail of [1, 2]) {
+          need("button.confirm").dispatchEvent(new MouseEvent("click", { detail }));
+          await settled(app);
+        }
+        expect(config().default_schedule).toBe("home");
+      });
+    });
+
+    describe("With the schedule renamed elsewhere before the confirmation", () => {
+      it("saves nothing, shows the new name and asks again", async () => {
+        const { confirm, elsewhere, config, text } = await open("default", "work", two);
+        elsewhere(HOME, schedule("work", "Study"), OLD);
+        await confirm();
+        expect(config().default_schedule).toBe("home");
+        expect(text()).toContain("move from “Home” to “Study”");
+      });
+    });
+
+    describe("With no room that follows the default", () => {
+      it("says that no room moves", async () => {
+        const { names, text } = await open("default", "work", {
+          state: { rooms: [room("cellar", "Cellar")] },
+        });
+        expect(names()).toEqual([]);
+        expect(text()).toContain(en["panel.schedule_dialog.none_move"]);
+      });
+    });
+
+    describe("With it made the default elsewhere before the confirmation", () => {
+      it("says that it is the default and does not offer it", async () => {
+        const { confirm, changeElsewhere, text, at } = await open("default", "work", two);
+        changeElsewhere({ default_schedule: "work" });
+        await confirm();
+        expect(text()).toContain(en["panel.schedules.is_default"]);
+        expect(at("button.confirm")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("delete", () => {
+    const unused: ScheduleHouse = { config: { default_schedule: "home", rooms: {} } };
+
+    describe("With an unused schedule", () => {
+      it("removes it after the confirmation", async () => {
+        const { confirm, saved, config, notice, text } = await open("delete", "old", unused);
+        expect(text()).toContain("Delete “Old”");
+        expect(saved("old")).toBeDefined();
+        await confirm();
+        expect(config().schedules).toEqual([HOME, WORK]);
+        expect(notice()).toBe("Saved · schedule “Old” deleted");
+      });
+    });
+
+    describe("With an unused room entry that still names it", () => {
+      it("names the entry and does not offer Delete", async () => {
+        const { text, at } = await open("delete", "old", {
+          config: { default_schedule: "home", rooms: { pantry: { schedule: "old" } } },
+        });
+        expect(text()).toContain(en["panel.schedule_dialog.used_by_entries"]);
+        expect(text()).toContain("pantry");
+        expect(at("button.confirm")).toBeUndefined();
+      });
+    });
+
+    describe("With a room that still uses it in the config", () => {
+      it("names the room and does not offer Delete", async () => {
+        const { names, text, at } = await open("delete", "old");
+        expect(text()).toContain(en["panel.schedule_dialog.used_by_rooms"]);
+        expect(names()).toEqual(["Cellar"]);
+        expect(at("button.confirm")).toBeUndefined();
+      });
+    });
+
+    describe.each([
+      ["a room put on it", { rooms: { cellar: { schedule: "old" } } }, "Cellar"],
+      ["an unused entry put on it", { rooms: { pantry: { schedule: "old" } } }, "pantry"],
+      ["it made the default", { default_schedule: "old" }, en["panel.schedules.is_default"]],
+    ])("With %s elsewhere before the confirmation", (_what, parts, why) => {
+      it("deletes nothing, says why and does not offer Delete", async () => {
+        const { confirm, changeElsewhere, saved, text, at, sent } = await open(
+          "delete",
+          "old",
+          unused,
+        );
+        changeElsewhere(parts);
+        await confirm();
+        expect(saved("old")).toBeDefined();
+        expect(sent()).toBe(1);
+        expect(text()).toContain(why);
+        expect(at("button.confirm")).toBeUndefined();
+      });
+    });
+
+    describe("With it renamed elsewhere before the confirmation", () => {
+      it("deletes nothing, shows the new name and asks again", async () => {
+        const { confirm, elsewhere, saved, text } = await open("delete", "old", unused);
+        elsewhere(HOME, WORK, schedule("old", "Guests"));
+        await confirm();
+        expect(saved("old")).toBeDefined();
+        expect(text()).toContain("Delete “Guests”");
+        await confirm();
+        expect(saved("old")).toBeUndefined();
+      });
+    });
+
+    describe("With it deleted elsewhere before the confirmation", () => {
+      it("says so", async () => {
+        const { confirm, elsewhere, text, at } = await open("delete", "old", unused);
+        elsewhere(HOME, WORK);
+        await confirm();
+        expect(text()).toContain(en["panel.schedule.gone"]);
+        expect(at("button.confirm")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("a refusal", () => {
+    it("keeps the dialog open with the reason", async () => {
+      const { app, client, confirm, need, at, toggle, box } = await open("assign", "work");
+      await toggle("cellar");
+      client.apply.mockResolvedValueOnce(
+        fail("config_invalid", {
+          issues: [{ path: "rooms.cellar.schedule", code: "schedule_unknown", message: "no" }],
+        }),
+      );
+      await confirm();
+      const reason = deepText(need(".error"));
+      expect(reason).toContain(en["error.config_invalid"]);
+      expect(reason).toContain("rooms.cellar.schedule: schedule_unknown — no");
+      expect(box("cellar").checked).toBe(true);
+      expect(maybe(app, ".toast")).toBeUndefined();
+      await confirm();
+      expect(at("dialog")).toBeUndefined();
+    });
+
+    it("of the name shows beside it until it is typed anew", async () => {
+      const { client, confirm, need, at, type } = await open("rename", "work");
+      await type("Office");
+      client.apply.mockResolvedValueOnce(
+        fail("config_invalid", {
+          issues: [{ path: "schedules[1].name", code: "name_duplicate", message: "taken" }],
+        }),
+      );
+      await confirm();
+      expect(deepText(need(".field-error"))).toBe("name_duplicate — taken");
+      expect(at(".error")).toBeUndefined();
+      await type("Offices");
+      expect(at(".field-error")).toBeUndefined();
+      expect(at(".error")).toBeUndefined();
+    });
+
+    it("is not shown when the dialog opens again", async () => {
+      const { app, client, confirm, at, toggle, ask, need } = await open("assign", "work");
+      await toggle("cellar");
+      client.apply.mockResolvedValueOnce(fail("network"));
+      await confirm();
+      need("button.close").click();
+      await settled(app);
+      await ask();
+      expect(at("dialog")).toBeDefined();
+      expect(at(".error")).toBeUndefined();
+    });
+  });
+
+  describe("reading the config", () => {
+    describe("With an answer not here yet", () => {
+      it("offers nothing", async () => {
+        let answer: (result: Awaited<ReturnType<ApiClient["config"]>>) => void = () => undefined;
+        const panel = await open("delete", "old");
+        panel.need("button.close").click();
+        await settled(panel.app);
+        panel.client.config.mockReturnValueOnce(
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+        );
+        await panel.ask();
+        expect(panel.at("dialog")).toBeDefined();
+        expect(panel.at("button.confirm")).toBeUndefined();
+        answer(fail("network"));
+        await settled(panel.app);
+        expect(deepText(panel.need(".error"))).toBe(en["error.network"]);
+        expect(panel.at("button.confirm")).toBeUndefined();
+      });
+    });
+
+    describe("With the answer to an earlier opening coming late", () => {
+      it("is not shown in the one that is open", async () => {
+        let late: (result: Awaited<ReturnType<ApiClient["config"]>>) => void = () => undefined;
+        const { app, client, ask, need, type } = await open("rename", "work");
+        const answer = await client.config();
+        client.config.mockReturnValueOnce(
+          new Promise((resolve) => {
+            late = resolve;
+          }),
+        );
+        need("button.close").click();
+        await settled(app);
+        await ask();
+        need("button.close").click();
+        await settled(app);
+        await ask();
+        await type("Office");
+        late(answer);
+        await settled(app);
+        expect((need("input.name") as HTMLInputElement).value).toBe("Office");
+      });
+    });
+  });
+
+  describe("in flight", () => {
+    it("sends once for two presses at once", async () => {
+      const { app, toggle, need, sent } = await open("assign", "work");
+      await toggle("cellar");
+      const button = need("button.confirm");
+      button.click();
+      button.click();
+      await settled(app);
+      expect(sent()).toBe(1);
+    });
+
+    it("is not closed and sends nothing more", async () => {
+      let answer: (result: Result<ReturnType<typeof planView>>) => void = () => undefined;
+      const { app, client, toggle, confirm, at, need, button, box, sent } = await open(
+        "assign",
+        "work",
+      );
+      await toggle("cellar");
+      client.apply.mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      );
+      await confirm();
+      expect(button().disabled).toBe(true);
+      expect(box("bath").disabled).toBe(true);
+      need("dialog").dispatchEvent(new Event("cancel", { cancelable: true }));
+      emit(app, "hm-close-dialog", {});
+      await confirm();
+      expect(at("dialog")).toBeDefined();
+      expect(sent()).toBe(1);
+      answer(ok(planView({ revision: 4 })));
+      await settled(app);
+      expect(at("dialog")).toBeUndefined();
+    });
+  });
+
+  describe("the focus after a change", () => {
+    describe.each([
+      ["rename", "work"],
+      ["default", "work"],
+    ] as const)("%s", (action, id) => {
+      it("goes back to the row's menu button", async () => {
+        const { app, confirm, options, active, arrive } = await openFromMenu(action, id);
+        if (action === "rename") {
+          const input = find(app, "hm-schedule-dialog", "input.name") as HTMLInputElement;
+          input.value = "Office";
+          input.dispatchEvent(new Event("input"));
+          await settled(app);
+        }
+        await confirm();
+        expect(maybe(app, "hm-schedule-dialog", "dialog")).toBeUndefined();
+        expect(active()).toBe(options());
+        await arrive();
+        expect(active()).toBe(options());
+      });
+    });
+
+    describe("delete", () => {
+      it("goes to the list's heading once the row is gone", async () => {
+        const { app, confirm, active, arrive, options } = await openFromMenu("delete", "old", {
+          config: { default_schedule: "home", rooms: {} },
+        });
+        await confirm();
+        expect(active()).toBeDefined();
+        await arrive();
+        expect(options()).toBeUndefined();
+        expect(active()).toBe(find(app, "hm-schedules", "h2"));
+      });
+    });
+  });
+});

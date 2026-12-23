@@ -11,8 +11,10 @@ import {
   defaultEdit,
   deleteEdit,
   duplicateEdit,
+  entriesOn,
   placeScheduleRefusal,
   renameEdit,
+  roomSchedule,
   scheduleEdit,
   scheduleFields,
 } from "./schedule-edit.ts";
@@ -327,6 +329,22 @@ describe("schedule-edit", () => {
       const edit = deleteEdit("work");
       expect(edit.paths).toEqual([["schedules", "work", "id"]]);
       expect(edit.change(config())).toEqual(config({}, { schedules: [schedule("home")] }));
+    });
+  });
+
+  describe("roomSchedule", () => {
+    it("gives the room's own schedule, and the default for a room without one", () => {
+      expect(roomSchedule(config(), "hall")).toBe("work");
+      expect(roomSchedule(config(), "cellar")).toBe("home");
+      expect(roomSchedule({}, "cellar")).toBeUndefined();
+    });
+  });
+
+  describe("entriesOn", () => {
+    it("gives the room entries that name the schedule themselves", () => {
+      expect(entriesOn(config(), "home")).toEqual(["attic"]);
+      expect(entriesOn(config(), "old")).toEqual([]);
+      expect(entriesOn({}, "home")).toEqual([]);
     });
   });
 

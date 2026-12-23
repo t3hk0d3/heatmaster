@@ -34,6 +34,20 @@ export function scheduleIn(config: RawDocument, id: string): RawSchedule | undef
   return listOf(config.schedules).find((item) => item.id === id) as RawSchedule | undefined;
 }
 
+/** The schedule the room is on: its entry's own, else the default. */
+export function roomSchedule(config: RawDocument, roomId: string): string | undefined {
+  const entry = isRecord(config.rooms) ? config.rooms[roomId] : undefined;
+  const id = (isRecord(entry) ? entry.schedule : undefined) ?? config.default_schedule;
+  return typeof id === "string" ? id : undefined;
+}
+
+/** The ids of the room entries that name the schedule themselves, areas that are no room too. */
+export function entriesOn(config: RawDocument, id: string): readonly string[] {
+  return Object.entries(isRecord(config.rooms) ? config.rooms : {})
+    .filter(([, entry]) => isRecord(entry) && entry.schedule === id)
+    .map(([roomId]) => roomId);
+}
+
 function rawSeason(season: Season, { kind, week }: SeasonForm): unknown {
   if (kind !== "week") return kind === seasonDefault(season) ? undefined : kind;
   if (week === undefined) throw new Error("a season with its own week holds that week");

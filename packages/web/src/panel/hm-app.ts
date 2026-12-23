@@ -1,4 +1,4 @@
-import type { ApiError, StateView } from "@heatmaster/core";
+import type { ApiError, ScheduleView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
@@ -15,10 +15,12 @@ import "./hm-house-notice.ts";
 import "./hm-quick-change.ts";
 import "./hm-room-page.ts";
 import "./hm-rooms.ts";
+import "./hm-schedule-dialog.ts";
 import "./hm-schedule-page.ts";
 import "./hm-schedules.ts";
 import "./hm-status-strip.ts";
 import { emit } from "./panel-events.ts";
+import type { ScheduleAction } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
 import { savedText } from "./saved-text.ts";
@@ -48,9 +50,11 @@ const NOT_STARTED: Result<never> = { ok: false, status: 0, error: NOT_STARTED_ER
 
 export type PanelDeps = AppDeps & Readonly<{ hash: HashPort; nowMs(): number }>;
 
-/** The open Add room or Add valve dialog. */
+/** The open dialog: Add room, Add valve or an action of the schedule list. */
 export type OpenDialog =
-  Readonly<{ kind: "add_room" }> | Readonly<{ kind: "add_valve"; roomId: string }>;
+  | Readonly<{ kind: "add_room" }>
+  | Readonly<{ kind: "add_valve"; roomId: string }>
+  | Readonly<{ kind: "schedule_action"; action: ScheduleAction; scheduleId: string | undefined }>;
 
 /** How long the saved notice stays. */
 const SAVED_MS = 6000;
@@ -71,7 +75,7 @@ export type PanelHost = Readonly<{
  * last action error. It is the one element that turns the other elements' `hm-<verb>` events into
  * store actions. It renders the routed page: the Rooms tab (`hm-rooms`), a room's page
  * (`hm-room-page`), the Schedules tab (`hm-schedules`) or a schedule's page (`hm-schedule-page`).
- * It also holds which room's quick change is open, and which of Add room and Add valve is, and
+ * It also holds which room's quick change is open, which dialog (`OpenDialog`) is, and
  * whether the house mode panel is, with whether their calls are in flight, and closes each when its
  * call succeeds. Every action the server accepts shows the saved notice.
  */
@@ -192,6 +196,10 @@ export class HmApp extends LitElement {
   declare dropped: boolean;
   /** The height of the open page's form bar; the messages stand above it. */
   declare barHeight: number | undefined;
+  /** A schedule made here that no state may hold yet, with the revision it was saved as. */
+  private created: Readonly<{ schedule: ScheduleView; revision: number }> | undefined = undefined;
+  /** The last state `withCreated` added it to, and the result. */
+  private filled: Readonly<{ from: StateView; state: StateView }> | undefined = undefined;
   /** The address of the shown route. */
   private address = "";
   /** The saved notice shown now; a new object for each action. */
@@ -301,18 +309,23 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-save-config", (event) => {
       const { key, base, edit, done } = event.detail;
+      const inDialog = key === "schedule_action";
+      if (inDialog && this.dialogBusy) return;
+      if (inDialog) this.dialogBusy = true;
       const store = this.panel?.store;
       const outcome: Promise<EditOutcome> =
         store === undefined
           ? Promise.resolve({ kind: "refused", error: NOT_STARTED_ERROR, config: undefined })
           : store.saveConfig(key, base, edit);
       void outcome.then((answer) => {
+        if (inDialog) this.dialogBusy = false;
         done(answer);
         const roomId = setupRoomId(key);
         const scheduleId = savedScheduleId(key);
         if (answer.kind !== "saved") this.clearSaved();
         else if (roomId !== undefined) this.announce({ kind: "room_setup", roomId });
         else if (scheduleId !== undefined) this.announce({ kind: "schedule", scheduleId });
+        if (inDialog) this.closeOrphans();
       });
     });
     this.addEventListener("hm-draft-changed", (event) => {
@@ -339,6 +352,16 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-open-add-valve", (event) => {
       this.openDialog({ kind: "add_valve", roomId: event.detail.roomId });
+    });
+    this.addEventListener("hm-schedule-action", (event) => {
+      this.openDialog({ kind: "schedule_action", ...event.detail });
+    });
+    this.addEventListener("hm-schedule-done", (event) => {
+      const { action, schedule, revision } = event.detail;
+      this.dialog = undefined;
+      this.announce({ kind: "schedule_action", action, name: schedule.name });
+      // Who went elsewhere meanwhile stays there.
+      if (action === "new" && this.route.tab === "schedules") this.openCreated(schedule, revision);
     });
     this.addEventListener("hm-close-dialog", () => {
       if (!this.dialogBusy) this.dialog = undefined;
@@ -392,20 +415,54 @@ export class HmApp extends LitElement {
   }
 
   /**
-   * Closes the quick change and Add valve once the state no longer holds their room: kept, they
-   * would open by themselves when it returns. One with a call in flight waits for the answer.
+   * Closes the quick change, Add valve and a schedule's dialog once the state no longer holds their
+   * room or schedule: kept, they would open by themselves when it returns. One with a call in flight
+   * waits for the answer.
    */
   private closeOrphans(): void {
-    const rooms = this.panel?.store.snapshot.state?.rooms;
-    if (rooms === undefined) return;
+    const state = this.snapshot?.state;
+    if (state === undefined) return;
+    const { rooms, schedules } = state;
     const gone = (roomId: string): boolean => !rooms.some((room) => room.roomId === roomId);
     if (this.quickChange !== undefined && !this.quickChangeBusy && gone(this.quickChange)) {
       this.quickChange = undefined;
     }
     const { dialog } = this;
-    if (dialog?.kind === "add_valve" && !this.dialogBusy && gone(dialog.roomId)) {
-      this.dialog = undefined;
+    if (dialog === undefined || this.dialogBusy) return;
+    if (dialog.kind === "add_valve" && gone(dialog.roomId)) this.dialog = undefined;
+    if (dialog.kind !== "schedule_action" || dialog.scheduleId === undefined) return;
+    if (!schedules.some(({ id }) => id === dialog.scheduleId)) this.dialog = undefined;
+  }
+
+  /** Opens the page of a schedule just made; the state that holds it may come later. */
+  private openCreated(schedule: ScheduleView, revision: number): void {
+    const panel = this.panel;
+    if (panel === undefined) return;
+    this.created = { schedule, revision };
+    this.follow(panel.store.snapshot);
+    panel.hash.set(routeHash({ tab: "schedule", scheduleId: schedule.id }));
+    // At once, not with the browser's event: the dialog closes now and gives the focus to the page.
+    this.readHash(panel);
+  }
+
+  /**
+   * The snapshot with the schedule made here, until a state of its revision or a later one comes.
+   * One state gives one result, so that nobody takes a repeated one for news.
+   */
+  private withCreated(snapshot: PanelSnapshot): PanelSnapshot {
+    const { state } = snapshot;
+    const { created } = this;
+    if (created === undefined || state === undefined) return snapshot;
+    if (state.revision >= created.revision) {
+      this.created = undefined;
+      this.filled = undefined;
+      return snapshot;
     }
+    if (this.filled?.from !== state) {
+      const schedules = [...state.schedules, created.schedule];
+      this.filled = { from: state, state: { ...state, schedules } };
+    }
+    return { ...snapshot, state: this.filled.state };
   }
 
   /** Whether the state no longer holds the room or schedule of the open page. */
@@ -420,7 +477,8 @@ export class HmApp extends LitElement {
    * Takes the store's snapshot. When the open page's room or schedule is no longer in the state, the
    * page goes and its draft with it, which nobody was asked about: the note then says so.
    */
-  private follow(snapshot: PanelSnapshot): void {
+  private follow(latest: PanelSnapshot): void {
+    const snapshot = this.withCreated(latest);
     const wasGone = this.routeGone(this.snapshot?.state);
     this.snapshot = snapshot;
     const gone = this.routeGone(snapshot.state);
@@ -499,31 +557,7 @@ export class HmApp extends LitElement {
       this.follow(panel.store.snapshot);
     };
     const readHash = (): void => {
-      const address = panel.hash.get();
-      const route = parseRoute(address);
-      const leaves = routeHash(route) !== routeHash(this.route);
-      if (this.drafted && leaves) {
-        const t = translator(panel.store.snapshot.language);
-        const question =
-          this.route.tab === "schedule"
-            ? "panel.schedule.leave_question"
-            : "panel.setup.leave_question";
-        if (!panel.confirm(t(question))) {
-          // The address has changed already: put back the one of the page that stays.
-          panel.hash.set(this.address);
-          return;
-        }
-        this.drafted = false;
-      }
-      if (leaves) {
-        this.closeOverlays();
-        this.dropped = false;
-        this.barHeight = undefined;
-      }
-      this.address = address;
-      this.route = route;
-      // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
-      if (this.route.tab !== "rooms") this.houseOpen = false;
+      this.readHash(panel);
     };
     follow();
     readHash();
@@ -534,6 +568,35 @@ export class HmApp extends LitElement {
       panel.hash.onChange(readHash),
       () => page?.removeEventListener("beforeunload", this.onUnload),
     ];
+  }
+
+  /** Shows the page the address names; one left with a draft asks first. */
+  private readHash(panel: PanelHost): void {
+    const address = panel.hash.get();
+    const route = parseRoute(address);
+    const leaves = routeHash(route) !== routeHash(this.route);
+    if (this.drafted && leaves) {
+      const t = translator(panel.store.snapshot.language);
+      const question =
+        this.route.tab === "schedule"
+          ? "panel.schedule.leave_question"
+          : "panel.setup.leave_question";
+      if (!panel.confirm(t(question))) {
+        // The address has changed already: put back the one of the page that stays.
+        panel.hash.set(this.address);
+        return;
+      }
+      this.drafted = false;
+    }
+    if (leaves) {
+      this.closeOverlays();
+      this.dropped = false;
+      this.barHeight = undefined;
+    }
+    this.address = address;
+    this.route = route;
+    // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
+    if (this.route.tab !== "rooms") this.houseOpen = false;
   }
 
   override disconnectedCallback(): void {
@@ -665,7 +728,7 @@ export class HmApp extends LitElement {
     ></hm-quick-change>`;
   }
 
-  /** Add room and Add valve; each is hidden while it is not the open dialog. */
+  /** Every dialog of `OpenDialog`; each is hidden while it is not the open one. */
   private dialogs(snapshot: PanelSnapshot, state: StateView): TemplateResult {
     const dialog = this.dialog;
     const roomId = dialog?.kind === "add_valve" ? dialog.roomId : undefined;
@@ -686,7 +749,14 @@ export class HmApp extends LitElement {
         .error=${snapshot.errors.get("add_valve")}
         .busy=${this.dialogBusy}
         .language=${snapshot.language}
-      ></hm-add-valve>`;
+      ></hm-add-valve>
+      <hm-schedule-dialog
+        .asked=${dialog?.kind === "schedule_action" ? dialog : undefined}
+        .state=${state}
+        .error=${snapshot.errors.get("schedule_action")}
+        .busy=${this.dialogBusy}
+        .language=${snapshot.language}
+      ></hm-schedule-dialog>`;
   }
 
   private readonly clock = (): number => this.panel?.nowMs() ?? Date.now();

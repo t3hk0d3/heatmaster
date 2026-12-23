@@ -174,6 +174,41 @@ export const en = {
   "panel.schedules.action.delete": "Delete",
   "panel.schedules.is_default": "This is the default schedule",
   "panel.schedules.used_by": "Used by rooms: {n}",
+  "panel.schedule_dialog.title.rename": "Rename “{name}”",
+  "panel.schedule_dialog.title.duplicate": "Copy of “{name}”",
+  "panel.schedule_dialog.title.assign": "Rooms on “{name}”",
+  "panel.schedule_dialog.title.default": "Make “{name}” the default",
+  "panel.schedule_dialog.title.delete": "Delete “{name}”",
+  "panel.schedule_dialog.create": "Create",
+  "panel.schedule_dialog.reading": "Reading the configuration…",
+  "panel.schedule_dialog.name_taken": "Another schedule is named “{name}”.",
+  "panel.schedule_dialog.name_invalid":
+    "A name has at most 64 characters and no control characters.",
+  "panel.schedule_dialog.new_week":
+    "It starts with Eco from 00:00, Comfort from 07:00 and Eco from 22:00 on every day. Its page opens next, to change that.",
+  "panel.schedule_dialog.first":
+    "This is the first schedule, so it becomes the default. Every room will follow it.",
+  "panel.schedule_dialog.full": "Schedules: 64. No more can be added.",
+  "panel.schedule_dialog.copies":
+    "Copies the weeks, house modes and child lock. No room is on the copy.",
+  "panel.schedule_dialog.now": "Now on “{schedule}”",
+  "panel.schedule_dialog.now_unchecked": "Now on “{schedule}” · moves to “{to}” when unchecked",
+  "panel.schedule_dialog.moves": "Moves from “{from}” to “{to}”",
+  "panel.schedule_dialog.locked":
+    "This is the default schedule. To take a room off it, assign another schedule to that room.",
+  "panel.schedule_dialog.no_rooms": "There are no rooms yet.",
+  "panel.schedule_dialog.move":
+    "These rooms follow the default schedule and will move from “{from}” to “{to}”:",
+  "panel.schedule_dialog.others_stay": "Rooms with a schedule of their own stay on it.",
+  "panel.schedule_dialog.none_move": "No room changes its schedule: none follows the default one.",
+  "panel.schedule_dialog.delete_sure":
+    "No room is on it. Its weeks and settings are lost, and this cannot be undone.",
+  "panel.schedule_dialog.used_by_rooms":
+    "It cannot be deleted while these rooms are on it. Assign another schedule to them first:",
+  "panel.schedule_dialog.used_by_entries":
+    "It cannot be deleted while these entries of the configuration name it. Their areas are no rooms now, so change them in the YAML editor first:",
+  "panel.schedule_dialog.changed_elsewhere":
+    "The configuration was changed elsewhere meanwhile, so nothing was saved. This is how it is now: check it and confirm again.",
   "panel.changes_dropped": "Your changes were not saved and are lost.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
@@ -183,6 +218,12 @@ export const en = {
   "panel.saved.resync": "resync of its valves",
   "panel.saved.moved": "{valve} moved to {room}",
   "panel.saved.schedule": "schedule “{name}”",
+  "panel.saved.schedule.new": "new schedule “{name}”",
+  "panel.saved.schedule.rename": "schedule renamed to “{name}”",
+  "panel.saved.schedule.duplicate": "copy “{name}”",
+  "panel.saved.schedule.assign": "rooms of schedule “{name}”",
+  "panel.saved.schedule.default": "“{name}” as the default schedule",
+  "panel.saved.schedule.delete": "schedule “{name}” deleted",
   "panel.saved.vacation_cleared": "No vacation planned",
   "panel.saved.stop": "Writing is stopped for the whole house",
   "panel.saved.release": "Writing is allowed again",

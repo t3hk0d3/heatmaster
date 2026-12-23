@@ -69,6 +69,42 @@ export const ru: Dictionary = {
   "panel.schedules.action.delete": "Удалить",
   "panel.schedules.is_default": "Это расписание по умолчанию",
   "panel.schedules.used_by": "Комнат с этим расписанием: {n}",
+  "panel.schedule_dialog.title.rename": "Переименовать «{name}»",
+  "panel.schedule_dialog.title.duplicate": "Копия расписания «{name}»",
+  "panel.schedule_dialog.title.assign": "Комнаты с расписанием «{name}»",
+  "panel.schedule_dialog.title.default": "Сделать «{name}» расписанием по умолчанию",
+  "panel.schedule_dialog.title.delete": "Удалить «{name}»",
+  "panel.schedule_dialog.create": "Создать",
+  "panel.schedule_dialog.reading": "Чтение конфигурации…",
+  "panel.schedule_dialog.name_taken": "Другое расписание уже называется «{name}».",
+  "panel.schedule_dialog.name_invalid":
+    "В названии не больше 64 символов, без управляющих символов.",
+  "panel.schedule_dialog.new_week":
+    "Сначала каждый день одинаков: с 00:00 «Эко», с 07:00 «Комфорт», с 22:00 «Эко». Затем откроется страница расписания, где это можно изменить.",
+  "panel.schedule_dialog.first":
+    "Это первое расписание, поэтому оно станет расписанием по умолчанию. По нему будут работать все комнаты.",
+  "panel.schedule_dialog.full": "Расписаний: 64. Больше добавить нельзя.",
+  "panel.schedule_dialog.copies":
+    "Копируются недели, режимы дома и защита от детей. Комнат у копии нет.",
+  "panel.schedule_dialog.now": "Сейчас: «{schedule}»",
+  "panel.schedule_dialog.now_unchecked": "Сейчас: «{schedule}» · без отметки перейдёт на «{to}»",
+  "panel.schedule_dialog.moves": "Перейдёт с «{from}» на «{to}»",
+  "panel.schedule_dialog.locked":
+    "Это расписание по умолчанию. Чтобы снять с него комнату, назначьте ей другое расписание.",
+  "panel.schedule_dialog.no_rooms": "Комнат пока нет.",
+  "panel.schedule_dialog.move":
+    "Эти комнаты следуют расписанию по умолчанию и перейдут с «{from}» на «{to}»:",
+  "panel.schedule_dialog.others_stay": "Комнаты со своим расписанием останутся на нём.",
+  "panel.schedule_dialog.none_move":
+    "Ни одна комната не сменит расписание: расписанию по умолчанию не следует ни одна.",
+  "panel.schedule_dialog.delete_sure":
+    "Комнат с этим расписанием нет. Его недели и настройки пропадут, отменить это нельзя.",
+  "panel.schedule_dialog.used_by_rooms":
+    "Его нельзя удалить, пока оно назначено этим комнатам. Сначала назначьте им другое расписание:",
+  "panel.schedule_dialog.used_by_entries":
+    "Его нельзя удалить, пока оно указано в этих записях конфигурации. Их пространства сейчас не комнаты, поэтому сначала измените записи в редакторе YAML:",
+  "panel.schedule_dialog.changed_elsewhere":
+    "Конфигурацию тем временем изменили в другом месте, поэтому ничего не сохранено. Здесь показано, как всё сейчас: проверьте и подтвердите ещё раз.",
   "panel.changes_dropped": "Ваши изменения не сохранены и потеряны.",
   "panel.connection.lost": "Связь потеряна. Значения могут быть устаревшими; переподключение…",
   "panel.saved": "Сохранено · {what}",
@@ -78,6 +114,12 @@ export const ru: Dictionary = {
   "panel.saved.resync": "пересинхронизация клапанов",
   "panel.saved.moved": "{valve} → {room}",
   "panel.saved.schedule": "расписание «{name}»",
+  "panel.saved.schedule.new": "новое расписание «{name}»",
+  "panel.saved.schedule.rename": "новое название расписания: «{name}»",
+  "panel.saved.schedule.duplicate": "копия «{name}»",
+  "panel.saved.schedule.assign": "комнаты с расписанием «{name}»",
+  "panel.saved.schedule.default": "расписание по умолчанию: «{name}»",
+  "panel.saved.schedule.delete": "расписание «{name}» удалено",
   "panel.saved.vacation_cleared": "Отпуск не запланирован",
   "panel.saved.stop": "Запись остановлена для всего дома",
   "panel.saved.release": "Запись снова разрешена",

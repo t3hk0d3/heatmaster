@@ -1,6 +1,7 @@
 import type { MeView, RawSchedule, StateView } from "@heatmaster/core";
 import { vi } from "vitest";
 import type { ApiClient } from "../src/api.ts";
+import type { RawDocument } from "../src/panel/config-form.ts";
 import { scheduleIn } from "../src/panel/schedule-edit.ts";
 import {
   configView,
@@ -26,9 +27,12 @@ export const WORK: RawSchedule = {
 export type ScheduleHouse = Readonly<{
   me?: MeView;
   schedules?: readonly RawSchedule[];
+  /** The config's other parts: `default_schedule`, `rooms`. */
+  config?: RawDocument;
   state?: Partial<StateView>;
   confirm?: PanelOptions["confirm"];
   hash?: string;
+  silentHash?: boolean;
 }>;
 
 /**
@@ -36,18 +40,23 @@ export type ScheduleHouse = Readonly<{
  * and refuses a save made on an older revision. `arrive` sends the state of the config as it is.
  */
 export async function mountSchedulePanel(house: ScheduleHouse = {}) {
-  const held: { revision: number; schedules: readonly RawSchedule[] } = {
+  const held: { revision: number; config: RawDocument } = {
     revision: 3,
-    schedules: house.schedules ?? [WORK],
+    config: { ...house.config, schedules: house.schedules ?? [WORK] },
   };
+  const schedules = (): readonly RawSchedule[] =>
+    (held.config.schedules ?? []) as readonly RawSchedule[];
   const state = (over: Partial<StateView> = {}): StateView =>
     stateView({
       revision: held.revision,
-      schedules: held.schedules.map((document) => ({
+      schedules: schedules().map((document) => ({
         id: document.id,
         name: document.name,
         document,
       })),
+      ...(typeof held.config.default_schedule === "string"
+        ? { defaultScheduleId: held.config.default_schedule }
+        : {}),
       presets: { comfort: 20, eco: 17, frost: 7, boost: 24 },
       season: seasonView({ season: "winter" }),
       rooms: [
@@ -65,18 +74,17 @@ export async function mountSchedulePanel(house: ScheduleHouse = {}) {
     me: house.me ?? { role: "admin" },
     state: state(),
     hash: house.hash ?? "#/schedules/work",
+    silentHash: house.silentHash ?? false,
     ...(house.confirm === undefined ? {} : { confirm: house.confirm }),
     client: {
       config: vi.fn<ApiClient["config"]>(() =>
-        Promise.resolve(
-          ok(configView({ revision: held.revision, config: { schedules: held.schedules } })),
-        ),
+        Promise.resolve(ok(configView({ revision: held.revision, config: held.config }))),
       ),
       apply: vi.fn<ApiClient["apply"]>((request) => {
         if (request.expectedRevision !== held.revision) {
           return Promise.resolve(fail("revision_conflict"));
         }
-        held.schedules = (request.config?.schedules ?? []) as readonly RawSchedule[];
+        held.config = request.config ?? {};
         held.revision += 1;
         return Promise.resolve(ok(planView({ revision: held.revision })));
       }),
@@ -87,10 +95,17 @@ export async function mountSchedulePanel(house: ScheduleHouse = {}) {
     ...panel,
     page: () => find(app, "hm-schedule-page") as HTMLElementTagNameMap["hm-schedule-page"],
     /** The schedule as the server holds it. */
-    saved: (id = "work") => scheduleIn({ schedules: held.schedules }, id),
+    saved: (id = "work") => scheduleIn(held.config, id),
+    /** The config as the server holds it. */
+    config: () => held.config,
     /** Another admin saves these schedules; no state message comes yet. */
-    elsewhere: (...schedules: readonly RawSchedule[]) => {
-      held.schedules = schedules;
+    elsewhere: (...saved: readonly RawSchedule[]) => {
+      held.config = { ...held.config, schedules: saved };
+      held.revision += 1;
+    },
+    /** Another admin saves these parts of the config; no state message comes yet. */
+    changeElsewhere: (parts: RawDocument) => {
+      held.config = { ...held.config, ...parts };
       held.revision += 1;
     },
     arrive: (over: Partial<StateView> = {}) => panel.push(state(over)),

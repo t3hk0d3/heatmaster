@@ -331,6 +331,15 @@ describe("store", () => {
     });
   });
 
+  describe("schedule_action", () => {
+    describe("With a refusal", () => {
+      it("is left out of the toast, as the dialog shows it", () => {
+        const errors = new Map([["schedule_action", apiError("config_invalid")]] as const);
+        expect(lastError(errors)).toBeUndefined();
+      });
+    });
+  });
+
   describe("addRoom", () => {
     describe("With a refusal", () => {
       it("keeps the error under add_room, out of the toast", async () => {
