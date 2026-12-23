@@ -289,6 +289,19 @@ describe("hm-week-plot", () => {
       });
     });
 
+    describe("With the plot's width changed during it", () => {
+      it("reports the place it draws", async () => {
+        const { element, says, moved, press, move, release } = await mount();
+        await press(3, [1020, 50]);
+        await move([1080, 50]);
+        find(element, ".plot").getBoundingClientRect = () =>
+          new DOMRect(0, 0, BOX.width / 2, BOX.height);
+        expect(says(3)).toBe("18:00, 20.5 °C");
+        await release([1080, 50]);
+        expect(moved).toEqual([{ point: 3, minute: 1080, celsius: undefined }]);
+      });
+    });
+
     describe("With a second finger", () => {
       it("follows the first one", async () => {
         const { moved, handle, pointer, press, move, release } = await mount();

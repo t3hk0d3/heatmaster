@@ -334,6 +334,11 @@ describe("week", () => {
         expect(splitDays(WEEK, 0, [])).toBe(WEEK);
       });
     });
+    describe("With a day outside the block", () => {
+      it("returns the week unchanged", () => {
+        expect(splitDays(WEEK, 0, ["fri", "sat"])).toBe(WEEK);
+      });
+    });
   });
 
   describe("copyTo", () => {
@@ -343,6 +348,11 @@ describe("week", () => {
           { days: [...WORKDAYS, "sat"], points: POINTS },
           { days: ["sun"], points: OTHER },
         ]);
+      });
+    });
+    describe("With every day already in the block", () => {
+      it("returns the week unchanged", () => {
+        expect(copyTo(WEEK, 0, ["mon", "fri"])).toBe(WEEK);
       });
     });
   });

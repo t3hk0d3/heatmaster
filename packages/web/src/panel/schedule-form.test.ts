@@ -189,9 +189,11 @@ describe("schedule-form", () => {
       fcTest.prop([anyName, fc.array(anyName, { maxLength: 8 }), fc.nat({ max: 64 })])(
         "gives an id the core accepts: free, not reserved, at most 32 characters",
         (name, others, again) => {
+          // A config may hold either separator, and both count as the same.
+          const held = (id: string, i: number): string => (i % 2 === 0 ? labelId(id) : id);
+          const taken = others.map((other, i) => held(newScheduleId(other, []), i));
           // The same name over and over runs the suffixes past one letter.
-          const taken = others.map((other) => newScheduleId(other, []));
-          for (let i = 0; i < again; i++) taken.push(newScheduleId(name, taken));
+          for (let i = 0; i < again; i++) taken.push(held(newScheduleId(name, taken), i));
           const id = newScheduleId(name, taken);
           expect(accepted(id, taken), id).toBe(true);
         },

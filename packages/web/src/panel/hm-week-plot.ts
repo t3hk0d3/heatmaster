@@ -34,7 +34,7 @@ type Press = Readonly<{
   place: Place;
 }>;
 
-/** A point on its way, with the plot as it was when the drag began. */
+/** A point on its way, with the plot as it was when the drag began, its `size` in pixels. */
 type Drag = Readonly<{
   points: readonly PlotPoint[];
   point: number;
@@ -42,6 +42,7 @@ type Drag = Readonly<{
   to: PlotPoint;
   range: Readonly<{ min: number; max: number }> | undefined;
   scale: Scale;
+  size: Readonly<{ width: number; height: number }>;
 }>;
 
 /** A pointer that moved less, in pixels, was pressed and not moved. */
@@ -354,7 +355,7 @@ export class HmWeekPlot extends LitElement {
     const drag = this.drag ?? this.begin(press.point);
     if (drag === undefined) return;
     const { x, y } = travelled(press, event);
-    const { width, height } = this.box;
+    const { width, height } = drag.size;
     const by = {
       minute: (x / width) * DAY_MINUTES,
       celsius: (-y / height) * (drag.scale.max - drag.scale.min),
@@ -369,7 +370,7 @@ export class HmWeekPlot extends LitElement {
     if (points === undefined || from === undefined || block === undefined) return undefined;
     emit(this, "hm-typing-text", { typing: true });
     const range = moveRange(block, point);
-    return { points, point, from, to: from, range, scale: this.scaleOf(points) };
+    return { points, point, from, to: from, range, scale: this.scaleOf(points), size: this.box };
   }
 
   private readonly onRelease = (event: PointerEvent): void => {

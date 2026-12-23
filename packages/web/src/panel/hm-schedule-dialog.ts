@@ -45,6 +45,10 @@ const CONFIRMS: Readonly<Record<ScheduleAction, TextKey>> = {
   delete: "panel.schedules.action.delete",
 };
 
+/** Whether the save may have reached the server all the same: its answer was lost on the way. */
+const isUnanswered = ({ code }: ApiError): boolean =>
+  code === "network" || code.startsWith("http_5");
+
 /** What a dialog shows, and whether it offers its button. */
 type Body = Readonly<{ content: TemplateResult; offered: boolean }>;
 
@@ -55,7 +59,8 @@ type Body = Readonly<{ content: TemplateResult; offered: boolean }>;
  * It reads the config when it opens and shows and changes only that one: which schedule a room is
  * on never comes from the state, which gives the rooms' names. So no room moves that was not named
  * with where it goes. When something it showed was changed elsewhere, nothing is saved; it then
- * shows the config as it is now and asks again. What each action saves and which rooms move is in
+ * shows the config as it is now and asks again. After a save whose answer was lost, that change may
+ * be the dialog's own, and it says so. What each action saves and which rooms move is in
  * `schedule-action.ts`. A refusal is the store's `schedule_action` error; a saved change is
  * reported with `hm-schedule-done`.
  */
@@ -162,8 +167,13 @@ export class HmScheduleDialog extends LitElement {
   declare told: boolean;
   /** The rooms' boxes the person changed: on this schedule or not. */
   declare picked: ReadonlyMap<string, boolean>;
-  /** The last save found the config changed elsewhere; `again`: something is left to confirm. */
-  declare conflict: Readonly<{ again: boolean }> | undefined;
+  /**
+   * The last save found the config changed; `again`: something is left to confirm, `maybeOwn`: the
+   * change may be that of an earlier save here whose answer was lost.
+   */
+  declare conflict: Readonly<{ again: boolean; maybeOwn: boolean }> | undefined;
+  /** A save since the config was last found changed got no answer. */
+  private unanswered = false;
   /** The id and the document of the last refused save, in which its issues' paths count. */
   private refused: Readonly<{ id: string; config: RawDocument | undefined }> | undefined =
     undefined;
@@ -206,6 +216,7 @@ export class HmScheduleDialog extends LitElement {
     this.picked = new Map();
     this.conflict = undefined;
     this.refused = undefined;
+    this.unanswered = false;
     const { asked } = this;
     if (asked === undefined) return;
     emit(this, "hm-load-config", {
@@ -318,6 +329,7 @@ export class HmScheduleDialog extends LitElement {
   private notSaved(id: string, outcome: Exclude<EditOutcome, { kind: "saved" }>): void {
     this.told = true;
     if (outcome.kind === "refused") {
+      this.unanswered ||= isUnanswered(outcome.error);
       this.refused = { id, config: outcome.config };
       this.config = outcome.base;
       this.requestUpdate();
@@ -328,7 +340,8 @@ export class HmScheduleDialog extends LitElement {
     const again =
       this.planned(current.config) !== undefined &&
       this.nameProblem(current.config, translator(this.language)) === undefined;
-    this.conflict = { again };
+    this.conflict = { again, maybeOwn: this.unanswered };
+    this.unanswered = false;
   }
 
   private readonly onConfirm = (event: MouseEvent): void => {
@@ -565,6 +578,17 @@ export class HmScheduleDialog extends LitElement {
     return (inConfig ?? this.state?.schedules.find((schedule) => schedule.id === id))?.name;
   }
 
+  /** What the last save found; it asks to confirm again only while that can be done. */
+  private conflictNote(blind: boolean, t: Translate): TemplateResult | typeof nothing {
+    const { conflict } = this;
+    if (conflict === undefined) return nothing;
+    const found = conflict.maybeOwn ? "maybe_saved" : "changed_elsewhere";
+    return html`<p class="changed-elsewhere" role="alert" tabindex="-1">
+      ${t(`panel.schedule_dialog.${found}`)}
+      ${conflict.again && !blind ? t("panel.schedule_dialog.check_again") : nothing}
+    </p>`;
+  }
+
   override render(): TemplateResult | typeof nothing {
     const { asked, config, loadError } = this;
     if (asked === undefined) return nothing;
@@ -582,14 +606,7 @@ export class HmScheduleDialog extends LitElement {
             ${t("panel.add.close")}
           </button>
         </div>
-        ${
-          this.conflict === undefined
-            ? nothing
-            : html`<p class="changed-elsewhere" role="alert" tabindex="-1">
-                ${t("panel.schedule_dialog.changed_elsewhere")}
-                ${this.conflict.again ? t("panel.schedule_dialog.check_again") : nothing}
-              </p>`
-        }
+        ${this.conflictNote(blind, t)}
         ${
           config === undefined && loadError === undefined
             ? html`<p class="muted" role="status">${t("panel.schedule_dialog.reading")}</p>`

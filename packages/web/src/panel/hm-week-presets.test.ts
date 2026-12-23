@@ -360,6 +360,15 @@ describe("hm-week-presets", () => {
     });
 
     describe("With an invalid text", () => {
+      it("shows the reason below the button, which so stays under the pointer", async () => {
+        const { element, type } = await mount({ point: 2 });
+        await type("to", "x");
+        const below = find(element, "button.add").compareDocumentPosition(
+          find(element, ".field-error"),
+        );
+        expect(below).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      });
+
       it("clears it and reports that there is none", async () => {
         const { reasons, type, click, element } = await mount({ point: 2 });
         await type("to", "x");

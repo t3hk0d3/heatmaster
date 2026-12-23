@@ -801,6 +801,85 @@ describe("hm-schedule-dialog", () => {
     });
   });
 
+  describe("a save whose answer is lost although it reached the server", () => {
+    const CHANGED = en["panel.schedule_dialog.changed_elsewhere"];
+    const MAYBE = en["panel.schedule_dialog.maybe_saved"];
+
+    /** Presses the button; the server saves, and its answer never comes. */
+    const lose = async (dialog: Awaited<ReturnType<typeof open>>): Promise<void> => {
+      const apply = dialog.client.apply.getMockImplementation();
+      if (apply === undefined) throw new Error("the server applies configs");
+      dialog.client.apply.mockImplementationOnce(async (request) => {
+        await apply(request);
+        return fail("network");
+      });
+      await dialog.confirm();
+      expect(deepText(dialog.need(".error"))).toBe(en["error.network"]);
+    };
+    const told = ({ need }: Awaited<ReturnType<typeof open>>) =>
+      deepText(need(".changed-elsewhere"));
+
+    describe("With the save tried again", () => {
+      it.each([
+        ["new", undefined],
+        ["rename", "work"],
+        ["default", "work"],
+        ["delete", "spare"],
+      ] as const)(
+        "says that it may be saved already, not that nothing was (%s)",
+        async (action, id) => {
+          const dialog = await open(action, id, {
+            schedules: [HOME, WORK, schedule("spare", "Spare")],
+          });
+          if (action === "new" || action === "rename") await dialog.type("Office");
+          await lose(dialog);
+          await dialog.confirm();
+          expect(told(dialog)).toBe(MAYBE);
+        },
+      );
+    });
+
+    describe("With a gateway's error in place of the answer", () => {
+      it("says the same", async () => {
+        const dialog = await open("default", "work");
+        dialog.client.apply.mockResolvedValueOnce(fail("http_502"));
+        await dialog.confirm();
+        dialog.changeElsewhere({ default_schedule: "work" });
+        await dialog.confirm();
+        expect(told(dialog)).toBe(MAYBE);
+      });
+    });
+
+    describe("With a change elsewhere after that was said", () => {
+      it("says that nothing was saved, as every later try had its answer", async () => {
+        const dialog = await open("rename", "work");
+        await dialog.type("Office");
+        await lose(dialog);
+        await dialog.confirm();
+        await dialog.type("Study");
+        dialog.elsewhere(HOME, schedule("work", "Workshop"), OLD);
+        await dialog.confirm();
+        expect(told(dialog)).toContain(CHANGED);
+        expect(told(dialog)).not.toContain(MAYBE);
+      });
+    });
+
+    describe("With the dialog closed and opened again", () => {
+      it("says that nothing was saved", async () => {
+        const dialog = await open("rename", "work");
+        await dialog.type("Office");
+        await lose(dialog);
+        dialog.need("button.close").click();
+        await settled(dialog.app);
+        await dialog.ask();
+        await dialog.type("Study");
+        dialog.elsewhere(HOME, schedule("work", "Workshop"), OLD);
+        await dialog.confirm();
+        expect(told(dialog)).toContain(CHANGED);
+      });
+    });
+  });
+
   describe("its schedule deleted elsewhere while a save is in flight", () => {
     const deleted = async (answer: Awaited<ReturnType<ApiClient["apply"]>>) => {
       let give: (result: typeof answer) => void = () => undefined;
@@ -869,6 +948,28 @@ describe("hm-schedule-dialog", () => {
         expect(sent()).toBe(0);
         await dialog.confirm();
         expect(maybe(app, "hm-schedule-dialog", "dialog")).toBeUndefined();
+      });
+    });
+
+    describe("With a change found elsewhere before it", () => {
+      it("asks to confirm again only while that can be done", async () => {
+        const { need, confirm, changeElsewhere, status, push, client } = await open(
+          "default",
+          "work",
+        );
+        changeElsewhere({ rooms: { bath: { schedule: "old" } } });
+        await confirm();
+        const again = en["panel.schedule_dialog.check_again"];
+        expect(deepText(need(".changed-elsewhere"))).toContain(again);
+        await status("lost");
+        expect(deepText(need(".changed-elsewhere"))).toBe(
+          en["panel.schedule_dialog.changed_elsewhere"],
+        );
+        await status("live");
+        const state = await client.state();
+        if (!state.ok) throw new Error("the state is read");
+        await push({ ...state.value });
+        expect(deepText(need(".changed-elsewhere"))).toContain(again);
       });
     });
 

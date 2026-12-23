@@ -209,6 +209,8 @@ export const en = {
     "It cannot be deleted while these entries of the configuration name it. Their areas are no rooms now, so change them in the YAML editor first:",
   "panel.schedule_dialog.changed_elsewhere":
     "The configuration was changed elsewhere meanwhile, so nothing was saved. This is how it is now.",
+  "panel.schedule_dialog.maybe_saved":
+    "An earlier attempt got no answer, so your change may already be saved: check the list of schedules. This is how the configuration is now.",
   "panel.schedule_dialog.check_again": "Check it and confirm again.",
   "panel.schedule_dialog.offline":
     "The connection is lost. A room added meanwhile would move too and is not named here, so this can be confirmed only once the connection is back.",

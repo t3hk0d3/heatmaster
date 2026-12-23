@@ -38,8 +38,9 @@ const CUSTOM = "";
  * slot's times and preset. It gets the `WeekEditorProperties` and reports every change to
  * `hm-schedule-page`, which holds the week and the selection.
  *
- * Only a typed time is kept here (`TypedTexts`). A slot may be too small to hit, so the selected
- * slot's row also steps through all of them (S12).
+ * Only a typed time is kept here (`TypedTexts`); why it is refused is said below every button, as
+ * in `hm-week-advanced`. A slot may be too small to hit, so the selected slot's row also steps
+ * through all of them (S12).
  */
 export class HmWeekPresets extends LitElement {
   static override properties = {
@@ -439,7 +440,6 @@ export class HmWeekPresets extends LitElement {
           ${t("panel.slot.delete")}
         </button>
       </div>
-      ${this.typed.errors()}
     </div>`;
   }
 
@@ -495,7 +495,8 @@ export class HmWeekPresets extends LitElement {
       ${
         block === undefined || slot === undefined || point === undefined
           ? nothing
-          : html`${this.selectedSlot(block, slot, point, t)} ${this.actions(block, slot, t)}`
+          : html`${this.selectedSlot(block, slot, point, t)} ${this.actions(block, slot, t)}
+            ${this.typed.errors()}`
       }
       <hm-days-dialog
         .open=${this.dialog !== undefined}

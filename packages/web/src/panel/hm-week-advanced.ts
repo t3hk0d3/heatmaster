@@ -58,7 +58,9 @@ function takeDegrees(week: DraftWeek, block: number, point: number, text: string
  * `WeekEditorProperties` and reports every change to `hm-schedule-page`, which holds the week and
  * the selection.
  *
- * Only typed texts (`TypedTexts`) and a dragged point (the plot) are kept here.
+ * Only typed texts (`TypedTexts`) and a dragged point (the plot) are kept here. A press on a button
+ * leaves the field, and may so bring up a reason: the reasons are below every button, as one above
+ * would move the button away from the pointer before its click.
  */
 export class HmWeekAdvanced extends LitElement {
   static override properties = {
@@ -496,7 +498,7 @@ export class HmWeekAdvanced extends LitElement {
           ${points.map((item, point) => this.row(item, point, t))}
         </tbody>
       </table>
-      ${this.typed.errors()} ${this.addButton(points, t)}`;
+      ${this.addButton(points, t)} ${this.typed.errors()}`;
   }
 }
 

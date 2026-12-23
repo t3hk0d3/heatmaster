@@ -30,8 +30,8 @@ const dotted = (text: string): string => text.trim().replace(",", ".");
  * What a schedule does in Away and in Vacation, and its child lock. It reports every change with
  * `hm-edit-schedule`; `typing`: by a temperature that may be half typed. The text in the field is
  * kept here while it says what the form holds, so that a typed comma stays. That a temperature is
- * wrong is said once its field is left, or on Enter; that it is missing, at once. The slots named after a
- * part (`away`, `vacation`, `child_lock`) show what the page has to say about it.
+ * wrong is said once its field is left, or on Enter; that it is missing, at once. The slots named
+ * after a part (`away`, `vacation`, `child_lock`) show what the page has to say about it.
  */
 export class HmScheduleHouse extends LitElement {
   static override properties = {

@@ -355,6 +355,15 @@ describe("hm-week-advanced", () => {
     });
 
     describe("With a refused text", () => {
+      it("shows the reason below the button, which so stays under the pointer", async () => {
+        const { element, type } = await mount();
+        await type("degrees-1", "40");
+        const below = find(element, "button.add").compareDocumentPosition(
+          find(element, ".field-error"),
+        );
+        expect(below).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      });
+
       it("clears it and reports that there is none", async () => {
         const { element, reasons, type, click } = await mount();
         await type("degrees-1", "40");
