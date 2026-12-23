@@ -112,7 +112,8 @@ export interface PanelEvents {
    * A form over the config got its first unsaved change, or holds none any more (saved, discarded
    * or gone from the page). `dropped`: a save found that the config no longer has what the form
    * edits, so its changes are lost; it is told again, false, once the config has it back.
-   * `unanswered`: a save of the changes has no answer, so they may be saved all the same.
+   * `unanswered`: a save of the changes has no answer and may have been applied or still arrive, so
+   * they may be saved all the same.
    */
   "hm-draft-changed": Readonly<{ changed: boolean; dropped: boolean; unanswered: boolean }>;
   /**

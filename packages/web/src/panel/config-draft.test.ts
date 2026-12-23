@@ -879,6 +879,15 @@ describe("config-draft", () => {
       expect(reads(panel)).toBe(3);
     });
 
+    it("tells hm-app so also after a read without the save, until it is discarded", async () => {
+      const { host, form, reports } = await lose("save");
+      expect(form.outcome).toEqual(checked("none"));
+      expect(reports.at(-1)).toEqual({ changed: true, dropped: false, unanswered: true });
+      form.discard();
+      await settled(host);
+      expect(reports.at(-1)).toEqual({ changed: false, dropped: false, unanswered: false });
+    });
+
     it("tells hm-app that the changes may be saved, until that is known", async () => {
       const { server, reports, push } = await lose("answer", true);
       expect(reports.at(-1)).toEqual({ changed: true, dropped: false, unanswered: true });
@@ -1063,7 +1072,43 @@ describe("config-draft", () => {
         await push(5);
         expect(form.gone).toBe(true);
         expect(form.outcome).toBeUndefined();
-        expect(reports.at(-1)).toEqual({ changed: false, dropped: true, unanswered: false });
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: true, unanswered: true });
+      });
+    });
+
+    describe("With a question open when the save arrives after all", () => {
+      /** The save went out on revision 4, which has the other person's comfort. */
+      const asked = async () => {
+        const panel = await mountRoom();
+        const { server, edit, save, push } = panel;
+        const { held, client } = server;
+        await edit(maxC("24"));
+        server.elsewhere(living({ presets: { comfort: 19 } }));
+        client.apply.mockResolvedValueOnce(fail("revision_conflict"));
+        client.config
+          .mockResolvedValueOnce(ok(configView({ revision: 4, config: held.config })))
+          .mockResolvedValueOnce(fail("network"));
+        held.lost = "save";
+        await save();
+        held.lost = undefined;
+        await edit((form) => ({ ...form, presets: { ...form.presets, comfort: "23" } }));
+        await push(4);
+        expect(panel.form.conflict.map(({ field }) => field)).toEqual(["presets"]);
+        server.elsewhere(living({ presets: { comfort: 19 }, limits: { min_c: 16, max_c: 24 } }));
+        await push(5);
+        return panel;
+      };
+      it("keeps the question, and saves nothing before its answer", async () => {
+        const { form } = await asked();
+        expect(form.conflict.map(({ field }) => field)).toEqual(["presets"]);
+        expect(form.canSave).toBe(false);
+      });
+      it("says that the save arrived once it is answered", async () => {
+        const { host, form } = await asked();
+        form.keepMine("presets");
+        await settled(host);
+        expect(form.outcome).toEqual(checked("all"));
+        expect(form.form).toMatchObject({ maxC: "24", presets: { comfort: "23" } });
       });
     });
 
@@ -1186,9 +1231,32 @@ describe("config-draft", () => {
       { weight: 1, arbitrary: fc.constant({ act: "discard" as const }) },
       { weight: 1, arbitrary: fc.constant({ act: "theirs" as const }) },
       { weight: 1, arbitrary: fc.constant({ act: "mine" as const }) },
-      { weight: 1, arbitrary: fc.constant({ act: "unread" as const }) },
+      {
+        weight: 3,
+        arbitrary: fc.record({ act: fc.constant("unread" as const), unread: fc.boolean() }),
+      },
     );
     type Step = typeof step extends fc.Arbitrary<infer T> ? T : never;
+    /** A save goes through without an answer, the other person sets it back, and Save again. */
+    const setBack = fc
+      .record({ change, which: fc.integer({ min: 0, max: SETTINGS.length - 1 }) })
+      .map(({ change: edited, which }): readonly Step[] => [
+        { act: "edit", change: edited },
+        { act: "unread", unread: true },
+        { act: "save", fate: "answer lost" },
+        { act: "back", which },
+        { act: "unread", unread: false },
+        { act: "save", fate: "answered" },
+      ]);
+    const story = fc
+      .array(
+        fc.oneof(
+          { weight: 12, arbitrary: step.map((one): readonly Step[] => [one]) },
+          { weight: 1, arbitrary: setBack },
+        ),
+        { minLength: 4, maxLength: 24 },
+      )
+      .map((parts) => parts.flat());
 
     /** Plays the steps against a server that knows who made each change, and checks every text. */
     const play = async (steps: readonly Step[]): Promise<void> => {
@@ -1301,6 +1369,16 @@ describe("config-draft", () => {
           if (extent === "all") expect(whole, "is there").toBe(true);
           if (extent === "part") expect(some, "a part is there").toBe(true);
           if (extent === "none" || extent === "unclear") expect(some, "is not there").toBe(false);
+          const extents = unknown.map((sent, i) => ({
+            discarded: sent.discarded,
+            extent: found[i]?.length === sent.own.length ? 2 : Math.min(found[i]?.length ?? 0, 1),
+          }));
+          const most = Math.max(...extents.map((sent) => sent.extent));
+          const told = extents.findLast((sent) => sent.extent === most);
+          // Without a draft the person no longer asks for any of them.
+          expect(outcome.last.discarded, "was discarded").toBe(
+            told?.discarded === true || form.draft === undefined,
+          );
           // The page says that someone may have changed it back.
           if (extent === "unclear") decide(apart(now.config, now.form));
         }
@@ -1310,6 +1388,14 @@ describe("config-draft", () => {
         if (outcome !== last && outcome?.kind === "checked" && outcome.added) {
           const others = apart(before.form, now.form).filter((s) => writers.get(s)?.me === false);
           expect(others, "others' changes").not.toEqual([]);
+        }
+        if (act !== "edit" && act !== "discard" && act !== "theirs" && form.draft !== undefined) {
+          // Nobody can tell a value that this person sent too from their own.
+          const others = apart(before.form, now.form).filter(
+            (s) => writers.get(s)?.me === false && everSent.get(s)?.has(now.form[s]) !== true,
+          );
+          const said = outcome?.kind === "checked" && outcome.added;
+          expect(others.length === 0 || said, "others' changes are told of").toBe(true);
         }
         const resolved = unknown.filter(({ revision }) => revision < now.revision);
         if (resolved.length > 0 && whole) {
@@ -1379,7 +1465,7 @@ describe("config-draft", () => {
             decide(settingsOf(question.field, question.parts));
             break;
           case "unread":
-            held.unread = !held.unread;
+            held.unread = next.unread;
         }
         await settled(host);
         check(before, outcome, next.act);
@@ -1397,7 +1483,7 @@ describe("config-draft", () => {
       if (form.draft === undefined) expect(known().config).toEqual(inConfig(held.config));
     };
 
-    fcTest.prop([fc.array(step, { minLength: 4, maxLength: 24 })], { numRuns: 2000 })(
+    fcTest.prop([story], { numRuns: 2000 })(
       "says no false word of a save, and undoes no change of the other person unasked",
       play,
       60_000,

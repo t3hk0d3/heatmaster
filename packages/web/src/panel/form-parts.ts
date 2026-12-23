@@ -96,6 +96,11 @@ export function waitingNote(form: FormDraft, refused: TextKey | undefined, t: Tr
   return t("panel.setup.unsaved");
 }
 
+/** What became of changes whose room or schedule went; `unanswered`: their save had no answer. */
+export function droppedText(unanswered: boolean, t: Translate): string {
+  return t(unanswered ? "panel.changes_unknown" : "panel.changes_dropped");
+}
+
 /** Save and Discard, always in view while the form holds changes; the page ends above it. */
 export function saveBar(
   form: Pick<ConfigDraft<unknown, unknown, unknown>, "busy" | "canSave" | "save">,

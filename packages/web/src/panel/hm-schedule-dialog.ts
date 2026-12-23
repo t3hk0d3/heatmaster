@@ -584,6 +584,10 @@ export class HmScheduleDialog extends LitElement {
     const nameField = this.nameField(config, refusals, t);
     if (action === "new" || id === undefined) return this.adding(config, nameField, t);
     if (scheduleIn(config, id) === undefined) {
+      // The note above says that it is done; by whom, the config does not show.
+      if (action === "delete" && this.conflict?.found === "already_saved") {
+        return { content: html``, offered: false };
+      }
       const gone = html`<p class="gone" role="alert">${t("panel.schedule.gone")}</p>`;
       return { content: gone, offered: false };
     }

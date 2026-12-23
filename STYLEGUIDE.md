@@ -254,9 +254,10 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   Where the config cannot show what happened, the text says so; of one that may still arrive it says
   only that the configuration does not have it so far.
 - A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
-  `hm-draft-changed`, also when its element leaves the page, with whether a save of it has no
-  answer yet. `hm-app` then asks before the route changes, puts the old address back when the
-  answer is no, and lets the browser warn on unload.
+  `hm-draft-changed`, also when its element leaves the page, with whether a save of it without an
+  answer may be applied or still arrive: no text then says that the changes are lost. `hm-app` asks
+  before the route changes, puts the old address back when the answer is no, and lets the browser
+  warn on unload.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

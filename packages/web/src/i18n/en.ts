@@ -223,6 +223,8 @@ export const en = {
   "panel.schedule_dialog.offline":
     "The connection is lost. A room added meanwhile would move too and is not named here, so this can be confirmed only once the connection is back.",
   "panel.changes_dropped": "Your changes were not saved and are lost.",
+  "panel.changes_unknown":
+    "Your last save got no answer, so it is not known whether it went through. What was not saved is lost.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
   "panel.saved.unsent": "Nothing was sent to the valves yet",

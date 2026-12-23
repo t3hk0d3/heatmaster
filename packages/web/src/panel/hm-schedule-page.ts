@@ -15,7 +15,14 @@ import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./draft-outcome.ts";
 import type { PlacedRefusal } from "./config-form.ts";
-import { FormWatch, formStyles, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
+import {
+  FormWatch,
+  droppedText,
+  formStyles,
+  saveBar,
+  saveNotes,
+  waitingNote,
+} from "./form-parts.ts";
 import "./hm-schedule-house.ts";
 import "./hm-schedule-year.ts";
 import "./hm-week-advanced.ts";
@@ -580,7 +587,8 @@ export class HmSchedulePage extends LitElement {
       ${
         gone
           ? html`<p class="gone note bad" role="alert">
-              ${t("panel.schedule.gone")} ${dropped ? t("panel.changes_dropped") : nothing}
+              ${t("panel.schedule.gone")}
+              ${dropped === undefined ? nothing : droppedText(dropped.unanswered, t)}
             </p>`
           : nothing
       }

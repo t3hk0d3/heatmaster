@@ -737,12 +737,15 @@ describe("hm-schedule-dialog", () => {
       });
     });
 
-    describe("With it deleted elsewhere before the confirmation", () => {
-      it("says so", async () => {
-        const { confirm, elsewhere, text, at } = await open("delete", "old", unused);
+    describe("With it gone from the config before the confirmation", () => {
+      it("says that it is done, and not who did it: that may be this person", async () => {
+        const { confirm, elsewhere, text, need, at } = await open("delete", "old", unused);
         elsewhere(HOME, WORK);
         await confirm();
-        expect(text()).toContain(en["panel.schedule.gone"]);
+        expect(deepText(need(".changed-elsewhere"))).toBe(
+          en["panel.schedule_dialog.already_saved"],
+        );
+        expect(text()).not.toContain(en["panel.schedule.gone"]);
         expect(at("button.confirm")).toBeUndefined();
       });
     });
@@ -941,6 +944,14 @@ describe("hm-schedule-dialog", () => {
         await lose(dialog);
         await dialog.confirm();
         expect(told(dialog)).toBe(SAVED);
+      });
+      it("does not call the person's own delete someone else's", async () => {
+        const dialog = await open("delete", "spare", {
+          schedules: [HOME, WORK, schedule("spare", "Spare")],
+        });
+        await lose(dialog);
+        await dialog.confirm();
+        expect(dialog.at(".gone")).toBeUndefined();
       });
       it("does not call the new schedule's own name taken, and offers no second one", async () => {
         const dialog = await open("new", undefined);

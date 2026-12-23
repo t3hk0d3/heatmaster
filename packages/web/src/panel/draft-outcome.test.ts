@@ -223,6 +223,38 @@ describe("draft-outcome", () => {
         expect(conflict).toEqual([{ field: "presets", theirs, parts: ["eco"] }]);
       });
     });
+
+    describe("With what was sent taken back here, and nothing of it there", () => {
+      it("says of that save that it is no longer asked for", () => {
+        const rebased = rebase(ROOM, {
+          base: EMPTY,
+          draft: EMPTY,
+          theirs: EMPTY,
+          revision: 3,
+          sent: [sentRoom(room({ eco: "16" }))],
+        });
+        expect(rebased.outcome).toEqual({
+          kind: "checked",
+          last: { extent: "none", discarded: true },
+          added: false,
+        });
+      });
+    });
+
+    describe("With someone else's change in the place of the save", () => {
+      const compared = (draft: RoomForm, sent: RoomForm, theirs: RoomForm) =>
+        rebase(ROOM, { base: EMPTY, draft, theirs, revision: 4, sent: [sentRoom(sent)] });
+      it("asks nothing of the rest when they made a part of the same change", () => {
+        const mine = room({ comfort: "23", eco: "16" });
+        expect(compared(mine, mine, room({ comfort: "23" })).conflict).toEqual([]);
+      });
+      it("takes their value of what was sent and then taken back here", () => {
+        const theirs = room({ eco: "15" });
+        const merged = compared(room({ comfort: "23" }), room({ eco: "16" }), theirs);
+        expect(merged.conflict).toEqual([]);
+        expect(merged.draft).toEqual(room({ comfort: "23", eco: "15" }));
+      });
+    });
   });
 
   describe("stillOnTheirWay", () => {

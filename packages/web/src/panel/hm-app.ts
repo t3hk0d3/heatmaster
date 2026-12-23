@@ -7,7 +7,9 @@ import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
 import type { Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import type { DroppedDraft } from "./config-draft.ts";
 import type { EditOutcome } from "./config-form.ts";
+import { droppedText } from "./form-parts.ts";
 import "./hm-add-room.ts";
 import "./hm-add-valve.ts";
 import "./hm-header.ts";
@@ -192,8 +194,8 @@ export class HmApp extends LitElement {
   declare houseSaved: Saved | undefined;
   /** Whether the open room's setup or schedule holds changes not saved; leaving then asks first. */
   declare drafted: boolean;
-  /** The open room or schedule went elsewhere while it held changes, which are lost. */
-  declare dropped: boolean;
+  /** The open room or schedule went elsewhere while it held changes, which went with it. */
+  declare dropped: DroppedDraft | undefined;
   /** The height of the open page's form bar; the messages stand above it. */
   declare barHeight: number | undefined;
   /** A schedule made here that no state may hold yet, with the revision it was saved as. */
@@ -226,7 +228,7 @@ export class HmApp extends LitElement {
     this.houseBusy = false;
     this.houseSaved = undefined;
     this.drafted = false;
-    this.dropped = false;
+    this.dropped = undefined;
     this.barHeight = undefined;
     this.saved = undefined;
     this.addEventListener("hm-language", (event) => {
@@ -340,7 +342,9 @@ export class HmApp extends LitElement {
       this.drafted = changed;
       this.unanswered = unanswered;
       // The page of a room or schedule that went reports its end too; the note must stay.
-      if (changed || dropped || !this.routeGone(this.snapshot?.state)) this.dropped = dropped;
+      if (changed || dropped || !this.routeGone(this.snapshot?.state)) {
+        this.dropped = dropped ? { unanswered } : undefined;
+      }
     });
     this.addEventListener("hm-form-bar", (event) => {
       this.barHeight = event.detail.height;
@@ -504,8 +508,8 @@ export class HmApp extends LitElement {
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
       this.drafted = false;
-      this.dropped = true;
-    } else if (wasGone && !gone) this.dropped = false;
+      this.dropped = { unanswered: this.unanswered };
+    } else if (wasGone && !gone) this.dropped = undefined;
     this.closeOrphans();
   }
 
@@ -610,7 +614,7 @@ export class HmApp extends LitElement {
     }
     if (leaves) {
       this.closeOverlays();
-      this.dropped = false;
+      this.dropped = undefined;
       this.barHeight = undefined;
     }
     this.address = address;
@@ -676,13 +680,16 @@ export class HmApp extends LitElement {
     ></hm-schedules>`;
   }
 
-  /** Why the address shows a list, and that a draft was lost with its page. */
+  /** Why the address shows a list, and what became of a draft that went with its page. */
   private goneNote(notFound: string | undefined, t: Translate): TemplateResult | typeof nothing {
-    const dropped = this.dropped ? t("panel.changes_dropped") : undefined;
-    const text = [notFound, dropped].filter((part) => part !== undefined).join(" ");
+    const { dropped } = this;
+    const lost = dropped && droppedText(dropped.unanswered, t);
+    const text = [notFound, lost].filter((part) => part !== undefined).join(" ");
     return text === ""
       ? nothing
-      : html`<p class="note not-found" role=${this.dropped ? "alert" : nothing}>${text}</p>`;
+      : html`<p class="note not-found" role=${dropped === undefined ? nothing : "alert"}>
+          ${text}
+        </p>`;
   }
 
   /** One schedule's page; an id the state does not hold shows the list with a note. */

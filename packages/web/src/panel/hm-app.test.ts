@@ -12,6 +12,7 @@ import {
   stateView,
   unassignedView,
 } from "../../test/builders.ts";
+import type { ClientMocks } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
@@ -554,7 +555,7 @@ describe("hm-app", () => {
   });
 
   describe("route change with a draft", () => {
-    const drafted = async (yes: boolean) => {
+    const drafted = async (yes: boolean, client: Partial<ClientMocks> = {}) => {
       const confirm = vi.fn(() => yes);
       const panel = await setup({
         me: { role: "admin" },
@@ -565,6 +566,7 @@ describe("hm-app", () => {
           config: vi.fn(() =>
             Promise.resolve(ok(configView({ config: { rooms: { living: {} } } }))),
           ),
+          ...client,
         },
       });
       const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
@@ -584,6 +586,18 @@ describe("hm-app", () => {
         expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_question"]);
         expect(maybe(app, "hm-room-page")).toBeUndefined();
         expect(hash.get()).toBe("#/rooms");
+      });
+      it("does not say that they are lost while a save that is not there may arrive", async () => {
+        const { app, hash, confirm } = await drafted(true, {
+          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+        });
+        find(app, "hm-room-page", "hm-room-setup", ".bar .save").click();
+        await settled(app);
+        const outcome = find(app, "hm-room-page", "hm-room-setup", ".outcome");
+        expect(deepText(outcome)).toBe(en["panel.setup.not_saved"]);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
       });
     });
 
@@ -665,6 +679,56 @@ describe("hm-app", () => {
         hash.set("#/schedules");
         await settled(app);
         expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      });
+      it("nor after a read without that save, which may still arrive", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, page, hash, click, loseAnswer } = await drafted({ confirm });
+        loseAnswer(false);
+        await click(".bar .save");
+        expect(deepText(find(page(), ".outcome"))).toBe(en["panel.setup.not_saved"]);
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      });
+      it("says that they are lost once that save can no longer arrive", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, hash, click, loseAnswer, elsewhere, arrive } = await drafted({ confirm });
+        loseAnswer(false);
+        await click(".bar .save");
+        elsewhere({ ...WORK, child_lock: "always" });
+        await arrive();
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.schedule.leave_question"]);
+      });
+    });
+
+    describe("the schedule goes after a save without an answer", () => {
+      const unknown = en["panel.changes_unknown"];
+      const lost = async (applied: boolean) => {
+        const panel = await drafted();
+        panel.loseAnswer(applied);
+        panel.client.config.mockResolvedValueOnce(fail("network"));
+        await panel.click(".bar .save");
+        panel.elsewhere();
+        return panel;
+      };
+      it("says beside the list that nobody knows whether that save went through", async () => {
+        const { app, arrive } = await lost(true);
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(`${notFound} ${unknown}`);
+      });
+      it("says so on the page when the next Save finds it gone, and then beside the list", async () => {
+        const { app, page, click, arrive } = await lost(true);
+        await click(".bar .save");
+        expect(deepText(find(page(), ".gone"))).toBe(`${en["panel.schedule.gone"]} ${unknown}`);
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(`${notFound} ${unknown}`);
+      });
+      it("says that they were not saved when that save cannot have been applied", async () => {
+        const { page, click } = await lost(false);
+        await click(".bar .save");
+        expect(deepText(find(page(), ".gone"))).toBe(`${en["panel.schedule.gone"]} ${dropped}`);
       });
     });
 
