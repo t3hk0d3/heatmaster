@@ -1,4 +1,11 @@
-import type { ApiError, EntityView, MeView, RoomView, StateView } from "@heatmaster/core";
+import type {
+  ApiError,
+  EntityView,
+  MeView,
+  PresetName,
+  RoomView,
+  StateView,
+} from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
@@ -11,6 +18,7 @@ import {
   PRESET_NAMES,
   changedFields,
   houseValues,
+  mergeField,
   placeRefusal,
   roomEdit,
   roomForm,
@@ -20,7 +28,14 @@ import type { HouseValues, PlacedRefusal, RoomForm, SetupField } from "./config-
 import "./hm-entity-picker.ts";
 import "./hm-room-contacts.ts";
 import "./hm-room-sensors.ts";
-import { FormWatch, conflictNote, formStyles, saveBar, saveNotes } from "./form-parts.ts";
+import {
+  FormWatch,
+  conflictNote,
+  formStyles,
+  saveBar,
+  saveNotes,
+  waitingNote,
+} from "./form-parts.ts";
 import { LOCK_ICON } from "./icons.ts";
 import { emit } from "./panel-events.ts";
 import { entityListKey, roomSetupKey } from "./store.ts";
@@ -65,8 +80,8 @@ function refs(entries: readonly Readonly<{ ref: string }>[] = []): ReadonlySet<s
  * While it holds changes a bar with Save and Discard stays in view, added sensors and contacts are
  * marked, and `hm-app` knows of the draft, so that leaving asks first. While a save is in flight
  * every control is disabled, the sensors and contacts included. A save sends only the changed
- * fields; where someone else changed the same field, their value is shown beside it with "Use
- * theirs" and "Keep mine", and Save waits for the answer. A refusal is the store's
+ * fields; where someone else changed the same field, or the same one of the own presets, their value
+ * is shown beside it with "Use theirs" and "Keep mine", and Save waits for the answer. A refusal is the store's
  * `room_setup:<roomId>` error (`error`), shown beside the fields it names.
  */
 export class HmRoomSetup extends LitElement {
@@ -163,7 +178,7 @@ export class HmRoomSetup extends LitElement {
   declare nowMs: number;
   /** The open entity picker; undefined: none is. */
   declare picker: PickerKind | undefined;
-  private readonly form: ConfigDraft<RoomForm, SetupField>;
+  private readonly form: ConfigDraft<RoomForm, SetupField, PresetName>;
 
   constructor() {
     super();
@@ -175,7 +190,7 @@ export class HmRoomSetup extends LitElement {
     this.language = "en";
     this.nowMs = 0;
     this.picker = undefined;
-    this.form = new ConfigDraft<RoomForm, SetupField>(this, {
+    this.form = new ConfigDraft<RoomForm, SetupField, PresetName>(this, {
       id: () => this.room?.roomId,
       admin: () => this.me.role === "admin",
       state: () => this.state,
@@ -191,12 +206,9 @@ export class HmRoomSetup extends LitElement {
       same: (a, b) => changedFields(a, b).length === 0,
       changed: changedFields,
       take: takeField,
+      merge: mergeField,
     });
-    new FormWatch(
-      this,
-      () => this.renderRoot.querySelector<HTMLElement>(".setup h3"),
-      () => this.form.conflict.length,
-    );
+    new FormWatch(this, () => this.renderRoot.querySelector<HTMLElement>(".setup h3"), this.form);
     this.addEventListener("hm-edit-sensors", (event) => {
       this.edit({ sensors: event.detail.sensors });
     });
@@ -261,8 +273,14 @@ export class HmRoomSetup extends LitElement {
     </div>`;
   }
 
-  /** A field's value as text, for the question which one to keep. */
-  private valueText(field: SetupField, form: RoomForm, house: HouseValues, t: Translate): string {
+  /** A field's value as text, for the question which one to keep; `asked`: only these presets. */
+  private valueText(
+    field: SetupField,
+    form: RoomForm,
+    house: HouseValues,
+    asked: readonly PresetName[],
+    t: Translate,
+  ): string {
     const celsius = (text: string): string => formatTemperature(Number(text), this.language);
     const list = (parts: readonly string[]): string =>
       parts.length === 0 ? t("panel.conflict.empty") : parts.join(", ");
@@ -301,12 +319,13 @@ export class HmRoomSetup extends LitElement {
       case "heat_request":
         return t(`panel.setup.heat_request.${form.heatRequest}`);
       case "presets": {
-        const own = PRESET_NAMES.filter((preset) => form.presets[preset] !== "");
-        return own.length === 0
-          ? t("panel.setup.presets_house")
-          : own
-              .map((preset) => `${t(`panel.preset.${preset}`)} ${celsius(form.presets[preset])}`)
-              .join(", ");
+        return asked
+          .map((preset) => {
+            const own = form.presets[preset];
+            const value = own === "" ? t("panel.setup.preset_house") : celsius(own);
+            return `${t(`panel.preset.${preset}`)} ${value}`;
+          })
+          .join(", ");
       }
     }
   }
@@ -315,9 +334,12 @@ export class HmRoomSetup extends LitElement {
   private conflictNote(field: SetupField, house: HouseValues, t: Translate) {
     const asked = this.form.conflict.find((item) => item.field === field);
     if (asked === undefined) return nothing;
-    const value = this.valueText(field, asked.theirs, house, t);
+    const { theirs, parts } = asked;
+    const value = this.valueText(field, theirs, house, parts, t);
+    const title = t(FIELD_TITLES[field]);
+    const names = parts.map((preset) => t(`panel.preset.${preset}`)).join(", ");
     return conflictNote(
-      { field, title: t(FIELD_TITLES[field]), value },
+      { field, title, what: names === "" ? title : `${title}, ${names}`, value },
       {
         useTheirs: () => {
           this.form.useTheirs(field);
@@ -528,15 +550,14 @@ export class HmRoomSetup extends LitElement {
   }
 
   private bar(t: Translate): TemplateResult {
-    const note =
-      this.form.conflict.length > 0
-        ? "panel.conflict.choose"
-        : this.error === undefined
-          ? "panel.setup.unsaved"
-          : "panel.setup.refused";
+    const refused = this.error === undefined ? undefined : "panel.setup.refused";
     return saveBar(
       this.form,
-      { title: t("panel.setup.title"), note: t(note), save: t("panel.setup.save") },
+      {
+        title: t("panel.setup.title"),
+        note: waitingNote(this.form, refused, t),
+        save: t("panel.setup.save"),
+      },
       () => {
         this.form.discard();
       },
@@ -650,7 +671,7 @@ export class HmRoomSetup extends LitElement {
         }
         ${
           admin && form !== undefined
-            ? html`${this.status(t)} ${saveNotes(this.form.outcome, placed, t)}`
+            ? html`${this.status(t)} ${saveNotes(this.form, placed, t)}`
             : nothing
         }
         ${admin ? this.valveActions(room, t) : nothing}

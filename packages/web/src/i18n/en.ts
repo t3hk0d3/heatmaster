@@ -211,6 +211,8 @@ export const en = {
     "The configuration was changed elsewhere meanwhile, so nothing was saved. This is how it is now.",
   "panel.schedule_dialog.maybe_saved":
     "An earlier attempt got no answer, so your change may already be saved: check the list of schedules. This is how the configuration is now.",
+  "panel.schedule_dialog.already_saved":
+    "This is saved: the configuration already has exactly what you asked for.",
   "panel.schedule_dialog.check_again": "Check it and confirm again.",
   "panel.schedule_dialog.offline":
     "The connection is lost. A room added meanwhile would move too and is not named here, so this can be confirmed only once the connection is back.",
@@ -449,11 +451,32 @@ export const en = {
   "panel.setup.save": "Save",
   "panel.setup.discard": "Discard",
   "panel.setup.saved": "Saved · revision {revision}",
-  "panel.setup.changed_elsewhere":
-    "Changed elsewhere while you edited. The form shows the new values and keeps your changes.",
+  "panel.setup.changed_same":
+    "Someone else changed the same settings while you edited. The form still shows yours: choose what to keep.",
+  "panel.setup.changes_added":
+    "Someone else changed other settings while you edited. Their changes were added to the form.",
+  "panel.setup.others_added": "Their other changes were added to the form.",
+  "panel.setup.save_again": "Not saved yet. Check the form, then save again.",
+  "panel.setup.unanswered": "No answer. Your changes may already be saved.",
+  "panel.setup.maybe_saved":
+    "Your changes may already be saved: this is checked as soon as Heatmaster answers.",
+  "panel.setup.not_saved": "Your changes were not saved: the configuration does not have them.",
+  "panel.setup.earlier_saved":
+    "The changes you saved before are in the configuration. The newer ones in the form are not saved yet.",
+  "panel.setup.discarded.unanswered":
+    "The changes you discarded may already be saved and apply: this is checked as soon as Heatmaster answers.",
+  "panel.setup.discarded.saved":
+    "The changes you discarded had already been saved, so they apply. The form shows them.",
+  "panel.setup.discarded.not_saved":
+    "The changes you discarded were not saved. The form shows what applies.",
+  "panel.setup.discarded.unclear":
+    "Someone else changed the same settings as you did before you discarded your changes. The form shows what applies now.",
+  "panel.setup.leave_unanswered":
+    "Leave without waiting for the answer to your last save? Your changes may be saved or lost.",
   "panel.setup.limits_range": "{min} to {max}",
-  "panel.setup.presets_house": "the house values",
-  "panel.conflict.theirs": "Changed elsewhere: {value}",
+  "panel.setup.preset_house": "as in the house",
+  "panel.conflict.mine": "Also changed by someone else: {what}. The form still shows yours.",
+  "panel.conflict.theirs": "Theirs: {value}",
   "panel.conflict.empty": "the list is empty",
   "panel.conflict.use_theirs": "Use theirs",
   "panel.conflict.keep_mine": "Keep mine",
@@ -1110,5 +1133,5 @@ export const en = {
   "error.topic_invalid": "The MQTT topic {topic} is not valid.",
   "error.io_failed": "Heatmaster could not read or write its files. Check the disk.",
   "error.network": "Heatmaster cannot be reached.",
-  "error.http": "The server answered with status {status}, not with a Heatmaster answer.",
+  "error.http": "Heatmaster did not answer (status {status}).",
 } as const satisfies Required & Readonly<Record<string, string>>;

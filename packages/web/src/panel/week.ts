@@ -323,14 +323,60 @@ export function daysText(days: readonly Weekday[], language: Language): string {
     .join(", ");
 }
 
+/** `week` with the days as `from` has them; a day joins a block that has the same plan. */
+export function takeDays(week: DraftWeek, from: DraftWeek, days: readonly Weekday[]): DraftWeek {
+  const kept = week.map((block) => ({
+    ...block,
+    days: block.days.filter((day) => !days.includes(day)),
+  }));
+  return inDayOrder(
+    from.reduce<DraftWeek>((blocks, { days: all, points }) => {
+      const taken = all.filter((day) => days.includes(day));
+      const plan = planText(points);
+      const home = blocks.findIndex(
+        (block) => block.days.length > 0 && planText(block.points) === plan,
+      );
+      return home < 0
+        ? [...blocks, { days: taken, points }]
+        : blocks.map((block, index) =>
+            index === home ? { ...block, days: inWeekOrder([...block.days, ...taken]) } : block,
+          );
+    }, kept),
+  );
+}
+
+/**
+ * Two people's weeks as one, day by day: a day that only one of them changed since `base` is as
+ * that one has it. `asked` are the days both changed to different plans, which are `mine` in
+ * `week`; without a base that is every day that differs. How days are grouped is no change.
+ */
+export function mergeWeeks(
+  base: DraftWeek | undefined,
+  mine: DraftWeek,
+  theirs: DraftWeek,
+): Readonly<{ week: DraftWeek; asked: readonly Weekday[] }> {
+  const plan = (week: DraftWeek | undefined, day: Weekday): string | undefined => {
+    const block = week?.find((candidate) => candidate.days.includes(day));
+    return block === undefined ? undefined : planText(block.points);
+  };
+  const apart = WEEKDAYS.filter((day) => plan(mine, day) !== plan(theirs, day));
+  const same = (week: DraftWeek, day: Weekday): boolean =>
+    base !== undefined && plan(week, day) === plan(base, day);
+  const taken = apart.filter((day) => same(mine, day));
+  return {
+    week: taken.length === 0 ? mine : takeDays(mine, theirs, taken),
+    asked: apart.filter((day) => !same(mine, day) && !same(theirs, day)),
+  };
+}
+
+/** Points that make the same day have the same text. */
+function planText(points: readonly DraftPoint[]): string {
+  return JSON.stringify(points.map((p) => [p.minute, p.preset, p.temperature]));
+}
+
 /** True when the blocks are the same as they stand: a split of equal days is a difference. */
 export function sameWeek(a: DraftWeek, b: DraftWeek): boolean {
   const text = (week: DraftWeek): string =>
-    JSON.stringify(
-      week.map((block) => [
-        block.days,
-        block.points.map((p) => [p.minute, p.preset, p.temperature]),
-      ]),
-    );
+    JSON.stringify(week.map((block) => [block.days, planText(block.points)]));
   return text(a) === text(b);
 }

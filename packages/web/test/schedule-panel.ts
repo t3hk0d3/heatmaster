@@ -90,9 +90,18 @@ export async function mountSchedulePanel(house: ScheduleHouse = {}) {
       }),
     },
   });
-  const { app } = panel;
+  const { app, client } = panel;
+  const apply = client.apply.getMockImplementation();
+  if (apply === undefined) throw new Error("the server applies configs");
   return {
     ...panel,
+    /** The next save gets a gateway's error for an answer; `applied`: the server did apply it. */
+    loseAnswer: (applied: boolean) => {
+      client.apply.mockImplementationOnce(async (request) => {
+        if (applied) await apply(request);
+        return fail("http_502");
+      });
+    },
     page: () => find(app, "hm-schedule-page") as HTMLElementTagNameMap["hm-schedule-page"],
     /** The schedule as the server holds it. */
     saved: (id = "work") => scheduleIn(held.config, id),

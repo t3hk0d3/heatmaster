@@ -1,4 +1,4 @@
-import type { StateView } from "@heatmaster/core";
+import type { PresetName, RawWeekBlock, StateView, Weekday } from "@heatmaster/core";
 import { LitElement } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api.ts";
@@ -14,15 +14,28 @@ import {
 import { settled } from "../../test/dom.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { DraftOwner } from "./config-draft.ts";
-import { changedFields, roomEdit, roomForm, saveEdit, takeField } from "./config-form.ts";
+import {
+  changedFields,
+  mergeField,
+  roomEdit,
+  roomForm,
+  saveEdit,
+  takeField,
+} from "./config-form.ts";
 import type { RawDocument, RoomForm, SetupField } from "./config-form.ts";
 import type { PanelEvents } from "./panel-events.ts";
-import { scheduleEdit, scheduleFields, scheduleIn, takeScheduleField } from "./schedule-edit.ts";
+import {
+  mergeScheduleField,
+  scheduleEdit,
+  scheduleFields,
+  scheduleIn,
+  takeScheduleField,
+} from "./schedule-edit.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
 import { sameForm, scheduleForm } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { roomSetupKey } from "./store.ts";
-import { splitDays, weekOf } from "./week.ts";
+import { splitDays, weekOf, weekToRaw } from "./week.ts";
 
 /** An element that only holds a form, as `hm-room-setup` and the schedule page do. */
 class DraftHost extends LitElement {
@@ -50,23 +63,34 @@ afterEach(() => {
 
 /** A server that holds one configuration and refuses a save made on an older revision. */
 function configServer(config: RawDocument) {
-  const held: { revision: number; config: RawDocument; refusal: string | undefined } = {
-    revision: 3,
-    config,
-    refusal: undefined,
-  };
+  const held: {
+    revision: number;
+    config: RawDocument;
+    refusal: string | undefined;
+    /** The answers to saves are lost: after they were applied, or with the saves themselves. */
+    lost: "answer" | "save" | undefined;
+    /** The config cannot be read. */
+    unread: boolean;
+  } = { revision: 3, config, refusal: undefined, lost: undefined, unread: false };
   const client = fakeClient({
     config: vi.fn(() =>
-      Promise.resolve(ok(configView({ revision: held.revision, config: held.config }))),
+      Promise.resolve(
+        held.unread
+          ? fail("network")
+          : ok(configView({ revision: held.revision, config: held.config })),
+      ),
     ),
     apply: vi.fn<ApiClient["apply"]>((request) => {
+      if (held.lost === "save") return Promise.resolve(fail("network"));
       if (held.refusal !== undefined) return Promise.resolve(fail(held.refusal));
       if (request.expectedRevision !== held.revision) {
         return Promise.resolve(fail("revision_conflict"));
       }
       held.config = request.config ?? {};
       held.revision += 1;
-      return Promise.resolve(ok(planView({ revision: held.revision })));
+      return Promise.resolve(
+        held.lost === "answer" ? fail("http_502") : ok(planView({ revision: held.revision })),
+      );
     }),
   });
   return {
@@ -80,17 +104,21 @@ function configServer(config: RawDocument) {
   };
 }
 
-type Parts<Form, Field> = Pick<
-  DraftOwner<Form, Field>,
-  "missing" | "read" | "edit" | "same" | "changed" | "take"
+type Parts<Form, Field, Part> = Pick<
+  DraftOwner<Form, Field, Part>,
+  "missing" | "read" | "edit" | "same" | "changed" | "take" | "merge"
 >;
 
 /** Mounts a form for the thing `id` and waits until it has read the configuration. */
-async function mount<Form, Field>(id: string, config: RawDocument, parts: Parts<Form, Field>) {
-  const server = configServer(config);
+async function mount<Form, Field, Part>(
+  id: string,
+  config: RawDocument,
+  parts: Parts<Form, Field, Part>,
+  server = configServer(config),
+) {
   const host = document.createElement("test-draft-host") as DraftHost;
   const thing = { id };
-  const form = new ConfigDraft<Form, Field>(host, {
+  const form = new ConfigDraft<Form, Field, Part>(host, {
     ...parts,
     id: () => thing.id,
     admin: () => true,
@@ -151,13 +179,14 @@ const living = (over: Readonly<Record<string, unknown>>): RawDocument => ({
   rooms: { living: { ...CONFIG.rooms.living, ...over } },
 });
 
-const ROOM: Parts<RoomForm, SetupField> = {
+const ROOM: Parts<RoomForm, SetupField, PresetName> = {
   missing: (config) => config.rooms === undefined,
   read: roomForm,
   edit: roomEdit,
   same: (a, b) => changedFields(a, b).length === 0,
   changed: changedFields,
   take: takeField,
+  merge: mergeField,
 };
 
 const mountRoom = () => mount("living", CONFIG, ROOM);
@@ -169,7 +198,7 @@ const WORK = {
 };
 const schedules = (...items: readonly RawDocument[]): RawDocument => ({ schedules: items });
 
-const SCHEDULE: Parts<ScheduleForm, ScheduleField> = {
+const SCHEDULE: Parts<ScheduleForm, ScheduleField, Weekday> = {
   missing: (config, id) => scheduleIn(config, id) === undefined,
   read: (config, id) => {
     const document = scheduleIn(config, id);
@@ -180,6 +209,7 @@ const SCHEDULE: Parts<ScheduleForm, ScheduleField> = {
   same: sameForm,
   changed: scheduleFields,
   take: takeScheduleField,
+  merge: mergeScheduleField,
 };
 
 const mountSchedule = () => mount("work", schedules(WORK), SCHEDULE);
@@ -193,6 +223,26 @@ const winter =
 
 const maxC = (value: string) => (form: RoomForm) => ({ ...form, maxC: value });
 const ignoreHouse = (form: RoomForm): RoomForm => ({ ...form, houseModes: "ignore" });
+
+/** WORK with other plans on some days: one plan for the weekdays, one for each weekend day. */
+const PLANS = { early: "05:00", usual: "07:00", late: "09:00" } as const;
+type Plan = keyof typeof PLANS;
+const plan = (name: Plan) => ({ "00:00": "eco", [PLANS[name]]: "comfort" });
+const weekWith = (weekdays: Plan, sat: Plan, sun: Plan) =>
+  weekToRaw(
+    weekOf([
+      { days: "weekdays", temperature: plan(weekdays) },
+      { days: ["sat"], temperature: plan(sat) },
+      { days: ["sun"], temperature: plan(sun) },
+    ] as readonly RawWeekBlock[]),
+  );
+const work = (weekdays: Plan, sat: Plan, sun: Plan, more: RawDocument = {}): RawDocument =>
+  schedules({ ...WORK, ...more, week: weekWith(weekdays, sat, sun) });
+const drawn =
+  (weekdays: Plan, sat: Plan, sun: Plan) =>
+  (form: ScheduleForm): ScheduleForm => ({ ...form, week: weekOf(weekWith(weekdays, sat, sun)) });
+const weekIn = (form: ScheduleForm | undefined) =>
+  form === undefined ? undefined : weekToRaw(form.week);
 
 describe("config-draft", () => {
   describe("follow", () => {
@@ -304,7 +354,7 @@ describe("config-draft", () => {
         const { server, host, form, reports, save } = await mountRoom();
         host.invalid = true;
         await settled(host);
-        expect(reports).toEqual([{ changed: true, dropped: false }]);
+        expect(reports).toEqual([{ changed: true, dropped: false, unanswered: false }]);
         expect(form.canSave).toBe(false);
         await save();
         expect(server.client.apply).not.toHaveBeenCalled();
@@ -315,7 +365,7 @@ describe("config-draft", () => {
         const { server, host, form, reports, save } = await mountRoom();
         host.typing = true;
         await settled(host);
-        expect(reports).toEqual([{ changed: true, dropped: false }]);
+        expect(reports).toEqual([{ changed: true, dropped: false, unanswered: false }]);
         expect(form.canSave).toBe(true);
         await save();
         expect(server.client.apply).not.toHaveBeenCalled();
@@ -409,7 +459,7 @@ describe("config-draft", () => {
         await save();
         expect(server.held.config).toEqual({ schedules: [] });
         expect(form.gone).toBe(true);
-        expect(reports.at(-1)).toEqual({ changed: false, dropped: true });
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: true, unanswered: false });
       });
     });
   });
@@ -522,8 +572,8 @@ describe("config-draft", () => {
         await settled(host);
         expect(form.busy).toBe(false);
         expect(reports).toEqual([
-          { changed: true, dropped: false },
-          { changed: false, dropped: false },
+          { changed: true, dropped: false, unanswered: false },
+          { changed: false, dropped: false, unanswered: false },
         ]);
       });
     });
@@ -585,7 +635,7 @@ describe("config-draft", () => {
           .mockResolvedValueOnce(fail("revision_conflict"))
           .mockResolvedValueOnce(fail("revision_conflict"));
         await save();
-        expect(form.outcome).toEqual({ kind: "changed_elsewhere" });
+        expect(form.outcome).toEqual({ kind: "changed_elsewhere", added: true });
         expect(form.conflict).toEqual([]);
         expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
         expect(form.canSave).toBe(true);
@@ -600,7 +650,10 @@ describe("config-draft", () => {
         const { form } = await conflicting(living({ limits: { min_c: 16, max_c: 24 } }));
         expect(form.conflict).toEqual([]);
         expect(form.draft).toBeUndefined();
-        expect(form.outcome).toEqual({ kind: "changed_elsewhere" });
+      });
+      it("ends as saved, as it may be this person's own save, sent twice by the browser", async () => {
+        const { form } = await conflicting(living({ limits: { min_c: 16, max_c: 24 } }));
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
       });
     });
     describe("After useTheirs", () => {
@@ -659,15 +712,382 @@ describe("config-draft", () => {
         const { form, reports } = await conflicting({});
         expect(form.draft).toBeUndefined();
         expect(form.gone).toBe(true);
-        expect(reports.at(-1)).toEqual({ changed: false, dropped: true });
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: true, unanswered: false });
       });
+    });
+  });
+
+  describe("a week changed by two", () => {
+    /** Each test starts from the usual plan on every day. */
+    const both = async (mine: Parameters<typeof drawn>, theirs: Parameters<typeof drawn>) => {
+      const panel = await mountSchedule();
+      await panel.edit(drawn(...mine));
+      panel.server.elsewhere(work(...theirs));
+      await panel.save();
+      return panel;
+    };
+
+    describe("a save that finds the week changed elsewhere on other days", () => {
+      it("keeps both changes and asks nothing", async () => {
+        const { form } = await both(["usual", "late", "late"], ["early", "usual", "usual"]);
+        expect(form.conflict).toEqual([]);
+        expect(form.outcome).toEqual({ kind: "changed_elsewhere", added: true });
+        expect(weekIn(form.form)).toEqual(weekWith("early", "late", "late"));
+      });
+      it("is saved by the next press with both", async () => {
+        const { server, save } = await both(["usual", "late", "late"], ["early", "usual", "usual"]);
+        await save();
+        expect(server.held.config).toEqual(
+          schedules({
+            ...WORK,
+            week: [
+              { days: "weekdays", temperature: plan("early") },
+              { days: "weekend", temperature: plan("late") },
+            ],
+          }),
+        );
+      });
+    });
+
+    describe("keepMine, on a day both changed", () => {
+      it("leaves the other person's other days in the draft", async () => {
+        const { form } = await both(["usual", "late", "usual"], ["early", "early", "usual"]);
+        expect(form.conflict.map(({ field, parts }) => [field, parts])).toEqual([
+          ["week", ["sat"]],
+        ]);
+        form.keepMine("week");
+        expect(weekIn(form.form)).toEqual(weekWith("early", "late", "usual"));
+      });
+    });
+
+    describe("useTheirs, on a day both changed", () => {
+      it("leaves this person's other days in the draft", async () => {
+        const { form } = await both(["usual", "late", "late"], ["usual", "early", "usual"]);
+        form.useTheirs("week");
+        expect(form.conflict).toEqual([]);
+        expect(weekIn(form.form)).toEqual(weekWith("usual", "early", "late"));
+      });
+      it("leaves what this person changed since the question", async () => {
+        const { form, edit } = await both(["usual", "late", "usual"], ["usual", "early", "usual"]);
+        await edit(drawn("early", "late", "usual"));
+        form.useTheirs("week");
+        expect(weekIn(form.form)).toEqual(weekWith("early", "early", "usual"));
+      });
+    });
+
+    describe("With that day set to their plan by hand", () => {
+      it("no longer asks, and keeps this person's other days", async () => {
+        const { form, edit } = await both(["usual", "late", "late"], ["usual", "early", "usual"]);
+        await edit(drawn("usual", "early", "late"));
+        expect(form.conflict).toEqual([]);
+        expect(form.canSave).toBe(true);
+      });
+    });
+
+    describe("With a season given its own week by both", () => {
+      it("asks only for the days both made differ from the default week", async () => {
+        const { server, form, edit, save } = await mountSchedule();
+        await edit(winter({ kind: "week", week: weekOf(weekWith("usual", "late", "late")) }));
+        const theirs = { winter: weekWith("early", "early", "usual") };
+        server.elsewhere(schedules({ ...WORK, seasons: theirs }));
+        await save();
+        expect(form.conflict.map(({ field, parts }) => [field, parts])).toEqual([
+          ["winter", ["sat"]],
+        ]);
+        expect(weekToRaw(form.form?.seasons.winter.week ?? [])).toEqual(
+          weekWith("early", "late", "late"),
+        );
+      });
+    });
+  });
+
+  describe("a save without an answer", () => {
+    /** Saves a later end of the limits; no answer comes. */
+    const lose = async (how: "answer" | "save", unread = false) => {
+      const panel = await mountRoom();
+      await panel.edit(maxC("24"));
+      panel.server.held.lost = how;
+      panel.server.held.unread = unread;
+      panel.server.client.config.mockClear();
+      await panel.save();
+      panel.server.held.lost = undefined;
+      return panel;
+    };
+    const reads = ({ server }: Awaited<ReturnType<typeof lose>>) =>
+      server.client.config.mock.calls.length;
+
+    it("is neither saved nor refused, and the draft stays", async () => {
+      const { form } = await lose("answer", true);
+      expect(form.outcome).toEqual({
+        kind: "unanswered",
+        error: apiError("http_502"),
+        discarded: false,
+      });
+      expect(form.refusedConfig).toBeUndefined();
+      expect(form.form?.maxC).toBe("24");
+      expect(form.unsaved).toBe(true);
+      expect(form.busy).toBe(false);
+    });
+
+    it("reads the config again, at once and again with the next state while that fails", async () => {
+      const panel = await lose("answer", true);
+      const { server, host, form, push } = panel;
+      expect(reads(panel)).toBe(1);
+      host.requestUpdate();
+      await settled(host);
+      expect(reads(panel)).toBe(1);
+      await push(3);
+      expect(reads(panel)).toBe(2);
+      expect(form.outcome?.kind).toBe("unanswered");
+      server.held.unread = false;
+      await push(4);
+      expect(reads(panel)).toBe(3);
+      expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+      await push(4);
+      expect(reads(panel)).toBe(3);
+    });
+
+    it("tells hm-app that the changes may be saved, until that is known", async () => {
+      const { server, reports, push } = await lose("answer", true);
+      expect(reports.at(-1)).toEqual({ changed: true, dropped: false, unanswered: true });
+      server.held.unread = false;
+      await push(4);
+      expect(reports.at(-1)).toEqual({ changed: false, dropped: false, unanswered: false });
+    });
+
+    describe("With the change in the config read", () => {
+      it("ends as saved", async () => {
+        const { form } = await lose("answer");
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+        expect(form.draft).toBeUndefined();
+        expect(form.form?.maxC).toBe("24");
+      });
+    });
+
+    describe("With the change not in it and nothing else changed", () => {
+      it("says that it was not saved, and offers Save", async () => {
+        const panel = await lose("save");
+        const { server, form, save } = panel;
+        expect(form.outcome).toEqual({ kind: "not_saved" });
+        expect(form.canSave).toBe(true);
+        expect(reads(panel)).toBe(1);
+        await save();
+        expect(server.held.config).toEqual(living({ limits: { min_c: 16, max_c: 24 } }));
+      });
+      it("says that it is saved when it arrives there after all", async () => {
+        const { server, form, push } = await lose("save");
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 24 } }));
+        await push(4);
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+        expect(form.draft).toBeUndefined();
+      });
+    });
+
+    describe("With other changes in it too", () => {
+      it("merges them, and does not call this person's own change someone else's", async () => {
+        const { server, form, push } = await lose("answer", true);
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 24 }, house_modes: "ignore" }));
+        server.held.unread = false;
+        await push(5);
+        expect(form.outcome).toEqual({ kind: "saved", revision: 5 });
+        expect(form.conflict).toEqual([]);
+        expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
+      });
+      it("the same for another day of the same week", async () => {
+        const { server, form, edit, save, push } = await mountSchedule();
+        await edit(drawn("early", "usual", "usual"));
+        server.held.lost = "answer";
+        server.held.unread = true;
+        await save();
+        server.elsewhere(work("early", "late", "usual"));
+        server.held.unread = false;
+        await push(5);
+        expect(form.outcome).toEqual({ kind: "saved", revision: 5 });
+        expect(weekIn(form.form)).toEqual(weekWith("early", "late", "usual"));
+      });
+      it("keeps the change as not saved when it is not there", async () => {
+        const { server, form, push } = await lose("save", true);
+        server.elsewhere(living({ house_modes: "ignore" }));
+        server.held.unread = false;
+        await push(4);
+        expect(form.outcome).toEqual({ kind: "changed_elsewhere", added: true });
+        expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
+        expect(form.canSave).toBe(true);
+      });
+      it("asks when someone changed the same since", async () => {
+        const { server, form, push } = await lose("answer", true);
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 20 } }));
+        server.held.unread = false;
+        await push(5);
+        expect(form.conflict.map(({ field }) => field)).toEqual(["limits"]);
+        expect(form.form?.maxC).toBe("24");
+      });
+    });
+
+    describe("With the form changed before it is known", () => {
+      it("keeps the newer change, and says that the earlier ones are saved", async () => {
+        const { server, form, edit, push } = await lose("answer", true);
+        await edit(ignoreHouse);
+        expect(form.outcome?.kind).toBe("unanswered");
+        server.held.unread = false;
+        await push(4);
+        expect(form.outcome).toEqual({ kind: "earlier_saved" });
+        expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
+        expect(form.unsaved).toBe(true);
+      });
+      it("keeps a change taken back by hand as one to save", async () => {
+        const { server, form, edit, push, save } = await lose("answer", true);
+        await edit(maxC("22"));
+        expect(form.draft).toBeDefined();
+        expect(form.unsaved).toBe(true);
+        server.held.unread = false;
+        await push(4);
+        expect(form.form?.maxC).toBe("22");
+        expect(form.canSave).toBe(true);
+        await save();
+        expect(server.held.config).toEqual(CONFIG);
+      });
+      it("does not rewrite a half-typed text, and looks once it is typed", async () => {
+        const { server, host, form, edit, push } = await lose("answer", true);
+        await edit(maxC("24."), true);
+        server.held.unread = false;
+        await push(4);
+        expect(form.form?.maxC).toBe("24.");
+        expect(form.outcome?.kind).toBe("unanswered");
+        form.settle();
+        await settled(host);
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+      });
+    });
+
+    describe("With Save pressed again before it is known", () => {
+      it("sends it on the revision it knows, and finds its own change there", async () => {
+        const { server, form, save } = await lose("answer", true);
+        server.held.unread = false;
+        await save();
+        expect(server.client.apply.mock.calls.map(([sent]) => sent.expectedRevision)).toEqual([
+          3, 3,
+        ]);
+        expect(server.held.revision).toBe(4);
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+      });
+      it("does not save over a change that was taken back by hand meanwhile", async () => {
+        const { server, form, edit, save } = await lose("answer", true);
+        await edit((now) => ignoreHouse(maxC("22")(now)));
+        server.held.unread = false;
+        await save();
+        expect(server.held.revision).toBe(4);
+        expect(form.form).toMatchObject({ maxC: "22", houseModes: "ignore" });
+        expect(form.outcome).toEqual({ kind: "earlier_saved" });
+        expect(form.canSave).toBe(true);
+      });
+      it("saves it when the first one did not arrive", async () => {
+        const { server, form, save } = await lose("save", true);
+        await save();
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+        expect(server.held.config).toEqual(living({ limits: { min_c: 16, max_c: 24 } }));
+      });
+      it("still finds the first one there when the second is refused", async () => {
+        const { server, form, save } = await lose("answer", true);
+        server.held.refusal = "store_locked";
+        server.held.unread = false;
+        await save();
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+      });
+    });
+
+    describe("With the element out of the page before it is known", () => {
+      it("reads nothing then, and finds out once it is put back", async () => {
+        const panel = await lose("answer", true);
+        const { server, host, form, push, reports } = panel;
+        host.remove();
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: false, unanswered: false });
+        server.held.unread = false;
+        await push(4);
+        expect(reads(panel)).toBe(1);
+        document.body.append(host);
+        await settled(host);
+        expect(form.outcome).toEqual({ kind: "saved", revision: 4 });
+      });
+    });
+
+    describe("With another thing edited before it is known", () => {
+      it("says nothing of it there", async () => {
+        const { server, host, form, thing, push } = await lose("answer", true);
+        thing.id = "hall";
+        server.held.unread = false;
+        host.requestUpdate();
+        await push(4);
+        expect(form.outcome).toBeUndefined();
+        expect(form.draft).toBeUndefined();
+      });
+    });
+
+    describe("With the thing gone from the config read", () => {
+      it("drops the draft and reports it gone", async () => {
+        const { server, form, reports, push } = await lose("answer", true);
+        server.elsewhere({});
+        server.held.unread = false;
+        await push(5);
+        expect(form.gone).toBe(true);
+        expect(form.outcome).toBeUndefined();
+        expect(reports.at(-1)).toEqual({ changed: false, dropped: true, unanswered: false });
+      });
+    });
+
+    describe("discard after a save without an answer, before it is known", () => {
+      it("shows what the config holds once read, and says whether the change is in force", async () => {
+        const { server, host, form, push } = await lose("answer", true);
+        form.discard();
+        await settled(host);
+        expect(form.draft).toBeUndefined();
+        expect(form.unsaved).toBe(false);
+        expect(form.outcome).toMatchObject({ kind: "unanswered", discarded: true });
+        server.held.unread = false;
+        await push(4);
+        expect(form.form?.maxC).toBe("24");
+        expect(form.outcome).toEqual({ kind: "discarded", change: "saved" });
+      });
+      it("says that it was not saved", async () => {
+        const { server, form, push } = await lose("save", true);
+        form.discard();
+        server.held.unread = false;
+        await push(3);
+        expect(form.form?.maxC).toBe("22");
+        expect(form.outcome).toEqual({ kind: "discarded", change: "not_saved" });
+      });
+      it("does not claim to know when someone changed the same since", async () => {
+        const { server, form, push } = await lose("answer", true);
+        form.discard();
+        server.elsewhere(living({ limits: { min_c: 16, max_c: 20 } }));
+        server.held.unread = false;
+        await push(5);
+        expect(form.form?.maxC).toBe("20");
+        expect(form.outcome).toEqual({ kind: "discarded", change: "unclear" });
+      });
+    });
+  });
+
+  describe("the first read fails", () => {
+    it("is repeated with the next state, and the form unlocks", async () => {
+      const server = configServer(CONFIG);
+      server.held.unread = true;
+      const { host, form, push } = await mount("living", CONFIG, ROOM, server);
+      expect(form.loadError).toEqual(apiError("network"));
+      host.requestUpdate();
+      await settled(host);
+      expect(server.client.config).toHaveBeenCalledOnce();
+      server.held.unread = false;
+      await push(3);
+      expect(form.loadError).toBeUndefined();
+      expect(form.form?.maxC).toBe("22");
     });
   });
 
   describe("a failed first read", () => {
     it("keeps its error", async () => {
       const host = document.createElement("test-draft-host") as DraftHost;
-      const form = new ConfigDraft<RoomForm, SetupField>(host, {
+      const form = new ConfigDraft<RoomForm, SetupField, PresetName>(host, {
         ...ROOM,
         id: () => "living",
         admin: () => true,

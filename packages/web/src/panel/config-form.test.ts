@@ -10,6 +10,8 @@ import {
   roomForm,
   saveEdit,
   takeField,
+  holdsChanges,
+  mergeField,
 } from "./config-form.ts";
 import type { ConfigEdit, RawDocument, RoomForm, SetupField } from "./config-form.ts";
 import { scheduleEdit } from "./schedule-edit.ts";
@@ -147,8 +149,23 @@ describe("config-form", () => {
       });
     });
 
+    describe.each(["network", "http_502", "http_413", "http_200"])(
+      "With no answer of Heatmaster's (%s)",
+      (code) => {
+        it("gives unanswered with the document that was sent", async () => {
+          const outcome = await saveEdit(client([fail(code)], BASE), BASE, LIMITS_EDIT);
+          expect(outcome).toEqual({
+            kind: "unanswered",
+            error: apiError(code),
+            config: LIMITS_EDIT.change(BASE.config),
+            base: BASE,
+          });
+        });
+      },
+    );
+
     describe("With a conflict and the fresh read failing", () => {
-      it("gives refused with the read's error", async () => {
+      it("gives refused, as nothing was applied, with the read's error", async () => {
         const api = fakeClient({
           apply: vi.fn(() => Promise.resolve(CONFLICT)),
           config: vi.fn(() => Promise.resolve(fail("network"))),
@@ -351,6 +368,72 @@ describe("config-form", () => {
         const taken = takeField(from, other, field);
         expect(changedFields(from, taken)).toEqual([field]);
         expect(changedFields(other, taken)).not.toContain(field);
+      });
+    });
+  });
+
+  describe("mergeField", () => {
+    const room = (presets: Partial<RoomForm["presets"]>, minC = ""): RoomForm => {
+      const form = roomForm(BASE.config, "living");
+      return { ...form, minC, presets: { ...form.presets, ...presets } };
+    };
+
+    describe("With one preset changed by each side", () => {
+      it("has both and asks nothing", () => {
+        const merged = mergeField(
+          room({}),
+          room({ comfort: "23" }),
+          room({ eco: "16" }),
+          "presets",
+        );
+        expect(merged).toEqual({ form: room({ comfort: "23", eco: "16" }), asked: undefined });
+      });
+    });
+
+    describe("With a preset both changed to different values", () => {
+      it("keeps the first one's, and names that preset alone", () => {
+        const theirs = room({ comfort: "19", eco: "16" });
+        const merged = mergeField(room({}), room({ comfort: "23" }), theirs, "presets");
+        expect(merged).toEqual({ form: room({ comfort: "23", eco: "16" }), asked: ["comfort"] });
+      });
+    });
+
+    describe("With a field that has no parts", () => {
+      it("asks about it as a whole", () => {
+        const mine = room({}, "16");
+        expect(mergeField(room({}), mine, room({}, "17"), "limits")).toEqual({
+          form: mine,
+          asked: [],
+        });
+      });
+    });
+  });
+
+  describe("holdsChanges", () => {
+    const list = (...items: readonly RawDocument[]) => ({ schedules: items });
+    const before = list({ id: "a", name: "A" }, { id: "b", name: "B" });
+
+    describe("With every changed value there, and others changed too", () => {
+      it.each([
+        ["a value", list({ id: "a", name: "X" }, { id: "b", name: "Z" })],
+        ["an item in another place", list({ id: "c" }, { id: "b" }, { id: "a", name: "X" })],
+      ] as const)("is true (%s)", (_what, now) => {
+        const asked = list({ id: "a", name: "X" }, { id: "b", name: "B" });
+        expect(holdsChanges(before, asked, now)).toBe(true);
+      });
+      it("is true for an item that was to go", () => {
+        const now = list({ id: "a", name: "Z" });
+        expect(holdsChanges(before, list({ id: "a", name: "A" }), now)).toBe(true);
+      });
+    });
+
+    describe("With a changed value missing or another one", () => {
+      it.each([
+        ["as before", before],
+        ["another", list({ id: "a", name: "Y" })],
+        ["gone", list()],
+      ] as const)("is false (%s)", (_what, now) => {
+        expect(holdsChanges(before, list({ id: "a", name: "X" }, { id: "b" }), now)).toBe(false);
       });
     });
   });

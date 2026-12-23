@@ -284,9 +284,7 @@ describe("hm-room-setup", () => {
         const { setup, client } = await both();
         expect(client.apply).toHaveBeenCalledTimes(1);
         expect((find(setup, "input.max") as HTMLInputElement).value).toBe("24");
-        expect(deepText(find(setup, ".changed-elsewhere"))).toBe(
-          en["panel.setup.changed_elsewhere"],
-        );
+        expect(deepText(find(setup, ".outcome"))).toBe(en["panel.setup.changed_same"]);
         const asked = find(setup, '.conflict[data-field="limits"]');
         expect(deepText(asked)).toContain("18.0 °C to 21.0 °C");
         expect(saveButton(setup).disabled).toBe(true);
@@ -346,6 +344,49 @@ describe("hm-room-setup", () => {
         find(setup, ".conflict button.keep-mine").click();
         await settled(setup);
         expect(deepActive(document)).toBe(saveButton(setup));
+      });
+    });
+
+    describe("With one preset changed by each side", () => {
+      it("keeps both and asks nothing", async () => {
+        const theirs = { ...CONFIG.rooms.living, presets: { eco: 16 } };
+        const { setup, client } = await openSetup(ADMIN, conflicting(theirs));
+        type(find(setup, 'input[data-preset="comfort"]'), "23");
+        await settled(setup);
+        await save(setup);
+        expect(maybe(setup, ".conflict")).toBeUndefined();
+        expect(deepText(find(setup, ".outcome"))).toBe(en["panel.setup.changes_added"]);
+        expect((find(setup, 'input[data-preset="eco"]') as HTMLInputElement).value).toBe("16");
+        await save(setup);
+        expect(savedEntry(client).presets).toEqual({ comfort: 23, eco: 16 });
+      });
+    });
+
+    describe("With a preset both changed", () => {
+      const both = async () => {
+        const theirs = { ...CONFIG.rooms.living, presets: { comfort: 19.5, eco: 16 } };
+        const panel = await openSetup(ADMIN, conflicting(theirs));
+        type(find(panel.setup, 'input[data-preset="comfort"]'), "23");
+        await settled(panel.setup);
+        await save(panel.setup);
+        return panel;
+      };
+      it("says that the form still shows this person's, and names the preset", async () => {
+        const { setup } = await both();
+        const note = find(setup, '.conflict[data-field="presets"]');
+        expect(deepText(find(note, ".mine"))).toBe(
+          en["panel.conflict.mine"].replace("{what}", `${en["panel.setup.presets"]}, Comfort`),
+        );
+        expect(deepText(find(note, ".theirs"))).toBe("Theirs: Comfort 19.5 °C");
+        const input = find(setup, 'input[data-preset="comfort"]') as HTMLInputElement;
+        expect(input.value).toBe("23");
+      });
+      it("Keep mine keeps the other person's other preset", async () => {
+        const { setup, client } = await both();
+        find(setup, ".conflict button.keep-mine").click();
+        await settled(setup);
+        await save(setup);
+        expect(savedEntry(client).presets).toEqual({ comfort: 23, eco: 16 });
       });
     });
 
@@ -507,9 +548,24 @@ describe("hm-room-setup", () => {
       await settled(app);
       expect(reports).toEqual([true, false]);
     });
+    it("a save without an answer keeps the bar and says that it may be saved", async () => {
+      const { app, setup } = await openSetup(ADMIN, {
+        config: vi
+          .fn<ApiClient["config"]>()
+          .mockResolvedValueOnce(ok(configView({ revision: 3, config: CONFIG })))
+          .mockResolvedValue(fail("network")),
+        apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+      });
+      type(find(setup, "input.max"), "24");
+      await settled(app);
+      await save(setup);
+      expect(deepText(find(setup, ".bar"))).toContain(en["panel.setup.unanswered"]);
+      expect(deepText(find(setup, ".outcome"))).toContain(en["panel.setup.maybe_saved"]);
+      expect((find(setup, "input.max") as HTMLInputElement).disabled).toBe(false);
+    });
     it("a refused save keeps the bar and says so there", async () => {
       const { app, setup } = await openSetup(ADMIN, {
-        apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+        apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("store_locked"))),
       });
       type(find(setup, "input.max"), "24");
       await settled(app);
@@ -520,7 +576,7 @@ describe("hm-room-setup", () => {
     describe("a new edit after a refusal", () => {
       const refused = async () => {
         const panel = await openSetup(ADMIN, {
-          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("network"))),
+          apply: vi.fn<ApiClient["apply"]>(() => Promise.resolve(fail("store_locked"))),
         });
         type(find(panel.setup, "input.max"), "24");
         await settled(panel.app);

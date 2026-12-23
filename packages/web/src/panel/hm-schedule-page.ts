@@ -5,6 +5,7 @@ import type {
   ScheduleView,
   Season,
   StateView,
+  Weekday,
 } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
@@ -14,7 +15,7 @@ import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
-import { FormWatch, formStyles, saveBar, saveNotes } from "./form-parts.ts";
+import { FormWatch, formStyles, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
 import "./hm-schedule-house.ts";
 import "./hm-schedule-year.ts";
 import "./hm-week-advanced.ts";
@@ -22,6 +23,7 @@ import "./hm-week-presets.ts";
 import { emit } from "./panel-events.ts";
 import type { WeekEditorMethods, WeekEditorProperties } from "./panel-events.ts";
 import {
+  mergeScheduleField,
   placeScheduleRefusal,
   scheduleEdit,
   scheduleFields,
@@ -151,7 +153,7 @@ export class HmSchedulePage extends LitElement {
   declare typing: boolean;
   /** Counts the times the editor is told to clear such a text. */
   declare resets: number;
-  private readonly form: ConfigDraft<ScheduleForm, ScheduleField>;
+  private readonly form: ConfigDraft<ScheduleForm, ScheduleField, Weekday>;
   /** The house mode whose temperature `hm-schedule-house` reports as being typed. */
   private houseTyping: AbsenceMode | undefined = undefined;
   private lastSave: SaveOutcome | undefined = undefined;
@@ -172,7 +174,7 @@ export class HmSchedulePage extends LitElement {
     this.invalid = undefined;
     this.typing = false;
     this.resets = 0;
-    this.form = new ConfigDraft<ScheduleForm, ScheduleField>(this, {
+    this.form = new ConfigDraft<ScheduleForm, ScheduleField, Weekday>(this, {
       id: () => this.scheduleId,
       admin: () => this.me.role === "admin",
       state: () => this.state,
@@ -190,12 +192,9 @@ export class HmSchedulePage extends LitElement {
       same: sameForm,
       changed: scheduleFields,
       take: takeScheduleField,
+      merge: mergeScheduleField,
     });
-    new FormWatch(
-      this,
-      () => this.renderRoot.querySelector<HTMLElement>("h2"),
-      () => this.form.conflict.length,
-    );
+    new FormWatch(this, () => this.renderRoot.querySelector<HTMLElement>("h2"), this.form);
     this.addEventListener("hm-edit-schedule", (event) => {
       const { form } = this.form;
       const { fields, typing } = event.detail;
@@ -510,12 +509,13 @@ export class HmSchedulePage extends LitElement {
   /** Why the bar is there: what keeps Save disabled, or that changes wait for it. */
   private barNote(t: Translate): string {
     const { conflict, unsaved, baseline, draft } = this.form;
+    const refused = this.refusal === undefined ? undefined : "panel.schedule.refused";
     // A temperature still being typed keeps Save disabled, but is not called wrong yet.
     const invalid = this.invalid ?? houseModesProblem(draft, t, this.houseTyping);
     if (invalid !== undefined) return invalid;
-    if (conflict.length > 0) return t("panel.conflict.choose");
-    if (this.refusal !== undefined) return t("panel.schedule.refused");
-    if (unsaved || baseline === undefined || draft === undefined) return t("panel.setup.unsaved");
+    if (conflict.length > 0 || unsaved || baseline === undefined || draft === undefined) {
+      return waitingNote(this.form, refused, t);
+    }
     const held = heldParts(baseline, draft).map((part) => t(`panel.schedule.held.${part}`));
     return [t("panel.schedule.held"), ...held].join(" ");
   }
@@ -592,7 +592,7 @@ export class HmSchedulePage extends LitElement {
         ${weekFor === "default" ? nothing : this.season(weekFor, form, t)}
         ${partNotes(placed, this.form.conflict, this.answers, this.language, WEEK_PARTS)}
         ${editor === undefined ? nothing : this.weekEditor(editor)}
-        ${admin ? saveNotes(this.form.outcome, placed, t) : nothing}
+        ${admin ? saveNotes(this.form, placed, t) : nothing}
         <div class="after-save muted" role="status">${this.afterSave(state, t)}</div>
       </section>
       ${this.house(form, state, placed)}

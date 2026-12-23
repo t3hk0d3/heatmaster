@@ -1,4 +1,4 @@
-import type { AbsenceMode, Season } from "@heatmaster/core";
+import type { AbsenceMode, Season, Weekday } from "@heatmaster/core";
 import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
@@ -6,11 +6,14 @@ import type { Language, TextKey, Translate } from "../i18n.ts";
 import type { FieldConflict } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { conflictNote } from "./form-parts.ts";
-import "./hm-mini-week.ts";
+import { blockText } from "./hm-mini-week.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
 import { ABSENCE_MODES, SEASONS, houseModeValue } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
+import { daysText } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
+
+type Conflict = FieldConflict<ScheduleForm, ScheduleField, Weekday>;
 
 /*
  * What a schedule's page shows of the parts of the schedule: what a season does, and the reasons of
@@ -117,14 +120,23 @@ export function seasonControls(
     }`;
 }
 
-/** Someone else's setting of a part in words, and its own week as a picture. */
+/** Someone else's setting of a part in words, with the days asked about of a week as a picture. */
 function theirsOf(
-  part: ScheduleField,
-  form: ScheduleForm,
+  { field: part, theirs: form, parts: days }: Conflict,
   language: Language,
 ): Readonly<{ value: string; week: DraftWeek | undefined }> {
   const t = translator(language);
-  if (part === "week") return { value: t(PART_TITLES.week), week: form.week };
+  const weekValue = (all: DraftWeek, kind?: string) => {
+    const week =
+      days.length === 0
+        ? all
+        : all
+            .map((block) => ({ ...block, days: block.days.filter((day) => days.includes(day)) }))
+            .filter((block) => block.days.length > 0);
+    const plans = week.map((block) => blockText(block, language));
+    return { value: [...(kind === undefined ? [] : [`${kind}.`]), ...plans].join(" "), week };
+  };
+  if (part === "week") return weekValue(form.week);
   if (isAbsenceMode(part)) {
     return { value: houseModeValue(form.houseModes[part], language), week: undefined };
   }
@@ -138,10 +150,9 @@ function theirsOf(
     return { value, week: undefined };
   }
   const { kind, week } = form.seasons[part];
-  return {
-    value: t(`panel.schedule.season.${kind}`),
-    week: kind === "week" ? week : undefined,
-  };
+  const setting = t(`panel.schedule.season.${kind}`);
+  if (kind !== "week" || week === undefined) return { value: setting, week: undefined };
+  return weekValue(week, days.length === 0 ? setting : undefined);
 }
 
 /**
@@ -150,7 +161,7 @@ function theirsOf(
  */
 export function partNotes(
   placed: PlacedRefusal<ScheduleField | "name"> | undefined,
-  conflict: readonly FieldConflict<ScheduleForm, ScheduleField>[],
+  conflict: readonly Conflict[],
   answer: Readonly<{
     useTheirs: (part: ScheduleField) => void;
     keepMine: (part: ScheduleField) => void;
@@ -159,13 +170,12 @@ export function partNotes(
   parts: readonly (ScheduleField | "name")[] = PARTS,
 ): readonly TemplateResult[] {
   const t = translator(language);
-  const question = (
-    { field, theirs }: FieldConflict<ScheduleForm, ScheduleField>,
-    title: string,
-  ): TemplateResult => {
-    const { value, week } = theirsOf(field, theirs, language);
+  const question = (asked: Conflict, title: string): TemplateResult => {
+    const { field, parts: days } = asked;
+    const { value, week } = theirsOf(asked, language);
+    const what = days.length === 0 ? title : `${title}, ${daysText(days, language)}`;
     return conflictNote(
-      { field, title, value },
+      { field, title, what, value },
       {
         useTheirs: () => {
           answer.useTheirs(field);
@@ -177,7 +187,12 @@ export function partNotes(
       t,
       week === undefined
         ? nothing
-        : html`<hm-mini-week .week=${week} .language=${language}></hm-mini-week>`,
+        : // Its words are in the note already.
+          html`<hm-mini-week
+            aria-hidden="true"
+            .week=${week}
+            .language=${language}
+          ></hm-mini-week>`,
     );
   };
   return parts.flatMap((part) => {

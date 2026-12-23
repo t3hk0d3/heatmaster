@@ -656,6 +656,16 @@ describe("hm-app", () => {
         expect(hash.get()).toBe("#/schedules/work");
         expect(choice(page())).toBe("off");
       });
+      it("does not say that the changes are lost while their save has no answer", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, client, hash, click, loseAnswer } = await drafted({ confirm });
+        loseAnswer(true);
+        client.config.mockResolvedValueOnce(fail("network"));
+        await click(".bar .save");
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.setup.leave_unanswered"]);
+      });
     });
 
     describe("the schedule goes while it has a draft (Review Focus 3)", () => {

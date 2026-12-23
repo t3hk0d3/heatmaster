@@ -1,7 +1,8 @@
 import { css, html, nothing } from "lit";
 import type { LitElement, ReactiveController, TemplateResult } from "lit";
-import type { Translate } from "../i18n.ts";
-import type { ConfigDraft, SaveOutcome } from "./config-draft.ts";
+import type { TextKey, Translate } from "../i18n.ts";
+import { errorText } from "../render.ts";
+import type { ConfigDraft } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
@@ -50,7 +51,7 @@ export const formStyles = css`
     color: var(--hm-text-danger);
     font-size: var(--hm-font-size-small);
   }
-  .changed-elsewhere,
+  .outcome,
   .conflict {
     margin: var(--hm-space-2) 0 0;
     padding: var(--hm-space-2) var(--hm-space-3);
@@ -58,6 +59,7 @@ export const formStyles = css`
     background: var(--hm-bg-warning);
     color: var(--hm-text-warning);
   }
+  .conflict .mine,
   .conflict .theirs {
     display: block;
     margin-bottom: var(--hm-space-1);
@@ -71,9 +73,25 @@ export const formStyles = css`
   }
 `;
 
+/** Any form's draft, as far as its texts and controls need it. */
+type FormDraft = Pick<ConfigDraft<unknown, unknown, unknown>, "busy" | "conflict" | "outcome">;
+
+/**
+ * Why changes wait for Save, as the notes on the page say it too; `refused`: the text of a form
+ * whose last save was refused, undefined while there is no refusal.
+ */
+export function waitingNote(form: FormDraft, refused: TextKey | undefined, t: Translate): string {
+  const { conflict, outcome } = form;
+  if (conflict.length > 0) return t("panel.conflict.choose");
+  if (outcome?.kind === "unanswered") return t("panel.setup.unanswered");
+  if (refused !== undefined) return t(refused);
+  if (outcome?.kind === "changed_elsewhere") return t("panel.setup.save_again");
+  return t("panel.setup.unsaved");
+}
+
 /** Save and Discard, always in view while the form holds changes; the page ends above it. */
 export function saveBar(
-  form: Pick<ConfigDraft<unknown, unknown>, "busy" | "canSave" | "save">,
+  form: Pick<ConfigDraft<unknown, unknown, unknown>, "busy" | "canSave" | "save">,
   texts: Readonly<{ title: string; note: string; save: string }>,
   discard: () => void,
   t: Translate,
@@ -98,11 +116,11 @@ export function saveBar(
 }
 
 /**
- * Someone else's value of a field both changed, with the two answers. `value` is it as text,
- * `picture` what shows it better than a text.
+ * That someone else changed `what` too and that the form shows this person's, with the other value
+ * and the two answers. `value` is it as text, `picture` what shows it better than a text.
  */
 export function conflictNote(
-  about: Readonly<{ field: string; title: string; value: string }>,
+  about: Readonly<{ field: string; title: string; what: string; value: string }>,
   answers: Readonly<{ useTheirs: () => void; keepMine: () => void }>,
   t: Translate,
   picture: TemplateResult | typeof nothing = nothing,
@@ -113,6 +131,7 @@ export function conflictNote(
     aria-label=${about.title}
     data-field=${about.field}
   >
+    <span class="mine">${t("panel.conflict.mine", { what: about.what })}</span>
     <span class="theirs">${t("panel.conflict.theirs", { value: about.value })}</span>
     ${picture}
     <span class="answers">
@@ -126,16 +145,44 @@ export function conflictNote(
   </div>`;
 }
 
-/** That the config was changed elsewhere, and a refusal's texts that name no field. */
+/** What became of the last save, where that is not simply saved or refused. */
+function outcomeText({ outcome, conflict }: FormDraft, t: Translate): string | undefined {
+  switch (outcome?.kind) {
+    case undefined:
+    case "saved":
+      return undefined;
+    case "changed_elsewhere": {
+      if (conflict.length === 0) return outcome.added ? t("panel.setup.changes_added") : undefined;
+      const same = t("panel.setup.changed_same");
+      return outcome.added ? `${same} ${t("panel.setup.others_added")}` : same;
+    }
+    case "unanswered": {
+      const now = outcome.discarded
+        ? "panel.setup.discarded.unanswered"
+        : "panel.setup.maybe_saved";
+      return `${errorText(outcome.error, t)} ${t(now)}`;
+    }
+    case "not_saved":
+    case "earlier_saved":
+      return t(`panel.setup.${outcome.kind}`);
+    case "discarded":
+      return t(`panel.setup.discarded.${outcome.change}`);
+  }
+}
+
+/** What became of the last save, and a refusal's texts that name no field. */
 export function saveNotes(
-  outcome: SaveOutcome | undefined,
+  form: FormDraft,
   placed: PlacedRefusal<unknown> | undefined,
   t: Translate,
 ): TemplateResult {
+  const text = outcomeText(form, t);
   return html`${
-    outcome?.kind === "changed_elsewhere"
-      ? html`<p class="changed-elsewhere" role="status">${t("panel.setup.changed_elsewhere")}</p>`
-      : nothing
+    text === undefined
+      ? nothing
+      : html`<p class="outcome" data-outcome=${form.outcome?.kind ?? nothing} role="status">
+          ${text}
+        </p>`
   }
   ${
     placed === undefined || placed.general.length === 0
@@ -148,23 +195,25 @@ export function saveNotes(
 
 /**
  * Hands on the focus that the form's own controls take along: an answered question to the next one
- * or to Save, and the bar that goes to the form's heading. It also tells `hm-app` and the form's
- * own page how high the bar is, so that nothing lies under it: its note may take several lines.
+ * or to Save, Save itself, which is disabled while it is answered, to a question or back to it, and
+ * the bar that goes to the form's heading. It also tells `hm-app` and the form's own page how high
+ * the bar is, so that nothing lies under it: its note may take several lines.
  */
 export class FormWatch implements ReactiveController {
   private readonly host: LitElement;
   private readonly heading: () => HTMLElement | null;
-  private readonly questions: () => number;
+  private readonly form: FormDraft;
   /** As in the last render. */
   private bar: HTMLElement | undefined = undefined;
   private height: number | undefined = undefined;
   private asked = 0;
+  private busy = false;
   private readonly sizes: ResizeObserver;
 
-  constructor(host: LitElement, heading: () => HTMLElement | null, questions: () => number) {
+  constructor(host: LitElement, heading: () => HTMLElement | null, form: FormDraft) {
     this.host = host;
     this.heading = heading;
-    this.questions = questions;
+    this.form = form;
     this.sizes = new ResizeObserver(() => {
       this.measure();
     });
@@ -180,13 +229,14 @@ export class FormWatch implements ReactiveController {
   hostUpdated(): void {
     const { renderRoot } = this.host;
     const bar = renderRoot.querySelector<HTMLElement>(".bar") ?? undefined;
-    const asked = this.questions();
-    if (asked !== this.asked) {
-      takeLostFocus(
-        renderRoot.querySelector<HTMLElement>(".conflict button, .bar .save") ?? this.heading(),
-      );
+    const { busy, conflict } = this.form;
+    const asked = conflict.length;
+    if (asked !== this.asked || (this.busy && !busy)) {
+      const next = ".conflict button, .bar .save:not([disabled])";
+      takeLostFocus(renderRoot.querySelector<HTMLElement>(next) ?? this.heading());
     } else if (this.bar !== undefined && bar === undefined) takeLostFocus(this.heading());
     this.asked = asked;
+    this.busy = busy;
     if (bar !== this.bar) {
       this.sizes.disconnect();
       if (bar !== undefined) this.sizes.observe(bar);

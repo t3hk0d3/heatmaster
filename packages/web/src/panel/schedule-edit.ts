@@ -1,10 +1,10 @@
-import type { AbsenceMode, ApiError, RawSchedule, Season } from "@heatmaster/core";
+import type { AbsenceMode, ApiError, RawSchedule, Season, Weekday } from "@heatmaster/core";
 import type { Translate } from "../i18n.ts";
 import { isRecord, listOf, placeIssues, sameValue, typed } from "./config-form.ts";
-import type { ConfigEdit, PlacedRefusal, RawDocument } from "./config-form.ts";
+import type { ConfigEdit, Merged, PlacedRefusal, RawDocument } from "./config-form.ts";
 import { ABSENCE_MODES, SEASONS, seasonDefault } from "./schedule-form.ts";
 import type { HouseModeForm, ScheduleForm, SeasonForm } from "./schedule-form.ts";
-import { weekToRaw } from "./week.ts";
+import { mergeWeeks, takeDays, weekToRaw } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 /** A part of a schedule's form: each is saved, compared and refused on its own. */
@@ -77,21 +77,59 @@ export function scheduleFields(from: ScheduleForm, to: ScheduleForm): readonly S
   return FIELDS.filter((field) => !sameValue(rawField(from, field), rawField(to, field)));
 }
 
-/** `form` with one field as `theirs` has it. */
+/** `form` with one field as `theirs` has it, or only the named days of its week. */
 export function takeScheduleField(
   form: ScheduleForm,
   theirs: ScheduleForm,
   field: ScheduleField,
+  days: readonly Weekday[] = [],
 ): ScheduleForm {
+  const week = (own: DraftWeek | undefined, other: DraftWeek): DraftWeek =>
+    own === undefined || days.length === 0 ? other : takeDays(own, other, days);
   if (isSeason(field)) {
-    return { ...form, seasons: { ...form.seasons, [field]: theirs.seasons[field] } };
+    const season = theirs.seasons[field];
+    const taken: SeasonForm =
+      season.week === undefined
+        ? season
+        : { kind: season.kind, week: week(form.seasons[field].week, season.week) };
+    return { ...form, seasons: { ...form.seasons, [field]: taken } };
   }
   if (isAbsenceMode(field)) {
     return { ...form, houseModes: { ...form.houseModes, [field]: theirs.houseModes[field] } };
   }
   return field === "week"
-    ? { ...form, week: theirs.week }
+    ? { ...form, week: week(form.week, theirs.week) }
     : { ...form, childLock: theirs.childLock };
+}
+
+/** The week a form follows in a season, its own or the default one; undefined: heating off. */
+function seasonWeek(form: ScheduleForm, season: Season): DraftWeek | undefined {
+  const { kind, week } = form.seasons[season];
+  if (kind === "off") return undefined;
+  return kind === "week" ? week : form.week;
+}
+
+/** Two people's changes of one field: a week day by day, any other field as a whole. */
+export function mergeScheduleField(
+  from: ScheduleForm,
+  mine: ScheduleForm,
+  theirs: ScheduleForm,
+  field: ScheduleField,
+): Merged<ScheduleForm, Weekday> {
+  if (field === "week") {
+    const { week, asked } = mergeWeeks(from.week, mine.week, theirs.week);
+    return { form: { ...mine, week }, asked: asked.length === 0 ? undefined : asked };
+  }
+  const own = isSeason(field) ? [mine.seasons[field], theirs.seasons[field]] : [];
+  const [here, there] = own.map(({ kind, week }) => (kind === "week" ? week : undefined));
+  if (!isSeason(field) || here === undefined || there === undefined) {
+    return { form: mine, asked: [] };
+  }
+  const { week, asked } = mergeWeeks(seasonWeek(from, field), here, there);
+  return {
+    form: { ...mine, seasons: { ...mine.seasons, [field]: { kind: "week", week } } },
+    asked: asked.length === 0 ? undefined : asked,
+  };
 }
 
 /** The object with the key set, or without it for undefined. */

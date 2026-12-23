@@ -11,7 +11,7 @@ import { partNotes } from "./schedule-parts.ts";
 /** What the question about a part says of the other person's value. */
 function theirs(field: ScheduleField, over: Partial<RawSchedule>, language: Language): string {
   const root = document.createElement("div");
-  const conflict = [{ field, theirs: scheduleForm({ ...WORK, ...over }) }];
+  const conflict = [{ field, theirs: scheduleForm({ ...WORK, ...over }), parts: [] }];
   const answer = { useTheirs: vi.fn(), keepMine: vi.fn() };
   render(partNotes(undefined, conflict, answer, language), root);
   return deepText(find(root, ".theirs")).replace(/^[^:]*: /, "");

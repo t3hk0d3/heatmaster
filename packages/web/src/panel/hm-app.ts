@@ -200,6 +200,8 @@ export class HmApp extends LitElement {
   private created: Readonly<{ schedule: ScheduleView; revision: number }> | undefined = undefined;
   /** The last state `withCreated` added it to, and the result. */
   private filled: Readonly<{ from: StateView; state: StateView }> | undefined = undefined;
+  /** A save of the open page's changes has no answer: leaving may or may not lose them. */
+  private unanswered = false;
   /** The schedule dialog whose last save was refused or found the config changed elsewhere. */
   private unsaved: OpenDialog | undefined = undefined;
   /** The state from before the connection was lost, until the first one after it. */
@@ -334,8 +336,9 @@ export class HmApp extends LitElement {
       });
     });
     this.addEventListener("hm-draft-changed", (event) => {
-      const { changed, dropped } = event.detail;
+      const { changed, dropped, unanswered } = event.detail;
       this.drafted = changed;
+      this.unanswered = unanswered;
       // The page of a room or schedule that went reports its end too; the note must stay.
       if (changed || dropped || !this.routeGone(this.snapshot?.state)) this.dropped = dropped;
     });
@@ -593,8 +596,9 @@ export class HmApp extends LitElement {
     const leaves = routeHash(route) !== routeHash(this.route);
     if (this.drafted && leaves) {
       const t = translator(panel.store.snapshot.language);
-      const question =
-        this.route.tab === "schedule"
+      const question = this.unanswered
+        ? "panel.setup.leave_unanswered"
+        : this.route.tab === "schedule"
           ? "panel.schedule.leave_question"
           : "panel.setup.leave_question";
       if (!panel.confirm(t(question))) {

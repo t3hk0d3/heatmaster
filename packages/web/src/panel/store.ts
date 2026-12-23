@@ -177,7 +177,10 @@ export type PanelStore = Readonly<{
   loadConfig(): Promise<Result<ConfigView>>;
   previewConfig(request: ApplyRequest): Promise<Result<PlanView>>;
   applyConfig(request: ApplyRequest): Promise<Result<PlanView>>;
-  /** Saves a form's edit on its base (`saveEdit`); a refusal is kept under `key`. */
+  /**
+   * Saves a form's edit on its base (`saveEdit`). A refusal is kept under `key`; that no answer
+   * came is not, as the form that asked finds out what became of its save.
+   */
   saveConfig(key: ActionKey, base: ConfigBase, edit: ConfigEdit): Promise<EditOutcome>;
   /** Reads the entities that fit `filter` into `entities`. */
   loadEntities(filter: EntityFilter): void;

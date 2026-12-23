@@ -60,6 +60,11 @@ const seasonButton = (season: string): string => `.week-for button[data-week="${
 const pressed = (page: HTMLElement, selector: string) =>
   find(page, selector).getAttribute("aria-pressed");
 
+/** What a browser does to a focused button that is disabled; happy-dom leaves the focus on it. */
+const blurred = (button: HTMLElement): void => {
+  button.blur();
+};
+
 describe("hm-schedule-page", () => {
   describe("render", () => {
     describe("With a family member", () => {
@@ -991,6 +996,87 @@ describe("hm-schedule-page", () => {
         expect(maybe(app, ".toast")).toBeUndefined();
       });
     });
+
+    describe("After a refused save", () => {
+      it("puts the focus back on Save", async () => {
+        const { page, client, click, choose } = await open();
+        client.apply.mockImplementation(() => {
+          blurred(saveButton(page()));
+          return Promise.resolve(fail("store_locked"));
+        });
+        await click(seasonButton("winter"));
+        await choose("select.season", "off");
+        saveButton(page()).focus();
+        await click(".bar .save");
+        expect(deepActive(document)).toBe(saveButton(page()));
+      });
+    });
+  });
+
+  describe("a save without an answer", () => {
+    const lost = async (applied: boolean, unread = true) => {
+      const panel = await open();
+      await panel.click(seasonButton("winter"));
+      await panel.choose("select.season", "off");
+      panel.loseAnswer(applied);
+      if (unread) panel.client.config.mockResolvedValueOnce(fail("network"));
+      await panel.click(".bar .save");
+      return panel;
+    };
+    const outcome = (page: HTMLElement) => deepText(find(page, ".outcome"));
+
+    it("says on the page and in the bar that it may be saved, and not that it is not", async () => {
+      const { page } = await lost(true);
+      expect(outcome(page())).toContain("(status 502)");
+      expect(outcome(page())).toContain(en["panel.setup.maybe_saved"]);
+      const bar = deepText(find(page(), ".bar"));
+      expect(bar).toContain(en["panel.setup.unanswered"]);
+      expect(bar).not.toContain(en["panel.schedule.refused"]);
+    });
+
+    it("leaves the form open to edits", async () => {
+      const { page } = await lost(true);
+      expect((find(page(), "select.season") as HTMLSelectElement).disabled).toBe(false);
+    });
+
+    it("says that it is saved once the config read has it", async () => {
+      const { page, arrive } = await lost(true);
+      await arrive();
+      expect(maybe(page(), ".bar")).toBeUndefined();
+      expect(maybe(page(), ".outcome")).toBeUndefined();
+      expect(deepText(find(page(), ".after-save"))).toContain("Saved · revision 4");
+    });
+
+    it("says that it was not saved once the config read lacks it", async () => {
+      const { page } = await lost(false, false);
+      expect(outcome(page())).toBe(en["panel.setup.not_saved"]);
+      expect(deepText(find(page(), ".bar"))).toContain(en["panel.setup.unsaved"]);
+      expect(saveButton(page()).disabled).toBe(false);
+    });
+
+    it("says after Discard that the discarded change had been saved, and shows it", async () => {
+      const { page, click, arrive } = await lost(true);
+      await click(".bar .discard");
+      expect(outcome(page())).toContain(en["panel.setup.discarded.unanswered"]);
+      await arrive();
+      expect(outcome(page())).toBe(en["panel.setup.discarded.saved"]);
+      expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("off");
+    });
+  });
+
+  describe("the first read of the config fails", () => {
+    it("unlocks the page with the next state", async () => {
+      const panel = await mountSchedulePanel({ hash: "#/schedules" });
+      panel.client.config.mockResolvedValueOnce(fail("network"));
+      panel.hash.set("#/schedules/work");
+      await settled(panel.app);
+      expect(deepText(find(panel.app, "hm-schedule-page", ".load-error"))).toBe(
+        en["error.network"],
+      );
+      await panel.arrive();
+      expect(maybe(panel.page(), ".load-error")).toBeUndefined();
+      expect(panel.page().editor?.locked).toBe(false);
+    });
   });
 
   describe("live update (Review Focus 1)", () => {
@@ -1047,6 +1133,102 @@ describe("hm-schedule-page", () => {
         await click("button.use-theirs");
         expect(shownWeek(page())).toEqual(weekOf(MILD));
         expect(maybe(page(), ".bar")).toBeUndefined();
+      });
+    });
+
+    describe("With a day both changed", () => {
+      const day = (minute: string) => ({ "00:00": "eco", [minute]: "comfort" }) as const;
+      /** Both change Saturday, and the other person the weekdays too. */
+      const both = async () => {
+        const panel = await open();
+        await panel.report("hm-edit-week", {
+          week: weekOf([
+            {
+              days: ["mon", "tue", "wed", "thu", "fri", "sun"],
+              temperature: WORK.week[0]?.temperature ?? {},
+            },
+            { days: ["sat"], temperature: day("09:00") },
+          ]),
+        });
+        panel.elsewhere({
+          ...WORK,
+          week: [
+            { days: "weekdays", temperature: day("06:00") },
+            { days: ["sat"], temperature: day("10:00") },
+            { days: ["sun"], temperature: WORK.week[0]?.temperature ?? {} },
+          ],
+        });
+        await panel.click(".bar .save");
+        return { ...panel, note: () => find(panel.page(), '.part[data-part="week"] .conflict') };
+      };
+
+      it("says that the form still shows this person's plan, and names the day", async () => {
+        const { note } = await both();
+        expect(deepText(find(note(), ".mine"))).toBe(
+          en["panel.conflict.mine"].replace("{what}", "Default week, Sat"),
+        );
+      });
+
+      it("shows the other plan's times as visible text", async () => {
+        const { note } = await both();
+        expect(find(note(), ".theirs").textContent.trim()).toBe(
+          "Theirs: Sat: 00:00 Eco, 10:00 Comfort.",
+        );
+      });
+
+      it("does not say that the form shows the new values", async () => {
+        const { page } = await both();
+        const text = deepText(find(page(), ".outcome"));
+        expect(text).toBe(`${en["panel.setup.changed_same"]} ${en["panel.setup.others_added"]}`);
+        expect(deepText(find(page(), ".bar"))).toContain(en["panel.conflict.choose"]);
+      });
+
+      it("Keep mine saves this person's day and the other person's other days", async () => {
+        const { click, saved } = await both();
+        await click("button.keep-mine");
+        await click(".bar .save");
+        expect(saved()?.week).toEqual([
+          { days: "weekdays", temperature: day("06:00") },
+          { days: ["sat"], temperature: day("09:00") },
+          { days: ["sun"], temperature: WORK.week[0]?.temperature },
+        ]);
+      });
+    });
+
+    describe("With changes merged without a question", () => {
+      const merged = async () => {
+        const panel = await open();
+        await panel.report("hm-edit-week", {
+          week: setValue(splitDays(weekOf(WORK.week), 0, ["sat", "sun"]), 1, 1, {
+            preset: "frost",
+            temperature: undefined,
+          }),
+        });
+        panel.elsewhere({
+          ...WORK,
+          week: [
+            { days: "weekdays", temperature: { "00:00": "comfort" } },
+            { days: "weekend", temperature: WORK.week[0]?.temperature ?? {} },
+          ],
+        });
+        await panel.click(".bar .save");
+        return panel;
+      };
+
+      it("says that someone else's changes were added to the form", async () => {
+        const { page } = await merged();
+        expect(deepText(find(page(), ".outcome"))).toBe(en["panel.setup.changes_added"]);
+        expect(maybe(page(), ".conflict")).toBeUndefined();
+      });
+
+      it("says in the bar that it is not saved yet, and saves both on the next press", async () => {
+        const { page, click, saved } = await merged();
+        expect(deepText(find(page(), ".bar"))).toContain(en["panel.setup.save_again"]);
+        await click(".bar .save");
+        expect(saved()?.week).toEqual([
+          { days: "weekdays", temperature: { "00:00": "comfort" } },
+          { days: "weekend", temperature: { "00:00": "eco", "07:00": "frost", "22:00": "eco" } },
+        ]);
       });
     });
 

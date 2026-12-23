@@ -239,12 +239,19 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   puts it back.
 - A form over the config that is not in a dialog holds its base, draft and saving in a
   `ConfigDraft` (`config-draft.ts`); its element only renders and says how the form is read,
-  compared and written. A conflict keeps the draft: fields only someone else changed take their
-  value, and each field both changed shows the other value with "Use theirs" and "Keep mine". Save
-  stays disabled until each is answered. A refused edit leaves the draft as it is.
+  compared, merged and written. A conflict keeps the draft and merges the other changes into it, a
+  week day by day and presets one by one; the page says so, and nothing is saved until the next
+  Save. Only what both changed to different values is asked about: the question names it, says that
+  the form still shows this person's, and offers "Use theirs" and "Keep mine", which change nothing
+  else. Save stays disabled until each is answered. A refused edit leaves the draft as it is.
+- A save without an answer (`network`, or a status without Heatmaster's error) is neither saved nor
+  refused. The config is read, at once and again with the next state while that fails, and compared
+  with what was sent; until then the texts say that it may be saved. The form stays open, and a
+  second Save works on the revision it knows. A person's own save is never called someone else's.
 - A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
-  `hm-draft-changed`, also when its element leaves the page. `hm-app` then asks before the route
-  changes, puts the old address back when the answer is no, and lets the browser warn on unload.
+  `hm-draft-changed`, also when its element leaves the page, with whether a save of it has no
+  answer yet. `hm-app` then asks before the route changes, puts the old address back when the
+  answer is no, and lets the browser warn on unload.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

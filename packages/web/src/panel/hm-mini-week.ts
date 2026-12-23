@@ -1,11 +1,23 @@
 import { LitElement, css, html } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
-import type { Language, Translate } from "../i18n.ts";
+import type { Language } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import { base } from "./theme.ts";
 import { DAY_MINUTES, daysText, slots, timeText } from "./week.ts";
 import type { DraftBlock, DraftPoint, DraftWeek } from "./week.ts";
+
+function valueText(point: DraftPoint, language: Language): string {
+  return point.preset === undefined
+    ? formatTemperature(point.temperature, language)
+    : translator(language)(`panel.preset.${point.preset}`);
+}
+
+/** The days of a block with their points in words: "Sat, Sun: 00:00 Eco, 09:00 Comfort." */
+export function blockText(block: DraftBlock, language: Language): string {
+  const points = block.points.map((p) => `${timeText(p.minute)} ${valueText(p, language)}`);
+  return `${daysText(block.days, language)}: ${points.join(", ")}.`;
+}
 
 /** A week in small: a bar per day group, and the same in words for a screen reader. */
 export class HmMiniWeek extends LitElement {
@@ -66,19 +78,6 @@ export class HmMiniWeek extends LitElement {
     this.language = "en";
   }
 
-  private value(point: DraftPoint, t: Translate): string {
-    return point.preset === undefined
-      ? formatTemperature(point.temperature, this.language)
-      : t(`panel.preset.${point.preset}`);
-  }
-
-  private words(block: DraftBlock, t: Translate): string {
-    const points = block.points
-      .map((point) => `${timeText(point.minute)} ${this.value(point, t)}`)
-      .join(", ");
-    return `${daysText(block.days, this.language)}: ${points}.`;
-  }
-
   private bar(block: DraftBlock): TemplateResult {
     return html`<span class="days">${daysText(block.days, this.language)}</span>
       <div class="bar">
@@ -93,9 +92,8 @@ export class HmMiniWeek extends LitElement {
   }
 
   override render(): TemplateResult {
-    const t = translator(this.language);
     return html`<div class="bars" aria-hidden="true">${this.week.map((b) => this.bar(b))}</div>
-      <span class="unseen">${this.week.map((b) => this.words(b, t)).join(" ")}</span>`;
+      <span class="unseen">${this.week.map((b) => blockText(b, this.language)).join(" ")}</span>`;
   }
 }
 

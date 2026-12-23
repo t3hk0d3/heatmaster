@@ -7,6 +7,7 @@ import {
   daysText,
   degreesOf,
   degreesText,
+  mergeWeeks,
   middleOf,
   movePoint,
   moveRange,
@@ -353,6 +354,118 @@ describe("week", () => {
     describe("With every day already in the block", () => {
       it("returns the week unchanged", () => {
         expect(copyTo(WEEK, 0, ["mon", "fri"])).toBe(WEEK);
+      });
+    });
+  });
+
+  describe("the merge", () => {
+    const A = [preset(0, "eco"), preset(360, "comfort")];
+    const B = [preset(0, "eco"), preset(540, "comfort")];
+
+    describe("With different days changed by each side", () => {
+      const mine: DraftWeek = [
+        { days: WORKDAYS, points: POINTS },
+        { days: WEEKEND, points: B },
+      ];
+      const theirs: DraftWeek = [
+        { days: WORKDAYS, points: A },
+        { days: WEEKEND, points: OTHER },
+      ];
+      it("has both changes and no day in question", () => {
+        expect(mergeWeeks(WEEK, mine, theirs)).toEqual({
+          week: [
+            { days: WORKDAYS, points: A },
+            { days: WEEKEND, points: B },
+          ],
+          asked: [],
+        });
+      });
+    });
+
+    describe("With one day changed by both to different plans", () => {
+      const mine: DraftWeek = [
+        { days: ["mon"], points: A },
+        { days: ["tue", "wed", "thu", "fri"], points: POINTS },
+        { days: ["sat"], points: A },
+        { days: ["sun"], points: OTHER },
+      ];
+      const theirs: DraftWeek = [
+        { days: ["mon", "tue"], points: B },
+        { days: ["wed", "thu", "fri"], points: POINTS },
+        { days: WEEKEND, points: OTHER },
+      ];
+      it("names that day, and keeps the other changes of both sides", () => {
+        const { week, asked } = mergeWeeks(WEEK, mine, theirs);
+        expect(asked).toEqual(["mon"]);
+        expect(plans(week)).toEqual([A, B, POINTS, POINTS, POINTS, A, OTHER]);
+      });
+    });
+
+    describe("With one day changed by both to the same plan", () => {
+      it("has it, with no day in question", () => {
+        const both: DraftWeek = [
+          { days: WORKDAYS, points: POINTS },
+          { days: ["sat"], points: A },
+          { days: ["sun"], points: OTHER },
+        ];
+        const { week, asked } = mergeWeeks(WEEK, both, both);
+        expect(asked).toEqual([]);
+        expect(week).toEqual(both);
+      });
+    });
+
+    describe("With days split or joined by one side and no plan changed", () => {
+      const split = splitDays(WEEK, 0, ["fri"]);
+      const theirs: DraftWeek = [
+        { days: WORKDAYS, points: A },
+        { days: WEEKEND, points: OTHER },
+      ];
+      it.each([
+        ["split here", WEEK, split],
+        ["joined here", split, WEEK],
+      ] as const)("changes no day (%s)", (_what, base, mine) => {
+        const { week, asked } = mergeWeeks(base, mine, theirs);
+        expect(asked).toEqual([]);
+        expect(plans(week)).toEqual(plans(theirs));
+      });
+    });
+
+    describe("With no base", () => {
+      it("asks about every day that differs", () => {
+        expect(mergeWeeks(undefined, only(A), WEEK).asked).toEqual(ALL);
+        expect(mergeWeeks(undefined, WEEK, WEEK).asked).toEqual([]);
+      });
+    });
+
+    describe("For any three weeks (property)", () => {
+      /** A base and two weeks that each have some of its days and some of their own. */
+      const threeWeeks = fc
+        .tuple(anyWeek, anyWeek, anyWeek, fc.array(fc.boolean(), { minLength: 14, maxLength: 14 }))
+        .map(([base, one, other, changed]) => {
+          const some = (own: DraftWeek, from: number): DraftWeek =>
+            ALL.map((day, i) => ({
+              days: [day],
+              points: plans(changed[from + i] === true ? own : base)[i] ?? OTHER,
+            }));
+          return [base, some(one, 0), some(other, 7)] as const;
+        });
+      fcTest.prop([threeWeeks])(
+        "every day equals one side's, and a day only one side changed equals that side's",
+        ([base, mine, theirs]) => {
+          const { week, asked } = mergeWeeks(base, mine, theirs);
+          const [b, m, t, merged] = [base, mine, theirs, week].map(plans);
+          const text = (days: typeof b, i: number): string => JSON.stringify(days?.[i]);
+          ALL.forEach((day, i) => {
+            const byMe = text(m, i) !== text(b, i);
+            const byThem = text(t, i) !== text(b, i);
+            expect(text(merged, i)).toBe(byMe ? text(m, i) : text(t, i));
+            expect(asked.includes(day)).toBe(byMe && byThem && text(m, i) !== text(t, i));
+          });
+        },
+      );
+      fcTest.prop([threeWeeks])("holds each day once", ([base, mine, theirs]) => {
+        const { week } = mergeWeeks(base, mine, theirs);
+        expect(week.flatMap((block) => block.days).toSorted()).toEqual(ALL.toSorted());
       });
     });
   });

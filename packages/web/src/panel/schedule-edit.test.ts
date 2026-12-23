@@ -17,10 +17,11 @@ import {
   roomSchedule,
   scheduleEdit,
   scheduleFields,
+  mergeScheduleField,
 } from "./schedule-edit.ts";
 import { scheduleForm } from "./schedule-form.ts";
 import type { ScheduleForm } from "./schedule-form.ts";
-import { weekOf } from "./week.ts";
+import { weekOf, weekToRaw } from "./week.ts";
 
 const en = DICTIONARIES.en;
 const t = translator("en");
@@ -345,6 +346,45 @@ describe("schedule-edit", () => {
       expect(entriesOn(config(), "home")).toEqual(["attic"]);
       expect(entriesOn(config(), "old")).toEqual([]);
       expect(entriesOn({}, "home")).toEqual([]);
+    });
+  });
+
+  describe("mergeScheduleField", () => {
+    const from = scheduleForm(schedule("work"));
+    const eco: RawWeekBlock["temperature"] = { "00:00": "eco" };
+    const plain = WEEK[0]?.temperature ?? {};
+    const inWinter = (...blocks: readonly RawWeekBlock[]): ScheduleForm => ({
+      ...from,
+      seasons: { ...from.seasons, winter: { kind: "week", week: weekOf(blocks) } },
+    });
+
+    describe("With a week of its own given to a season by both", () => {
+      const mine = inWinter(
+        { days: "weekdays", temperature: plain },
+        { days: "weekend", temperature: eco },
+      );
+      it("has the days each made differ from the default week, and asks nothing", () => {
+        const theirs = inWinter(
+          { days: "weekdays", temperature: eco },
+          { days: "weekend", temperature: plain },
+        );
+        const { form, asked } = mergeScheduleField(from, mine, theirs, "winter");
+        expect(asked).toBeUndefined();
+        expect(weekToRaw(form.seasons.winter.week ?? [])).toEqual([
+          { days: "all", temperature: eco },
+        ]);
+      });
+    });
+
+    describe("With the season turned off by one and given a week by the other", () => {
+      it("asks about the season as a whole", () => {
+        const mine = inWinter({ days: "all", temperature: eco });
+        const theirs = {
+          ...from,
+          seasons: { ...from.seasons, winter: { kind: "off", week: undefined } },
+        } as const;
+        expect(mergeScheduleField(from, mine, theirs, "winter")).toEqual({ form: mine, asked: [] });
+      });
     });
   });
 

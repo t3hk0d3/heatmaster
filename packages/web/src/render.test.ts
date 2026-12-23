@@ -1295,7 +1295,7 @@ describe("render", () => {
     describe("With a code http_<n>", () => {
       it("shows error.http with the status", () => {
         const error = { code: "http_502", message: "", data: {} };
-        expect(text(renderError(error, t))).toContain("status 502");
+        expect(text(renderError(error, t))).toBe("Heatmaster did not answer (status 502).");
       });
     });
     describe("With config_invalid and three issues", () => {

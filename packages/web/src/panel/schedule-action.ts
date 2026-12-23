@@ -1,5 +1,5 @@
 import type { Translate } from "../i18n.ts";
-import { listOf } from "./config-form.ts";
+import { holdsChanges, listOf } from "./config-form.ts";
 import type { ConfigEdit, RawDocument } from "./config-form.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
@@ -151,6 +151,11 @@ function planAdded(config: RawDocument, draft: ActionDraft): PlannedAction | und
   const { scheduleId: source } = draft;
   if (source === undefined || scheduleIn(config, source) === undefined) return undefined;
   return { id, edit: duplicateEdit(source, id, name) };
+}
+
+/** Whether `now` has all that the action was to change on `before`, exactly as it was asked. */
+export function isDone(before: RawDocument, { edit }: PlannedAction, now: RawDocument): boolean {
+  return holdsChanges(before, edit.change(before), now);
 }
 
 /** What the dialog saves on this config for the house's rooms; undefined: there is nothing to. */

@@ -22,7 +22,8 @@ export type ConfigEdit = Readonly<{
 
 /**
  * How a save ended: saved (the revision it made and the document it applied), changed elsewhere
- * (the config as it now is, for the form's new base), or refused by the server; `config` is then the
+ * (the config as it now is, for the form's new base), refused by Heatmaster, so that nothing was
+ * applied, or without an answer from it, so that it may have been applied. `config` is then the
  * document of the last attempt, undefined when none was sent, and `base` the one read last, from
  * which that attempt was made.
  */
@@ -30,13 +31,24 @@ export type EditOutcome =
   | Readonly<{ kind: "saved"; revision: number; config: RawDocument }>
   | Readonly<{ kind: "changed_elsewhere"; current: ConfigBase }>
   | Readonly<{
-      kind: "refused";
+      kind: "refused" | "unanswered";
       error: ApiError;
       config: RawDocument | undefined;
       base: ConfigBase;
     }>;
 
 export type ConfigPort = Pick<ApiClient, "config" | "apply">;
+
+/** What two people made of a field that both changed since the same base. */
+export type Merged<Form, Part> = Readonly<{
+  /** The first one's form with what only the other changed. */
+  form: Form;
+  /**
+   * The parts both changed to different values, which are the first one's in `form`: the field as a
+   * whole when it has no parts (empty), nothing to ask (undefined).
+   */
+  asked: readonly Part[] | undefined;
+}>;
 
 /** The presets a room may set its own value of, in the order the panel shows them. */
 export const PRESET_NAMES: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
@@ -77,6 +89,35 @@ export function sameValue(a: unknown, b: unknown): boolean {
 }
 
 /**
+ * Whether `now` holds every value that differs between `from` and `to` as `to` has it, however the
+ * rest changed. The items of a list go by their `id`.
+ */
+export function holdsChanges(from: unknown, to: unknown, now: unknown): boolean {
+  if (sameValue(from, to) || sameValue(to, now)) return true;
+  const [a, b, c] = [from, to, now].map(keyed);
+  if (a === undefined || b === undefined || c === undefined) return false;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) =>
+    holdsChanges(a[key], b[key], c[key]),
+  );
+}
+
+/** A record as it is, and a list whose items all have an id as a record by them. */
+function keyed(value: unknown): RawDocument | undefined {
+  if (isRecord(value)) return value;
+  if (!Array.isArray(value)) return undefined;
+  const byId: Record<string, unknown> = {};
+  for (const item of value as readonly unknown[]) {
+    if (!isRecord(item) || typeof item.id !== "string") return undefined;
+    byId[item.id] = item;
+  }
+  return byId;
+}
+
+/** No answer, or one that is not Heatmaster's (a proxy's page), says nothing of the save. */
+const isUnanswered = ({ code }: ApiError): boolean =>
+  code === "network" || code.startsWith("http_");
+
+/**
  * Applies the edit to the form's base with the base's revision. When someone else changed the
  * config since, it reads the config again: if none of the edit's paths changed meanwhile, the edit
  * is applied once more on the fresh document; otherwise nothing is applied and the fresh config is
@@ -96,11 +137,13 @@ export async function saveEdit(
     const answer = await client.apply({ config, expectedRevision: from.revision });
     if (answer.ok) return { kind: "saved", revision: answer.value.revision, config };
     if (answer.error.code === "revision_conflict") return "conflict";
-    return { kind: "refused", error: answer.error, config, base: from };
+    const kind = isUnanswered(answer.error) ? "unanswered" : "refused";
+    return { kind, error: answer.error, config, base: from };
   };
   const first = await attempt(base);
   if (first !== "conflict") return first;
   const read = await client.config();
+  // The save itself was answered: nothing was applied.
   if (!read.ok) return { kind: "refused", error: read.error, config, base };
   const current: ConfigBase = { revision: read.value.revision, config: read.value.config };
   const untouched = edit.paths.every((path) =>
@@ -267,8 +310,13 @@ export function changedFields(from: RoomForm, to: RoomForm): readonly SetupField
   return FIELDS.filter((field) => !sameValue(rawField(from, field), rawField(to, field)));
 }
 
-/** `form` with one field as `theirs` has it. */
-export function takeField(form: RoomForm, theirs: RoomForm, field: SetupField): RoomForm {
+/** `form` with one field as `theirs` has it, or only the named presets of it. */
+export function takeField(
+  form: RoomForm,
+  theirs: RoomForm,
+  field: SetupField,
+  presets: readonly PresetName[] = [],
+): RoomForm {
   switch (field) {
     case "sensors":
       return { ...form, sensors: theirs.sensors };
@@ -285,8 +333,36 @@ export function takeField(form: RoomForm, theirs: RoomForm, field: SetupField): 
     case "heat_request":
       return { ...form, heatRequest: theirs.heatRequest };
     case "presets":
-      return { ...form, presets: theirs.presets };
+      return {
+        ...form,
+        presets:
+          presets.length === 0
+            ? theirs.presets
+            : presets.reduce(
+                (now, name) => ({ ...now, [name]: theirs.presets[name] }),
+                form.presets,
+              ),
+      };
   }
+}
+
+/** Two people's changes of one field: own presets one by one, any other field as a whole. */
+export function mergeField(
+  from: RoomForm,
+  mine: RoomForm,
+  theirs: RoomForm,
+  field: SetupField,
+): Merged<RoomForm, PresetName> {
+  if (field !== "presets") return { form: mine, asked: [] };
+  const same = (a: RoomForm, b: RoomForm, name: PresetName): boolean =>
+    sameValue(typed(a.presets[name]), typed(b.presets[name]));
+  const apart = PRESET_NAMES.filter((name) => !same(mine, theirs, name));
+  const taken = apart.filter((name) => same(from, mine, name));
+  const asked = apart.filter((name) => !same(from, mine, name) && !same(from, theirs, name));
+  return {
+    form: taken.length === 0 ? mine : takeField(mine, theirs, field, taken),
+    asked: asked.length === 0 ? undefined : asked,
+  };
 }
 
 /**
