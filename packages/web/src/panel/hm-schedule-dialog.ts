@@ -13,8 +13,7 @@ import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import {
   defaultOf,
   inUse,
-  holdsDraft,
-  isDone,
+  isAsked,
   isFirst,
   isFull,
   isInForce,
@@ -411,7 +410,10 @@ export class HmScheduleDialog extends LitElement {
     this.config = current;
     const left = this.planned(current.config, false) !== undefined;
     const again = left && this.nameProblem(current.config, translator(this.language)) === undefined;
-    const done = this.isSaved(planned, before, current.config);
+    const roomIds = this.rooms().map((room) => room.roomId);
+    const done =
+      this.asked !== undefined &&
+      isAsked(before, planned, this.draft(this.asked), current.config, roomIds);
     const earlier = this.lost.find((sent) => isInForce(before, sent, current.config));
     this.conflict = {
       found: done ? "already_saved" : this.foundOf(earlier),
@@ -422,16 +424,6 @@ export class HmScheduleDialog extends LitElement {
           : nameIn(current.config, earlier.id),
     };
     this.lost = [];
-  }
-
-  /** Whether the config has all that is asked for, also what an earlier save changed. */
-  private isSaved(planned: PlannedAction, before: RawDocument, now: RawDocument): boolean {
-    const { asked } = this;
-    if (asked?.action !== "rename" && asked?.action !== "assign") {
-      return isDone(before, planned, now);
-    }
-    const roomIds = this.rooms().map((room) => room.roomId);
-    return holdsDraft(now, this.draft(asked), roomIds);
   }
 
   /** What to say of a config without what was asked for; `earlier`: the lost save that it has. */

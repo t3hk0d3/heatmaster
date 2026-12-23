@@ -154,7 +154,7 @@ function planAdded(config: RawDocument, draft: ActionDraft): PlannedAction | und
 }
 
 /** Whether `now` has all that the action was to change on `before`, exactly as it was asked. */
-export function isDone(before: RawDocument, { edit }: PlannedAction, now: RawDocument): boolean {
+function isDone(before: RawDocument, { edit }: PlannedAction, now: RawDocument): boolean {
   return holdsChanges(before, edit.change(before), now);
 }
 
@@ -166,17 +166,27 @@ export function isInForce(before: RawDocument, sent: PlannedAction, now: RawDocu
   return !sameValue(sent.edit.change(before), before) && isDone(before, sent, now);
 }
 
-/** Whether the config has the name, or every changed box, as the draft of a schedule has it. */
-export function holdsDraft(
-  config: RawDocument,
-  { action, scheduleId: id, name, picked }: ActionDraft,
+/**
+ * Whether `now` has all that the draft asks for: what the action was to change on `before`, and,
+ * as an earlier save may have changed them, the name and the boxes that were put back.
+ */
+export function isAsked(
+  before: RawDocument,
+  planned: PlannedAction,
+  { action, name, picked }: ActionDraft,
+  now: RawDocument,
   roomIds: readonly string[],
 ): boolean {
-  if (id === undefined || scheduleIn(config, id) === undefined) return false;
-  if (action === "rename") return nameIn(config, id) === name.trim();
-  return [...picked].every(
-    ([roomId, on]) => !roomIds.includes(roomId) || (roomSchedule(config, roomId) === id) === on,
-  );
+  const { id } = planned;
+  if (!isDone(before, planned, now)) return false;
+  if (action !== "rename" && action !== "assign") return true;
+  if (scheduleIn(now, id) === undefined) return false;
+  if (action === "rename") return nameIn(now, id) === name.trim();
+  return roomIds.every((roomId) => {
+    const { saved, on } = roomBox(before, id, roomId, picked);
+    const putBack = picked.has(roomId) && on === saved;
+    return !putBack || roomSchedule(now, roomId) === roomSchedule(before, roomId);
+  });
 }
 
 /**

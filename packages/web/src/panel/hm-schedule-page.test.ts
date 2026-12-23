@@ -727,6 +727,15 @@ describe("hm-schedule-page", () => {
       });
     });
 
+    describe("With a point chosen right after the page was first drawn", () => {
+      it("keeps it chosen", async () => {
+        // A family member's page reads no config, so nothing draws it again before that.
+        const { page, report } = await open({ me: { role: "family" } });
+        await report("hm-select-point", { block: 0, point: 1 });
+        expect(page().editor).toMatchObject({ point: 1, chosen: true });
+      });
+    });
+
     describe("With the address changed from one schedule to another", () => {
       const other: RawSchedule = { ...WORK, id: "other", name: "Other", week: EARLY };
       const moved = async () => {

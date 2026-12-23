@@ -1354,6 +1354,21 @@ describe("hm-schedule-dialog", () => {
     });
   });
 
+  describe("assign, with an unticked room put on a third schedule elsewhere", () => {
+    it("does not call that saved", async () => {
+      const dialog = await open("assign", "work");
+      await dialog.toggle("bath");
+      dialog.changeElsewhere({
+        rooms: { ...entries(dialog.config()), bath: { schedule: "old", heat_request: "ignore" } },
+      });
+      await dialog.confirm();
+      expect(deepText(dialog.need(".changed-elsewhere"))).toBe(
+        en["panel.schedule_dialog.changed_elsewhere"],
+      );
+      expect(dialog.row("bath")).toContain("Now on “Old”");
+    });
+  });
+
   describe("With what an unanswered save asked for taken back", () => {
     const EARLIER = `${en["panel.schedule_dialog.earlier_saved"]} ${en["panel.schedule_dialog.check_again"]}`;
     const renamed = async (applied: boolean) => {

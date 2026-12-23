@@ -318,7 +318,7 @@ export class HmSchedulePage extends LitElement {
       if (this.shown !== undefined) this.clearText();
     }
     // The form is still the one of the schedule before, so this week is not the new one's.
-    this.shown = changed.has("scheduleId") ? undefined : week;
+    this.shown = this.hasUpdated && changed.has("scheduleId") ? undefined : week;
     this.edited = undefined;
     if (week !== undefined) {
       const block = Math.min(this.block, week.length - 1);
