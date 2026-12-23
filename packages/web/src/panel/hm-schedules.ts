@@ -13,6 +13,7 @@ import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { routeHash } from "./router.ts";
 import { summary } from "./schedule-form.ts";
+import { weekOfSeason } from "./schedule-now.ts";
 import { scheduleSync, waitingText } from "./schedule-sync.ts";
 import type { ScheduleSync } from "./schedule-sync.ts";
 import { base } from "./theme.ts";
@@ -28,8 +29,9 @@ const ACTION_TEXTS: Readonly<Record<"edit" | Exclude<ScheduleAction, "new">, Tex
 };
 
 /**
- * The Schedules tab: every schedule with its default week, the rooms that use it and whether their
- * valves are up to date. A family member sees the list; an admin also gets New schedule and each
+ * The Schedules tab: every schedule with a week, the rooms that use it and whether their
+ * valves are up to date. The week is the season's own one where the season in force has one, else the
+ * default one. A family member sees the list; an admin also gets New schedule and each
  * row's menu, whose choices are reported as `hm-schedule-action`.
  */
 export class HmSchedules extends LitElement {
@@ -312,6 +314,23 @@ export class HmSchedules extends LitElement {
       )}`;
   }
 
+  /** The week to draw; a season's own one is named. */
+  private week({ document }: ScheduleView, state: StateView, t: Translate): TemplateResult {
+    const shown = weekOfSeason(document, state);
+    const own = shown === "default" ? undefined : document.seasons?.[shown];
+    const raw = own === undefined || typeof own === "string" ? document.week : own;
+    return html`<div class="week">
+      <hm-mini-week .week=${weekOf(raw)} .language=${this.language}></hm-mini-week>
+      ${
+        shown === "default"
+          ? nothing
+          : html`<span class="which muted"
+              >${t("panel.schedules.season_week", { season: t(`season.${shown}`) })}</span
+            >`
+      }
+    </div>`;
+  }
+
   private row(schedule: ScheduleView, state: StateView, t: Translate): TemplateResult {
     const sync = scheduleSync(state, schedule.id);
     return html`<li class="schedule" data-id=${schedule.id}>
@@ -328,10 +347,7 @@ export class HmSchedules extends LitElement {
         </div>
         <div class="summary muted">${summary(schedule.document, this.language)}</div>
       </div>
-      <hm-mini-week
-        .week=${weekOf(schedule.document.week)}
-        .language=${this.language}
-      ></hm-mini-week>
+      ${this.week(schedule, state, t)}
       <div class="rooms muted">
         ${
           sync.rooms.length === 0

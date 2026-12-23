@@ -58,6 +58,11 @@ const shownWeek = (page: HTMLElement): DraftWeek | undefined =>
   (weekElement(page) as HTMLElementTagNameMap["hm-week-presets"] | undefined)?.week;
 const saveButton = (page: HTMLElement) => find(page, ".bar .save") as HTMLButtonElement;
 const seasonButton = (season: string): string => `.week-for button[data-week="${season}"]`;
+/** The weeks that are marked as in force now. */
+const marked = (page: HTMLElement) =>
+  findAll(page, ".week-for button")
+    .filter((button) => button.querySelector(".now") !== null)
+    .map((button) => button.dataset.week);
 const pressed = (page: HTMLElement, selector: string) =>
   find(page, selector).getAttribute("aria-pressed");
 
@@ -74,11 +79,12 @@ describe("hm-schedule-page", () => {
           me: { role: "family" },
           schedules: [OWN_WINTER],
         });
+        expect(shownWeek(page())).toEqual(weekOf(COLD));
+        expect(page().editor?.locked).toBe(true);
+        await click(seasonButton("default"));
         expect(shownWeek(page())).toEqual(weekOf(WORK.week));
         expect(page().editor?.locked).toBe(true);
         await click(seasonButton("winter"));
-        expect(shownWeek(page())).toEqual(weekOf(COLD));
-        expect(page().editor?.locked).toBe(true);
         expect((find(page(), "select.season") as HTMLSelectElement).disabled).toBe(true);
         expect(maybe(page(), "button.copy")).toBeUndefined();
         expect(deepText(find(page(), ".lock-hint"))).toBe(en["panel.locked"]);
@@ -138,17 +144,110 @@ describe("hm-schedule-page", () => {
       });
     });
 
-    describe("With Winter in force and an own Winter week", () => {
-      it("says that the Winter week is in force", async () => {
+    describe("With Winter in force and an own Winter week (M1)", () => {
+      it("opens on Winter, and marks that button as the one in force now", async () => {
         const { page } = await open({ schedules: [OWN_WINTER] });
-        expect(deepText(find(page(), ".in-force"))).toBe("The Winter week is in force");
+        expect(shownWeek(page())).toEqual(weekOf(COLD));
+        expect(pressed(page(), seasonButton("winter"))).toBe("true");
+        expect(marked(page())).toEqual(["winter"]);
+        expect(deepText(find(page(), seasonButton("winter")))).toBe("Winter · now");
+      });
+
+      it("says that the Winter week applies now", async () => {
+        const { page } = await open({ schedules: [OWN_WINTER] });
+        expect(deepText(find(page(), ".in-force"))).toBe("The Winter week applies now");
       });
 
       it("goes by the saved schedule, not by the draft", async () => {
         const { page, click, choose } = await open({ schedules: [OWN_WINTER] });
         await click(seasonButton("winter"));
         await choose("select.season", "off");
-        expect(deepText(find(page(), ".in-force"))).toBe("The Winter week is in force");
+        expect(deepText(find(page(), ".in-force"))).toBe("The Winter week applies now");
+      });
+    });
+
+    describe("With Winter in force and no own week", () => {
+      it("opens on Default, marked as in force now", async () => {
+        const { page } = await open();
+        expect(pressed(page(), seasonButton("default"))).toBe("true");
+        expect(marked(page())).toEqual(["default"]);
+      });
+    });
+
+    describe("With another week chosen, or one drawn in the draft only", () => {
+      it("goes on marking the saved week in force", async () => {
+        const { page, click, choose } = await open();
+        await click(seasonButton("winter"));
+        await choose("select.season", "week");
+        expect(pressed(page(), seasonButton("winter"))).toBe("true");
+        expect(marked(page())).toEqual(["default"]);
+      });
+    });
+
+    describe("With a choice of another week", () => {
+      it("keeps the choice when the season or the state changes", async () => {
+        const { page, click, elsewhere, arrive } = await open({ schedules: [OWN_WINTER] });
+        await click(seasonButton("summer"));
+        await arrive({ season: seasonView({ season: "autumn_spring" }) });
+        expect(pressed(page(), seasonButton("summer"))).toBe("true");
+        elsewhere(WORK);
+        await arrive();
+        expect(pressed(page(), seasonButton("summer"))).toBe("true");
+      });
+    });
+
+    describe("With the week it opened on left as it is", () => {
+      it("stays there after a season change and after a save, and moves the mark", async () => {
+        const { page, click, choose, arrive, saved } = await open({ schedules: [OWN_WINTER] });
+        await arrive({ season: seasonView({ season: "autumn_spring" }) });
+        expect(pressed(page(), seasonButton("winter"))).toBe("true");
+        expect(marked(page())).toEqual(["default"]);
+        await arrive();
+        await choose("select.season", "default");
+        await click(".bar .save");
+        await arrive();
+        expect(saved()).toEqual(WORK);
+        expect(pressed(page(), seasonButton("winter"))).toBe("true");
+        expect(marked(page())).toEqual(["default"]);
+      });
+    });
+
+    describe("With a hold in force, or the season off", () => {
+      it("marks no week, and opens on the season's own week or the default one", async () => {
+        const rooms = [roomView({ scheduleId: "work", house: houseHoldView({ mode: "away" }) })];
+        const away = await open({ schedules: [OWN_WINTER], state: { rooms } });
+        expect(marked(away.page())).toEqual([]);
+        expect(pressed(away.page(), seasonButton("winter"))).toBe("true");
+        unmountPanels();
+        const off = await open({ state: { season: seasonView({ season: "summer" }) } });
+        expect(marked(off.page())).toEqual([]);
+        expect(pressed(off.page(), seasonButton("default"))).toBe("true");
+      });
+    });
+
+    describe("With 0 of 3 valves up to date (M2)", () => {
+      it.each(["family", "admin"] as const)(
+        "says that the week applies now, and how many valves have the current settings, to everyone (%s)",
+        async (role) => {
+          const ids = ["a", "b", "c"];
+          const { page } = await open({
+            me: { role },
+            state: {
+              rooms: [roomView({ scheduleId: "work", valveIds: ids })],
+              valves: ids.map((valveId) => valveView({ valveId, sync: "pending" })),
+            },
+          });
+          const head = deepText(find(page(), ".head"));
+          expect(head).toContain("The default week applies now (Winter)");
+          expect(head).toContain("Valves up to date: 0 of 3");
+        },
+      );
+    });
+
+    describe("With every valve up to date", () => {
+      it("says nothing about valves", async () => {
+        const { page } = await open();
+        expect(deepText(find(page(), ".head"))).not.toContain("Valves");
       });
     });
 
@@ -156,7 +255,7 @@ describe("hm-schedule-page", () => {
       it("names Away instead of a week, and leaves the line out", async () => {
         const rooms = [roomView({ scheduleId: "work", house: houseHoldView({ mode: "away" }) })];
         const { page, arrive } = await open({ state: { rooms } });
-        expect(deepText(find(page(), ".in-force"))).toBe("No week is in force: Away");
+        expect(deepText(find(page(), ".in-force"))).toBe("No week applies now: Away");
         await arrive({ season: undefined } as never);
         expect(maybe(page(), ".in-force")).toBeUndefined();
       });
@@ -373,6 +472,7 @@ describe("hm-schedule-page", () => {
 
     it("shows that editor for the chosen week", async () => {
       const { page, click } = await open({ schedules: [OWN_WINTER] });
+      await click(seasonButton("default"));
       expect(slotNames(page())).toHaveLength(3);
       await click(seasonButton("winter"));
       expect(slotNames(page())).toEqual(["Every day, 00:00–24:00, Comfort"]);
@@ -498,7 +598,8 @@ describe("hm-schedule-page", () => {
           const { page, click, choose, elsewhere, arrive } = await open({
             schedules: [OWN_WINTER],
           });
-          if (how === "a season off") await click(seasonButton("winter"));
+          await click(seasonButton(how === "a season off" ? "winter" : "default"));
+          if (how === "a season off") expect(maybe(page(), ".bar")).toBeUndefined();
           else await half(page(), "to", "07:3");
           const steps: Readonly<Record<string, () => Promise<void>>> = {
             "the time typed back": () => half(page(), "to", "07:00"),
@@ -625,6 +726,7 @@ describe("hm-schedule-page", () => {
 
     it("shows that editor for the chosen week", async () => {
       const { page, click } = await openAdvanced({ schedules: [OWN_WINTER] });
+      await click(seasonButton("default"));
       expect(findAll(page(), EDITOR, "tbody tr")).toHaveLength(3);
       await click(seasonButton("winter"));
       expect(findAll(page(), EDITOR, "tbody tr")).toHaveLength(1);
@@ -730,6 +832,7 @@ describe("hm-schedule-page", () => {
 
       it.each(["Discard", "another view", "another week"])("is let go of with %s", async (how) => {
         const { page, click } = await openAdvanced({ schedules: [OWN_WINTER] });
+        await click(seasonButton("default"));
         await drag(page());
         if (how === "Discard") await click(".bar .discard");
         else if (how === "another view") await click('button[data-view="presets"]');
@@ -800,6 +903,7 @@ describe("hm-schedule-page", () => {
     describe("With another point, view, week or season setting chosen", () => {
       it("clears it in the editor and keeps the draft", async () => {
         const { page, report, click, choose } = await open({ schedules: [OWN_WINTER] });
+        await click(seasonButton("default"));
         await report("hm-edit-week", { week: weekOf(MILD) });
         const steps: readonly (() => Promise<void>)[] = [
           () => click('button[data-view="advanced"]'),

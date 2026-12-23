@@ -10,6 +10,7 @@ import { routeHash } from "./router.ts";
 import { SEASONS } from "./schedule-form.ts";
 import type { ScheduleForm } from "./schedule-form.ts";
 import { inForceText } from "./schedule-now.ts";
+import type { ScheduleSync } from "./schedule-sync.ts";
 
 /** The head of a schedule's page: what the schedule is, who uses it and what runs now. */
 export const headStyles = css`
@@ -47,6 +48,7 @@ export const headStyles = css`
     background: var(--preset);
   }
   .in-force,
+  .behind,
   .own-presets {
     flex-basis: 100%;
     margin: 0;
@@ -88,10 +90,12 @@ function ownPresets(
   });
 }
 
+/** `sync`: undefined while the state cannot tell of the schedule as it was saved last (S10). */
 export function scheduleHead(
   { id, name, document }: ScheduleView,
   form: ScheduleForm,
   state: StateView,
+  sync: ScheduleSync | undefined,
   locked: boolean,
   language: Language,
 ): TemplateResult {
@@ -117,6 +121,13 @@ export function scheduleHead(
           </span>`
     }
     ${inForce === undefined ? nothing : html`<p class="in-force muted">${inForce}</p>`}
+    ${
+      sync === undefined || sync.waiting.length === 0
+        ? nothing
+        : html`<p class="behind muted">
+            ${t("panel.schedules.up_to_date_of", { m: sync.inSync, n: sync.valves })}
+          </p>`
+    }
     ${ownPresets(id, state, language, t)}
   </div>`;
 }

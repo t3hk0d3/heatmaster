@@ -51,6 +51,8 @@ import {
 } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { headStyles, scheduleHead } from "./schedule-head.ts";
+import { weekInForce, weekOfSeason } from "./schedule-now.ts";
+import type { WeekFor } from "./schedule-now.ts";
 import {
   HOUSE_PARTS,
   WEEK_PARTS,
@@ -59,13 +61,11 @@ import {
   seasonControls,
 } from "./schedule-parts.ts";
 import { scheduleSync, waitingText } from "./schedule-sync.ts";
+import type { ScheduleSync } from "./schedule-sync.ts";
 import { sendingBlock } from "./sending.ts";
 import { scheduleKey } from "./store.ts";
 import { base } from "./theme.ts";
 import type { DraftWeek } from "./week.ts";
-
-/** The week that is edited: the default one or a season's. */
-type WeekFor = "default" | Season;
 
 type View = "presets" | "advanced";
 
@@ -77,7 +77,8 @@ const VIEWS = Object.keys(VIEW_TEXTS) as readonly View[];
 
 /**
  * One schedule's page: which week is edited (the default one or a season's), in which view, the
- * schedule across the year, saving, and after a save how many valves are up to date.
+ * schedule across the year, saving, and how many valves are up to date. It opens on the week of the
+ * season in force and stays on the week the person looks at, whatever changes meanwhile.
  *
  * `ConfigDraft` holds the draft, as in room setup. A family member sees the state's document with
  * every control locked, and so does an admin until the config is read. The week editors get
@@ -152,6 +153,7 @@ export class HmSchedulePage extends LitElement {
   declare language: Language;
   /** Chosen from the schedule when the page opens, then by the person; undefined: not opened yet. */
   declare view: View | undefined;
+  /** The week that is shown and edited; chosen as `view` is. */
   declare weekFor: WeekFor;
   declare block: number;
   declare point: number;
@@ -288,8 +290,9 @@ export class HmSchedulePage extends LitElement {
       this.clearText();
     }
     const { schedule, state } = this;
-    if (this.view === undefined && schedule !== undefined) {
+    if (this.view === undefined && schedule !== undefined && state !== undefined) {
       this.view = openingView(schedule.document);
+      this.weekFor = weekOfSeason(schedule.document, state);
     }
     const week = this.editor?.week;
     if (week !== undefined) {
@@ -463,7 +466,8 @@ export class HmSchedulePage extends LitElement {
     </div>`;
   }
 
-  private weekChooser(t: Translate): TemplateResult {
+  /** `now`: the saved week in force, which is marked whichever one is shown. */
+  private weekChooser(now: WeekFor | undefined, t: Translate): TemplateResult {
     const weeks: readonly WeekFor[] = ["default", ...SEASONS];
     return html`<div
       class="chooser week-for"
@@ -482,20 +486,31 @@ export class HmSchedulePage extends LitElement {
             }}
           >
             ${week === "default" ? t("panel.schedule.week_for.default") : t(`season.${week}`)}
+            ${
+              week === now
+                ? html`<span class="now">· ${t("panel.schedule.week_for.now")}</span>`
+                : nothing
+            }
           </button>`,
       )}
     </div>`;
   }
 
   /**
-   * The last save, and the valves of the schedule's rooms: they are counted only in a state of that
+   * The valves of the schedule's rooms. After a save they are counted only in a state of that
    * revision or a later one, as an earlier one still speaks of the week before.
    */
-  private afterSave(state: StateView, t: Translate): TemplateResult | typeof nothing {
+  private syncIn(state: StateView): ScheduleSync | undefined {
+    const { outcome } = this.form;
+    const old = outcome?.kind === "saved" && state.revision < outcome.revision;
+    return old ? undefined : scheduleSync(state, this.scheduleId);
+  }
+
+  /** The last save, and what the valves of the schedule's rooms wait for. */
+  private afterSave(sync: ScheduleSync | undefined, t: Translate): TemplateResult | typeof nothing {
     const { outcome } = this.form;
     if (outcome?.kind !== "saved") return nothing;
     const { revision } = outcome;
-    const sync = state.revision < revision ? undefined : scheduleSync(state, this.scheduleId);
     const waiting = sync?.waiting ?? [];
     const count =
       sync === undefined
@@ -583,7 +598,8 @@ export class HmSchedulePage extends LitElement {
       refusal === undefined
         ? undefined
         : placeScheduleRefusal(schedule.id, this.form.refusedConfig, refusal, t);
-    return html`${scheduleHead(schedule, form, state, !admin, this.language)}
+    const sync = this.syncIn(state);
+    return html`${scheduleHead(schedule, form, state, sync, !admin, this.language)}
       ${
         gone
           ? html`<p class="gone note bad" role="alert">
@@ -598,12 +614,12 @@ export class HmSchedulePage extends LitElement {
           : nothing
       }
       <section>
-        ${this.viewChooser(t)} ${this.weekChooser(t)}
+        ${this.viewChooser(t)} ${this.weekChooser(weekInForce(schedule.document, state), t)}
         ${weekFor === "default" ? nothing : this.season(weekFor, form, t)}
         ${partNotes(placed, this.form.conflict, this.answers, this.language, WEEK_PARTS)}
         ${editor === undefined ? nothing : this.weekEditor(editor)}
         ${admin ? saveNotes(this.form, placed, t) : nothing}
-        <div class="after-save muted" role="status">${this.afterSave(state, t)}</div>
+        <div class="after-save muted" role="status">${this.afterSave(sync, t)}</div>
       </section>
       ${this.house(form, state, placed)}
       <hm-schedule-year

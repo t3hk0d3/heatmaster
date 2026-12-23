@@ -26,19 +26,19 @@ describe("schedule-now", () => {
     describe("With an own week for the season", () => {
       it("names that week", () => {
         const week = [{ days: "all", temperature: { "00:00": "eco" } }] as const;
-        expect(say({}, { winter: week })).toBe("The Winter week is in force");
+        expect(say({}, { winter: week })).toBe("The Winter week applies now");
         expect(say({}, { winter: week }, "ru")).toContain("Зима");
       });
     });
     describe("With no setting for the season", () => {
       it("names the default week and the season", () => {
-        expect(say()).toBe("The default week is in force (Winter)");
+        expect(say()).toBe("The default week applies now (Winter)");
       });
     });
     describe("With the season off", () => {
       it("says that heating is off, with and without a hold on its rooms", () => {
         const season = seasonView({ season: "summer" });
-        const text = "No week is in force: heating off in Summer";
+        const text = "No week applies now: heating off in Summer";
         expect(say({ season })).toBe(text);
         expect(say({ season, rooms: [room({ season: seasonHold("season_off", "summer") })] })).toBe(
           text,
@@ -49,7 +49,7 @@ describe("schedule-now", () => {
       it("names the warm weather instead of a week", () => {
         const rooms = [room({ season: seasonHold("warm", "autumn_spring") })];
         expect(say({ season: seasonView({ season: "autumn_spring" }), rooms })).toBe(
-          "No week is in force: heating off, warm outside",
+          "No week applies now: heating off, warm outside",
         );
       });
     });
@@ -59,7 +59,7 @@ describe("schedule-now", () => {
           room({ house: houseHoldView({ mode: "vacation" }) }),
           room({ roomId: "hall", name: "Hall", houseModes: "ignore" }),
         ];
-        expect(say({ rooms })).toBe("The default week is in force (Winter) · Bath: Vacation");
+        expect(say({ rooms })).toBe("The default week applies now (Winter) · Bath: Vacation");
       });
     });
     describe("With a room that is not managed, or on another schedule", () => {
@@ -69,7 +69,7 @@ describe("schedule-now", () => {
           room({ roomId: "attic", managed: false }),
           room({ roomId: "hall", scheduleId: "home" }),
         ];
-        expect(say({ rooms })).toBe("No week is in force: Away");
+        expect(say({ rooms })).toBe("No week applies now: Away");
       });
     });
     describe("With no managed room", () => {

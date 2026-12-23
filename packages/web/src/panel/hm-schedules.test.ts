@@ -2,11 +2,12 @@ import type { MeView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
-import { roomView, scheduleView, stateView, valveView } from "../../test/builders.ts";
+import { roomView, scheduleView, seasonView, stateView, valveView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import "./hm-schedules.ts";
 import { deepActive } from "./modal.ts";
 import type { PanelEvents } from "./panel-events.ts";
+import { weekOf } from "./week.ts";
 
 const en = DICTIONARIES.en;
 
@@ -78,6 +79,34 @@ describe("hm-schedules", () => {
         expect(deepText(work)).toContain("Attic, Bath, Cellar");
         expect(deepText(work)).toContain("Valves up to date: 0 of 1");
         expect(deepText(work)).toContain("Knob: the valve is not responding");
+      });
+    });
+
+    describe("With an own week for the season in force (M1)", () => {
+      const COLD = [{ days: "all", temperature: { "00:00": "comfort" } }] as const;
+      const plain = scheduleView({ id: "home", name: "Home" });
+      const own = scheduleView({ id: "work", name: "Work" });
+      const state = stateView({
+        schedules: [plain, { ...own, document: { ...own.document, seasons: { winter: COLD } } }],
+        season: seasonView({ season: "winter" }),
+      });
+      const drawn = (list: HTMLElement, id: string) =>
+        (find(list, `${row(id)} hm-mini-week`) as HTMLElementTagNameMap["hm-mini-week"]).week;
+
+      it("draws that week, and says which it is", async () => {
+        const { list } = await mount(state);
+        expect(drawn(list, "work")).toEqual(weekOf(COLD));
+        expect(deepText(find(list, `${row("work")} .which`))).toBe("The Winter week");
+      });
+
+      it("draws the default week of the others, and in another season", async () => {
+        const { list } = await mount(state);
+        expect(drawn(list, "home")).toEqual(weekOf(plain.document.week));
+        expect(maybe(list, `${row("home")} .which`)).toBeUndefined();
+        list.state = { ...state, season: seasonView({ season: "autumn_spring" }) };
+        await settled(list);
+        expect(drawn(list, "work")).toEqual(weekOf(own.document.week));
+        expect(maybe(list, `${row("work")} .which`)).toBeUndefined();
       });
     });
 
