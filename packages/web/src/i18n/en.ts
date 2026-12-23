@@ -209,8 +209,14 @@ export const en = {
     "It cannot be deleted while these entries of the configuration name it. Their areas are no rooms now, so change them in the YAML editor first:",
   "panel.schedule_dialog.changed_elsewhere":
     "The configuration was changed elsewhere meanwhile, so nothing was saved. This is how it is now.",
-  "panel.schedule_dialog.maybe_saved":
-    "An earlier attempt got no answer, so your change may already be saved: check the list of schedules. This is how the configuration is now.",
+  "panel.schedule_dialog.maybe_saved": "What you confirmed may already be saved.",
+  "panel.schedule_dialog.not_there":
+    "An earlier attempt got no answer, and the configuration does not have exactly what you confirmed: it was not saved, or something was changed since. This is how it is now.",
+  "panel.schedule_dialog.earlier_saved":
+    "Your earlier attempt, which got no answer, is saved. This is how the configuration is now.",
+  "panel.schedule_dialog.earlier_created":
+    "Your earlier attempt, which got no answer, is saved: there is a new schedule “{name}”.",
+  "panel.schedule_dialog.create_another": "Confirm again only if you want another one too.",
   "panel.schedule_dialog.already_saved":
     "This is saved: the configuration already has exactly what you asked for.",
   "panel.schedule_dialog.check_again": "Check it and confirm again.",
@@ -456,11 +462,12 @@ export const en = {
   "panel.setup.changes_added":
     "Someone else changed other settings while you edited. Their changes were added to the form.",
   "panel.setup.others_added": "Their other changes were added to the form.",
-  "panel.setup.save_again": "Not saved yet. Check the form, then save again.",
+  "panel.setup.save_again": "Not in the configuration so far. Check the form, then save again.",
+  "panel.setup.not_yet": "Not in the configuration so far",
   "panel.setup.unanswered": "No answer. What you saved last may already be in force.",
   "panel.setup.maybe_saved":
     "What you saved last may already be in force: this is checked as soon as Heatmaster answers.",
-  "panel.setup.not_saved": "Your changes are not saved yet: the configuration does not have them.",
+  "panel.setup.not_saved": "The configuration does not have your changes so far.",
   "panel.setup.not_there":
     "The configuration does not have your changes: they were not saved, or someone else has changed them since.",
   "panel.setup.earlier_saved":

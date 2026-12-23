@@ -811,6 +811,8 @@ describe("hm-schedule-dialog", () => {
 
   describe("a save whose answer is lost although it reached the server", () => {
     const CHANGED = en["panel.schedule_dialog.changed_elsewhere"];
+    const NOT_THERE = en["panel.schedule_dialog.not_there"];
+    const EARLIER = en["panel.schedule_dialog.earlier_saved"];
     const MAYBE = en["panel.schedule_dialog.maybe_saved"];
     const SAVED = en["panel.schedule_dialog.already_saved"];
 
@@ -823,10 +825,107 @@ describe("hm-schedule-dialog", () => {
         return fail("network");
       });
       await dialog.confirm();
-      expect(deepText(dialog.need(".error"))).toBe(en["error.network"]);
     };
+    const wrong = ({ need }: Awaited<ReturnType<typeof open>>) => deepText(need(".error"));
     const told = ({ need }: Awaited<ReturnType<typeof open>>) =>
       deepText(need(".changed-elsewhere"));
+
+    describe("Before the next press", () => {
+      it("says that nothing answered and that the change may already be saved", async () => {
+        const dialog = await open("rename", "work");
+        await dialog.type("Office");
+        await lose(dialog);
+        expect(wrong(dialog)).toBe(`${en["error.network"]} ${MAYBE}`);
+      });
+      it("still says that it may be saved once another name is typed", async () => {
+        const dialog = await open("new", undefined);
+        await dialog.type("Office");
+        await lose(dialog);
+        await dialog.type("Study");
+        expect(wrong(dialog)).toBe(MAYBE);
+      });
+    });
+
+    describe("With the change set back by someone else since", () => {
+      const setBack = async (action: ScheduleAction, id: string | undefined) => {
+        const dialog = await open(action, id, {
+          schedules: [HOME, WORK, OLD, schedule("spare", "Spare")],
+        });
+        const before = dialog.config();
+        if (["new", "rename", "duplicate"].includes(action)) await dialog.type("Office");
+        if (action === "assign") await dialog.toggle("cellar");
+        await lose(dialog);
+        const asked = dialog.config();
+        expect(asked).not.toEqual(before);
+        dialog.changeElsewhere(before);
+        await dialog.confirm();
+        return { ...dialog, before, asked };
+      };
+      const ACTIONS = [
+        ["rename", "work"],
+        ["assign", "work"],
+        ["default", "work"],
+        ["delete", "spare"],
+        ["new", undefined],
+        ["duplicate", "work"],
+      ] as const;
+      it.each(ACTIONS)("does not undo that on the second press (%s)", async (action, id) => {
+        const { config, before } = await setBack(action, id);
+        expect(config()).toEqual(before);
+      });
+      it.each(ACTIONS)("says that it is not there, and asks again (%s)", async (action, id) => {
+        const dialog = await setBack(action, id);
+        const again = en["panel.schedule_dialog.check_again"];
+        expect(told(dialog)).toBe(`${NOT_THERE} ${again}`);
+      });
+      it.each(ACTIONS)("saves it when that is confirmed (%s)", async (action, id) => {
+        const { config, confirm, asked } = await setBack(action, id);
+        await confirm();
+        expect(config()).toEqual(asked);
+      });
+    });
+
+    describe("With another name typed after the save went through", () => {
+      const renamed = async (action: ScheduleAction, id: string | undefined) => {
+        const dialog = await open(action, id);
+        await dialog.type("Office");
+        await lose(dialog);
+        await dialog.type("Study");
+        await dialog.confirm();
+        return dialog;
+      };
+      const ADDING = [
+        ["new", undefined],
+        ["duplicate", "work"],
+      ] as const;
+      it.each(ADDING)("says that the first schedule was created (%s)", async (action, id) => {
+        const created = en["panel.schedule_dialog.earlier_created"].replace("{name}", "Office");
+        expect(told(await renamed(action, id))).toBe(
+          `${created} ${en["panel.schedule_dialog.create_another"]}`,
+        );
+      });
+      it.each(ADDING)("adds no second one unasked (%s)", async (action, id) => {
+        const { saved } = await renamed(action, id);
+        expect(saved("study")).toBeUndefined();
+      });
+      it.each(ADDING)("adds the second one when that is confirmed (%s)", async (action, id) => {
+        const { saved, confirm } = await renamed(action, id);
+        await confirm();
+        expect([saved("office")?.name, saved("study")?.name]).toEqual(["Office", "Study"]);
+      });
+      it("says that the earlier name is saved (rename)", async () => {
+        expect(told(await renamed("rename", "work"))).toContain(EARLIER);
+      });
+      it("says so of the one that went through when two attempts got no answer", async () => {
+        const dialog = await open("new", undefined);
+        await dialog.type("Office");
+        await lose(dialog);
+        await dialog.type("Study");
+        await lose(dialog);
+        await dialog.confirm();
+        expect(told(dialog)).toContain("“Office”");
+      });
+    });
 
     describe("A save without an answer, and the thing is there exactly as asked", () => {
       it.each([
@@ -863,13 +962,13 @@ describe("hm-schedule-dialog", () => {
     });
 
     describe("With the thing there, and not as asked", () => {
-      it("says that it may be saved already, not that nothing was", async () => {
+      it("says that the change is not there, not that nothing was saved", async () => {
         const dialog = await open("rename", "work");
         await dialog.type("Office");
         await lose(dialog);
         dialog.elsewhere(HOME, schedule("work", "Workshop"), OLD);
         await dialog.confirm();
-        expect(told(dialog)).toContain(MAYBE);
+        expect(told(dialog)).toContain(NOT_THERE);
         expect(told(dialog)).not.toContain(CHANGED);
       });
     });
@@ -886,14 +985,25 @@ describe("hm-schedule-dialog", () => {
       });
     });
 
-    describe('"May already be saved", then a refusal', () => {
+    describe("A refusal while it is not known", () => {
+      it("says beside it that the earlier attempt may be saved", async () => {
+        const dialog = await open("rename", "work");
+        await dialog.type("Office");
+        await lose(dialog);
+        dialog.client.apply.mockResolvedValueOnce(fail("store_locked"));
+        await dialog.confirm();
+        expect(wrong(dialog)).toBe(`${en["error.store_locked"]} ${MAYBE}`);
+      });
+    });
+
+    describe('"It is not there", then a refusal', () => {
       it("shows the refusal alone", async () => {
         const dialog = await open("rename", "work");
         await dialog.type("Office");
         await lose(dialog);
         dialog.elsewhere(HOME, schedule("work", "Workshop"), OLD);
         await dialog.confirm();
-        expect(told(dialog)).toContain(MAYBE);
+        expect(told(dialog)).toContain(NOT_THERE);
         dialog.client.apply.mockResolvedValueOnce(fail("store_locked"));
         await dialog.confirm();
         expect(dialog.at(".changed-elsewhere")).toBeUndefined();
@@ -911,7 +1021,7 @@ describe("hm-schedule-dialog", () => {
         expect(deepText(dialog.need(".error"))).toBe(en["error.network"]);
         await dialog.confirm();
         expect(told(dialog)).toContain(CHANGED);
-        expect(told(dialog)).not.toContain(MAYBE);
+        expect(told(dialog)).not.toContain(NOT_THERE);
       });
     });
 
@@ -925,7 +1035,7 @@ describe("hm-schedule-dialog", () => {
         dialog.elsewhere(HOME, schedule("work", "Workshop"), OLD);
         await dialog.confirm();
         expect(told(dialog)).toContain(CHANGED);
-        expect(told(dialog)).not.toContain(MAYBE);
+        expect(told(dialog)).not.toContain(NOT_THERE);
       });
     });
 
@@ -982,7 +1092,7 @@ describe("hm-schedule-dialog", () => {
 
     it("stays open with a refusal", async () => {
       const { need } = await deleted(fail("network"));
-      expect(deepText(need(".error"))).toBe(en["error.network"]);
+      expect(deepText(need(".error"))).toContain(en["error.network"]);
     });
   });
 

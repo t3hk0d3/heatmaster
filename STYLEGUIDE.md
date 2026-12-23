@@ -249,8 +249,10 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   refused. The config is read, at once and again with the next state while that fails, and compared
   with what was sent (`draft-outcome.ts`); until then the texts say that it may be in force. One
   that is not there may still arrive, so it is looked for on each new revision. The form stays
-  open, and a second Save works on the revision it knows and on no later one. A person's own save is
-  never called someone else's. Where the config cannot show what happened, the text says so.
+  open, and a second Save works on the revision it knows and on no later one; the same goes for a
+  dialog's button (`hm-schedule-dialog.ts`). A person's own save is never called someone else's.
+  Where the config cannot show what happened, the text says so; of one that may still arrive it says
+  only that the configuration does not have it so far.
 - A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
   `hm-draft-changed`, also when its element leaves the page, with whether a save of it has no
   answer yet. `hm-app` then asks before the route changes, puts the old address back when the

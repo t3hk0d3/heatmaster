@@ -87,7 +87,12 @@ export function waitingNote(form: FormDraft, refused: TextKey | undefined, t: Tr
   // A discarded save says nothing of the changes made since.
   if (outcome?.kind === "unanswered" && !outcome.discarded) return t("panel.setup.unanswered");
   if (refused !== undefined) return t(refused);
-  if (outcome?.kind === "checked" && outcome.added) return t("panel.setup.save_again");
+  if (outcome?.kind === "checked") {
+    if (outcome.added) return t("panel.setup.save_again");
+    // It may still arrive, so it is not called unsaved.
+    const { last } = outcome;
+    if (last?.extent === "none" && !last.discarded) return t("panel.setup.not_yet");
+  }
   return t("panel.setup.unsaved");
 }
 

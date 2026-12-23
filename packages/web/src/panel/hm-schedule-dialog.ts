@@ -47,7 +47,7 @@ const CONFIRMS: Readonly<Record<ScheduleAction, TextKey>> = {
 };
 
 /** What the last save found in the config; the texts say it. */
-type Found = "already_saved" | "maybe_saved" | "changed_elsewhere";
+type Found = "already_saved" | "earlier_saved" | "not_there" | "changed_elsewhere";
 
 /** What a dialog shows, and whether it offers its button. */
 type Body = Readonly<{ content: TemplateResult; offered: boolean }>;
@@ -61,9 +61,11 @@ type Body = Readonly<{ content: TemplateResult; offered: boolean }>;
  * with where it goes. When something it showed was changed elsewhere, nothing is saved; it then
  * shows the config as it is now and asks again. When the config holds exactly what was asked for, it
  * says that it is saved: that may be the dialog's own save, which the browser can send twice. After
- * a save whose answer was lost, any other change may be the dialog's own too, and it says so. What
- * each action saves and which rooms move is in `schedule-action.ts`. A refusal is the store's
- * `schedule_action` error; a saved change is reported with `hm-schedule-done`.
+ * a save whose answer was lost it says that it may be saved, and the next press is applied to the
+ * revision the dialog knows or not at all: whoever changed something since, that is shown first,
+ * with what became of the lost save. What each action saves and which rooms move is in
+ * `schedule-action.ts`. A refusal is the store's `schedule_action` error; a saved change is reported
+ * with `hm-schedule-done`.
  */
 export class HmScheduleDialog extends LitElement {
   static override properties = {
@@ -169,12 +171,19 @@ export class HmScheduleDialog extends LitElement {
   declare told: boolean;
   /** The rooms' boxes the person changed: on this schedule or not. */
   declare picked: ReadonlyMap<string, boolean>;
-  /** The last save found the config changed; `again`: something is left to confirm. */
-  declare conflict: Readonly<{ found: Found; again: boolean }> | undefined;
+  /**
+   * The last save found the config changed; `again`: something is left to confirm; `created`: the
+   * name of the schedule that an earlier attempt added.
+   */
+  declare conflict:
+    Readonly<{ found: Found; again: boolean; created: string | undefined }> | undefined;
   /** Why the last save got no answer; undefined once another is sent or something is changed. */
   declare unanswered: ApiError | undefined;
-  /** A save since the config was last found changed got no answer. */
-  private maybeSaved = false;
+  /**
+   * The saves without an answer, all made on `config`. The server takes one at the most, and none
+   * once the config has another revision.
+   */
+  private lost: readonly PlannedAction[] = [];
   /** The id and the document of the last refused save, in which its issues' paths count. */
   private refused: Readonly<{ id: string; config: RawDocument | undefined }> | undefined =
     undefined;
@@ -219,7 +228,7 @@ export class HmScheduleDialog extends LitElement {
     this.conflict = undefined;
     this.refused = undefined;
     this.unanswered = undefined;
-    this.maybeSaved = false;
+    this.lost = [];
     const { asked } = this;
     if (asked === undefined) return;
     emit(this, "hm-load-config", {
@@ -317,7 +326,8 @@ export class HmScheduleDialog extends LitElement {
     emit(this, "hm-save-config", {
       key: "schedule_action",
       base: from,
-      edit: planned.edit,
+      // One without an answer may be in force and set back since: this one must not undo that.
+      edit: { ...planned.edit, paths: this.lost.length > 0 ? undefined : planned.edit.paths },
       done: (outcome) => {
         if (outcome.kind !== "saved") {
           this.notSaved(planned, from.config, outcome);
@@ -344,7 +354,7 @@ export class HmScheduleDialog extends LitElement {
     if (outcome.kind !== "changed_elsewhere") {
       if (outcome.kind === "unanswered") {
         this.unanswered = outcome.error;
-        this.maybeSaved = true;
+        this.lost = [...this.lost, planned];
       }
       this.refused = { id: planned.id, config: outcome.config };
       this.config = outcome.base;
@@ -357,9 +367,22 @@ export class HmScheduleDialog extends LitElement {
       this.planned(current.config) !== undefined &&
       this.nameProblem(current.config, translator(this.language)) === undefined;
     const done = isDone(before, planned, current.config);
-    const found = done ? "already_saved" : this.maybeSaved ? "maybe_saved" : "changed_elsewhere";
-    this.conflict = { found, again: again && !done };
-    this.maybeSaved = false;
+    const earlier = this.lost.find((sent) => isDone(before, sent, current.config));
+    this.conflict = {
+      found: done ? "already_saved" : this.foundOf(earlier),
+      again: again && !done,
+      created:
+        earlier === undefined || scheduleIn(before, earlier.id) !== undefined
+          ? undefined
+          : nameIn(current.config, earlier.id),
+    };
+    this.lost = [];
+  }
+
+  /** What to say of a config without what was asked for; `earlier`: the lost save that it has. */
+  private foundOf(earlier: PlannedAction | undefined): Found {
+    if (earlier !== undefined) return "earlier_saved";
+    return this.lost.length > 0 ? "not_there" : "changed_elsewhere";
   }
 
   private readonly onConfirm = (event: MouseEvent): void => {
@@ -591,6 +614,11 @@ export class HmScheduleDialog extends LitElement {
     return { name, other: alone ? [] : [...general, ...other] };
   }
 
+  /** That a save without an answer may be in force: also beside a later refusal or another name. */
+  private lostNote(t: Translate): readonly string[] {
+    return this.lost.length === 0 || this.busy ? [] : [t("panel.schedule_dialog.maybe_saved")];
+  }
+
   /** The schedule's name in the config; the state's only until that is read. */
   private knownName(): string | undefined {
     const id = this.asked?.scheduleId;
@@ -603,9 +631,16 @@ export class HmScheduleDialog extends LitElement {
   private conflictNote(blind: boolean, t: Translate): TemplateResult | typeof nothing {
     const { conflict } = this;
     if (conflict === undefined) return nothing;
+    const { found, again, created } = conflict;
+    const adds = found === "earlier_saved" && created !== undefined;
+    const next = adds ? "create_another" : "check_again";
     return html`<p class="changed-elsewhere" role="alert" tabindex="-1">
-      ${t(`panel.schedule_dialog.${conflict.found}`)}
-      ${conflict.again && !blind ? t("panel.schedule_dialog.check_again") : nothing}
+      ${
+        adds
+          ? t("panel.schedule_dialog.earlier_created", { name: created })
+          : t(`panel.schedule_dialog.${found}`)
+      }
+      ${again && !blind ? t(`panel.schedule_dialog.${next}`) : nothing}
     </p>`;
   }
 
@@ -617,7 +652,8 @@ export class HmScheduleDialog extends LitElement {
     const refusal = this.refusal(t);
     const body = config === undefined ? undefined : this.body(config.config, refusal.name, t);
     const blind = config !== undefined && body?.offered === true && this.blind(config.config);
-    const errors = loadError === undefined ? refusal.other : [errorText(loadError, t)];
+    const errors =
+      loadError === undefined ? [...refusal.other, ...this.lostNote(t)] : [errorText(loadError, t)];
     return html`<dialog aria-label=${title}>
       <div class="dialog">
         <div class="row head">

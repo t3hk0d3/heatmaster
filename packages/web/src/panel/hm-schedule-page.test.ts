@@ -1048,12 +1048,26 @@ describe("hm-schedule-page", () => {
       expect(deepText(find(page(), ".after-save"))).toContain("Saved · revision 4");
     });
 
-    it("says that it was not saved once the config read lacks it", async () => {
+    it("says on the page and in the bar that a config without it lacks it so far", async () => {
       const { page } = await lost(false, false);
       expect(outcome(page())).toBe(en["panel.setup.not_saved"]);
-      expect(deepText(find(page(), ".bar"))).toContain(en["panel.setup.unsaved"]);
+      expect(deepText(find(page(), ".bar"))).toContain(en["panel.setup.not_yet"]);
       expect(saveButton(page()).disabled).toBe(false);
     });
+
+    it.each([
+      ["en", DICTIONARIES.en, "so far", /not saved/i],
+      ["ru", DICTIONARIES.ru, "пока", /не сохранен/i],
+    ] as const)(
+      "does not call that not saved, as it may still arrive (%s)",
+      (_, texts, sofar, no) => {
+        const keys = ["not_saved", "not_yet", "save_again"] as const;
+        for (const text of keys.map((key) => texts[`panel.setup.${key}`])) {
+          expect(text.toLowerCase()).toContain(sofar);
+          expect(text).not.toMatch(no);
+        }
+      },
+    );
 
     it("says after Discard that the discarded change had been saved, and shows it", async () => {
       const { page, click, arrive } = await lost(true);
