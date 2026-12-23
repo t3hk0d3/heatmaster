@@ -1,8 +1,11 @@
 import { fc, test as fcTest } from "@fast-check/vitest";
 import type { RawSchedule, RawWeekBlock } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
+import { DICTIONARIES, translator } from "../i18n.ts";
 import {
   heldParts,
+  houseModesProblem,
+  houseTarget,
   newScheduleId,
   openingView,
   sameForm,
@@ -221,6 +224,64 @@ describe("schedule-form", () => {
         const summer = { kind: "off", week: weekOf(FREE) } as const;
         const draft = { ...base, week: split, seasons: { ...base.seasons, summer } };
         expect(heldParts(base, draft)).toEqual(["hidden_week", "equal_days"]);
+      });
+    });
+  });
+
+  describe("houseTarget", () => {
+    const config = {
+      settings: { house_modes: { away: { target: 15 }, vacation: { target: "frost" } } },
+    };
+    describe("With a target the config holds", () => {
+      it("gives the degrees or the preset", () => {
+        expect(houseTarget(config, "away")).toBe(15);
+        expect(houseTarget(config, "vacation")).toBe("frost");
+      });
+    });
+    describe("With no config, or none that holds the target", () => {
+      it("is undefined", () => {
+        expect(houseTarget(undefined, "away")).toBeUndefined();
+        expect(houseTarget({}, "away")).toBeUndefined();
+        expect(houseTarget({ settings: { house_modes: { away: {} } } }, "away")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("houseModesProblem", () => {
+    const t = translator("en");
+    const en = DICTIONARIES.en;
+    const base = scheduleForm(document());
+    const degrees = (text: string) => ({ kind: "celsius", preset: undefined, text }) as const;
+    const form = (away: string, vacation: string) => ({
+      ...base,
+      houseModes: { away: degrees(away), vacation: degrees(vacation) },
+    });
+    describe("With temperatures a schedule can hold, or none", () => {
+      it("is undefined", () => {
+        expect(houseModesProblem(undefined, t)).toBeUndefined();
+        expect(houseModesProblem(base, t)).toBeUndefined();
+        expect(houseModesProblem(form("16.5", "4"), t)).toBeUndefined();
+      });
+    });
+    describe("With an empty or a wrong temperature", () => {
+      it("gives the first reason with the mode's name", () => {
+        expect(houseModesProblem(form("", "x"), t)).toBe(
+          `Away: ${en["panel.schedule.house.needed"]}`,
+        );
+        expect(houseModesProblem(form("16", "x"), t)).toBe(
+          `Vacation: ${en["panel.point.not_degrees"]}`,
+        );
+      });
+    });
+    describe("With the mode whose temperature is being typed", () => {
+      it("keeps back that it is wrong, not that it is missing", () => {
+        expect(houseModesProblem(form("2", "16"), t, "away")).toBeUndefined();
+        expect(houseModesProblem(form("2", ""), t, "away")).toBe(
+          `Vacation: ${en["panel.schedule.house.needed"]}`,
+        );
+        expect(houseModesProblem(form("", "16"), t, "away")).toBe(
+          `Away: ${en["panel.schedule.house.needed"]}`,
+        );
       });
     });
   });

@@ -10,7 +10,9 @@ import type {
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
-import { sameWeek, weekOf } from "./week.ts";
+import { PRESET_NAMES, isRecord } from "./config-form.ts";
+import type { RawDocument } from "./config-form.ts";
+import { sameWeek, typedDegrees, weekOf } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 /** A season's setting; `week` stays in the draft while another kind is chosen. */
@@ -144,6 +146,47 @@ export function houseModeValue(form: HouseModeForm, language: Language): string 
   return form.preset === undefined
     ? formatTemperature(Number(form.text), language)
     : t(`panel.preset.${form.preset}`);
+}
+
+/** The target a house mode of the config document sets; undefined when it holds none. */
+export function houseTarget(
+  config: RawDocument | undefined,
+  mode: AbsenceMode,
+): number | PresetName | undefined {
+  const settings = config?.settings;
+  const modes = isRecord(settings) ? settings.house_modes : undefined;
+  const own = isRecord(modes) ? modes[mode] : undefined;
+  const target = isRecord(own) ? own.target : undefined;
+  return typeof target === "number" ? target : PRESET_NAMES.find((name) => name === target);
+}
+
+/** Why the setting's temperature cannot be saved; undefined when it can, or has none. */
+export function degreesProblem({ kind, text }: HouseModeForm, t: Translate): string | undefined {
+  if (kind !== "celsius" || typedDegrees(text) !== undefined) return undefined;
+  return text === "" ? t("panel.schedule.house.needed") : t("panel.point.not_degrees");
+}
+
+/**
+ * The first reason that keeps a form's house modes from being saved, with the mode's name.
+ * `typing`: the mode whose temperature is being typed; that it is wrong is not said yet, only that
+ * it is missing.
+ */
+export function houseModesProblem(
+  form: ScheduleForm | undefined,
+  t: Translate,
+  typing?: AbsenceMode,
+): string | undefined {
+  if (form === undefined) return undefined;
+  for (const mode of ABSENCE_MODES) {
+    const setting = form.houseModes[mode];
+    const reason = degreesProblem(setting, t);
+    if (reason === undefined || (mode === typing && setting.text !== "")) continue;
+    return t("panel.schedule.summary.house_mode", {
+      mode: t(`house.mode.${mode}`),
+      value: reason,
+    });
+  }
+  return undefined;
 }
 
 function houseModeText(

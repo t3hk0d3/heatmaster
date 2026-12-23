@@ -103,9 +103,10 @@ describe("hm-schedule-house", () => {
 
     describe("With a text that is no temperature", () => {
       it.each(["eco", "3.5", "35.5", "16.3", "1e1", "0x10"])("says so for %s", async (text) => {
-        const { element, choose, type } = await mount();
+        const { element, choose, type, leave } = await mount();
         await choose("away", "celsius");
         await type(text);
+        await leave();
         expect(deepText(find(element, ".field-error"))).toBe(en["panel.point.not_degrees"]);
       });
     });
@@ -147,6 +148,51 @@ describe("hm-schedule-house", () => {
         expect(offered(select("away"))).toContain("boost");
         expect(offered(select("vacation"))).not.toContain("boost");
       });
+    });
+  });
+
+  describe("With a temperature still being typed", () => {
+    it("keeps the reason back until the field is left", async () => {
+      const { element, choose, type, leave, input } = await mount();
+      await choose("away", "celsius");
+      await type("2");
+      expect(maybe(element, ".field-error")).toBeUndefined();
+      expect(input().getAttribute("aria-invalid")).toBe("false");
+      await leave();
+      expect(deepText(find(element, ".field-error"))).toBe(en["panel.point.not_degrees"]);
+      expect(input().getAttribute("aria-invalid")).toBe("true");
+      await type("3");
+      expect(maybe(element, ".field-error")).toBeUndefined();
+    });
+
+    it("shows it on Enter", async () => {
+      const { element, choose, type, input } = await mount();
+      await choose("away", "celsius");
+      await type("2");
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+      await settled(element);
+      expect(deepText(find(element, ".field-error"))).toBe(en["panel.point.not_degrees"]);
+    });
+
+    it("says at once that a temperature is needed when it is emptied", async () => {
+      const { element, choose, type } = await mount();
+      await choose("away", "celsius");
+      await type("2");
+      await type("");
+      expect(deepText(find(element, ".field-error"))).toBe(en["panel.schedule.house.needed"]);
+    });
+  });
+
+  describe("With an emptied field and the choice taken back from outside", () => {
+    it("reports nothing when the field is left", async () => {
+      const { element, edits, choose, type, leave } = await mount();
+      await choose("away", "celsius");
+      await type("1");
+      await type("");
+      Object.assign(element, { houseModes: FORM.houseModes });
+      const count = edits.length;
+      await leave();
+      expect(edits).toHaveLength(count);
     });
   });
 

@@ -1073,9 +1073,7 @@ describe("hm-schedule-page", () => {
       );
     });
   });
-});
 
-describe("hm-schedule-page", () => {
   const BLOCK = "hm-schedule-house";
   const select = (page: HTMLElement, name: string) =>
     find(page, BLOCK, `select.${name}`) as HTMLSelectElement;
@@ -1150,12 +1148,88 @@ describe("hm-schedule-page", () => {
       expect(note()).toBe(`Away: ${en["panel.schedule.house.needed"]}`);
       await type("eco");
       expect(saveButton(page()).disabled).toBe(true);
+      degrees(page()).dispatchEvent(new Event("blur"));
+      await settled(page());
       expect(note()).toBe(`Away: ${en["panel.point.not_degrees"]}`);
       await click(".bar .save");
       expect(client.apply).not.toHaveBeenCalled();
       await click(".bar .discard");
       expect(maybe(page(), ".bar")).toBeUndefined();
       expect(select(page(), "away").value).toBe("follow");
+    });
+  });
+
+  describe("With a temperature still being typed", () => {
+    it("keeps Save disabled, and the bar gives the reason only once the field is left", async () => {
+      const { page, pick, type, note } = await house();
+      await pick("away", "celsius");
+      await type("2");
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(note()).toBe(en["panel.setup.unsaved"]);
+      degrees(page()).dispatchEvent(new Event("blur"));
+      await settled(page());
+      expect(note()).toBe(`Away: ${en["panel.point.not_degrees"]}`);
+    });
+
+    it("keeps it when another revision arrives, and saves it", async () => {
+      const theirs: RawSchedule = { ...WORK, week: MILD };
+      const { page, pick, type, elsewhere, arrive, saved, click } = await house();
+      await pick("away", "celsius");
+      await type("1");
+      elsewhere(theirs);
+      await arrive();
+      expect(degrees(page()).value).toBe("1");
+      expect(shownWeek(page())).toEqual(weekOf(WORK.week));
+      await type("16");
+      await click(".bar .save");
+      expect(saved()).toEqual({ ...theirs, house_modes: { away: 16 } });
+    });
+
+    it("asks before the page is left", async () => {
+      const confirm = vi.fn(() => false);
+      const { app, hash, page, pick, type } = await house({ confirm });
+      await pick("away", "celsius");
+      await type("1");
+      hash.set("#/rooms");
+      await settled(app);
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(hash.get()).toBe("#/schedules/work");
+      expect(degrees(page()).value).toBe("1");
+    });
+  });
+
+  describe("With a saved temperature changed to follow and back", () => {
+    const SAVED: RawSchedule = { ...WORK, house_modes: { away: 16 } };
+
+    it("has nothing to save once the same degrees are typed", async () => {
+      const { page, pick, type } = await house({ schedules: [SAVED] });
+      await pick("away", "follow");
+      expect(saveButton(page()).disabled).toBe(false);
+      await pick("away", "celsius");
+      await type("16");
+      degrees(page()).dispatchEvent(new Event("blur"));
+      await settled(page());
+      expect(maybe(page(), ".bar")).toBeUndefined();
+    });
+
+    it("removes the key when saved, and writes degrees again", async () => {
+      const { pick, type, click, saved } = await house({ schedules: [SAVED] });
+      await pick("away", "follow");
+      await click(".bar .save");
+      expect(saved()).toEqual(WORK);
+      await pick("away", "celsius");
+      await type("17,5");
+      await click(".bar .save");
+      expect(saved()).toEqual({ ...WORK, house_modes: { away: 17.5 } });
+    });
+  });
+
+  describe("With a preset for Vacation", () => {
+    it("writes the preset's name", async () => {
+      const { pick, click, saved } = await house();
+      await pick("vacation", "frost");
+      await click(".bar .save");
+      expect(saved()).toEqual({ ...WORK, house_modes: { vacation: "frost" } });
     });
   });
 

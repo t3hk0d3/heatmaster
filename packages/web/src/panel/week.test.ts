@@ -15,6 +15,7 @@ import {
   setValue,
   slots,
   splitDays,
+  typedDegrees,
   typedMinute,
   weekOf,
   weekToRaw,
@@ -164,6 +165,22 @@ describe("week", () => {
       it("is undefined", () => {
         const texts = ["", "7", "7:5", "24:00", "12:60", "-1:00", "07:05:00", "noon"];
         expect(texts.map(typedMinute)).toEqual(texts.map(() => undefined));
+      });
+    });
+  });
+
+  describe("typedDegrees", () => {
+    describe("With degrees from 4 to 35 in steps of 0.5, a point or a comma, and spaces around", () => {
+      it("reads them", () => {
+        const texts = ["4", "35", " 16,5 ", "16.50", "16."];
+        expect(texts.map(typedDegrees)).toEqual([4, 35, 16.5, 16.5, 16]);
+      });
+    });
+
+    describe("With a text that is no such temperature", () => {
+      it("is undefined", () => {
+        const texts = ["", "3.5", "35.5", "16.3", "1e1", "0x10", "+20", "-5", ".5", "eco"];
+        expect(texts.map(typedDegrees)).toEqual(texts.map(() => undefined));
       });
     });
   });

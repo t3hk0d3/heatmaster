@@ -62,6 +62,17 @@ export function typedMinute(text: string): number | undefined {
   return Number(hour) < 24 && Number(minute) < 60 ? Number(hour) * 60 + Number(minute) : undefined;
 }
 
+/**
+ * The degrees of a temperature as a person types it: `16.5`, also `16,5`; undefined for a text
+ * that is none a schedule can hold.
+ */
+export function typedDegrees(text: string): number | undefined {
+  const dotted = text.trim().replace(",", ".");
+  if (!/^\d+(\.\d*)?$/.test(dotted)) return undefined;
+  const value = Number(dotted);
+  return isDegrees(value) ? value : undefined;
+}
+
 /** A minute of the day as `HH:MM`. */
 export function timeText(minute: number): string {
   const two = (n: number): string => String(n).padStart(2, "0");
@@ -142,15 +153,15 @@ export function weekToRaw(week: DraftWeek): readonly RawWeekBlock[] {
   }));
 }
 
-/** A preset, or degrees from 4 to 35 in steps of 0.5; never both. */
+/** Degrees from 4 to 35 in steps of 0.5. */
+function isDegrees(value: number): boolean {
+  return value >= MIN_TEMPERATURE && value <= MAX_TEMPERATURE && Number.isInteger(value * 2);
+}
+
+/** A preset, or degrees; never both. */
 function isValue({ preset, temperature }: PointValue): boolean {
   if (temperature === undefined) return preset !== undefined;
-  return (
-    preset === undefined &&
-    temperature >= MIN_TEMPERATURE &&
-    temperature <= MAX_TEMPERATURE &&
-    Number.isInteger(temperature * 2)
-  );
+  return preset === undefined && isDegrees(temperature);
 }
 
 function withPoints(week: DraftWeek, block: number, points: readonly DraftPoint[]): DraftWeek {

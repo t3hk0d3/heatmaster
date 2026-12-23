@@ -440,7 +440,7 @@ describe("hm-week-advanced", () => {
     });
 
     describe("With 20.3 or 40", () => {
-      it.each(["20.3", "40", "warm"])(
+      it.each(["20.3", "40", "warm", "1e1"])(
         "keeps the text, says why, changes nothing and reports it: %s",
         async (text) => {
           const { element, weeks, reasons, type, input } = await mount();

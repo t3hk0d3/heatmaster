@@ -3,7 +3,7 @@ import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { PRESET_NAMES, offeredPresets, typed } from "./config-form.ts";
+import { PRESET_NAMES, offeredPresets } from "./config-form.ts";
 import "./hm-week-plot.ts";
 import type { HmWeekPlot } from "./hm-week-plot.ts";
 import { DELETE_ICON } from "./icons.ts";
@@ -25,6 +25,7 @@ import {
   setValue,
   slots,
   timeText,
+  typedDegrees,
 } from "./week.ts";
 import type { DraftPoint, DraftWeek } from "./week.ts";
 
@@ -43,8 +44,8 @@ const FIELDS = Array.from({ length: MAX_DAY_POINTS }, (_, point) => [
 
 /** Sets a point to typed degrees; `setValue` leaves the week as it is for a value it refuses. */
 function takeDegrees(week: DraftWeek, block: number, point: number, text: string): Taken {
-  const value = typed(text);
-  if (typeof value === "number") {
+  const value = typedDegrees(text);
+  if (value !== undefined) {
     const next = setValue(week, block, point, { preset: undefined, temperature: value });
     if (next !== week || week[block]?.points[point]?.temperature === value) return { week: next };
   }

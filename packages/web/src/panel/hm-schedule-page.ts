@@ -1,4 +1,11 @@
-import type { ApiError, MeView, ScheduleView, Season, StateView } from "@heatmaster/core";
+import type {
+  AbsenceMode,
+  ApiError,
+  MeView,
+  ScheduleView,
+  Season,
+  StateView,
+} from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
@@ -8,7 +15,7 @@ import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { FormWatch, formStyles, saveBar, saveNotes } from "./form-parts.ts";
-import { houseModesProblem, houseTarget } from "./hm-schedule-house.ts";
+import "./hm-schedule-house.ts";
 import "./hm-schedule-year.ts";
 import "./hm-week-advanced.ts";
 import "./hm-week-presets.ts";
@@ -22,7 +29,16 @@ import {
   takeScheduleField,
 } from "./schedule-edit.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
-import { SEASONS, heldParts, openingView, sameForm, scheduleForm } from "./schedule-form.ts";
+import {
+  ABSENCE_MODES,
+  SEASONS,
+  heldParts,
+  houseModesProblem,
+  houseTarget,
+  openingView,
+  sameForm,
+  scheduleForm,
+} from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { headStyles, scheduleHead } from "./schedule-head.ts";
 import {
@@ -136,6 +152,8 @@ export class HmSchedulePage extends LitElement {
   /** Counts the times the editor is told to clear such a text. */
   declare resets: number;
   private readonly form: ConfigDraft<ScheduleForm, ScheduleField>;
+  /** The house mode whose temperature `hm-schedule-house` reports as being typed. */
+  private houseTyping: AbsenceMode | undefined = undefined;
   private lastSave: SaveOutcome | undefined = undefined;
   /** Nothing could be sent in any state since the last save. */
   private unsent = false;
@@ -181,7 +199,12 @@ export class HmSchedulePage extends LitElement {
     this.addEventListener("hm-edit-schedule", (event) => {
       const { form } = this.form;
       const { fields, typing } = event.detail;
-      if (form !== undefined) this.form.edit({ ...form, ...fields }, typing);
+      if (form === undefined) return;
+      const { houseModes } = fields;
+      this.houseTyping = typing
+        ? ABSENCE_MODES.find((mode) => houseModes?.[mode] !== form.houseModes[mode])
+        : undefined;
+      this.form.edit({ ...form, ...fields }, typing);
     });
     this.addEventListener("hm-edit-week", (event) => {
       this.setWeek(event.detail.week);
@@ -357,6 +380,7 @@ export class HmSchedulePage extends LitElement {
 
   private readonly discard = (): void => {
     this.clearText();
+    this.houseTyping = undefined;
     this.form.discard();
   };
 
@@ -486,7 +510,8 @@ export class HmSchedulePage extends LitElement {
   /** Why the bar is there: what keeps Save disabled, or that changes wait for it. */
   private barNote(t: Translate): string {
     const { conflict, unsaved, baseline, draft } = this.form;
-    const invalid = this.invalidReason(t);
+    // A temperature still being typed keeps Save disabled, but is not called wrong yet.
+    const invalid = this.invalid ?? houseModesProblem(draft, t, this.houseTyping);
     if (invalid !== undefined) return invalid;
     if (conflict.length > 0) return t("panel.conflict.choose");
     if (this.refusal !== undefined) return t("panel.schedule.refused");
