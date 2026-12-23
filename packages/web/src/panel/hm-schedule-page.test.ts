@@ -1813,6 +1813,15 @@ describe("hm-schedule-page", () => {
           expect(maybe(page(), ".bar")).toBeUndefined();
           expect(maybe(page(), ".outcome")).toBeUndefined();
         });
+        it("says that the week changed also when Winter was set to it elsewhere", async () => {
+          const { page, click, choose, elsewhere } = await open({ schedules: [schedule] });
+          await click(seasonButton("winter"));
+          await choose("select.season", "default");
+          elsewhere({ ...WORK, week: EARLY });
+          await click(".bar .save");
+          expect(find(page(), ".outcome").dataset.outcome).toBe("saved");
+          expect(deepText(find(page(), ".outcome"))).toBe(en["panel.followed.week"]);
+        });
       });
     });
 

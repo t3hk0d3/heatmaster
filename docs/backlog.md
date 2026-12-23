@@ -292,9 +292,10 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **Technical texts:** the text for an unreadable config names buttons that only the Classic page has (also UX-14).
 - **Russian wording:** "Клапаны актуальны", "Привязка" and "Действует своя неделя сезона" are correct but stiff
   (with UX-30).
-- **A lost save, Discard, the same value again:** if the discarded save then arrives late and the other person sets the
-  value back, the next Save writes over theirs without a question. A random seed of the property test in
-  `config-draft.test.ts` finds it, rarely; the CI seed does not.
+- **A lost save, Discard, the same value again.** The steps, with no state arriving in between: a save gets no answer and
+  is delayed; Discard; the same value is set again; the delayed save arrives; the other person sets the value back; then
+  Save twice. The first press stops with a note, the second writes over theirs without a question. The property test in
+  `config-draft.test.ts` can find it with a random seed (`pnpm test`), rarely; the fixed seed of `pnpm check` does not.
 - **A lost assign or rename that went through** cannot be taken back in the same dialog; opening it again helps.
 - **Browser Back** closes "Assign to rooms" with changed ticks without a question; Escape and Close ask.
 - **News about a followed setting** (Away, Vacation, child lock) stands under the week, not beside its control.
