@@ -4,6 +4,7 @@ import type { TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import type { ConfigDraft } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
+import type { Extent } from "./draft-outcome.ts";
 import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 
@@ -83,9 +84,10 @@ type FormDraft = Pick<ConfigDraft<unknown, unknown, unknown>, "busy" | "conflict
 export function waitingNote(form: FormDraft, refused: TextKey | undefined, t: Translate): string {
   const { conflict, outcome } = form;
   if (conflict.length > 0) return t("panel.conflict.choose");
-  if (outcome?.kind === "unanswered") return t("panel.setup.unanswered");
+  // A discarded save says nothing of the changes made since.
+  if (outcome?.kind === "unanswered" && !outcome.discarded) return t("panel.setup.unanswered");
   if (refused !== undefined) return t(refused);
-  if (outcome?.kind === "changed_elsewhere") return t("panel.setup.save_again");
+  if (outcome?.kind === "checked" && outcome.added) return t("panel.setup.save_again");
   return t("panel.setup.unsaved");
 }
 
@@ -145,29 +147,40 @@ export function conflictNote(
   </div>`;
 }
 
+const LAST_SAVE = {
+  all: "panel.setup.earlier_saved",
+  part: "panel.setup.partly_saved",
+  none: "panel.setup.not_saved",
+  unclear: "panel.setup.not_there",
+} as const satisfies Readonly<Record<Extent, TextKey>>;
+
+const DISCARDED_SAVE = {
+  all: "panel.setup.discarded.saved",
+  part: "panel.setup.discarded.partly_saved",
+  none: "panel.setup.discarded.not_saved",
+  unclear: "panel.setup.discarded.not_saved",
+} as const satisfies Readonly<Record<Extent, TextKey>>;
+
 /** What became of the last save, where that is not simply saved or refused. */
 function outcomeText({ outcome, conflict }: FormDraft, t: Translate): string | undefined {
-  switch (outcome?.kind) {
-    case undefined:
-    case "saved":
-      return undefined;
-    case "changed_elsewhere": {
-      if (conflict.length === 0) return outcome.added ? t("panel.setup.changes_added") : undefined;
-      const same = t("panel.setup.changed_same");
-      return outcome.added ? `${same} ${t("panel.setup.others_added")}` : same;
-    }
-    case "unanswered": {
-      const now = outcome.discarded
-        ? "panel.setup.discarded.unanswered"
-        : "panel.setup.maybe_saved";
-      return `${errorText(outcome.error, t)} ${t(now)}`;
-    }
-    case "not_saved":
-    case "earlier_saved":
-      return t(`panel.setup.${outcome.kind}`);
-    case "discarded":
-      return t(`panel.setup.discarded.${outcome.change}`);
+  if (outcome === undefined || outcome.kind === "saved") return undefined;
+  if (outcome.kind === "unanswered") {
+    const now = outcome.discarded ? "panel.setup.discarded.unanswered" : "panel.setup.maybe_saved";
+    return `${errorText(outcome.error, t)} ${t(now)}`;
   }
+  const { last, added } = outcome;
+  const asks = conflict.length > 0;
+  const texts: readonly (TextKey | false)[] = [
+    last !== undefined && (last.discarded ? DISCARDED_SAVE : LAST_SAVE)[last.extent],
+    asks && "panel.setup.changed_same",
+    added && (asks ? "panel.setup.others_added" : "panel.setup.changes_added"),
+  ];
+  return (
+    texts
+      .filter((key) => key !== false)
+      .map((key) => t(key))
+      .join(" ") || undefined
+  );
 }
 
 /** What became of the last save, and a refusal's texts that name no field. */

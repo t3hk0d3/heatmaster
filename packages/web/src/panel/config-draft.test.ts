@@ -1,3 +1,4 @@
+import { fc, test as fcTest } from "@fast-check/vitest";
 import type { PresetName, RawWeekBlock, StateView, Weekday } from "@heatmaster/core";
 import { LitElement } from "lit";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -16,19 +17,22 @@ import { ConfigDraft } from "./config-draft.ts";
 import type { DraftOwner } from "./config-draft.ts";
 import {
   changedFields,
-  mergeField,
+  fieldParts,
+  partValue,
   roomEdit,
   roomForm,
   saveEdit,
   takeField,
 } from "./config-form.ts";
 import type { RawDocument, RoomForm, SetupField } from "./config-form.ts";
+import type { Extent, SaveOutcome } from "./draft-outcome.ts";
 import type { PanelEvents } from "./panel-events.ts";
 import {
-  mergeScheduleField,
   scheduleEdit,
   scheduleFields,
   scheduleIn,
+  schedulePartValue,
+  scheduleParts,
   takeScheduleField,
 } from "./schedule-edit.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
@@ -57,9 +61,14 @@ class DraftHost extends LitElement {
 }
 customElements.define("test-draft-host", DraftHost);
 
-afterEach(() => {
+/** Ends what the last mounted form's reports are listened to with. */
+let listening = new AbortController();
+function unmount(): void {
+  listening.abort();
+  listening = new AbortController();
   document.body.replaceChildren();
-});
+}
+afterEach(unmount);
 
 /** A server that holds one configuration and refuses a save made on an older revision. */
 function configServer(config: RawDocument) {
@@ -106,7 +115,7 @@ function configServer(config: RawDocument) {
 
 type Parts<Form, Field, Part> = Pick<
   DraftOwner<Form, Field, Part>,
-  "missing" | "read" | "edit" | "same" | "changed" | "take" | "merge"
+  "missing" | "read" | "edit" | "same" | "changed" | "take" | "split" | "value"
 >;
 
 /** Mounts a form for the thing `id` and waits until it has read the configuration. */
@@ -129,9 +138,13 @@ async function mount<Form, Field, Part>(
     key: roomSetupKey,
   });
   const reports: PanelEvents["hm-draft-changed"][] = [];
-  document.body.addEventListener("hm-draft-changed", (event) => {
-    reports.push(event.detail);
-  });
+  document.body.addEventListener(
+    "hm-draft-changed",
+    (event) => {
+      reports.push(event.detail);
+    },
+    { signal: listening.signal },
+  );
   host.addEventListener("hm-load-config", (event) => {
     void server.client.config().then(event.detail.done);
   });
@@ -186,7 +199,8 @@ const ROOM: Parts<RoomForm, SetupField, PresetName> = {
   same: (a, b) => changedFields(a, b).length === 0,
   changed: changedFields,
   take: takeField,
-  merge: mergeField,
+  split: fieldParts,
+  value: partValue,
 };
 
 const mountRoom = () => mount("living", CONFIG, ROOM);
@@ -209,7 +223,8 @@ const SCHEDULE: Parts<ScheduleForm, ScheduleField, Weekday> = {
   same: sameForm,
   changed: scheduleFields,
   take: takeScheduleField,
-  merge: mergeScheduleField,
+  split: scheduleParts,
+  value: schedulePartValue,
 };
 
 const mountSchedule = () => mount("work", schedules(WORK), SCHEDULE);
@@ -241,6 +256,15 @@ const work = (weekdays: Plan, sat: Plan, sun: Plan, more: RawDocument = {}): Raw
 const drawn =
   (weekdays: Plan, sat: Plan, sun: Plan) =>
   (form: ScheduleForm): ScheduleForm => ({ ...form, week: weekOf(weekWith(weekdays, sat, sun)) });
+/** The config was read after a save, which is not simply saved. */
+const checked = (
+  extent: Extent | undefined,
+  { discarded = false, added = false } = {},
+): SaveOutcome => ({
+  kind: "checked",
+  last: extent === undefined ? undefined : { extent, discarded },
+  added,
+});
 const weekIn = (form: ScheduleForm | undefined) =>
   form === undefined ? undefined : weekToRaw(form.week);
 
@@ -635,7 +659,7 @@ describe("config-draft", () => {
           .mockResolvedValueOnce(fail("revision_conflict"))
           .mockResolvedValueOnce(fail("revision_conflict"));
         await save();
-        expect(form.outcome).toEqual({ kind: "changed_elsewhere", added: true });
+        expect(form.outcome).toEqual(checked(undefined, { added: true }));
         expect(form.conflict).toEqual([]);
         expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
         expect(form.canSave).toBe(true);
@@ -731,7 +755,7 @@ describe("config-draft", () => {
       it("keeps both changes and asks nothing", async () => {
         const { form } = await both(["usual", "late", "late"], ["early", "usual", "usual"]);
         expect(form.conflict).toEqual([]);
-        expect(form.outcome).toEqual({ kind: "changed_elsewhere", added: true });
+        expect(form.outcome).toEqual(checked(undefined, { added: true }));
         expect(weekIn(form.form)).toEqual(weekWith("early", "late", "late"));
       });
       it("is saved by the next press with both", async () => {
@@ -781,6 +805,14 @@ describe("config-draft", () => {
         await edit(drawn("usual", "early", "late"));
         expect(form.conflict).toEqual([]);
         expect(form.canSave).toBe(true);
+      });
+    });
+
+    describe("With one of two such days set to their plan by hand", () => {
+      it("asks only about the other one", async () => {
+        const { form, edit } = await both(["usual", "late", "late"], ["usual", "early", "early"]);
+        await edit(drawn("usual", "early", "late"));
+        expect(form.conflict.map(({ parts }) => parts)).toEqual([["sun"]]);
       });
     });
 
@@ -868,7 +900,7 @@ describe("config-draft", () => {
       it("says that it was not saved, and offers Save", async () => {
         const panel = await lose("save");
         const { server, form, save } = panel;
-        expect(form.outcome).toEqual({ kind: "not_saved" });
+        expect(form.outcome).toEqual(checked("none"));
         expect(form.canSave).toBe(true);
         expect(reads(panel)).toBe(1);
         await save();
@@ -910,7 +942,7 @@ describe("config-draft", () => {
         server.elsewhere(living({ house_modes: "ignore" }));
         server.held.unread = false;
         await push(4);
-        expect(form.outcome).toEqual({ kind: "changed_elsewhere", added: true });
+        expect(form.outcome).toEqual(checked("none", { added: true }));
         expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
         expect(form.canSave).toBe(true);
       });
@@ -931,7 +963,7 @@ describe("config-draft", () => {
         expect(form.outcome?.kind).toBe("unanswered");
         server.held.unread = false;
         await push(4);
-        expect(form.outcome).toEqual({ kind: "earlier_saved" });
+        expect(form.outcome).toEqual(checked("all"));
         expect(form.form).toMatchObject({ maxC: "24", houseModes: "ignore" });
         expect(form.unsaved).toBe(true);
       });
@@ -978,7 +1010,7 @@ describe("config-draft", () => {
         await save();
         expect(server.held.revision).toBe(4);
         expect(form.form).toMatchObject({ maxC: "22", houseModes: "ignore" });
-        expect(form.outcome).toEqual({ kind: "earlier_saved" });
+        expect(form.outcome).toEqual(checked("all"));
         expect(form.canSave).toBe(true);
       });
       it("saves it when the first one did not arrive", async () => {
@@ -1046,7 +1078,7 @@ describe("config-draft", () => {
         server.held.unread = false;
         await push(4);
         expect(form.form?.maxC).toBe("24");
-        expect(form.outcome).toEqual({ kind: "discarded", change: "saved" });
+        expect(form.outcome).toEqual(checked("all", { discarded: true }));
       });
       it("says that it was not saved", async () => {
         const { server, form, push } = await lose("save", true);
@@ -1054,7 +1086,7 @@ describe("config-draft", () => {
         server.held.unread = false;
         await push(3);
         expect(form.form?.maxC).toBe("22");
-        expect(form.outcome).toEqual({ kind: "discarded", change: "not_saved" });
+        expect(form.outcome).toEqual(checked("none", { discarded: true }));
       });
       it("does not claim to know when someone changed the same since", async () => {
         const { server, form, push } = await lose("answer", true);
@@ -1063,9 +1095,313 @@ describe("config-draft", () => {
         server.held.unread = false;
         await push(5);
         expect(form.form?.maxC).toBe("20");
-        expect(form.outcome).toEqual({ kind: "discarded", change: "unclear" });
+        expect(form.outcome).toEqual(checked("unclear", { discarded: true }));
       });
     });
+  });
+
+  describe("any order of edits, saves and reads by two people (property)", () => {
+    /** The settings of the schedule the two change, each with its values. */
+    const VALUES = {
+      weekdays: ["early", "usual", "late"],
+      sat: ["early", "usual", "late"],
+      winter: ["default", "week", "off"],
+      childLock: ["house", "off", "always"],
+    } as const;
+    type Setting = keyof typeof VALUES;
+    type Values = Readonly<Record<Setting, string>>;
+    const SETTINGS = Object.keys(VALUES) as readonly Setting[];
+    const START: Values = {
+      weekdays: "usual",
+      sat: "usual",
+      winter: "default",
+      childLock: "house",
+    };
+    /** The settings each field of the form is made of; those of one are asked about by `parts`. */
+    const settingsOf = (field: ScheduleField, parts: readonly Weekday[]): readonly Setting[] =>
+      field === "week"
+        ? [
+            ...(parts.includes("mon") ? (["weekdays"] as const) : []),
+            ...(parts.includes("sat") ? (["sat"] as const) : []),
+          ]
+        : [field === "child_lock" ? "childLock" : "winter"];
+
+    const documentOf = ({ weekdays, sat, winter: season, childLock }: Values): RawDocument =>
+      work(weekdays as Plan, sat as Plan, "usual", {
+        ...(season === "default"
+          ? {}
+          : {
+              seasons: {
+                winter: season === "off" ? "off" : [{ days: "all", temperature: COMFORT }],
+              },
+            }),
+        ...(childLock === "house" ? {} : { child_lock: childLock }),
+      });
+    const COMFORT = { "00:00": "comfort" };
+    const formOf = (values: Values): ScheduleForm => SCHEDULE.read(documentOf(values), "work");
+    const valuesOf = (form: ScheduleForm): Values => {
+      const planOn = (day: Weekday): string => {
+        const minute = form.week.find(({ days }) => days.includes(day))?.points[1]?.minute;
+        return { 300: "early", 420: "usual", 540: "late" }[minute ?? 0] ?? "none";
+      };
+      return {
+        weekdays: planOn("mon"),
+        sat: planOn("sat"),
+        winter: form.seasons.winter.kind,
+        childLock: form.childLock,
+      };
+    };
+    const inConfig = (config: RawDocument): Values => valuesOf(SCHEDULE.read(config, "work"));
+    const apart = (a: Values, b: Values): readonly Setting[] =>
+      SETTINGS.filter((setting) => a[setting] !== b[setting]);
+
+    const change = fc.constantFrom(...SETTINGS).chain((setting) =>
+      fc.record({
+        setting: fc.constant(setting),
+        value: fc.constantFrom<string>(...VALUES[setting]),
+      }),
+    );
+    /** What becomes of a save that the server gets on its own revision. */
+    const FATES = ["answered", "refused", "answer lost", "late", "never"] as const;
+    type Fate = (typeof FATES)[number];
+    const step = fc.oneof(
+      { weight: 4, arbitrary: fc.record({ act: fc.constant("edit" as const), change }) },
+      { weight: 4, arbitrary: fc.record({ act: fc.constant("other" as const), change }) },
+      {
+        weight: 5,
+        arbitrary: fc.record({
+          act: fc.constant("save" as const),
+          fate: fc.constantFrom(...FATES),
+        }),
+      },
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          act: fc.constant("back" as const),
+          which: fc.integer({ min: 0, max: SETTINGS.length - 1 }),
+        }),
+      },
+      { weight: 4, arbitrary: fc.constant({ act: "state" as const }) },
+      { weight: 2, arbitrary: fc.constant({ act: "land" as const }) },
+      { weight: 1, arbitrary: fc.constant({ act: "discard" as const }) },
+      { weight: 1, arbitrary: fc.constant({ act: "theirs" as const }) },
+      { weight: 1, arbitrary: fc.constant({ act: "mine" as const }) },
+      { weight: 1, arbitrary: fc.constant({ act: "unread" as const }) },
+    );
+    type Step = typeof step extends fc.Arbitrary<infer T> ? T : never;
+
+    /** Plays the steps against a server that knows who made each change, and checks every text. */
+    const play = async (steps: readonly Step[]): Promise<void> => {
+      unmount();
+      const server = configServer(documentOf(START));
+      const { held, client } = server;
+      const { form, push, edit, save, host } = await mount("work", held.config, SCHEDULE, server);
+
+      /** Who set each setting last, and on which revision. */
+      const writers = new Map<Setting, Readonly<{ me: boolean; revision: number }>>();
+      /** The revisions on which this person set it, and the values they ever sent for it. */
+      const mineAt = new Map<Setting, number[]>();
+      const everSent = new Map<Setting, Set<string>>();
+      /** What this person last knew of a setting when they decided on their own value. */
+      const decided = new Map<Setting, Readonly<{ seen: string; revision: number }>>();
+      /** The saves without an answer that the form has not found out about. */
+      let unknown: readonly Readonly<{
+        revision: number;
+        to: Values;
+        own: readonly Setting[];
+        discarded: boolean;
+      }>[] = [];
+      /** What of the other person's this one's saves undid without having seen it. */
+      const undone: Setting[] = [];
+      let sentBefore = 0;
+      let arriving: Readonly<{ revision: number; config: RawDocument }> | undefined = undefined;
+      let fate: Fate = "answered";
+
+      /** What this person's last applied save changed, as it was before. */
+      let replaced: readonly (readonly [Setting, string])[] = [];
+      const accept = (config: RawDocument, me: boolean): void => {
+        const before = inConfig(held.config);
+        const after = inConfig(config);
+        for (const setting of apart(before, after)) {
+          const writer = writers.get(setting);
+          if (me && writer?.me === false) {
+            const known = decided.get(setting);
+            const later = (mineAt.get(setting) ?? []).some((at) => at > (known?.revision ?? 0));
+            const agreed =
+              known !== undefined &&
+              (known.revision >= writer.revision ||
+                (known.seen === before[setting] && !later) ||
+                // Nobody can tell the same value set by the other person from this one's own.
+                everSent.get(setting)?.has(before[setting]) === true);
+            if (!agreed) undone.push(setting);
+          }
+          writers.set(setting, { me, revision: held.revision + 1 });
+          if (me) mineAt.set(setting, [...(mineAt.get(setting) ?? []), held.revision + 1]);
+        }
+        if (me) replaced = apart(before, after).map((setting) => [setting, before[setting]]);
+        held.config = config;
+        held.revision += 1;
+      };
+      /** The other person saves one value. */
+      const other = (setting: Setting, value: string): void => {
+        const config = inConfig(held.config);
+        if (config[setting] !== value) accept(documentOf({ ...config, [setting]: value }), false);
+      };
+      client.apply.mockImplementation(({ expectedRevision, config = {} }) => {
+        if (expectedRevision !== held.revision) return Promise.resolve(fail("revision_conflict"));
+        if (fate === "refused") return Promise.resolve(fail("store_locked"));
+        const to = inConfig(config);
+        const own = apart(inConfig(held.config), to);
+        for (const setting of own) {
+          everSent.set(setting, (everSent.get(setting) ?? new Set()).add(to[setting]));
+        }
+        if (fate !== "answered")
+          unknown = [...unknown, { revision: held.revision, to, own, discarded: false }];
+        if (fate === "late") arriving = { revision: held.revision, config };
+        if (fate === "answered" || fate === "answer lost") accept(config, true);
+        return Promise.resolve(
+          fate === "answered" ? ok(planView({ revision: held.revision })) : fail("http_502"),
+        );
+      });
+
+      const known = () => {
+        if (form.base === undefined || form.form === undefined) throw new Error("not read");
+        const { revision, config } = form.base;
+        const drafted = form.draft !== undefined;
+        return { revision, config: inConfig(config), form: valuesOf(form.form), drafted };
+      };
+      const decide = (settings: readonly Setting[]): void => {
+        const { revision, config } = known();
+        for (const setting of settings) decided.set(setting, { seen: config[setting], revision });
+      };
+
+      const check = (
+        before: ReturnType<typeof known>,
+        last: SaveOutcome | undefined,
+        act: string,
+      ) => {
+        const now = known();
+        const { outcome } = form;
+        const wanted = apart(before.config, before.form);
+        expect(undone, "undone unasked").toEqual([]);
+        const found = unknown.map(({ to, own }) =>
+          own.filter((setting) => to[setting] === now.config[setting]),
+        );
+        const whole = unknown.some(({ own }, i) => found[i]?.length === own.length);
+        const some = found.some((settings) => settings.length > 0);
+        if (outcome !== last && outcome?.kind === "saved") {
+          expect(
+            wanted.filter((s) => now.config[s] !== before.form[s]),
+            "saved",
+          ).toEqual([]);
+          expect(form.draft).toBeUndefined();
+        }
+        if (outcome !== last && outcome?.kind === "checked" && outcome.last !== undefined) {
+          const { extent } = outcome.last;
+          if (extent === "all") expect(whole, "is there").toBe(true);
+          if (extent === "part") expect(some, "a part is there").toBe(true);
+          if (extent === "none" || extent === "unclear") expect(some, "is not there").toBe(false);
+          // The page says that someone may have changed it back.
+          if (extent === "unclear") decide(apart(now.config, now.form));
+        }
+        if (held.unread && unknown.length > sentBefore) {
+          expect(outcome?.kind, "nobody can tell yet").toBe("unanswered");
+        }
+        if (outcome !== last && outcome?.kind === "checked" && outcome.added) {
+          const others = apart(before.form, now.form).filter((s) => writers.get(s)?.me === false);
+          expect(others, "others' changes").not.toEqual([]);
+        }
+        const resolved = unknown.filter(({ revision }) => revision < now.revision);
+        if (resolved.length > 0 && whole) {
+          const said =
+            outcome?.kind === "saved" ||
+            (outcome?.kind === "checked" && outcome.last?.extent === "all");
+          expect(said, "a save that went through is told of").toBe(true);
+        }
+        if (act !== "edit" && act !== "discard" && act !== "theirs") {
+          // A value taken back after a save that went through is a change too.
+          const sentBack = unknown.flatMap(({ revision, own, discarded }) =>
+            discarded ? [] : own.filter((s) => mineAt.get(s)?.includes(revision + 1)),
+          );
+          const kept = before.drafted ? [...wanted, ...sentBack] : wanted;
+          expect(
+            kept.filter((s) => now.form[s] !== before.form[s]),
+            "edits kept",
+          ).toEqual([]);
+        }
+        unknown =
+          outcome?.kind === "saved" ? [] : unknown.filter((sent) => !resolved.includes(sent));
+        if (form.draft === undefined) {
+          unknown = unknown.map((sent) => ({ ...sent, discarded: true }));
+        }
+        sentBefore = unknown.length;
+      };
+
+      const run = async (next: Step): Promise<void> => {
+        const before = known();
+        const { outcome } = form;
+        const [question] = form.conflict;
+        switch (next.act) {
+          case "edit": {
+            const { setting, value } = next.change;
+            await edit((now) => formOf({ ...valuesOf(now), [setting]: value }));
+            decide([setting]);
+            break;
+          }
+          case "other":
+            other(next.change.setting, next.change.value);
+            break;
+          case "back": {
+            const back = replaced[next.which % Math.max(replaced.length, 1)];
+            if (back !== undefined) other(...back);
+            break;
+          }
+          case "save":
+            fate = next.fate;
+            await save();
+            break;
+          case "state":
+            await push(held.revision);
+            break;
+          case "land":
+            if (arriving?.revision === held.revision) accept(arriving.config, true);
+            arriving = undefined;
+            break;
+          case "discard":
+            form.discard();
+            break;
+          case "theirs":
+            if (question !== undefined) form.useTheirs(question.field);
+            break;
+          case "mine":
+            if (question === undefined) break;
+            form.keepMine(question.field);
+            decide(settingsOf(question.field, question.parts));
+            break;
+          case "unread":
+            held.unread = !held.unread;
+        }
+        await settled(host);
+        check(before, outcome, next.act);
+      };
+
+      for (const next of steps) await run(next);
+      // Whatever was open: the save on its way arrives, and the panel hears of all there is.
+      held.unread = false;
+      await run({ act: "land" });
+      while (form.conflict.length > 0) await run({ act: "mine" });
+      await run({ act: "state" });
+      if (form.conflict.length > 0) return;
+      expect(form.outcome?.kind).not.toBe("unanswered");
+      expect(unknown.filter(({ revision }) => revision < held.revision)).toEqual([]);
+      if (form.draft === undefined) expect(known().config).toEqual(inConfig(held.config));
+    };
+
+    fcTest.prop([fc.array(step, { minLength: 4, maxLength: 24 })], { numRuns: 2000 })(
+      "says no false word of a save, and undoes no change of the other person unasked",
+      play,
+      60_000,
+    );
   });
 
   describe("the first read fails", () => {

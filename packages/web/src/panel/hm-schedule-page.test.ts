@@ -33,6 +33,7 @@ const FREE: RawSchedule = {
   ...WORK,
   week: [{ days: "all", temperature: { "00:00": "eco", "07:00": 18.5 } }],
 };
+const EARLY = [{ days: "all", temperature: { "00:00": "eco", "05:00": "comfort" } }] as const;
 const OWN_WINTER: RawSchedule = { ...WORK, seasons: { winter: COLD } };
 
 type EditorEvent = "hm-edit-week" | "hm-select-point" | "hm-show-advanced" | "hm-invalid-text";
@@ -1061,6 +1062,124 @@ describe("hm-schedule-page", () => {
       await arrive();
       expect(outcome(page())).toBe(en["panel.setup.discarded.saved"]);
       expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("off");
+    });
+  });
+
+  describe("a save that arrives after another person's change was merged", () => {
+    /** Winter off is sent on the revision that has the other person's child lock. */
+    const late = async () => {
+      const panel = await open();
+      await panel.click(seasonButton("winter"));
+      await panel.choose("select.season", "off");
+      panel.elsewhere({ ...WORK, child_lock: "always" });
+      const land = panel.delaySave();
+      await panel.click(".bar .save");
+      return { ...panel, land };
+    };
+
+    it("says that it is saved once the state arrives", async () => {
+      const { page, land, arrive } = await late();
+      await land();
+      await arrive();
+      expect(maybe(page(), ".bar")).toBeUndefined();
+      expect(maybe(page(), ".outcome")).toBeUndefined();
+      expect(deepText(find(page(), ".after-save"))).toContain("Saved · revision 5");
+    });
+
+    it("says that it is saved on the next Save", async () => {
+      const { page, land, click, saved } = await late();
+      await land();
+      await click(".bar .save");
+      expect(maybe(page(), ".outcome")).toBeUndefined();
+      expect(deepText(find(page(), ".after-save"))).toContain("Saved · revision 5");
+      expect(saved()).toMatchObject({ seasons: { winter: "off" }, child_lock: "always" });
+    });
+
+    it("says after Discard that the discarded change is in force", async () => {
+      const { page, land, click, arrive } = await late();
+      await click(".bar .discard");
+      await land();
+      await arrive();
+      expect(deepText(find(page(), ".outcome"))).toBe(en["panel.setup.discarded.saved"]);
+      expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("off");
+    });
+  });
+
+  describe("a new edit after Discard, while a save has no answer", () => {
+    const edited = async () => {
+      const panel = await open();
+      await panel.click(seasonButton("winter"));
+      await panel.choose("select.season", "off");
+      panel.loseAnswer(true);
+      panel.client.config.mockResolvedValueOnce(fail("network"));
+      await panel.click(".bar .save");
+      await panel.click(".bar .discard");
+      await panel.click(seasonButton("default"));
+      await panel.report("hm-edit-week", { week: weekOf(EARLY) });
+      await panel.click(seasonButton("winter"));
+      return panel;
+    };
+
+    it("does not say in the bar that the new change may be saved", async () => {
+      const { page } = await edited();
+      const bar = deepText(find(page(), ".bar"));
+      expect(bar).toContain(en["panel.setup.unsaved"]);
+      expect(bar).not.toContain(en["panel.setup.unanswered"]);
+    });
+
+    it("says that the discarded change is in force and shows it in the form", async () => {
+      const { page, arrive } = await edited();
+      await arrive();
+      expect(deepText(find(page(), ".outcome"))).toBe(en["panel.setup.discarded.saved"]);
+      expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("off");
+    });
+
+    it("keeps it with the next Save, as it says", async () => {
+      const { arrive, click, saved } = await edited();
+      await arrive();
+      await click(".bar .save");
+      expect(saved()).toMatchObject({ seasons: { winter: "off" }, week: EARLY });
+    });
+  });
+
+  describe("a save that arrived and was changed before the config was read", () => {
+    /** Winter off and another week are saved; the other person then saves `theirs`. */
+    const changedSince = async (
+      theirs: RawSchedule,
+      newer: (panel: Awaited<ReturnType<typeof open>>) => Promise<void> = () => Promise.resolve(),
+    ) => {
+      const panel = await open();
+      await panel.click(seasonButton("winter"));
+      await panel.choose("select.season", "off");
+      await panel.click(seasonButton("default"));
+      await panel.report("hm-edit-week", { week: weekOf(EARLY) });
+      await panel.click(seasonButton("winter"));
+      panel.loseAnswer(true);
+      panel.client.config.mockResolvedValueOnce(fail("network"));
+      await panel.click(".bar .save");
+      await newer(panel);
+      panel.elsewhere(theirs);
+      await panel.arrive();
+      return panel;
+    };
+
+    it("says that the config has a part of it, and asks about the part changed back", async () => {
+      const { page } = await changedSince({ ...WORK, week: EARLY });
+      const text = deepText(find(page(), ".outcome"));
+      expect(text).toContain(en["panel.setup.partly_saved"]);
+      expect(text).not.toContain(en["panel.setup.not_saved"]);
+      expect(maybe(page(), '.part[data-part="winter"] .conflict')).toBeDefined();
+    });
+
+    it("says that the earlier save went through beside other people's changes", async () => {
+      const { page } = await changedSince(
+        { ...WORK, week: EARLY, seasons: { winter: "off" }, child_lock: "always" },
+        ({ choose }) => choose("select.season", "default"),
+      );
+      const text = deepText(find(page(), ".outcome"));
+      expect(text).toContain(en["panel.setup.earlier_saved"]);
+      expect(text).toContain(en["panel.setup.changes_added"]);
+      expect((find(page(), "select.season") as HTMLSelectElement).value).toBe("default");
     });
   });
 

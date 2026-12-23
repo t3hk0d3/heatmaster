@@ -345,28 +345,10 @@ export function takeDays(week: DraftWeek, from: DraftWeek, days: readonly Weekda
   );
 }
 
-/**
- * Two people's weeks as one, day by day: a day that only one of them changed since `base` is as
- * that one has it. `asked` are the days both changed to different plans, which are `mine` in
- * `week`; without a base that is every day that differs. How days are grouped is no change.
- */
-export function mergeWeeks(
-  base: DraftWeek | undefined,
-  mine: DraftWeek,
-  theirs: DraftWeek,
-): Readonly<{ week: DraftWeek; asked: readonly Weekday[] }> {
-  const plan = (week: DraftWeek | undefined, day: Weekday): string | undefined => {
-    const block = week?.find((candidate) => candidate.days.includes(day));
-    return block === undefined ? undefined : planText(block.points);
-  };
-  const apart = WEEKDAYS.filter((day) => plan(mine, day) !== plan(theirs, day));
-  const same = (week: DraftWeek, day: Weekday): boolean =>
-    base !== undefined && plan(week, day) === plan(base, day);
-  const taken = apart.filter((day) => same(mine, day));
-  return {
-    week: taken.length === 0 ? mine : takeDays(mine, theirs, taken),
-    asked: apart.filter((day) => !same(mine, day) && !same(theirs, day)),
-  };
+/** A day's plan as text, to be compared: how days are grouped in blocks is no part of it. */
+export function dayPlan(week: DraftWeek | undefined, day: Weekday): string | undefined {
+  const block = week?.find((candidate) => candidate.days.includes(day));
+  return block === undefined ? undefined : planText(block.points);
 }
 
 /** Points that make the same day have the same text. */

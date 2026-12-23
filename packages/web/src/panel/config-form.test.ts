@@ -11,7 +11,6 @@ import {
   saveEdit,
   takeField,
   holdsChanges,
-  mergeField,
 } from "./config-form.ts";
 import type { ConfigEdit, RawDocument, RoomForm, SetupField } from "./config-form.ts";
 import { scheduleEdit } from "./schedule-edit.ts";
@@ -163,6 +162,16 @@ describe("config-form", () => {
         });
       },
     );
+
+    describe("With a conflict and an edit for that revision alone", () => {
+      it("applies nothing again, also when the config is as it was", async () => {
+        const later = { ...BASE, revision: 9 };
+        const port = client([CONFLICT], later);
+        const outcome = await saveEdit(port, BASE, { ...LIMITS_EDIT, paths: undefined });
+        expect(port.apply).toHaveBeenCalledOnce();
+        expect(outcome).toMatchObject({ kind: "changed_elsewhere", current: { revision: 9 } });
+      });
+    });
 
     describe("With a conflict and the fresh read failing", () => {
       it("gives refused, as nothing was applied, with the read's error", async () => {
@@ -368,43 +377,6 @@ describe("config-form", () => {
         const taken = takeField(from, other, field);
         expect(changedFields(from, taken)).toEqual([field]);
         expect(changedFields(other, taken)).not.toContain(field);
-      });
-    });
-  });
-
-  describe("mergeField", () => {
-    const room = (presets: Partial<RoomForm["presets"]>, minC = ""): RoomForm => {
-      const form = roomForm(BASE.config, "living");
-      return { ...form, minC, presets: { ...form.presets, ...presets } };
-    };
-
-    describe("With one preset changed by each side", () => {
-      it("has both and asks nothing", () => {
-        const merged = mergeField(
-          room({}),
-          room({ comfort: "23" }),
-          room({ eco: "16" }),
-          "presets",
-        );
-        expect(merged).toEqual({ form: room({ comfort: "23", eco: "16" }), asked: undefined });
-      });
-    });
-
-    describe("With a preset both changed to different values", () => {
-      it("keeps the first one's, and names that preset alone", () => {
-        const theirs = room({ comfort: "19", eco: "16" });
-        const merged = mergeField(room({}), room({ comfort: "23" }), theirs, "presets");
-        expect(merged).toEqual({ form: room({ comfort: "23", eco: "16" }), asked: ["comfort"] });
-      });
-    });
-
-    describe("With a field that has no parts", () => {
-      it("asks about it as a whole", () => {
-        const mine = room({}, "16");
-        expect(mergeField(room({}), mine, room({}, "17"), "limits")).toEqual({
-          form: mine,
-          asked: [],
-        });
       });
     });
   });

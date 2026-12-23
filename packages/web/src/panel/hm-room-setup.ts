@@ -17,8 +17,9 @@ import { ConfigDraft } from "./config-draft.ts";
 import {
   PRESET_NAMES,
   changedFields,
+  fieldParts,
   houseValues,
-  mergeField,
+  partValue,
   placeRefusal,
   roomEdit,
   roomForm,
@@ -206,7 +207,8 @@ export class HmRoomSetup extends LitElement {
       same: (a, b) => changedFields(a, b).length === 0,
       changed: changedFields,
       take: takeField,
-      merge: mergeField,
+      split: fieldParts,
+      value: partValue,
     });
     new FormWatch(this, () => this.renderRoot.querySelector<HTMLElement>(".setup h3"), this.form);
     this.addEventListener("hm-edit-sensors", (event) => {

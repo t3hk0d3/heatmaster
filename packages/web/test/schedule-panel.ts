@@ -102,6 +102,23 @@ export async function mountSchedulePanel(house: ScheduleHouse = {}) {
         return fail("http_502");
       });
     },
+    /**
+     * The next save on the server's own revision gets a gateway's error and is on its way until
+     * the function given back lets it arrive.
+     */
+    delaySave: () => {
+      let arriving: Parameters<ApiClient["apply"]>[0] | undefined = undefined;
+      client.apply.mockImplementation((request) => {
+        if (request.expectedRevision !== held.revision) return apply(request);
+        arriving = request;
+        client.apply.mockImplementation(apply);
+        return Promise.resolve(fail("http_502"));
+      });
+      return async () => {
+        if (arriving === undefined) throw new Error("no save is on its way");
+        await apply(arriving);
+      };
+    },
     page: () => find(app, "hm-schedule-page") as HTMLElementTagNameMap["hm-schedule-page"],
     /** The schedule as the server holds it. */
     saved: (id = "work") => scheduleIn(held.config, id),

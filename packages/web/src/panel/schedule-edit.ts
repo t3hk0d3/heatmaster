@@ -1,10 +1,10 @@
 import type { AbsenceMode, ApiError, RawSchedule, Season, Weekday } from "@heatmaster/core";
 import type { Translate } from "../i18n.ts";
 import { isRecord, listOf, placeIssues, sameValue, typed } from "./config-form.ts";
-import type { ConfigEdit, Merged, PlacedRefusal, RawDocument } from "./config-form.ts";
+import type { ConfigEdit, PlacedRefusal, RawDocument } from "./config-form.ts";
 import { ABSENCE_MODES, SEASONS, seasonDefault } from "./schedule-form.ts";
 import type { HouseModeForm, ScheduleForm, SeasonForm } from "./schedule-form.ts";
-import { mergeWeeks, takeDays, weekToRaw } from "./week.ts";
+import { WEEKDAYS, dayPlan, takeDays, weekToRaw } from "./week.ts";
 import type { DraftWeek } from "./week.ts";
 
 /** A part of a schedule's form: each is saved, compared and refused on its own. */
@@ -109,27 +109,26 @@ function seasonWeek(form: ScheduleForm, season: Season): DraftWeek | undefined {
   return kind === "week" ? week : form.week;
 }
 
-/** Two people's changes of one field: a week day by day, any other field as a whole. */
-export function mergeScheduleField(
-  from: ScheduleForm,
-  mine: ScheduleForm,
-  theirs: ScheduleForm,
+/** Two weeks are compared day by day, any other field as a whole. */
+export function scheduleParts(
   field: ScheduleField,
-): Merged<ScheduleForm, Weekday> {
-  if (field === "week") {
-    const { week, asked } = mergeWeeks(from.week, mine.week, theirs.week);
-    return { form: { ...mine, week }, asked: asked.length === 0 ? undefined : asked };
-  }
-  const own = isSeason(field) ? [mine.seasons[field], theirs.seasons[field]] : [];
-  const [here, there] = own.map(({ kind, week }) => (kind === "week" ? week : undefined));
-  if (!isSeason(field) || here === undefined || there === undefined) {
-    return { form: mine, asked: [] };
-  }
-  const { week, asked } = mergeWeeks(seasonWeek(from, field), here, there);
-  return {
-    form: { ...mine, seasons: { ...mine.seasons, [field]: { kind: "week", week } } },
-    asked: asked.length === 0 ? undefined : asked,
-  };
+  a: ScheduleForm,
+  b: ScheduleForm,
+): readonly Weekday[] {
+  const drawn =
+    field === "week" ||
+    (isSeason(field) && [a, b].every(({ seasons }) => seasons[field].kind === "week"));
+  return drawn ? WEEKDAYS : [];
+}
+
+/** What the form holds for one day of a week, or for a field as a whole. */
+export function schedulePartValue(
+  form: ScheduleForm,
+  field: ScheduleField,
+  day: Weekday | undefined,
+): unknown {
+  if (day === undefined) return rawField(form, field);
+  return dayPlan(isSeason(field) ? seasonWeek(form, field) : form.week, day);
 }
 
 /** The object with the key set, or without it for undefined. */

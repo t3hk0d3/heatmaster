@@ -3,7 +3,7 @@ import { css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
-import type { FieldConflict } from "./config-draft.ts";
+import type { FieldConflict } from "./draft-outcome.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { conflictNote } from "./form-parts.ts";
 import { blockText } from "./hm-mini-week.ts";

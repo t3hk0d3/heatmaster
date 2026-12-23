@@ -15,7 +15,7 @@ import type { EntityFilter, Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
 import type {
   ConfigBase,
-  ConfigEdit,
+  SavedEdit,
   EditOutcome,
   SetupContact,
   SetupSensor,
@@ -105,7 +105,7 @@ export interface PanelEvents {
   "hm-save-config": Readonly<{
     key: ActionKey;
     base: ConfigBase;
-    edit: ConfigEdit;
+    edit: SavedEdit;
     done: (outcome: EditOutcome) => void;
   }>;
   /**

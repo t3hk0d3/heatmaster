@@ -222,7 +222,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Data that more than one element shows (entities, areas, …) lives in the store and its snapshot,
   never in a `done` result.
 - Logic that is not rendering lives in plain modules beside the elements (`store.ts`, `router.ts`,
-  `end-choice.ts`, `config-form.ts`) and is tested without the DOM. A Lit controller (`modal.ts`,
+  `end-choice.ts`, `config-form.ts`,
+  `draft-outcome.ts`) and is tested without the DOM. A Lit controller (`modal.ts`,
   `config-draft.ts`) is tested on an element that uses it.
 - Element tests query through shadow roots with `test/dom.ts` and await `updateComplete`.
 - Colours and spacing come from the CSS custom properties in `theme.ts`, with dark values under
@@ -246,8 +247,10 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   else. Save stays disabled until each is answered. A refused edit leaves the draft as it is.
 - A save without an answer (`network`, or a status without Heatmaster's error) is neither saved nor
   refused. The config is read, at once and again with the next state while that fails, and compared
-  with what was sent; until then the texts say that it may be saved. The form stays open, and a
-  second Save works on the revision it knows. A person's own save is never called someone else's.
+  with what was sent (`draft-outcome.ts`); until then the texts say that it may be in force. One
+  that is not there may still arrive, so it is looked for on each new revision. The form stays
+  open, and a second Save works on the revision it knows and on no later one. A person's own save is
+  never called someone else's. Where the config cannot show what happened, the text says so.
 - A draft that is not in a dialog keeps its Save and Discard in view and reports itself with
   `hm-draft-changed`, also when its element leaves the page, with whether a save of it has no
   answer yet. `hm-app` then asks before the route changes, puts the old address back when the

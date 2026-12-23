@@ -20,6 +20,10 @@ export type ConfigEdit = Readonly<{
   change(raw: RawDocument): RawDocument;
 }>;
 
+/** A change to save; without `paths` it is applied to the revision of its base or not at all. */
+export type SavedEdit = Readonly<{ paths: ConfigEdit["paths"] | undefined }> &
+  Pick<ConfigEdit, "change">;
+
 /**
  * How a save ended: saved (the revision it made and the document it applied), changed elsewhere
  * (the config as it now is, for the form's new base), refused by Heatmaster, so that nothing was
@@ -38,17 +42,6 @@ export type EditOutcome =
     }>;
 
 export type ConfigPort = Pick<ApiClient, "config" | "apply">;
-
-/** What two people made of a field that both changed since the same base. */
-export type Merged<Form, Part> = Readonly<{
-  /** The first one's form with what only the other changed. */
-  form: Form;
-  /**
-   * The parts both changed to different values, which are the first one's in `form`: the field as a
-   * whole when it has no parts (empty), nothing to ask (undefined).
-   */
-  asked: readonly Part[] | undefined;
-}>;
 
 /** The presets a room may set its own value of, in the order the panel shows them. */
 export const PRESET_NAMES: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
@@ -127,7 +120,7 @@ const isUnanswered = ({ code }: ApiError): boolean =>
 export async function saveEdit(
   client: ConfigPort,
   base: ConfigBase,
-  edit: ConfigEdit,
+  edit: SavedEdit,
 ): Promise<EditOutcome> {
   let config: RawDocument | undefined;
   const attempt = async (from: ConfigBase): Promise<EditOutcome | "conflict"> => {
@@ -146,10 +139,10 @@ export async function saveEdit(
   // The save itself was answered: nothing was applied.
   if (!read.ok) return { kind: "refused", error: read.error, config, base };
   const current: ConfigBase = { revision: read.value.revision, config: read.value.config };
-  const untouched = edit.paths.every((path) =>
+  const untouched = edit.paths?.every((path) =>
     sameValue(valueAt(base.config, path), valueAt(current.config, path)),
   );
-  if (!untouched) return { kind: "changed_elsewhere", current };
+  if (untouched !== true) return { kind: "changed_elsewhere", current };
   const second = await attempt(current);
   return second === "conflict" ? { kind: "changed_elsewhere", current } : second;
 }
@@ -346,24 +339,16 @@ export function takeField(
   }
 }
 
-/** Two people's changes of one field: own presets one by one, any other field as a whole. */
-export function mergeField(
-  from: RoomForm,
-  mine: RoomForm,
-  theirs: RoomForm,
+/** Own presets are compared one by one, any other field as a whole. */
+export const fieldParts = (field: SetupField): readonly PresetName[] =>
+  field === "presets" ? PRESET_NAMES : [];
+
+/** What the form holds for one preset, or for a field as a whole. */
+export const partValue = (
+  form: RoomForm,
   field: SetupField,
-): Merged<RoomForm, PresetName> {
-  if (field !== "presets") return { form: mine, asked: [] };
-  const same = (a: RoomForm, b: RoomForm, name: PresetName): boolean =>
-    sameValue(typed(a.presets[name]), typed(b.presets[name]));
-  const apart = PRESET_NAMES.filter((name) => !same(mine, theirs, name));
-  const taken = apart.filter((name) => same(from, mine, name));
-  const asked = apart.filter((name) => !same(from, mine, name) && !same(from, theirs, name));
-  return {
-    form: taken.length === 0 ? mine : takeField(mine, theirs, field, taken),
-    asked: asked.length === 0 ? undefined : asked,
-  };
-}
+  preset: PresetName | undefined,
+): unknown => (preset === undefined ? rawField(form, field) : typed(form.presets[preset]));
 
 /**
  * The edit that makes `to` from `from` in the room's entry: it names and sets only the fields

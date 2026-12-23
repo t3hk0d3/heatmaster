@@ -20,7 +20,7 @@ import type { ConnectionStatus } from "../events.ts";
 import { LANGUAGE_KEY, pickLanguage } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import { saveEdit } from "./config-form.ts";
-import type { ConfigBase, ConfigEdit, EditOutcome } from "./config-form.ts";
+import type { ConfigBase, EditOutcome, SavedEdit } from "./config-form.ts";
 
 export type StoreDeps = Pick<AppDeps, "client" | "connect" | "storage" | "browserLanguages"> &
   Readonly<{ nowMs(): number }>;
@@ -181,7 +181,7 @@ export type PanelStore = Readonly<{
    * Saves a form's edit on its base (`saveEdit`). A refusal is kept under `key`; that no answer
    * came is not, as the form that asked finds out what became of its save.
    */
-  saveConfig(key: ActionKey, base: ConfigBase, edit: ConfigEdit): Promise<EditOutcome>;
+  saveConfig(key: ActionKey, base: ConfigBase, edit: SavedEdit): Promise<EditOutcome>;
   /** Reads the entities that fit `filter` into `entities`. */
   loadEntities(filter: EntityFilter): void;
   /** Reads Home Assistant's areas into `areas`. */

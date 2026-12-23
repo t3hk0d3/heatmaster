@@ -1,76 +1,36 @@
 import type { ApiError, StateView } from "@heatmaster/core";
 import type { LitElement, ReactiveController } from "lit";
-import type { ConfigBase, ConfigEdit, Merged, RawDocument } from "./config-form.ts";
+import type { ConfigBase, ConfigEdit, RawDocument } from "./config-form.ts";
+import { lastSave, openQuestions, rebase, stillOnTheirWay } from "./draft-outcome.ts";
+import type { FieldConflict, FormFields, SaveOutcome, SentForm } from "./draft-outcome.ts";
 import { emit } from "./panel-events.ts";
 import type { ActionKey } from "./store.ts";
 
 /** What a form's element tells its `ConfigDraft`. */
-export type DraftOwner<Form, Field, Part> = Readonly<{
-  /** The room or schedule the form edits; another one drops the draft. */
-  id(): string | undefined;
-  /** Only an admin's form reads the config. */
-  admin(): boolean;
-  state(): StateView | undefined;
-  /** The refusal the store keeps under `key`; a new edit dismisses it. */
-  error(): ApiError | undefined;
-  /** A typed text that cannot be in the form is on screen: it counts as unsaved. */
-  invalid(): boolean;
-  /**
-   * A text is typed that is not in the form yet: it counts as unsaved too, and may be saved. The
-   * host takes it into the form before it calls `save`.
-   */
-  typing(): boolean;
-  key(id: string): ActionKey;
-  /** The config no longer holds the thing; `read` is not called for such a config. */
-  missing(config: RawDocument, id: string): boolean;
-  read(config: RawDocument, id: string): Form;
-  edit(id: string, from: Form, to: Form): ConfigEdit;
-  /** The draft may be let go for the form of the base. */
-  same(a: Form, b: Form): boolean;
-  /** The fields a save would write. */
-  changed(from: Form, to: Form): readonly Field[];
-  /** `form` with one field as `theirs` has it, or only the named parts of the field. */
-  take(form: Form, theirs: Form, field: Field, parts?: readonly Part[]): Form;
-  /** Puts two people's changes of one field together, each made on `from`. */
-  merge(from: Form, mine: Form, theirs: Form, field: Field): Merged<Form, Part>;
-}>;
-
-/**
- * What this form and someone else changed to different values: the named parts of the field, or the
- * field as a whole when it has none.
- */
-export type FieldConflict<Form, Field, Part> = Readonly<{
-  field: Field;
-  theirs: Form;
-  parts: readonly Part[];
-}>;
-
-/**
- * What became of the last save. A refusal by Heatmaster is no outcome: it is the store's error
- * under the form's key.
- */
-export type SaveOutcome =
-  /** The config holds the change, as of this revision. */
-  | Readonly<{ kind: "saved"; revision: number }>
-  /** Not saved: others changed the config. `added`: some of it was put into the form. */
-  | Readonly<{ kind: "changed_elsewhere"; added: boolean }>
-  /** No answer came, so it may be saved; `discarded`: the draft was let go of since. */
-  | Readonly<{ kind: "unanswered"; error: ApiError; discarded: boolean }>
-  /** The config was read after that: the change is not in it. */
-  | Readonly<{ kind: "not_saved" }>
-  /** The change is in it, and the form holds newer ones. */
-  | Readonly<{ kind: "earlier_saved" }>
-  /**
-   * What the config holds of a change that was discarded before that was known; `unclear`: someone
-   * else changed the same.
-   */
-  | Readonly<{ kind: "discarded"; change: "saved" | "not_saved" | "unclear" }>;
-
-/** A form that was sent on a revision and whose answer never came. */
-type Sent<Form> = Readonly<{ form: Form; revision: number }>;
-
-/** How much of a sent form the config holds; `form`: the base with those fields. */
-type Landed<Form> = Readonly<{ form: Form; extent: "all" | "unclear" | "none" }>;
+export type DraftOwner<Form, Field, Part> = FormFields<Form, Field, Part> &
+  Readonly<{
+    /** The room or schedule the form edits; another one drops the draft. */
+    id(): string | undefined;
+    /** Only an admin's form reads the config. */
+    admin(): boolean;
+    state(): StateView | undefined;
+    /** The refusal the store keeps under `key`; a new edit dismisses it. */
+    error(): ApiError | undefined;
+    /** A typed text that cannot be in the form is on screen: it counts as unsaved. */
+    invalid(): boolean;
+    /**
+     * A text is typed that is not in the form yet: it counts as unsaved too, and may be saved. The
+     * host takes it into the form before it calls `save`.
+     */
+    typing(): boolean;
+    key(id: string): ActionKey;
+    /** The config no longer holds the thing; `read` is not called for such a config. */
+    missing(config: RawDocument, id: string): boolean;
+    read(config: RawDocument, id: string): Form;
+    edit(id: string, from: Form, to: Form): ConfigEdit;
+    /** The draft may be let go for the form of the base. */
+    same(a: Form, b: Form): boolean;
+  }>;
 
 type Held<Form, Field, Part> = Readonly<{
   base: ConfigBase | undefined;
@@ -93,8 +53,10 @@ type Held<Form, Field, Part> = Readonly<{
  * is in `conflict` until `useTheirs` or `keepMine` answers it; nothing is saved before that.
  *
  * A save without an answer may have been applied. The config is then read, at once and again with
- * each state while that fails, and compared with what was sent (`compare`), so that this person's
- * own save is never taken for someone else's. Meanwhile the form can be edited, saved or discarded.
+ * each state while that fails, and compared with what was sent (`draft-outcome.ts`), so that this
+ * person's own save is never taken for someone else's. One that is not there may still arrive, so
+ * it is looked for on each new revision, until another one took its place. Meanwhile the form can be
+ * edited, saved or discarded.
  * `hm-app` hears of unsaved changes through `hm-draft-changed`.
  */
 export class ConfigDraft<Form, Field, Part> implements ReactiveController {
@@ -120,7 +82,7 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
   /** A save found the thing gone and its draft was dropped; until the config holds it again. */
   private lost = false;
   /** The saves without an answer that the config may still turn out to hold. */
-  private sent: readonly Sent<Form>[] = [];
+  private sent: readonly SentForm<Form>[] = [];
   /** The draft holds a text that may be half typed, which a new base could rewrite. */
   private halfTyped = false;
   /** The last draft state told to `hm-app`. */
@@ -253,7 +215,9 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
       emit(this.host, "hm-draft-changed", { changed: false, dropped: false, unanswered: false });
     }
     const changed = this.owner.admin() && this.unsaved;
-    this.report(changed, changed && (this.held.busy || this.unanswered));
+    // A discarded save is no news of the changes made since.
+    const waiting = this.held.busy || this.stillUnanswered()?.discarded === false;
+    this.report(changed, changed && waiting);
   }
 
   /** Changes the form; `typing`: by a text that may be half typed. */
@@ -267,7 +231,7 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
 
   /**
    * Lets go of a draft that is the same as the base, so that the form follows the config again, and
-   * of a question whose field has their value by now. Not while a text is typed: `24.` equals a
+   * of the questions, or parts of them, that have their value by now. Not while a text is typed: `24.` equals a
    * saved 24, and the input would be rewritten. Nor while a save has no answer: the config may hold
    * that one, and then this draft takes it back.
    */
@@ -277,19 +241,17 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
     if (draft === undefined || baseline === undefined || busy) return;
     this.halfTyped = false;
     if (this.owner.same(baseline, draft) && !this.unanswered) {
+      this.letGo();
       this.set({ draft: undefined, conflict: [] });
       return;
     }
-    const open = conflict.filter(({ field, theirs, parts }) => {
-      const taken = this.owner.take(draft, theirs, field, parts);
-      return this.owner.changed(draft, taken).length > 0;
-    });
-    this.set({ conflict: open });
+    this.set({ conflict: openQuestions(this.owner, draft, conflict) });
   }
 
   discard(): void {
     if (this.held.busy) return;
     this.halfTyped = false;
+    this.letGo();
     const unanswered = this.stillUnanswered();
     this.set({
       draft: undefined,
@@ -326,13 +288,13 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
     this.halfTyped = false;
     this.set({ busy: true, outcome: this.stillUnanswered() });
     const edit = this.owner.edit(id, baseline, draft);
-    // What an earlier save without an answer changed is looked at too: once it went through, this
-    // one is not applied over it as if nothing had happened.
-    const before = this.sent.flatMap(({ form }) => this.owner.edit(id, baseline, form).paths);
+    // While an earlier save may have been applied, the config is looked at before this one is applied
+    // to a later revision: someone may have changed that one back since.
+    const paths = this.sent.length > 0 ? undefined : edit.paths;
     emit(this.host, "hm-save-config", {
       key: this.owner.key(id),
       base,
-      edit: { ...edit, paths: [...edit.paths, ...before] },
+      edit: { ...edit, paths },
       done: (outcome) => {
         this.set({ busy: false });
         if (visit !== this.visit) return;
@@ -350,10 +312,8 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
           this.compare(id, outcome.current);
         } else if (outcome.kind === "unanswered") {
           const { revision } = outcome.base;
-          const others = this.sent.filter(
-            (sent) => sent.revision !== revision || this.owner.changed(sent.form, draft).length > 0,
-          );
-          this.sent = [...others, { form: draft, revision }];
+          const save = { revision, from: baseline, form: draft, discarded: false };
+          this.sent = [...this.sent, save];
           this.set({
             outcome: { kind: "unanswered", error: outcome.error, discarded: false },
           });
@@ -390,15 +350,13 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
   }
 
   /**
-   * Whether something on screen would be lost if the base were read again. A draft is not while
-   * what became of a save is looked for: it is then put on the new base.
+   * Whether something on screen would be lost if the base were read again. A draft is not while a
+   * save without an answer may still arrive: it is then put on the new base.
    */
   private inUse(): boolean {
     if (this.halfTyped || this.owner.invalid() || this.owner.typing()) return true;
-    const { draft, outcome } = this.held;
-    const sought =
-      this.sent.length > 0 && (outcome?.kind === "unanswered" || outcome?.kind === "not_saved");
-    return draft !== undefined && !sought;
+    const { draft, conflict } = this.held;
+    return draft !== undefined && (this.sent.length === 0 || conflict.length > 0);
   }
 
   /**
@@ -460,38 +418,45 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
     this.followed = undefined;
   }
 
+  /** The person no longer asks for what the saves without an answer were to change. */
+  private letGo(): void {
+    this.sent = this.sent.map((save) => ({ ...save, discarded: true }));
+  }
+
   /**
    * Takes the config as it now is for the base, and says what became of the last save: whether the
    * config holds a save that got no answer, and what others changed since the old base.
    */
   private compare(id: string, current: ConfigBase): void {
-    const { baseline: from } = this;
+    const { baseline: base, sent } = this;
     const { draft, outcome } = this.held;
-    this.passStates(current.revision);
-    if (from === undefined || this.owner.missing(current.config, id)) {
+    const { revision } = current;
+    this.passStates(revision);
+    if (base === undefined || this.owner.missing(current.config, id)) {
       this.sent = [];
       this.loseThing(current, draft !== undefined);
       return;
     }
     const theirs = this.owner.read(current.config, id);
-    const landed = this.landed(from, theirs, current.revision);
-    // One sent on this very revision may still arrive; on an older one the server refuses it.
-    this.sent =
-      landed?.extent === "all"
-        ? []
-        : this.sent.filter(({ revision }) => revision >= current.revision);
-    if (draft !== undefined) {
-      this.rebase(from, draft, theirs, current, landed);
+    this.sent = stillOnTheirWay(sent, revision);
+    if (draft === undefined) {
+      const last = lastSave(this.owner, { theirs, revision, sent });
+      // When nobody waits for an answer, only what is in force is news.
+      const news = this.unanswered || last?.extent === "all" || last?.extent === "part";
+      this.set({
+        base: current,
+        outcome: news ? { kind: "checked", last, added: false } : outcome,
+      });
       return;
     }
-    const change = { all: "saved", unclear: "unclear", none: "not_saved" } as const;
-    const extent = landed?.extent ?? "none";
-    // Without a question open, only a save that did go through is news.
-    const news = outcome?.kind === "unanswered" || extent === "all";
-    this.set({
-      base: current,
-      outcome: news ? { kind: "discarded", change: change[extent] } : outcome,
-    });
+    const rebased = rebase(this.owner, { base, draft, theirs, revision, sent });
+    const saved = rebased.outcome.kind === "saved";
+    const done = saved || this.owner.same(theirs, rebased.draft);
+    if (saved) this.sent = [];
+    else if (done) this.letGo();
+    this.set({ ...rebased, base: current, draft: done ? undefined : rebased.draft });
+    // One of a later try has nothing left that it is about.
+    if (done) this.dismissRefusal();
   }
 
   /** The config no longer holds the thing; `drafted`: a draft of it goes too. */
@@ -503,72 +468,6 @@ export class ConfigDraft<Form, Field, Part> implements ReactiveController {
     if (!this.host.isConnected) return;
     this.reported = { changed: false, unanswered: false };
     emit(this.host, "hm-draft-changed", { changed: false, dropped: true, unanswered: false });
-  }
-
-  /** What the config holds of the sent form that is closest to it; undefined: none can be in it. */
-  private landed(from: Form, theirs: Form, revision: number): Landed<Form> | undefined {
-    const apart = (form: Form): number => this.owner.changed(form, theirs).length;
-    const [closest] = this.sent
-      .filter((sent) => sent.revision < revision)
-      .map(({ form }) => form)
-      .sort((a, b) => apart(a) - apart(b));
-    if (closest === undefined) return undefined;
-    const fields = this.owner.changed(from, closest).map((field) => {
-      if (!this.owner.changed(closest, theirs).includes(field)) return { field, holds: true };
-      if (!this.owner.changed(from, theirs).includes(field)) return { field, holds: false };
-      const { form, asked } = this.owner.merge(from, closest, theirs, field);
-      if (asked !== undefined) return { field, holds: undefined };
-      return { field, holds: !this.owner.changed(form, theirs).includes(field) };
-    });
-    const held = fields.filter(({ holds }) => holds === true);
-    return {
-      form: held.reduce((form, { field }) => this.owner.take(form, closest, field), from),
-      extent:
-        held.length === fields.length
-          ? "all"
-          : fields.every(({ holds }) => holds === false)
-            ? "none"
-            : "unclear",
-    };
-  }
-
-  /**
-   * Puts the draft on the config as it now is: what only others changed as they have it, the
-   * draft's own changes as they are, and a question for what both changed. What the config holds of
-   * a save without an answer is no one else's change.
-   */
-  private rebase(
-    base: Form,
-    mine: Form,
-    theirs: Form,
-    current: ConfigBase,
-    landed: Landed<Form> | undefined,
-  ): void {
-    const { owner } = this;
-    const from = landed?.form ?? base;
-    const here = owner.changed(from, mine);
-    const apart = owner.changed(theirs, mine);
-    const conflict: FieldConflict<Form, Field, Part>[] = [];
-    const draft = owner.changed(from, theirs).reduce((form, field) => {
-      if (!here.includes(field)) return owner.take(form, theirs, field);
-      if (!apart.includes(field)) return form;
-      const merged = owner.merge(from, form, theirs, field);
-      if (merged.asked !== undefined) conflict.push({ field, theirs, parts: merged.asked });
-      return merged.form;
-    }, mine);
-    const added = owner.changed(mine, draft).length > 0;
-    const left = owner.changed(theirs, draft).length > 0;
-    const all = landed?.extent === "all";
-    const outcome: SaveOutcome =
-      !left && (all || here.length > 0)
-        ? { kind: "saved", revision: current.revision }
-        : added || conflict.length > 0
-          ? { kind: "changed_elsewhere", added }
-          : { kind: all ? "earlier_saved" : "not_saved" };
-    const done = outcome.kind === "saved" || owner.same(theirs, draft);
-    this.set({ base: current, draft: done ? undefined : draft, outcome, conflict });
-    // One of a later try has nothing left that it is about.
-    if (done) this.dismissRefusal();
   }
 
   /**

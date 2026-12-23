@@ -457,20 +457,23 @@ export const en = {
     "Someone else changed other settings while you edited. Their changes were added to the form.",
   "panel.setup.others_added": "Their other changes were added to the form.",
   "panel.setup.save_again": "Not saved yet. Check the form, then save again.",
-  "panel.setup.unanswered": "No answer. Your changes may already be saved.",
+  "panel.setup.unanswered": "No answer. What you saved last may already be in force.",
   "panel.setup.maybe_saved":
-    "Your changes may already be saved: this is checked as soon as Heatmaster answers.",
-  "panel.setup.not_saved": "Your changes were not saved: the configuration does not have them.",
+    "What you saved last may already be in force: this is checked as soon as Heatmaster answers.",
+  "panel.setup.not_saved": "Your changes are not saved yet: the configuration does not have them.",
+  "panel.setup.not_there":
+    "The configuration does not have your changes: they were not saved, or someone else has changed them since.",
   "panel.setup.earlier_saved":
     "The changes you saved before are in the configuration. The newer ones in the form are not saved yet.",
+  "panel.setup.partly_saved":
+    "The configuration has only a part of what you saved last. Someone else may have changed the rest.",
   "panel.setup.discarded.unanswered":
-    "The changes you discarded may already be saved and apply: this is checked as soon as Heatmaster answers.",
+    "The changes you discarded may already be in force: this is checked as soon as Heatmaster answers.",
   "panel.setup.discarded.saved":
-    "The changes you discarded had already been saved, so they apply. The form shows them.",
-  "panel.setup.discarded.not_saved":
-    "The changes you discarded were not saved. The form shows what applies.",
-  "panel.setup.discarded.unclear":
-    "Someone else changed the same settings as you did before you discarded your changes. The form shows what applies now.",
+    "The changes you discarded had already been saved, so they apply. Your next save keeps them, except where the form shows something else.",
+  "panel.setup.discarded.partly_saved":
+    "The configuration has a part of the changes you discarded, so that part applies. Your next save keeps it, except where the form shows something else.",
+  "panel.setup.discarded.not_saved": "The configuration does not have the changes you discarded.",
   "panel.setup.leave_unanswered":
     "Leave without waiting for the answer to your last save? Your changes may be saved or lost.",
   "panel.setup.limits_range": "{min} to {max}",

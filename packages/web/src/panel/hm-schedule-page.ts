@@ -13,7 +13,7 @@ import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
-import type { SaveOutcome } from "./config-draft.ts";
+import type { SaveOutcome } from "./draft-outcome.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { FormWatch, formStyles, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
 import "./hm-schedule-house.ts";
@@ -23,11 +23,12 @@ import "./hm-week-presets.ts";
 import { emit } from "./panel-events.ts";
 import type { WeekEditorMethods, WeekEditorProperties } from "./panel-events.ts";
 import {
-  mergeScheduleField,
   placeScheduleRefusal,
   scheduleEdit,
   scheduleFields,
   scheduleIn,
+  schedulePartValue,
+  scheduleParts,
   takeScheduleField,
 } from "./schedule-edit.ts";
 import type { ScheduleField } from "./schedule-edit.ts";
@@ -192,7 +193,8 @@ export class HmSchedulePage extends LitElement {
       same: sameForm,
       changed: scheduleFields,
       take: takeScheduleField,
-      merge: mergeScheduleField,
+      split: scheduleParts,
+      value: schedulePartValue,
     });
     new FormWatch(this, () => this.renderRoot.querySelector<HTMLElement>("h2"), this.form);
     this.addEventListener("hm-edit-schedule", (event) => {
