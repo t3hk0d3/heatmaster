@@ -20,6 +20,7 @@ import type {
   SetupSensor,
 } from "./config-form.ts";
 import type { Route } from "./router.ts";
+import type { ScheduleForm } from "./schedule-form.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
 import type { DraftWeek } from "./week.ts";
 
@@ -130,6 +131,11 @@ export interface PanelEvents {
   "hm-resync-room": Readonly<{ roomId: string }>;
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
   "hm-schedule-action": Readonly<{ action: ScheduleAction; scheduleId: string | undefined }>;
+  /**
+   * The house modes or the child lock of the schedule are changed (handled by `hm-schedule-page`);
+   * `typing`: by a text that may be half typed.
+   */
+  "hm-edit-schedule": Readonly<{ fields: Partial<ScheduleForm>; typing: boolean }>;
   /** A week editor changed the week (handled by `hm-schedule-page`, as the next four). */
   "hm-edit-week": Readonly<{ week: DraftWeek }>;
   "hm-select-point": Readonly<{ block: number; point: number }>;
@@ -201,6 +207,7 @@ declare global {
     "hm-close-dialog": CustomEvent<PanelEvents["hm-close-dialog"]>;
     "hm-resync-room": CustomEvent<PanelEvents["hm-resync-room"]>;
     "hm-schedule-action": CustomEvent<PanelEvents["hm-schedule-action"]>;
+    "hm-edit-schedule": CustomEvent<PanelEvents["hm-edit-schedule"]>;
     "hm-edit-week": CustomEvent<PanelEvents["hm-edit-week"]>;
     "hm-select-point": CustomEvent<PanelEvents["hm-select-point"]>;
     "hm-show-advanced": CustomEvent<PanelEvents["hm-show-advanced"]>;

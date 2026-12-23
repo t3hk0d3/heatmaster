@@ -426,6 +426,16 @@ export const ru: Dictionary = {
   "panel.schedule.house_mode.follow": "как весь дом",
   "panel.schedule.house_mode.ignore": "держать неделю",
   "panel.schedule.child_lock.house": "как для дома",
+  "panel.schedule.house.title": "Отсутствие, отпуск и защита от детей",
+  "panel.schedule.house.in": "В режиме «{mode}»",
+  "panel.schedule.house.follow": "Как весь дом",
+  "panel.schedule.house.ignore": "Держать неделю",
+  "panel.schedule.house.celsius": "Температура…",
+  "panel.schedule.house.degrees": "Температура в режиме «{mode}»",
+  "panel.schedule.house.needed": "Нужно указать температуру.",
+  "panel.schedule.house.lock": "Как для дома",
+  "panel.schedule.house.ignoring":
+    "Не следуют режимам дома (настройка на странице комнаты): {rooms}",
   "panel.schedule.leave_question":
     "Закрыть расписание без сохранения? Несохранённые изменения пропадут.",
   "panel.schedule.gone": "Это расписание удалили в другом месте.",

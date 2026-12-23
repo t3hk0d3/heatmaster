@@ -6,7 +6,9 @@ import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./config-draft.ts";
+import type { PlacedRefusal } from "./config-form.ts";
 import { FormWatch, formStyles, saveBar, saveNotes } from "./form-parts.ts";
+import { houseModesProblem, houseTarget } from "./hm-schedule-house.ts";
 import "./hm-schedule-year.ts";
 import "./hm-week-advanced.ts";
 import "./hm-week-presets.ts";
@@ -23,7 +25,13 @@ import type { ScheduleField } from "./schedule-edit.ts";
 import { SEASONS, heldParts, openingView, sameForm, scheduleForm } from "./schedule-form.ts";
 import type { ScheduleForm, SeasonForm } from "./schedule-form.ts";
 import { headStyles, scheduleHead } from "./schedule-head.ts";
-import { partNotes, partStyles, seasonControls } from "./schedule-parts.ts";
+import {
+  HOUSE_PARTS,
+  WEEK_PARTS,
+  partNotes,
+  partStyles,
+  seasonControls,
+} from "./schedule-parts.ts";
 import { scheduleSync, waitingText } from "./schedule-sync.ts";
 import { sendingBlock } from "./sending.ts";
 import { scheduleKey } from "./store.ts";
@@ -48,7 +56,8 @@ const VIEWS = Object.keys(VIEW_TEXTS) as readonly View[];
  * `ConfigDraft` holds the draft, as in room setup. A family member sees the state's document with
  * every control locked, and so does an admin until the config is read. The week editors get
  * `editor` and report changes with the events of `WeekEditorProperties`; the selected block and
- * point, and that a text is typed or not valid (S15), are kept here.
+ * point, and that a text is typed or not valid (S15), are kept here. `hm-schedule-house` puts its
+ * texts straight into the draft, so whether they are valid is read from the draft.
  */
 export class HmSchedulePage extends LitElement {
   static override properties = {
@@ -78,6 +87,7 @@ export class HmSchedulePage extends LitElement {
         gap: var(--hm-space-4);
       }
       section,
+      hm-schedule-house,
       hm-schedule-year {
         padding: var(--hm-space-3) var(--hm-space-4);
         background: var(--hm-surface-2);
@@ -149,7 +159,7 @@ export class HmSchedulePage extends LitElement {
       admin: () => this.me.role === "admin",
       state: () => this.state,
       error: () => this.error,
-      invalid: () => this.invalid !== undefined,
+      invalid: () => this.invalidReason(translator(this.language)) !== undefined,
       typing: () => this.typing,
       key: scheduleKey,
       missing: (config, id) => scheduleIn(config, id) === undefined,
@@ -168,6 +178,11 @@ export class HmSchedulePage extends LitElement {
       () => this.renderRoot.querySelector<HTMLElement>("h2"),
       () => this.form.conflict.length,
     );
+    this.addEventListener("hm-edit-schedule", (event) => {
+      const { form } = this.form;
+      const { fields, typing } = event.detail;
+      if (form !== undefined) this.form.edit({ ...form, ...fields }, typing);
+    });
     this.addEventListener("hm-edit-week", (event) => {
       this.setWeek(event.detail.week);
     });
@@ -329,6 +344,11 @@ export class HmSchedulePage extends LitElement {
     this.setSeason(season, { kind: "week", week: form.week });
   }
 
+  /** Why a typed text keeps the schedule from being saved: the week editor's first. */
+  private invalidReason(t: Translate): string | undefined {
+    return this.invalid ?? houseModesProblem(this.form.draft, t);
+  }
+
   /** A field that was not left yet may hold a text that the draft does not. */
   private save(): void {
     this.renderRoot.querySelector<HTMLElement & WeekEditorMethods>(".week-editor")?.takeText();
@@ -466,12 +486,40 @@ export class HmSchedulePage extends LitElement {
   /** Why the bar is there: what keeps Save disabled, or that changes wait for it. */
   private barNote(t: Translate): string {
     const { conflict, unsaved, baseline, draft } = this.form;
-    if (this.invalid !== undefined) return this.invalid;
+    const invalid = this.invalidReason(t);
+    if (invalid !== undefined) return invalid;
     if (conflict.length > 0) return t("panel.conflict.choose");
     if (this.refusal !== undefined) return t("panel.schedule.refused");
     if (unsaved || baseline === undefined || draft === undefined) return t("panel.setup.unsaved");
     const held = heldParts(baseline, draft).map((part) => t(`panel.schedule.held.${part}`));
     return [t("panel.schedule.held"), ...held].join(" ");
+  }
+
+  /** Away, Vacation and the child lock, with the reasons and questions about them. */
+  private house(
+    form: ScheduleForm,
+    state: StateView,
+    placed: PlacedRefusal<ScheduleField | "name"> | undefined,
+  ): TemplateResult {
+    // Only an admin's form has read the config, which alone holds the house's targets.
+    const config = this.form.base?.config;
+    const ignoring = state.rooms
+      .filter((room) => room.scheduleId === this.scheduleId && room.houseModes === "ignore")
+      .map((room) => room.name);
+    return html`<hm-schedule-house
+      .houseModes=${form.houseModes}
+      .childLock=${form.childLock}
+      .house=${{
+        away: houseTarget(config, "away"),
+        vacation: houseTarget(config, "vacation"),
+        childLock: state.childLock,
+      }}
+      .ignoring=${ignoring}
+      .locked=${this.locked}
+      .language=${this.language}
+    >
+      ${partNotes(placed, this.form.conflict, this.answers, this.language, HOUSE_PARTS)}
+    </hm-schedule-house>`;
   }
 
   /** In view while a draft is held, also one with nothing to save: it keeps the page from following. */
@@ -517,11 +565,12 @@ export class HmSchedulePage extends LitElement {
       <section>
         ${this.viewChooser(t)} ${this.weekChooser(t)}
         ${weekFor === "default" ? nothing : this.season(weekFor, form, t)}
-        ${partNotes(placed, this.form.conflict, this.answers, this.language)}
+        ${partNotes(placed, this.form.conflict, this.answers, this.language, WEEK_PARTS)}
         ${editor === undefined ? nothing : this.weekEditor(editor)}
         ${admin ? saveNotes(this.form.outcome, placed, t) : nothing}
         <div class="after-save muted" role="status">${this.afterSave(state, t)}</div>
       </section>
+      ${this.house(form, state, placed)}
       <hm-schedule-year
         .form=${form}
         .gated=${state.season?.outdoor.source !== undefined}

@@ -53,7 +53,12 @@ const PART_TITLES: Readonly<Record<ScheduleField | "name", TextKey>> = {
   vacation: "house.mode.vacation",
   child_lock: "panel.choice.child_lock",
 };
+
 const PARTS = Object.keys(PART_TITLES) as readonly (ScheduleField | "name")[];
+/** The parts that `hm-schedule-house` has controls for. */
+export const HOUSE_PARTS: readonly (ScheduleField | "name")[] = ["away", "vacation", "child_lock"];
+/** The other parts, which the page shows with the week. */
+export const WEEK_PARTS = PARTS.filter((part) => !HOUSE_PARTS.includes(part));
 
 const SEASON_KINDS: readonly SeasonForm["kind"][] = ["week", "default", "off"];
 
@@ -139,7 +144,10 @@ function theirsOf(
   };
 }
 
-/** Each part that a refusal names or that waits for an answer, with its reasons and question. */
+/**
+ * Each of `parts` that a refusal names or that waits for an answer, with its reasons and question,
+ * for the slot of its name.
+ */
 export function partNotes(
   placed: PlacedRefusal<ScheduleField | "name"> | undefined,
   conflict: readonly FieldConflict<ScheduleForm, ScheduleField>[],
@@ -148,6 +156,7 @@ export function partNotes(
     keepMine: (part: ScheduleField) => void;
   }>,
   language: Language,
+  parts: readonly (ScheduleField | "name")[] = PARTS,
 ): readonly TemplateResult[] {
   const t = translator(language);
   const question = (
@@ -171,13 +180,13 @@ export function partNotes(
         : html`<hm-mini-week .week=${week} .language=${language}></hm-mini-week>`,
     );
   };
-  return PARTS.flatMap((part) => {
+  return parts.flatMap((part) => {
     const lines = placed?.fields.get(part) ?? [];
     const asked = conflict.find((item) => item.field === part);
     if (lines.length === 0 && asked === undefined) return [];
     const title = t(PART_TITLES[part]);
     return [
-      html`<div class="part" data-part=${part}>
+      html`<div class="part" data-part=${part} slot=${part}>
         <span class="part-title">${title}</span>
         ${
           lines.length === 0

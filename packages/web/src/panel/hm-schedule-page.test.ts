@@ -1,7 +1,15 @@
 import type { RawSchedule } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { fail, houseHoldView, roomView, seasonView, valveView } from "../../test/builders.ts";
+import {
+  configView,
+  fail,
+  houseHoldView,
+  ok,
+  roomView,
+  seasonView,
+  valveView,
+} from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { unmountPanels } from "../../test/panel.ts";
 import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
@@ -1063,6 +1071,204 @@ describe("hm-schedule-page", () => {
       expect(deepText(find(page(), "hm-schedule-year"))).toContain(
         en["panel.schedule.year.when_cold"],
       );
+    });
+  });
+});
+
+describe("hm-schedule-page", () => {
+  const BLOCK = "hm-schedule-house";
+  const select = (page: HTMLElement, name: string) =>
+    find(page, BLOCK, `select.${name}`) as HTMLSelectElement;
+  const degrees = (page: HTMLElement) => find(page, BLOCK, "input.away") as HTMLInputElement;
+  async function house(given: ScheduleHouse = {}) {
+    const panel = await open(given);
+    const { app, page } = panel;
+    return {
+      ...panel,
+      pick: async (name: string, value: string) => {
+        select(page(), name).value = value;
+        select(page(), name).dispatchEvent(new Event("change"));
+        await settled(app);
+      },
+      type: async (text: string) => {
+        degrees(page()).value = text;
+        degrees(page()).dispatchEvent(new Event("input"));
+        await settled(app);
+      },
+      note: () => deepText(find(page(), ".bar .unsaved-text")),
+    };
+  }
+  /** A time typed in Presets, its field not left. */
+  const half = async (page: HTMLElement, text: string) => {
+    const field = find(page, "hm-week-presets", "input.to") as HTMLInputElement;
+    field.value = text;
+    field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await settled(page);
+  };
+  const leave = async (page: HTMLElement) => {
+    find(page, "hm-week-presets", "input.to").dispatchEvent(new Event("blur"));
+    await settled(page);
+  };
+
+  describe("With Away changed", () => {
+    it("takes it into the draft and shows the Save bar", async () => {
+      const { page, pick, click, saved } = await house();
+      expect(maybe(page(), ".bar")).toBeUndefined();
+      await pick("away", "ignore");
+      await pick("child-lock", "always");
+      expect(saveButton(page()).disabled).toBe(false);
+      await click(".bar .save");
+      expect(saved()).toEqual({ ...WORK, house_modes: { away: "ignore" }, child_lock: "always" });
+    });
+
+    it("saves a typed comma as a dot", async () => {
+      const { pick, type, click, saved } = await house();
+      await pick("away", "celsius");
+      await type("16,5");
+      await click(".bar .save");
+      expect(saved()?.house_modes).toEqual({ away: 16.5 });
+    });
+
+    it("lets go of a draft typed back to the saved temperature", async () => {
+      const { page, type } = await house({
+        schedules: [{ ...WORK, house_modes: { away: 16 } }],
+      });
+      await type("17");
+      await type("16,0");
+      degrees(page()).dispatchEvent(new Event("blur"));
+      await settled(page());
+      expect(maybe(page(), ".bar")).toBeUndefined();
+      expect(degrees(page()).value).toBe("16");
+    });
+  });
+
+  describe("With an empty or invalid temperature for Away", () => {
+    it("keeps Save disabled with the reason", async () => {
+      const { page, client, pick, type, note, click } = await house();
+      await pick("away", "celsius");
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(note()).toBe(`Away: ${en["panel.schedule.house.needed"]}`);
+      await type("eco");
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(note()).toBe(`Away: ${en["panel.point.not_degrees"]}`);
+      await click(".bar .save");
+      expect(client.apply).not.toHaveBeenCalled();
+      await click(".bar .discard");
+      expect(maybe(page(), ".bar")).toBeUndefined();
+      expect(select(page(), "away").value).toBe("follow");
+    });
+  });
+
+  describe("With a text typed in the week and one in the house block", () => {
+    it("keeps the week's report when the temperature becomes valid", async () => {
+      const { page, pick, type, note } = await house();
+      await half(page(), "25:00");
+      await leave(page());
+      await pick("away", "celsius");
+      await type("16");
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(note()).toBe(en["panel.slot.not_time"]);
+    });
+
+    it("keeps the temperature's report when the week's text becomes valid", async () => {
+      const { page, pick, note } = await house();
+      await half(page(), "25:00");
+      await leave(page());
+      await pick("away", "celsius");
+      await half(page(), "07:00");
+      expect(saveButton(page()).disabled).toBe(true);
+      expect(note()).toBe(`Away: ${en["panel.schedule.house.needed"]}`);
+    });
+
+    it("saves the texts of both", async () => {
+      const { page, pick, type, click, saved } = await house();
+      await click("hm-week-presets", '.slot[data-point="1"]');
+      await half(page(), "21:30");
+      await pick("away", "celsius");
+      await type("16");
+      await click(".bar .save");
+      expect(saved()?.house_modes).toEqual({ away: 16 });
+      expect(saved()?.week).toEqual([
+        { days: "all", temperature: { "00:00": "eco", "07:00": "comfort", "21:30": "eco" } },
+      ]);
+    });
+  });
+
+  describe("With the house's targets in the config", () => {
+    const config = {
+      schedules: [WORK],
+      settings: { house_modes: { away: { target: 15 } } },
+    };
+
+    it("shows them to an admin only where the config holds them", async () => {
+      const panel = await mountSchedulePanel({ confirm: () => true });
+      panel.client.config.mockResolvedValue(ok(configView({ revision: 3, config })));
+      panel.hash.set("#/rooms");
+      await settled(panel.app);
+      panel.hash.set("#/schedules/work");
+      await settled(panel.app);
+      const first = (name: string) => select(panel.page(), name).options[0]?.textContent.trim();
+      expect(first("away")).toBe("Follow the house (15.0 °C)");
+      expect(first("vacation")).toBe("Follow the house");
+    });
+
+    it("shows a family member no target, and the house's child lock", async () => {
+      const { page } = await house({ me: { role: "family" }, state: { childLock: "always" } });
+      expect(select(page(), "away").disabled).toBe(true);
+      expect(select(page(), "away").options[0]?.textContent.trim()).toBe("Follow the house");
+      expect(select(page(), "child-lock").options[0]?.textContent.trim()).toBe(
+        "As the house says (Always)",
+      );
+    });
+  });
+
+  describe("With a room that keeps its week", () => {
+    it("names it beside the house modes", async () => {
+      const rooms = [
+        roomView({ name: "Bath", scheduleId: "work", houseModes: "ignore" }),
+        roomView({ roomId: "hall", name: "Hall", scheduleId: "work", houseModes: "follow" }),
+        roomView({ roomId: "attic", name: "Attic", scheduleId: "other", houseModes: "ignore" }),
+      ];
+      const { page } = await house({ state: { rooms } });
+      const text = deepText(find(page(), BLOCK, ".ignoring"));
+      expect(text).toContain("Bath");
+      expect(text).not.toContain("Hall");
+      expect(text).not.toContain("Attic");
+    });
+  });
+
+  describe("With Away and the child lock changed elsewhere", () => {
+    it('shows their values in the controls after "Use theirs"', async () => {
+      const { page, pick, click, elsewhere, app } = await house();
+      await pick("away", "ignore");
+      await pick("child-lock", "off");
+      elsewhere({ ...WORK, house_modes: { away: "comfort" }, child_lock: "always" });
+      await click(".bar .save");
+      for (const part of ["away", "child_lock"]) {
+        const note = find(page(), `${BLOCK} > .part[slot="${part}"]`);
+        find(note, ".use-theirs").click();
+        await settled(app);
+      }
+      expect(select(page(), "away").value).toBe("comfort");
+      expect(select(page(), "child-lock").value).toBe("always");
+    });
+  });
+
+  describe("With a refusal of the house modes and the child lock", () => {
+    it("shows each reason beside its control", async () => {
+      const { page, client, pick, click } = await house();
+      client.apply.mockResolvedValue(
+        fail("config_invalid", {
+          issues: [
+            { path: "schedules[0].house_modes.away", code: "invalid", message: "no" },
+            { path: "schedules[0].child_lock", code: "invalid", message: "never" },
+          ],
+        }),
+      );
+      await pick("away", "ignore");
+      await click(".bar .save");
+      expect(deepText(find(page(), `${BLOCK} > .part[slot="away"]`))).toContain("invalid — no");
+      expect(deepText(find(page(), `${BLOCK} > .part[slot="child_lock"]`))).toContain("never");
     });
   });
 });

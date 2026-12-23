@@ -529,6 +529,16 @@ export const en = {
   "panel.schedule.house_mode.follow": "follow the house",
   "panel.schedule.house_mode.ignore": "keep the week",
   "panel.schedule.child_lock.house": "the house's value",
+  "panel.schedule.house.title": "Away, Vacation and child lock",
+  "panel.schedule.house.in": "In {mode}",
+  "panel.schedule.house.follow": "Follow the house",
+  "panel.schedule.house.ignore": "Keep the week",
+  "panel.schedule.house.celsius": "A temperature…",
+  "panel.schedule.house.degrees": "Temperature in {mode}",
+  "panel.schedule.house.needed": "A temperature is needed.",
+  "panel.schedule.house.lock": "As the house says",
+  "panel.schedule.house.ignoring":
+    "These rooms keep their week in Away and Vacation, as set on their room page: {rooms}",
   "panel.schedule.leave_question":
     "Leave this schedule without saving? Your changes to it are lost.",
   "panel.schedule.gone": "This schedule was deleted elsewhere.",
