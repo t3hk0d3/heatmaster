@@ -229,7 +229,7 @@ export const en = {
     "The connection is lost. A room added meanwhile would move too and is not named here, so this can be confirmed only once the connection is back.",
   "panel.changes_dropped": "Your changes were not saved and are lost.",
   "panel.changes_unknown":
-    "Your last save got no answer, so it is not known whether it went through. What was not saved is lost.",
+    "It is not known whether your last save went through. What was not saved is lost.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
@@ -466,7 +466,7 @@ export const en = {
   "panel.setup.discard": "Discard",
   "panel.setup.discard_question": "Discard the changes in this form? They cannot be brought back.",
   "panel.setup.discard_unanswered":
-    "Discard the changes in this form? Your last save has no answer yet and may still go through.",
+    "Discard the changes in this form? Your last save may still go through.",
   "panel.setup.saved": "Saved · revision {revision}",
   "panel.setup.changed_same":
     "Someone else changed the same settings while you edited. The form still shows yours: choose what to keep.",
@@ -493,7 +493,7 @@ export const en = {
     "The configuration has a part of the changes you discarded, so that part applies. Your next save keeps it, except where the form shows something else.",
   "panel.setup.discarded.not_saved": "The configuration does not have the changes you discarded.",
   "panel.setup.leave_unanswered":
-    "Leave without waiting for the answer to your last save? Your changes may be saved or lost.",
+    "Leave now? Your last save may still go through. What is not saved will be lost.",
   "panel.setup.limits_range": "{min} to {max}",
   "panel.setup.preset_house": "as in the house",
   "panel.conflict.mine": "Also changed by someone else: {what}. The form still shows yours.",

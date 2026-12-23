@@ -46,7 +46,8 @@ export class HmAdminMenu extends LitElement {
         position: absolute;
         right: 0;
         top: calc(100% + var(--hm-space-1));
-        z-index: 5;
+        /* Over the messages of hm-app. */
+        z-index: 25;
         min-width: 230px;
         background: var(--hm-surface-2);
         border: 1px solid var(--hm-border);

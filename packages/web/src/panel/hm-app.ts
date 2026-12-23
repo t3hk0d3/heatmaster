@@ -60,6 +60,8 @@ export type OpenDialog =
 
 /** How long the saved notice stays. */
 const SAVED_MS = 6000;
+/** How long an edit of a form leaves it, unless it is about that form: it may still be read. */
+const READ_MS = 3000;
 
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
@@ -80,7 +82,7 @@ export type PanelHost = Readonly<{
  * It also holds which room's quick change is open, which dialog (`OpenDialog`) is, and
  * whether the house mode panel is, with whether their calls are in flight, and closes each when its
  * call succeeds. Every action the server accepts shows the saved notice, which goes with the next
- * edit of a form and when a menu or a dialog opens.
+ * edit of a form, once it could be read, and when a menu or a dialog opens.
  */
 export class HmApp extends LitElement {
   static override properties = {
@@ -214,7 +216,7 @@ export class HmApp extends LitElement {
   /** The address of the shown route. */
   private address = "";
   /** The saved notice shown now; a new object for each action. */
-  declare saved: Readonly<{ text: string }> | undefined;
+  declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
   private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private unsubscribe: readonly (() => void)[] = [];
 
@@ -349,12 +351,12 @@ export class HmApp extends LitElement {
         this.dropped = dropped ? { unanswered } : undefined;
       }
     });
-    // "Saved" beside a newer change, or over a menu, would be in the way.
+    // "Saved" beside a newer change of the same thing would be wrong, and is soon in the way.
     this.addEventListener("hm-form-edited", () => {
-      this.clearSaved();
+      this.clearRead();
     });
     this.addEventListener("hm-typing-text", (event) => {
-      if (event.detail.typing) this.clearSaved();
+      if (event.detail.typing) this.clearRead();
     });
     this.addEventListener("hm-overlay-opened", () => {
       this.clearSaved();
@@ -569,12 +571,25 @@ export class HmApp extends LitElement {
     this.saved = undefined;
   }
 
+  /** An edit of the open form takes the notice away: of that form at once, else once it was read. */
+  private clearRead(): void {
+    const { saved, route } = this;
+    if (saved === undefined) return;
+    const { about } = saved;
+    const same =
+      (about.kind === "room_setup" && route.tab === "room" && about.roomId === route.roomId) ||
+      (about.kind === "schedule" &&
+        route.tab === "schedule" &&
+        about.scheduleId === route.scheduleId);
+    if (same || this.clock() - saved.since >= READ_MS) this.clearSaved();
+  }
+
   /** Shows the saved notice for its full time; it replaces the one before. */
   private announce(saved: Saved): void {
     const snapshot = this.panel?.store.snapshot;
     if (snapshot === undefined || !this.isConnected) return;
     clearTimeout(this.savedTimer);
-    this.saved = { text: savedText(saved, snapshot) };
+    this.saved = { text: savedText(saved, snapshot), about: saved, since: this.clock() };
     this.savedTimer = setTimeout(() => {
       this.saved = undefined;
     }, SAVED_MS);

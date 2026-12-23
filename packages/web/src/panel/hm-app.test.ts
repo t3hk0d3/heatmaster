@@ -245,38 +245,72 @@ describe("hm-app", () => {
     });
 
     describe("the “Saved” message (m4)", () => {
+      /** The message of another thing than the open form, and a clock to move on. */
       const shownSaved = async (over: ScheduleHouse = {}) => {
-        const panel = await mountSchedulePanel(over);
+        let now = Date.UTC(2026, 11, 17, 12);
+        const panel = await mountSchedulePanel({ clock: () => now, ...over });
         await act(panel.app, "hm-resume-room", { roomId: "bath" });
         expect(shown(panel.app)).toContain("Saved");
-        return panel;
+        return {
+          ...panel,
+          later: (ms: number) => {
+            now += ms;
+          },
+        };
       };
+      const READ = 3000;
 
-      it("goes with the next edit", async () => {
-        const { app, click, choose } = await shownSaved();
+      it("goes with the next edit once it was there long enough to be read", async () => {
+        const { app, click, choose, later } = await shownSaved();
         await click('.week-for button[data-week="winter"]');
-        expect(shown(app)).toContain("Saved");
+        later(READ - 1);
         await choose("select.season", "off");
+        expect(shown(app)).toContain("Saved");
+        later(1);
+        await choose("select.season", "default");
         expect(shown(app)).toBe("");
       });
 
-      it("goes with a second edit after a save of the first", async () => {
-        const { app, click, choose } = await shownSaved();
+      it("of the same form goes at once with the next edit", async () => {
+        const { app, click, choose } = await mountSchedulePanel();
         await click('.week-for button[data-week="winter"]');
         await choose("select.season", "off");
-        await act(app, "hm-resume-room", { roomId: "bath" });
+        await click(".bar .save");
         expect(shown(app)).toContain("Saved");
         await choose("select.season", "default");
         expect(shown(app)).toBe("");
       });
 
       it("goes with a text that is being typed", async () => {
-        const { app, page } = await shownSaved();
+        const { app, page, later } = await shownSaved();
         const field = find(page(), "hm-week-presets", "input.to") as HTMLInputElement;
-        field.value = "07:3";
-        field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-        await settled(app);
+        const type = async (text: string) => {
+          field.value = text;
+          field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          await settled(app);
+        };
+        await type("07:3");
+        expect(shown(app)).toContain("Saved");
+        later(READ);
+        await type("07:30");
         expect(shown(app)).toBe("");
+      });
+
+      it("lies under an open menu", async () => {
+        const { app } = await shownSaved({ hash: "#/schedules" });
+        find(app, "hm-schedules", "button.options").click();
+        find(app, "hm-header", "hm-admin-menu", "button").click();
+        await settled(app);
+        await act(app, "hm-resume-room", { roomId: "bath" });
+        expect(shown(app)).toContain("Saved");
+        const layer = (element: HTMLElement) => Number(getComputedStyle(element).zIndex);
+        const messages = layer(find(app, ".messages"));
+        find(app, "hm-schedules", "button.options").click();
+        await settled(app);
+        expect(layer(find(app, "hm-schedules", ".menu"))).toBeGreaterThan(messages);
+        find(app, "hm-header", "hm-admin-menu", "button").click();
+        await settled(app);
+        expect(layer(find(app, "hm-header", "hm-admin-menu", ".menu"))).toBeGreaterThan(messages);
       });
 
       it("goes when a menu opens", async () => {
@@ -775,6 +809,33 @@ describe("hm-app", () => {
         hash.set("#/schedules");
         await settled(app);
         expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.schedule.leave_question"]);
+      });
+    });
+
+    describe("the schedule goes while a save is in flight", () => {
+      it("says that it is not known whether the save went through", async () => {
+        const { app, client, click, elsewhere, arrive } = await drafted();
+        client.apply.mockReturnValueOnce(new Promise(() => undefined));
+        await click(".bar .save");
+        elsewhere();
+        await arrive();
+        expect(deepText(find(app, ".not-found"))).toBe(
+          `${notFound} It is not known whether your last save went through. What was not saved is lost.`,
+        );
+      });
+    });
+
+    describe("leaving after a save that no answer comes to any more", () => {
+      it("says that the save may still go through, and does not speak of waiting", async () => {
+        const confirm = vi.fn(() => false);
+        const { app, hash, click, loseAnswer } = await drafted({ confirm });
+        loseAnswer(false);
+        await click(".bar .save");
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(
+          "Leave now? Your last save may still go through. What is not saved will be lost.",
+        );
       });
     });
 

@@ -133,7 +133,8 @@ export class HmSchedules extends LitElement {
         position: absolute;
         right: 0;
         top: calc(100% + var(--hm-space-1));
-        z-index: 5;
+        /* Over the messages of hm-app. */
+        z-index: 25;
         width: max-content;
         min-width: 200px;
         max-width: calc(100vw - 2 * var(--hm-space-5));

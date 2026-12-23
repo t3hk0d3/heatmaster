@@ -33,6 +33,7 @@ export type ScheduleHouse = Readonly<{
   confirm?: PanelOptions["confirm"];
   hash?: string;
   silentHash?: boolean;
+  clock?: PanelOptions["clock"];
 }>;
 
 /**
@@ -76,6 +77,7 @@ export async function mountSchedulePanel(house: ScheduleHouse = {}) {
     hash: house.hash ?? "#/schedules/work",
     silentHash: house.silentHash ?? false,
     ...(house.confirm === undefined ? {} : { confirm: house.confirm }),
+    ...(house.clock === undefined ? {} : { clock: house.clock }),
     client: {
       config: vi.fn<ApiClient["config"]>(() =>
         Promise.resolve(ok(configView({ revision: held.revision, config: held.config }))),

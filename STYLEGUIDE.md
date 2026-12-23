@@ -200,8 +200,10 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
   adds that nothing was sent yet while writes are held or the valves cannot be reached. A refusal
-  takes an earlier notice away, and so do the next edit of a form (`hm-form-edited`,
-  `hm-typing-text`) and a menu or dialog that opens (`hm-overlay-opened`, from `Menu` and `Modal`).
+  takes an earlier notice away, and so does a menu or dialog that opens
+  (`hm-overlay-opened`, from `Menu` and `Modal`). An edit of a form (`hm-form-edited`,
+  `hm-typing-text`) takes a notice of that form away at once, another one after 3 s. An open menu
+  lies over the messages.
 - A change to the whole house is never one tap: it is chosen and then saved, or it asks first
   through `PanelHost.confirm`.
 - A dialog is a native `<dialog>` that its element renders only while it is open, driven by
