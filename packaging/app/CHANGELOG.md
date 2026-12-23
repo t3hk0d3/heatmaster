@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.12.0
+
+The config and what is written to the valves are unchanged. The API's state only gained fields: each schedule's
+document, the default schedule, the house's presets and each room's preset temperatures.
+
+- **A Schedules tab in the panel.** Everyone sees every schedule, its week, the rooms that use it and whether their
+  valves are up to date. Administrators can create, rename, duplicate and delete schedules, assign them to rooms and
+  choose the default. A dialog names every room that it moves, and where to, before you confirm.
+- **Two editors for a week:** presets by slots, or a curve with points to drag and a table. Each season can follow the
+  default week, have a week of its own or turn the heating off. Away, Vacation and child lock are set per schedule.
+- **The page opens on the week that applies now,** and says when a hold is in force instead or when some valves do not
+  have the current settings yet.
+- **Two administrators at once.** Changes are put together, day by day for a week and preset by preset for a room, and
+  the panel asks only about what both changed. Before, another administrator's save dropped a whole room setup draft.
+- **A save whose answer is lost** is no longer called a failure: the panel says that it may be saved, and looks it up.
+- **Rooms tab:** a room links to its schedule, and each preset in the quick change shows its temperature in that room.
+- **Discard asks first,** in room setup too.
+
 ## 0.11.1
 
 Fixes to the web panel only; the config, the API and what is written to the valves are unchanged.
