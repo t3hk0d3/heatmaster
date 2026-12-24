@@ -36,6 +36,7 @@ export {
   OVERRIDE_DURATION_RANGE_MS,
   OVERRIDE_UNTIL_MAX_MS,
   PRESET_NAMES,
+  UNREPORTINGS,
   VALVE_DETECTIONS,
   WEEKDAYS,
   WINDOW_ACTIONS,
@@ -88,6 +89,7 @@ export type {
   SetPoint,
   TemperatureDetection,
   TemperaturePatch,
+  Unreporting,
   VacationSettings,
   ValveDetection,
   ValveEntry,
@@ -151,7 +153,9 @@ export type {
   PresenceMemo,
   PresenceReason,
   PresenceVerdict,
+  SilentTracker,
   TrackerReading,
+  TrackerStatus,
 } from "./presence.ts";
 export { HOUSE_REASONS, INITIAL_HOUSE_STATE, houseStep, vacationSpans } from "./house-mode.ts";
 export type {

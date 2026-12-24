@@ -135,6 +135,7 @@ export type PresenceWatch = Readonly<{
   trackers: readonly string[];
   keepHome: readonly string[];
   zones: readonly string[];
+  nearZones: readonly string[];
 }>;
 
 const UNKNOWN_CONTACT: ContactInfo = { exists: false, isBinary: false };
@@ -335,8 +336,13 @@ export function createStubHaLink(): StubHaLink {
     watchOutdoor(entityId, windowMs) {
       outdoorWatches.push({ entityId, windowMs });
     },
-    watchPresence(trackers, keepHome, zones) {
-      presenceWatches.push({ trackers: [...trackers], keepHome: [...keepHome], zones: [...zones] });
+    watchPresence(trackers, keepHome, zones, nearZones) {
+      presenceWatches.push({
+        trackers: [...trackers],
+        keepHome: [...keepHome],
+        zones: [...zones],
+        nearZones: [...nearZones],
+      });
     },
     presence: () => presence,
     watchHeatOutputs(entityIds) {

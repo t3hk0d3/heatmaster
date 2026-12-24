@@ -32,9 +32,15 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
   LANGUAGES,
+  UNREPORTINGS,
 } from "../src/model.ts";
 import type { Language } from "../src/model.ts";
-import type { PresenceInput, PresenceVerdict, TrackerReading } from "../src/presence.ts";
+import type {
+  PresenceInput,
+  PresenceMemo,
+  PresenceVerdict,
+  TrackerReading,
+} from "../src/presence.ts";
 import type {
   Config,
   ContactRef,
@@ -365,11 +371,21 @@ const arbQuietHours: fc.Arbitrary<QuietHours> = fc
 
 /** Any valid house-mode settings. */
 export const arbHouseModeSettings: fc.Arbitrary<HouseModeSettings> = fc.record({
-  presence: fc.record({
-    trackers: haRefs(["person", "device_tracker", "group", "binary_sensor", "input_boolean"], 5),
-    homeZones: haRefs(["zone"], 5),
-    keepHome: haRefs(["input_boolean", "binary_sensor", "switch"], 5),
-  }),
+  presence: fc
+    .record({
+      trackers: haRefs(["person", "device_tracker", "group", "binary_sensor", "input_boolean"], 5),
+      homeZones: haRefs(["zone"], 5),
+      nearZones: haRefs(["zone"], 5),
+      keepHome: haRefs(["input_boolean", "binary_sensor", "switch"], 5),
+      unreporting: fc.constantFrom(...UNREPORTINGS),
+    })
+    // A near-home zone is neither a home zone nor `zone.home` itself.
+    .map((presence) => ({
+      ...presence,
+      nearZones: presence.nearZones.filter(
+        (ref) => ref !== "ha:zone.home" && !presence.homeZones.includes(ref),
+      ),
+    })),
   away: fc.record({
     delayMs: fc.integer({ min: 0, max: 240 }).map((n) => n * 60_000),
     quietHours: maybe(arbQuietHours),
@@ -1329,6 +1345,8 @@ const arbSeasonState: fc.Arbitrary<SeasonState> = fc.record({
 
 const arbHold: fc.Arbitrary<SeasonHold> = fc.record({ since: instant, droppedAt: maybe(instant) });
 
+const trackerRef = fc.stringMatching(/^ha:person\.[a-z0-9_]{1,8}$/);
+
 /** Any house state the reader accepts: a planned range ends after it starts. */
 export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
   mode: fc.constantFrom(...HOUSE_MODES),
@@ -1336,7 +1354,13 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
   reason: fc.constantFrom(...HOUSE_REASONS),
   emptySince: maybe(instant),
   presence: maybe(
-    fc.record({ occupied: fc.boolean(), unknownSince: maybe(instant), lostAt: maybe(instant) }),
+    fc.record({
+      occupied: fc.boolean(),
+      unknownSince: maybe(instant),
+      lostAt: maybe(instant),
+      far: haRefs(["person", "device_tracker"], 3),
+      silent: mapOf(trackerRef, fc.record({ since: instant, home: maybe(fc.boolean()) })),
+    }),
   ),
   forced: maybe(
     fc.record({
@@ -1456,6 +1480,21 @@ export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVer
     home: [],
     reporting: 2,
     latestChangeAt: undefined,
+    trackers: [],
+    entered: false,
+    homeReported: false,
+    ...options,
+  };
+}
+
+/** The memo of an empty house, with no tracker far or silent, with the given fields. */
+export function makePresenceMemo(options: Partial<PresenceMemo> = {}): PresenceMemo {
+  return {
+    occupied: false,
+    unknownSince: undefined,
+    lostAt: undefined,
+    far: [],
+    silent: new Map(),
     ...options,
   };
 }

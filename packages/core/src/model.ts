@@ -243,11 +243,21 @@ export type ChildLockSource = "room" | "schedule" | "house";
 /** The quiet hours of Away: from `from` to `to` in the house zone; `from > to` wraps midnight. */
 export type QuietHours = Readonly<{ from: Temporal.PlainTime; to: Temporal.PlainTime }>;
 
-/** Who counts as home: `ha:<entity id>` refs, in the document's order. */
+/** What a tracker that has not reported for `PRESENCE_HOLD_MS` counts as; `ignore`: left out at once. */
+export type Unreporting = "ignore" | "home" | "away";
+
+export const UNREPORTINGS: readonly Unreporting[] = ["ignore", "home", "away"];
+
+/**
+ * Who counts as home: `ha:<entity id>` refs, in the document's order. A tracker in a near zone is
+ * not home; coming into one from farther away is an entry (H1).
+ */
 export type PresenceSettings = Readonly<{
   trackers: readonly string[];
   homeZones: readonly string[];
+  nearZones: readonly string[];
   keepHome: readonly string[];
+  unreporting: Unreporting;
 }>;
 
 export type AwaySettings = Readonly<{
@@ -529,7 +539,13 @@ export const DEFAULT_SEASON_OFF: SeasonOffSettings = {
 };
 
 export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
-  presence: { trackers: [], homeZones: ["ha:zone.home"], keepHome: [] },
+  presence: {
+    trackers: [],
+    homeZones: ["ha:zone.home"],
+    nearZones: [],
+    keepHome: [],
+    unreporting: "ignore",
+  },
   away: {
     delayMs: 30 * 60 * 1000,
     quietHours: undefined,

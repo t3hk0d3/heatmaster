@@ -1175,7 +1175,9 @@ const HOUSE_MODES: Shape = {
       fields: {
         trackers: { listOf: "leaf" },
         home_zones: { listOf: "leaf" },
+        near_zones: { listOf: "leaf" },
         keep_home: { listOf: "leaf" },
+        unreporting: "leaf",
       },
     },
     away: {

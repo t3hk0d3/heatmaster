@@ -10,6 +10,7 @@ import {
   makeManaged,
   makeOpening,
   makePresenceInput,
+  makePresenceMemo,
   makeSpec,
   makeThermostat,
   makeTrackerReading,
@@ -44,6 +45,7 @@ import type {
   SetPoint,
   Week,
 } from "./model.ts";
+import type { PresenceMemo } from "./presence.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import {
   EMPTY_THERMOSTAT_STATE,
@@ -1225,7 +1227,7 @@ describe("thermostat", () => {
       presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: ["ha:person.igor"] },
     };
     const EMPTY = makeVerdict({ occupied: false, reporting: 1 });
-    const EMPTY_MEMO = { occupied: false, unknownSince: undefined, lostAt: undefined };
+    const EMPTY_MEMO = makePresenceMemo();
     /** The saved house of the only effect, a `saveThermostats`. */
     const savedHouse = (effects: readonly Effect[]): HouseState => {
       const [effect] = effects;
@@ -2120,7 +2122,10 @@ describe("thermostat", () => {
             since: NOW_MS - 60 * MINUTE_MS,
             reason: "presence",
             emptySince: NOW_MS - 90 * MINUTE_MS,
-            presence: { occupied: false, unknownSince: NOW_MS - 2 * MINUTE_MS, lostAt: NOW_MS },
+            presence: makePresenceMemo({
+              unknownSince: NOW_MS - 2 * MINUTE_MS,
+              lostAt: NOW_MS,
+            }),
             forced: { mode: "vacation", at: NOW_MS - MINUTE_MS, rule: "cleared", occupied: true },
             planned: { from: NOW_MS + 60 * MINUTE_MS, until: NOW_MS + 120 * MINUTE_MS },
             notifiedAt: NOW_MS - 59 * MINUTE_MS,
@@ -2280,6 +2285,73 @@ describe("thermostat", () => {
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow("valve_silent:valve:v1");
+      });
+    });
+  });
+
+  describe("thermostatStateFromRaw / thermostatStateToRaw (presence memo)", () => {
+    const withMemo = (presence: PresenceMemo): ThermostatState => ({
+      ...EMPTY_THERMOSTAT_STATE,
+      house: makeHouseState({ presence }),
+    });
+    /** The `presence` of the house as the file holds it. */
+    const written = (presence: PresenceMemo): unknown =>
+      (
+        JSON.parse(JSON.stringify(thermostatStateToRaw(withMemo(presence)))) as {
+          house: { presence: unknown };
+        }
+      ).house.presence;
+
+    describe("With a file of 0.12.0", () => {
+      it("reads no far and no silent tracker", () => {
+        const house = { ...RAW_HOUSE, presence: { occupied: true, lost_at: NOW_MS } };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house })?.house.presence).toEqual({
+          occupied: true,
+          unknownSince: undefined,
+          lostAt: NOW_MS,
+          far: [],
+          silent: new Map(),
+        });
+      });
+    });
+    describe("With far and silent trackers", () => {
+      const memo = makePresenceMemo({
+        far: ["ha:person.igor", "ha:person.guest"],
+        silent: new Map([
+          ["ha:person.yulia", { since: NOW_MS - 3 * MINUTE_MS, home: true }],
+          ["ha:person.new", { since: 0, home: undefined }],
+        ]),
+      });
+      it("reads back what it wrote", () => {
+        expect(written(memo)).toEqual({
+          occupied: false,
+          far: ["ha:person.igor", "ha:person.guest"],
+          silent: {
+            "ha:person.yulia": { since: NOW_MS - 3 * MINUTE_MS, home: true },
+            "ha:person.new": { since: 0 },
+          },
+        });
+        const house = { ...RAW_HOUSE, presence: written(memo) };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house })?.house.presence).toEqual(memo);
+      });
+    });
+    describe("With none", () => {
+      it("writes the presence memo as 0.12.0 does", () => {
+        expect(written(makePresenceMemo({ occupied: true, lostAt: NOW_MS }))).toStrictEqual({
+          occupied: true,
+          lost_at: NOW_MS,
+        });
+      });
+    });
+    describe("With a silent tracker's since -1", () => {
+      it("is unreadable, and is not written", () => {
+        const silent = { "ha:person.igor": { since: -1 } };
+        const house = { ...RAW_HOUSE, presence: { occupied: true, silent } };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house })).toBeUndefined();
+        const memo = makePresenceMemo({
+          silent: new Map([["ha:person.igor", { since: -1, home: undefined }]]),
+        });
+        expect(() => thermostatStateToRaw(withMemo(memo))).toThrow(RangeError);
       });
     });
   });

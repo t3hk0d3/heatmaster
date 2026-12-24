@@ -25,7 +25,7 @@ export const MAX_SENSORS = 16;
 export const MAX_CONTACTS = 16;
 /** The most start dates `settings.seasons.starts` holds. */
 export const MAX_SEASON_STARTS = 24;
-/** The most refs each of `presence.trackers`, `home_zones` and `keep_home` holds. */
+/** The most refs each of `presence.trackers`, `home_zones`, `near_zones` and `keep_home` holds. */
 export const MAX_PRESENCE_REFS = 32;
 export const MAX_NAME_LENGTH = 64;
 

@@ -236,6 +236,9 @@ const PLANNED_VACATION: HouseStatus = {
     home: [],
     reporting: 2,
     latestChangeAt: Date.UTC(2026, 11, 18, 12, 0, 0),
+    trackers: [],
+    entered: false,
+    homeReported: false,
   },
   emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
 };

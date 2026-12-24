@@ -741,7 +741,7 @@ export function problemTrackerMissing(ref: string): Problem {
   return problem("tracker_missing", "sensor", ref, "warning");
 }
 
-/** A home zone does not exist in Home Assistant; `ref` is its ref. */
+/** A home or near-home zone does not exist in Home Assistant; `ref` is its ref. */
 export function problemZoneMissing(ref: string): Problem {
   return problem("zone_missing", "sensor", ref, "warning");
 }

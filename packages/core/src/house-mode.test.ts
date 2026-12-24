@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { makeHouseState, makeVerdict } from "../test/builders.ts";
+import { makeHouseState, makePresenceMemo, makeVerdict } from "../test/builders.ts";
 import { houseStep, vacationSpans } from "./house-mode.ts";
 import type { HouseState } from "./house-mode.ts";
 import { DEFAULT_HOUSE_MODES } from "./model.ts";
@@ -47,7 +47,7 @@ const KEEP_HOME: PresenceVerdict = makeVerdict({
 
 /** The memo a verdict by trackers saves. */
 function memoOf(verdict: PresenceVerdict, lostAt?: number): PresenceMemo {
-  return { occupied: verdict.occupied, unknownSince: undefined, lostAt };
+  return makePresenceMemo({ occupied: verdict.occupied, lostAt });
 }
 
 function step(
@@ -179,7 +179,7 @@ describe("house-mode", () => {
           since: ms("2026-11-17T08:00"),
           reason: "link_lost",
           emptySince: ms("2026-11-16T07:00"),
-          presence: { occupied: true, unknownSince: lostAt, lostAt },
+          presence: makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt }),
         });
         const back = makeVerdict({ occupied: false, latestChangeAt: ms("2026-11-16T06:58") });
         expect(
@@ -196,7 +196,7 @@ describe("house-mode", () => {
         since,
         reason: "forced",
         emptySince: noon.epochMilliseconds - 25 * HOUR_MS,
-        presence: { occupied: true, unknownSince: lostAt, lostAt },
+        presence: makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt }),
         forced: { mode: "vacation", at: since, rule: "change", occupied: true },
       });
       const back = makeVerdict({
@@ -239,7 +239,7 @@ describe("house-mode", () => {
       it("stays home with reason presence", () => {
         const lostAt = noon.epochMilliseconds - 3 * MINUTE_MS;
         const held = makeVerdict({ occupied: true, reason: "held" });
-        const memo = { occupied: true, unknownSince: lostAt, lostAt };
+        const memo = makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt });
         const next = step(HOME, held, noon, SETTINGS, memo).state;
         expect([next.mode, next.reason]).toEqual(["home", "presence"]);
       });
@@ -390,7 +390,7 @@ describe("house-mode", () => {
           reason: "forced",
         });
         const held = makeVerdict({ occupied: true, reason: "held" });
-        const memo = { occupied: true, unknownSince: lostAt, lostAt };
+        const memo = makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt });
         const next = step(state, held, noon, SETTINGS, memo).state;
         expect([next.mode, next.reason]).toEqual(["home", "presence"]);
       });
@@ -427,7 +427,7 @@ describe("house-mode", () => {
           since: noon.epochMilliseconds - 10 * MINUTE_MS,
           reason: "link_lost",
           emptySince: noon.epochMilliseconds - 2 * HOUR_MS,
-          presence: { occupied: true, unknownSince: lostAt, lostAt },
+          presence: makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt }),
         });
         const back = makeVerdict({
           occupied: false,
@@ -447,7 +447,7 @@ describe("house-mode", () => {
           since: noon.epochMilliseconds - 10 * MINUTE_MS,
           reason: "link_lost",
           emptySince: noon.epochMilliseconds - 2 * HOUR_MS,
-          presence: { occupied: true, unknownSince: lostAt, lostAt },
+          presence: makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt }),
         });
         const back = makeVerdict({
           occupied: false,
@@ -468,7 +468,7 @@ describe("house-mode", () => {
     const ENDED = ms("2026-11-16T10:00");
     const BACK = wall("2026-11-17T10:00");
     const LINK_LOST = makeVerdict({ occupied: true, reason: "link_lost" });
-    const LOST_MEMO: PresenceMemo = { occupied: true, unknownSince: LOST, lostAt: LOST };
+    const LOST_MEMO = makePresenceMemo({ occupied: true, unknownSince: LOST, lostAt: LOST });
     const EMPTY_BACK = makeVerdict({ occupied: false, latestChangeAt: CHANGED });
     const backStep = (state: HouseState): HouseState =>
       step(state, EMPTY_BACK, BACK, SETTINGS, memoOf(EMPTY_BACK, LOST)).state;
@@ -539,14 +539,11 @@ describe("house-mode", () => {
         since: noon.epochMilliseconds - 2 * HOUR_MS,
         reason: "presence",
         emptySince,
-        presence: { occupied: false, unknownSince: lostAt, lostAt },
+        presence: makePresenceMemo({ occupied: false, unknownSince: lostAt, lostAt }),
       });
       const lost = makeVerdict({ occupied: true, reason: "link_lost", reporting: 0 });
-      const next = step(state, lost, noon, SETTINGS, {
-        occupied: true,
-        unknownSince: lostAt,
-        lostAt,
-      }).state;
+      const memo = makePresenceMemo({ occupied: true, unknownSince: lostAt, lostAt });
+      const next = step(state, lost, noon, SETTINGS, memo).state;
       it("goes home with reason link_lost", () => {
         expect([next.mode, next.reason]).toEqual(["home", "link_lost"]);
       });
@@ -598,6 +595,43 @@ describe("house-mode", () => {
         const memo = memoOf(OCCUPIED);
         const state = { ...HOME, presence: memo };
         expect(step(state, OCCUPIED, noon, SETTINGS, memo).state).toBe(state);
+      });
+    });
+  });
+
+  describe("houseStep (saved memo)", () => {
+    const noon = wall("2026-11-16T12:00");
+    const silent = new Map([[YULIA, { since: noon.epochMilliseconds, home: true }]]);
+    const memo = makePresenceMemo({ far: [IGOR], silent });
+    const state = { ...HOME, emptySince: noon.epochMilliseconds, presence: memo };
+
+    describe("With only a tracker's last place changed", () => {
+      it("gives a new state, so that it is saved", () => {
+        const next = { ...memo, far: [] };
+        const result = step(state, EMPTY, noon, SETTINGS, next).state;
+        expect(result).not.toBe(state);
+        expect(result.presence?.far).toEqual([]);
+      });
+    });
+
+    describe("With only a silent tracker's time or value changed", () => {
+      it("gives a new state, so that it is saved", () => {
+        const at = noon.epochMilliseconds;
+        for (const entry of [
+          { since: at + MINUTE_MS, home: true },
+          { since: at, home: undefined },
+        ]) {
+          const next = { ...memo, silent: new Map([[YULIA, entry]]) };
+          const result = step(state, EMPTY, noon, SETTINGS, next).state;
+          expect(result.presence?.silent.get(YULIA)).toEqual(entry);
+        }
+      });
+    });
+
+    describe("With an equal memo", () => {
+      it("returns the same state object", () => {
+        const equal = { ...memo, far: [IGOR], silent: new Map(silent) };
+        expect(step(state, EMPTY, noon, SETTINGS, equal).state).toBe(state);
       });
     });
   });

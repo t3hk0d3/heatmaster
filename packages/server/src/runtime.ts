@@ -1615,8 +1615,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       const { seasons, houseModes } = (config ?? EMPTY_CONFIG).settings;
       const { source, windowMs } = seasons.outdoor;
       ha.watchOutdoor(source === undefined ? undefined : entityOf(source), windowMs);
-      const { trackers, keepHome, homeZones } = houseModes.presence;
-      ha.watchPresence(entitiesOf(trackers), entitiesOf(keepHome), entitiesOf(homeZones));
+      const { trackers, keepHome, homeZones, nearZones } = houseModes.presence;
+      ha.watchPresence(
+        entitiesOf(trackers),
+        entitiesOf(keepHome),
+        entitiesOf(homeZones),
+        entitiesOf(nearZones),
+      );
       const outputs = new Set<string>();
       for (const network of config?.heatNetworks ?? []) {
         for (const output of network.outputs) outputs.add(entityIdOf(output.entity));
@@ -2465,6 +2470,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ...(presence?.trackers ?? []),
       ...(presence?.keepHome ?? []),
       ...(snapshot.houseMode?.verdict.home ?? []),
+      ...(snapshot.houseMode?.verdict.trackers ?? []).map((tracker) => tracker.ref),
       ...(stored?.config.settings.notifications.push ?? []),
       ...snapshot.problems
         .filter((problem) => problem.kind === "notify_service_missing")

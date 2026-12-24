@@ -24,6 +24,7 @@ import {
   makeOutdoorReading,
   makeOutdoorSettings,
   makePresenceInput,
+  makePresenceMemo,
   makeSpec,
   makeState,
   makeThermostat,
@@ -7014,7 +7015,7 @@ describe("control", () => {
             since: NOW_MS - 2 * HOUR_MS,
             reason: "presence",
             emptySince: leftAt,
-            presence: { occupied: false, unknownSince: undefined, lostAt: undefined },
+            presence: makePresenceMemo(),
           }),
         },
       });
@@ -7311,7 +7312,7 @@ describe("control", () => {
       since,
       reason: mode === "vacation" ? "after_away" : "presence",
       emptySince,
-      presence: { occupied: false, unknownSince: undefined, lostAt: undefined },
+      presence: makePresenceMemo(),
     });
   }
 

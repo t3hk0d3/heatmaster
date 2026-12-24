@@ -2288,7 +2288,7 @@ describe("ha-link", () => {
           ha.setState(SITTER, "on", {}, NINE);
         },
       });
-      w.link.watchPresence(options.trackers ?? [IGOR, YULIA], [SITTER], [HOME_ZONE, NEAR_HOME]);
+      w.link.watchPresence(options.trackers ?? [IGOR, YULIA], [SITTER], [HOME_ZONE, NEAR_HOME], []);
       startOn(w);
       await until(() => {
         expect(w.link.presence()?.up).toBe(true);
@@ -2618,6 +2618,96 @@ describe("ha-link", () => {
           const w = await failedBackfill();
           expect(readingOf(w, IGOR)).toMatchObject({ lastAt: TWELVE_THIRTY });
           expect(readingOf(w, YULIA)).toMatchObject({ lastAt: TWELVE_THIRTY });
+        },
+        SLOW,
+      );
+    });
+  });
+
+  describe("presence (near-home zones)", () => {
+    const IGOR = "person.igor";
+    const NEAR = "Near Home";
+
+    /** The link watching Igor, in `state` since 10:00, with zone.near_home a near-home zone, up. */
+    async function near(igor: string): Promise<World> {
+      const w = await world({
+        start: false,
+        seed: (ha) => {
+          seed(ha);
+          ha.setState("zone.home", "0", { friendly_name: "Home" }, NINE);
+          ha.setState("zone.near_home", "0", { friendly_name: NEAR }, NINE);
+          ha.setState(IGOR, igor, { friendly_name: "Igor" }, TEN);
+        },
+      });
+      w.link.watchPresence([IGOR], [], ["zone.home"], ["zone.near_home"]);
+      startOn(w);
+      await until(() => {
+        expect(w.link.presence()?.up).toBe(true);
+      });
+      return w;
+    }
+
+    const readingOf = (w: World): unknown => w.link.presence()?.readings.get(`ha:${IGOR}`);
+
+    describe("With a near zone watched", () => {
+      it("returns its name beside the home zones' names", async () => {
+        const w = await near("home");
+        expect(w.link.presence()?.zoneNames).toEqual(
+          new Map([
+            ["ha:zone.home", "Home"],
+            ["ha:zone.near_home", NEAR],
+          ]),
+        );
+      });
+      it("reports changed when it is renamed", async () => {
+        const w = await near("home");
+        const before = w.changedCount();
+        w.ha.setState("zone.near_home", "0", { friendly_name: "Village" }, ELEVEN);
+        await until(() => {
+          expect(w.changedCount()).toBeGreaterThan(before);
+        });
+        expect(w.link.presence()?.zoneNames.get("ha:zone.near_home")).toBe("Village");
+      });
+    });
+
+    describe("With a tracker that goes from far to near", () => {
+      it("does not move lastAt", async () => {
+        const w = await near("not_home");
+        w.ha.setState(IGOR, NEAR, {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w)).toMatchObject({ state: NEAR, lastState: NEAR });
+        });
+        expect(readingOf(w)).toMatchObject({ lastAt: TEN });
+      });
+    });
+
+    describe("With a tracker that goes from home to near", () => {
+      it("moves lastAt", async () => {
+        const w = await near("home");
+        w.ha.setState(IGOR, NEAR, {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w)).toEqual({ state: NEAR, lastState: NEAR, lastAt: ELEVEN });
+        });
+      });
+    });
+
+    describe("With a tracker that went from far to near during a lost link", () => {
+      it(
+        "keeps the lastAt from before the loss",
+        async () => {
+          const w = await near("not_home");
+          w.ha.refuseConnections(true);
+          w.ha.dropConnections();
+          await until(() => {
+            expect(w.link.state()).toBe("down");
+          });
+          w.ha.setState(IGOR, NEAR, {}, T + 20 * MINUTE_MS);
+          w.clock.advance(30 * MINUTE_MS);
+          w.ha.refuseConnections(false);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          expect(readingOf(w)).toEqual({ state: NEAR, lastState: NEAR, lastAt: TEN });
         },
         SLOW,
       );

@@ -1,9 +1,10 @@
 /**
  * The optional Home Assistant link: the house's settings, the registries, the states of the room
  * sensors, the window contacts, the outdoor source and the presence entities (trackers, keep-home
- * entities, home zones), and the recorder history (`history/history_during_period`) of the outdoor
- * source and of the trackers, the states of the heat outputs, over Home Assistant's websocket and,
- * for liveness, its REST API. Its only writes are the five label commands of `writeLabels`
+ * entities, home and near-home zones), and the recorder history
+ * (`history/history_during_period`) of the outdoor source and of the trackers, the states of the
+ * heat outputs, over Home Assistant's websocket and, for liveness, its REST API. Its only writes
+ * are the five label commands of `writeLabels`
  * (`LABEL_COMMANDS`) and the service calls `persistent_notification.create` and
  * `persistent_notification.dismiss` (`notify`, `dismiss`), `notify.<name>` (`push`, `clearPush`),
  * and `switch.turn_on`/`turn_off` and `input_boolean.turn_on`/`turn_off` on a heat output
@@ -157,14 +158,16 @@ export type HaLink = Readonly<{
    */
   outdoor(): OutdoorReading | undefined;
   /**
-   * Sets the presence entities (entity ids without `ha:`): the trackers, the keep-home entities and
-   * the home zones. The link watches them beside the entities given to `watch`, which leaves them
+   * Sets the presence entities (entity ids without `ha:`): the trackers, the keep-home entities,
+   * the home zones and the near-home zones. Of a near-home zone only the name is read: it is no home
+   * for `lastAt`. The link watches them beside the entities given to `watch`, which leaves them
    * watched.
    */
   watchPresence(
     trackers: readonly string[],
     keepHome: readonly string[],
     zones: readonly string[],
+    nearZones: readonly string[],
   ): void;
   /**
    * The presence entities as read (H3), keyed by ref (`ha:<entity id>`); undefined while none is
@@ -658,6 +661,13 @@ export function parsePresenceHistory(
   return found;
 }
 
+function sameNames(
+  a: ReadonlyMap<string, string | undefined>,
+  b: ReadonlyMap<string, string | undefined>,
+): boolean {
+  return a.size === b.size && [...a].every(([ref, name]) => b.get(ref) === name);
+}
+
 function sameSensor(a: HaSensor | undefined, b: HaSensor | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return (
@@ -712,10 +722,13 @@ export function createHaLink(
   let presenceTrackers: readonly string[] = [];
   let presenceKeepHome: readonly string[] = [];
   let presenceZones: readonly string[] = [];
+  let presenceNearZones: readonly string[] = [];
   // The last reporting state of each tracker and keep-home entity and its last home-value change.
   const keptPresence = new Map<string, PresenceHistory>();
   let presenceView: ReadonlyMap<string, TrackerReading> = new Map();
+  // The names of the home zones, which say what counts as home, and of the near-home zones.
   let zoneView: ReadonlyMap<string, string | undefined> = new Map();
+  let nearZoneView: ReadonlyMap<string, string | undefined> = new Map();
   // When the link was lost, until the trackers' history since then has been read (H15).
   let presenceLostAt: number | undefined;
   // A load after a loss waits for that history; meanwhile the kept values do not move.
@@ -849,14 +862,18 @@ export function createHaLink(
     keptPresence.set(entityId, { lastState: state, lastAt: changed ? at : before.lastAt });
   }
 
+  /** The zones' names by ref; undefined for one Home Assistant does not have. */
+  function zoneNamesOf(ids: readonly string[]): ReadonlyMap<string, string | undefined> {
+    return new Map(ids.map((id) => [`ha:${id}`, states.get(id)?.friendlyName]));
+  }
+
   /** Recomputes the presence readings and zone names; true when any of them differs. */
   function refreshPresence(): boolean {
-    const zones = new Map<string, string | undefined>(
-      presenceZones.map((id) => [`ha:${id}`, states.get(id)?.friendlyName]),
-    );
-    let differs =
-      zones.size !== zoneView.size || [...zones].some(([ref, name]) => zoneView.get(ref) !== name);
+    const zones = zoneNamesOf(presenceZones);
+    const nearZones = zoneNamesOf(presenceNearZones);
+    let differs = !sameNames(zones, zoneView) || !sameNames(nearZones, nearZoneView);
     zoneView = zones;
+    nearZoneView = nearZones;
     const next = new Map<string, TrackerReading>();
     for (const id of presenceIds()) {
       const record = states.get(id);
@@ -1735,22 +1752,24 @@ export function createHaLink(
       }
       void backfill();
     },
-    watchPresence(trackers, keepHome, zones) {
+    watchPresence(trackers, keepHome, zones, nearZones) {
       presenceTrackers = [...trackers];
       presenceKeepHome = [...keepHome];
       presenceZones = [...zones];
+      presenceNearZones = [...nearZones];
       const ids = new Set(presenceIds());
       for (const id of keptPresence.keys()) if (!ids.has(id)) keptPresence.delete(id);
       refreshPresence();
     },
     presence() {
-      if (presenceIds().length === 0 && presenceZones.length === 0) return undefined;
+      const zones = [...presenceZones, ...presenceNearZones];
+      if (presenceIds().length === 0 && zones.length === 0) return undefined;
       const up = state === "up" && !presenceBackfilling;
       return {
         up,
         lostAt: up ? undefined : presenceLostAt,
         readings: presenceView,
-        zoneNames: zoneView,
+        zoneNames: new Map([...zoneView, ...nearZoneView]),
       };
     },
     outdoor() {

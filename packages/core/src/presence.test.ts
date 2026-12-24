@@ -1,14 +1,22 @@
 import { fc, test as fcTest } from "@fast-check/vitest";
 import { describe, expect, it } from "vitest";
-import { BUILDER_NOW, makePresenceInput, makeTrackerReading } from "../test/builders.ts";
+import {
+  BUILDER_NOW,
+  makePresenceInput,
+  makePresenceMemo,
+  makeTrackerReading,
+} from "../test/builders.ts";
 import {
   PRESENCE_HOLD_MS,
   presenceProblems,
   presenceStep,
   trackerHome,
+  type PresenceInput,
   type PresenceMemo,
+  type PresenceVerdict,
   type TrackerReading,
 } from "./presence.ts";
+import { DEFAULT_HOUSE_MODES } from "./model.ts";
 import type { PresenceSettings } from "./model.ts";
 import { problemTrackerMissing, problemZoneMissing } from "./status.ts";
 
@@ -20,11 +28,14 @@ const KEEP = "ha:input_boolean.guests";
 const NEAR_HOME = "ha:zone.near_home";
 
 const SETTINGS: PresenceSettings = {
+  ...DEFAULT_HOUSE_MODES.presence,
   trackers: [IGOR, YULIA],
-  homeZones: ["ha:zone.home"],
-  keepHome: [],
 };
+const UNTRACKED: PresenceSettings = { ...SETTINGS, trackers: [], homeZones: [] };
 const WITH_KEEP: PresenceSettings = { ...SETTINGS, keepHome: [KEEP] };
+const WITH_NEAR: PresenceSettings = { ...SETTINGS, nearZones: [NEAR_HOME] };
+const COUNT_HOME: PresenceSettings = { ...SETTINGS, unreporting: "home" };
+const COUNT_AWAY: PresenceSettings = { ...SETTINGS, unreporting: "away" };
 
 const zones = new Map<string, string | undefined>([["ha:zone.home", "Home"]]);
 const zonesWithNear = new Map<string, string | undefined>([
@@ -47,7 +58,68 @@ function input(states: Record<string, string | undefined>, lastAt?: Record<strin
   });
 }
 
-const EMPTY_MEMO: PresenceMemo = { occupied: false, unknownSince: undefined, lostAt: undefined };
+const EMPTY_MEMO: PresenceMemo = makePresenceMemo();
+
+/**
+ * One step of a run: the minutes after `NOW`, and either the trackers' states or `lost`, the
+ * minute the link went down. A tracker's last reporting state is the one an earlier step showed, as
+ * the link keeps it.
+ */
+type RunStep = Readonly<{
+  at: number;
+  states: Record<string, string | undefined> | { lost: number };
+}>;
+
+const isLost = (states: RunStep["states"]): states is { lost: number } =>
+  typeof states.lost === "number";
+
+/** The results of `presenceStep` over the steps, each on the memo of the one before. */
+function run(
+  settings: PresenceSettings,
+  steps: readonly RunStep[],
+  from?: PresenceMemo,
+): readonly Readonly<{ verdict: PresenceVerdict; memo: PresenceMemo | undefined }>[] {
+  const last = new Map<string, string>();
+  let readings: ReadonlyMap<string, TrackerReading> = new Map();
+  let memo = from;
+  return steps.map(({ at, states }) => {
+    if (!isLost(states)) {
+      readings = new Map(
+        Object.entries(states).map(([ref, state]) => {
+          if (state !== undefined && state !== "unavailable" && state !== "unknown") {
+            last.set(ref, state);
+          }
+          const lastState = last.get(ref);
+          return [ref, makeTrackerReading(state, NOW - 60 * MINUTE_MS, { lastState })];
+        }),
+      );
+    }
+    const live: PresenceInput = makePresenceInput({
+      up: !isLost(states),
+      lostAt: isLost(states) ? NOW + states.lost * MINUTE_MS : undefined,
+      readings,
+      zoneNames: zonesWithNear,
+    });
+    const result = presenceStep(settings, live, memo, NOW + at * MINUTE_MS);
+    memo = result.memo;
+    return result;
+  });
+}
+
+/** The last verdict of such a run. */
+function lastOf(
+  settings: PresenceSettings,
+  steps: readonly RunStep[],
+  from?: PresenceMemo,
+): PresenceVerdict {
+  const result = run(settings, steps, from).at(-1);
+  if (result === undefined) throw new Error("no step");
+  return result.verdict;
+}
+
+/** What the verdict says of one tracker. */
+const trackerOf = (verdict: PresenceVerdict | undefined, ref: string) =>
+  verdict?.trackers.find((tracker) => tracker.ref === ref);
 
 describe("presence", () => {
   describe("trackerHome", () => {
@@ -101,12 +173,7 @@ describe("presence", () => {
 
   describe("presenceStep", () => {
     describe("With no trackers configured", () => {
-      const { verdict } = presenceStep(
-        { trackers: [], homeZones: [], keepHome: [] },
-        input({}),
-        undefined,
-        NOW,
-      );
+      const { verdict } = presenceStep(UNTRACKED, input({}), undefined, NOW);
       it("gives untracked, occupied, tracked false", () => {
         expect(verdict).toMatchObject({ reason: "untracked", occupied: true, tracked: false });
       });
@@ -114,7 +181,7 @@ describe("presence", () => {
     describe("With no trackers configured and a keep-home entity on", () => {
       it("gives occupied by keep_home", () => {
         const { verdict } = presenceStep(
-          { trackers: [], homeZones: [], keepHome: [KEEP] },
+          { ...UNTRACKED, keepHome: [KEEP] },
           input({ [KEEP]: "on" }),
           undefined,
           NOW,
@@ -314,6 +381,314 @@ describe("presence", () => {
     });
   });
 
+  describe("presenceStep (near-home zones)", () => {
+    const NEAR = "Near Home";
+
+    describe("With a tracker that was far and is now in a near zone", () => {
+      const steps = run(WITH_NEAR, [
+        { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+        { at: 1, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+        { at: 2, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+      ]);
+      it("says entered, once", () => {
+        expect(steps.map(({ verdict }) => verdict.entered)).toEqual([false, true, false]);
+      });
+      it("gives the tracker the status near, and it does not count as home", () => {
+        expect(trackerOf(steps[1]?.verdict, IGOR)).toEqual({
+          ref: IGOR,
+          status: "near",
+          countsHome: false,
+        });
+        expect(steps[1]?.verdict).toMatchObject({ occupied: false, home: [], reason: "trackers" });
+      });
+    });
+
+    describe("With a tracker that goes from home into a near zone", () => {
+      it("does not say entered", () => {
+        const verdict = lastOf(WITH_NEAR, [
+          { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: "home", [YULIA]: "not_home" } },
+          { at: 2, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+        ]);
+        expect(trackerOf(verdict, IGOR)?.status).toBe("near");
+        expect(verdict.entered).toBe(false);
+      });
+    });
+
+    describe("With a tracker whose first reading is a near zone", () => {
+      it("does not say entered", () => {
+        const verdict = lastOf(WITH_NEAR, [
+          { at: 0, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+        ]);
+        expect(trackerOf(verdict, IGOR)?.status).toBe("near");
+        expect(verdict.entered).toBe(false);
+      });
+    });
+
+    describe("With a tracker that was far before a lost link and is near after it", () => {
+      it("says entered at the first step with the link back", () => {
+        const steps = run(WITH_NEAR, [
+          { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+          { at: 1, states: { lost: 1 } },
+          { at: 12, states: { lost: 1 } },
+          { at: 13, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+          { at: 14, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+        ]);
+        expect(steps.map(({ verdict }) => verdict.entered)).toEqual([
+          false,
+          false,
+          false,
+          true,
+          false,
+        ]);
+      });
+    });
+
+    describe("With a tracker that is unavailable between far and near", () => {
+      it("says entered", () => {
+        const verdict = lastOf(WITH_NEAR, [
+          { at: 0, states: { [IGOR]: "Work", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 30, states: { [IGOR]: NEAR, [YULIA]: "not_home" } },
+        ]);
+        expect(verdict.entered).toBe(true);
+      });
+    });
+
+    describe("With no near zones", () => {
+      it("keeps the memo object of today's shape, without far", () => {
+        const far = { [IGOR]: "not_home", [YULIA]: "not_home" };
+        const steps = run(SETTINGS, [{ at: 0, states: far }], EMPTY_MEMO);
+        expect(steps[0]?.memo).toBe(EMPTY_MEMO);
+        expect(run(SETTINGS, [{ at: 0, states: far }])[0]?.memo).toEqual(EMPTY_MEMO);
+      });
+    });
+
+    describe("With the near zones or the trackers taken out of the config", () => {
+      it("forgets who was far", () => {
+        const far = { [IGOR]: "not_home", [YULIA]: "not_home" };
+        const memo = run(WITH_NEAR, [{ at: 0, states: far }])[0]?.memo;
+        expect(memo?.far).toEqual([IGOR, YULIA]);
+        for (const settings of [SETTINGS, { ...WITH_NEAR, trackers: [] }]) {
+          expect(run(settings, [{ at: 1, states: far }], memo)[0]?.memo?.far).toEqual([]);
+        }
+      });
+    });
+  });
+
+  describe("presenceStep (silent trackers)", () => {
+    describe("With `ignore`", () => {
+      it("leaves a silent tracker out at once", () => {
+        const verdict = lastOf(SETTINGS, [
+          { at: 0, states: { [IGOR]: "home", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+        ]);
+        expect(trackerOf(verdict, IGOR)).toEqual({
+          ref: IGOR,
+          status: "not_reporting",
+          countsHome: undefined,
+        });
+        expect(verdict.occupied).toBe(false);
+      });
+    });
+
+    describe("With `home` and a tracker silent for less than 10 minutes, away before", () => {
+      it("counts it as away", () => {
+        const both = lastOf(COUNT_HOME, [
+          { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 10, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+        ]);
+        expect(trackerOf(both, IGOR)).toMatchObject({ status: "not_reporting", countsHome: false });
+        expect(both.occupied).toBe(false);
+        // Also when no other tracker reports, and after a lost link: a restart ends no Away.
+        const none = lastOf(COUNT_HOME, [
+          { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+          { at: 1, states: { lost: 1 } },
+          { at: 4, states: { [IGOR]: "unavailable", [YULIA]: "unknown" } },
+          { at: 13, states: { [IGOR]: "unavailable", [YULIA]: "unknown" } },
+        ]);
+        expect(none.occupied).toBe(false);
+      });
+    });
+
+    describe("With `home` and a tracker silent for 10 minutes", () => {
+      it("counts it as home, and the house is occupied", () => {
+        const verdict = lastOf(COUNT_HOME, [
+          { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 11, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+        ]);
+        expect(trackerOf(verdict, IGOR)?.countsHome).toBe(true);
+        expect(verdict).toMatchObject({ occupied: true, reason: "trackers", home: [IGOR] });
+      });
+    });
+
+    describe("With `away` and one of two trackers silent for 10 minutes, the other away", () => {
+      it("the house is empty", () => {
+        const steps = run(COUNT_AWAY, [
+          { at: 0, states: { [IGOR]: "home", [YULIA]: "not_home" } },
+          { at: 1, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 10, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 11, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+        ]);
+        expect(steps.map(({ verdict }) => verdict.occupied)).toEqual([true, true, true, false]);
+      });
+    });
+
+    describe("With `away` and every tracker silent", () => {
+      it("holds the last verdict for 10 minutes, then says no_report, occupied", () => {
+        const silent = { [IGOR]: "unavailable", [YULIA]: "unavailable" };
+        const steps = run(COUNT_AWAY, [
+          { at: 0, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+          { at: 1, states: silent },
+          { at: 10, states: silent },
+          { at: 11, states: silent },
+        ]);
+        expect(steps.map(({ verdict }) => [verdict.reason, verdict.occupied])).toEqual([
+          ["trackers", false],
+          ["held", false],
+          ["held", false],
+          ["no_report", true],
+        ]);
+        // None of them counts, so none is said to.
+        expect(trackerOf(steps[3]?.verdict, IGOR)?.countsHome).toBeUndefined();
+      });
+    });
+
+    describe("With a tracker Home Assistant does not have", () => {
+      it("leaves it out under every setting, with the status missing", () => {
+        for (const unreporting of ["ignore", "home", "away"] as const) {
+          const verdict = lastOf({ ...SETTINGS, unreporting }, [
+            { at: 0, states: { [IGOR]: undefined, [YULIA]: "not_home" } },
+            { at: 20, states: { [IGOR]: undefined, [YULIA]: "not_home" } },
+          ]);
+          expect(trackerOf(verdict, IGOR), unreporting).toEqual({
+            ref: IGOR,
+            status: "missing",
+            countsHome: undefined,
+          });
+          expect(verdict.occupied, unreporting).toBe(false);
+        }
+      });
+    });
+
+    describe("With a silent tracker that reports again", () => {
+      it("counts it by its state at once", () => {
+        const steps = run(COUNT_HOME, [
+          { at: 0, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 20, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          { at: 21, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+        ]);
+        expect(trackerOf(steps[1]?.verdict, IGOR)?.countsHome).toBe(true);
+        expect(trackerOf(steps[2]?.verdict, IGOR)).toMatchObject({
+          status: "away",
+          countsHome: false,
+        });
+        expect(steps[2]?.memo?.silent).toEqual(new Map());
+      });
+    });
+
+    describe("With `home` and only a silent tracker counted as home", () => {
+      it("is occupied, and homeReported is false", () => {
+        const silent = { [IGOR]: "unavailable", [YULIA]: "not_home" };
+        const verdict = lastOf(COUNT_HOME, [
+          { at: 0, states: silent },
+          { at: 10, states: silent },
+        ]);
+        expect(verdict).toMatchObject({ occupied: true, homeReported: false });
+        // The same when no other tracker reports.
+        const alone = lastOf({ ...COUNT_HOME, trackers: [IGOR] }, [
+          { at: 0, states: { [IGOR]: "unavailable" } },
+          { at: 10, states: { [IGOR]: "unavailable" } },
+        ]);
+        expect(alone).toMatchObject({ occupied: true, reason: "trackers", homeReported: false });
+      });
+    });
+
+    describe("With a keep-home entity on and a tracker at home", () => {
+      it("says keep_home, and homeReported is true", () => {
+        const verdict = lastOf(WITH_KEEP, [
+          { at: 0, states: { [IGOR]: "home", [YULIA]: "not_home", [KEEP]: "on" } },
+        ]);
+        expect(verdict).toMatchObject({ reason: "keep_home", homeReported: true });
+      });
+    });
+
+    describe("With a 12-minute lost link and a tracker still silent after it", () => {
+      it("counts its 10 minutes from the return of the link", () => {
+        const silent = { [IGOR]: "unavailable", [YULIA]: "not_home" };
+        const lossOf = (before: Record<string, string>, after: Record<string, string>) =>
+          run({ ...COUNT_HOME, keepHome: [KEEP] }, [
+            { at: 0, states: { ...before, [IGOR]: "not_home" } },
+            { at: 1, states: before },
+            { at: 2, states: { lost: 2 } },
+            { at: 13, states: { lost: 2 } },
+            { at: 14, states: after },
+            { at: 23, states: after },
+            { at: 24, states: after },
+          ])
+            .slice(4)
+            .map(({ verdict }) => trackerOf(verdict, IGOR)?.countsHome);
+        expect(lossOf(silent, silent)).toEqual([false, false, true]);
+        // Also with a keep-home entity on, under which the house step keeps no `lostAt`.
+        const kept = { ...silent, [KEEP]: "on" };
+        expect(lossOf(kept, kept)).toEqual([false, false, true]);
+      });
+    });
+
+    describe("With a tracker that never reported", () => {
+      it("leaves it out for 10 minutes, then counts it as set", () => {
+        const silent = { [IGOR]: "unknown", [YULIA]: "not_home" };
+        const countsOf = (settings: PresenceSettings) =>
+          run(settings, [
+            { at: 0, states: silent },
+            { at: 9, states: silent },
+            { at: 10, states: silent },
+          ]).map(({ verdict }) => trackerOf(verdict, IGOR)?.countsHome);
+        expect(countsOf(COUNT_HOME)).toEqual([undefined, undefined, true]);
+        expect(countsOf(COUNT_AWAY)).toEqual([undefined, undefined, false]);
+      });
+    });
+
+    describe("With a silent tracker's saved value and a link that kept none (a restart)", () => {
+      it("counts it by the saved value for the rest of its 10 minutes", () => {
+        const memo = makePresenceMemo({
+          occupied: true,
+          silent: new Map([[IGOR, { since: NOW - 3 * MINUTE_MS, home: true }]]),
+        });
+        const silent = { [IGOR]: "unavailable", [YULIA]: "not_home" };
+        const steps = run(
+          COUNT_AWAY,
+          [
+            { at: 6, states: silent },
+            { at: 7, states: silent },
+          ],
+          memo,
+        );
+        expect(steps.map(({ verdict }) => verdict.occupied)).toEqual([true, false]);
+      });
+    });
+
+    describe("With nothing changed", () => {
+      it("returns the same memo object", () => {
+        const settings = { ...WITH_NEAR, unreporting: "home" } as const;
+        const silent = { [IGOR]: "unavailable", [YULIA]: "not_home" };
+        const steps = run(settings, [
+          { at: 0, states: silent },
+          { at: 1, states: silent },
+          { at: 2, states: { lost: 2 } },
+          { at: 3, states: { lost: 2 } },
+        ]);
+        expect(steps[0]?.memo).toMatchObject({ far: [YULIA] });
+        expect(steps[0]?.memo?.silent.size).toBe(1);
+        expect(steps[1]?.memo).toBe(steps[0]?.memo);
+        expect(steps[3]?.memo).toBe(steps[2]?.memo);
+      });
+    });
+  });
+
   describe("presenceProblems", () => {
     describe("With a tracker absent while the link is up", () => {
       it("raises tracker_missing for its ref", () => {
@@ -346,6 +721,12 @@ describe("presence", () => {
         expect(presenceProblems(SETTINGS, live, false)).toEqual([
           problemZoneMissing("ha:zone.home"),
         ]);
+      });
+    });
+    describe("With a near zone Home Assistant does not have", () => {
+      it("reports zone_missing for it", () => {
+        const live = input({ [IGOR]: "home", [YULIA]: "home" });
+        expect(presenceProblems(WITH_NEAR, live, false)).toEqual([problemZoneMissing(NEAR_HOME)]);
       });
     });
     describe("With a keep-home entity absent", () => {

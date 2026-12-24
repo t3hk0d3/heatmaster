@@ -1055,7 +1055,12 @@ const SITTER_REF = "ha:input_boolean.sitter";
  * sitter's switch), with the Away notice on when `notify`.
  */
 function houseSeed(
-  options: Readonly<{ notify?: boolean; language?: Language; keepHome?: boolean }> = {},
+  options: Readonly<{
+    notify?: boolean;
+    language?: Language;
+    keepHome?: boolean;
+    nearZones?: readonly string[];
+  }> = {},
 ): Seed {
   const config = raw();
   const document = {
@@ -1067,6 +1072,7 @@ function houseSeed(
         presence: {
           trackers: [IGOR_REF, YULIA_REF],
           ...(options.keepHome === true ? { keep_home: [SITTER_REF] } : {}),
+          ...(options.nearZones === undefined ? {} : { near_zones: options.nearZones }),
         },
         away: { notify: options.notify ?? false },
       },
@@ -3790,6 +3796,19 @@ describe("runtime", () => {
           trackers: ["person.igor", "person.yulia"],
           keepHome: ["input_boolean.sitter"],
           zones: ["zone.home"],
+          nearZones: [],
+        });
+      });
+    });
+
+    describe("With a config adding a near-home zone", () => {
+      it("watches it, apart from the home zones", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        await rig.rt.apply(houseSeed({ nearZones: ["ha:zone.near_home"] }).config, APPLY);
+        expect(ha.presenceWatches().at(-1)).toMatchObject({
+          zones: ["zone.home"],
+          nearZones: ["zone.near_home"],
         });
       });
     });
@@ -4929,6 +4948,27 @@ describe("runtime", () => {
           planned: "<redacted>",
           verdict: { occupied: true, home: ["ha:person.<redacted>"] },
         });
+      });
+    });
+
+    describe("With the trackers taken out of the config and the verdict still of the tick before", () => {
+      it("redacts them in the verdict", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
+        const rig = await boot({ seed: houseSeed(), ha });
+        // A tick whose state save fails keeps the verdict of the tick before.
+        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        await rig.rt.apply(managedSeed([A]).config, APPLY);
+        const result = rig.rt.diagnostics();
+        expect(result.houseMode).toMatchObject({
+          verdict: {
+            trackers: [
+              { ref: "ha:person.<redacted>", status: "away" },
+              { ref: "ha:person.<redacted>", status: "away" },
+            ],
+          },
+        });
+        expect(JSON.stringify(result)).not.toMatch(/igor|yulia/);
       });
     });
   });

@@ -1,5 +1,6 @@
 import { SCHEDULE_SKEW_MS } from "./desired.ts";
 import type { ForcedUntil, HouseMode, HouseModeSettings } from "./model.ts";
+import { sameMemo } from "./presence.ts";
 import type { PresenceMemo, PresenceVerdict } from "./presence.ts";
 
 /** Why the house is in its mode (H6, H7). */
@@ -149,12 +150,6 @@ function automaticMode(
   }
   // (7) Otherwise Home.
   return { mode: "home", reason: homeReason };
-}
-
-function sameMemo(a: PresenceMemo | undefined, b: PresenceMemo | undefined): boolean {
-  if (a === b) return true;
-  if (a === undefined || b === undefined) return false;
-  return a.occupied === b.occupied && a.unknownSince === b.unknownSince && a.lostAt === b.lostAt;
 }
 
 /**

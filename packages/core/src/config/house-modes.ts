@@ -1,4 +1,4 @@
-import { DEFAULT_HOUSE_MODES, FORCED_UNTILS } from "../model.ts";
+import { DEFAULT_HOUSE_MODES, FORCED_UNTILS, UNREPORTINGS } from "../model.ts";
 import type {
   AwaySettings,
   ForcedUntil,
@@ -6,6 +6,7 @@ import type {
   PresenceSettings,
   PresetName,
   QuietHours,
+  Unreporting,
   VacationSettings,
 } from "../model.ts";
 import {
@@ -32,7 +33,10 @@ import type { Report } from "./read.ts";
 export type RawPresence = Readonly<{
   trackers?: readonly string[];
   home_zones?: readonly string[];
+  near_zones?: readonly string[];
   keep_home?: readonly string[];
+  /** What a tracker that has not reported for 10 minutes counts as. */
+  unreporting?: Unreporting;
 }>;
 
 export type RawAway = Readonly<{
@@ -68,6 +72,8 @@ const TRACKER_DOMAINS: readonly string[] = [
   "input_boolean",
 ];
 const ZONE_DOMAINS: readonly string[] = ["zone"];
+/** The zone whose state is `home`, so it is home whether or not `home_zones` lists it. */
+const HOME_ZONE = "ha:zone.home";
 const KEEP_HOME_DOMAINS: readonly string[] = ["input_boolean", "binary_sensor", "switch"];
 
 /** `ha:<domain>.<id>` with the domain one of `domains`. */
@@ -116,14 +122,50 @@ function parseRefs(
   return refs;
 }
 
+/** The near-home zones; one that is also a home zone, or `HOME_ZONE`, is reported. */
+function parseNearZones(
+  report: Report,
+  path: string,
+  value: unknown,
+  homeZones: readonly string[],
+): readonly string[] {
+  if (isList(value)) {
+    value.forEach((item, index) => {
+      if (item !== HOME_ZONE && !homeZones.some((ref) => ref === item)) return;
+      report(atIndex(path, index), "zone_in_both", `"${String(item)}" is a home zone`);
+    });
+  }
+  return parseRefs(
+    report,
+    path,
+    value,
+    ZONE_DOMAINS,
+    "zone_ref_invalid",
+    "a near-home zone is ha:zone.<id>",
+  );
+}
+
 function parsePresence(report: Report, path: string, value: unknown): PresenceSettings {
   const defaults = DEFAULT_HOUSE_MODES.presence;
   const obj = asObject(report, path, value === undefined ? {} : value, [
     "trackers",
     "home_zones",
+    "near_zones",
     "keep_home",
+    "unreporting",
   ]);
   const zones = read(obj, "home_zones");
+  const homeZones =
+    zones === undefined
+      ? defaults.homeZones
+      : parseRefs(
+          report,
+          at(path, "home_zones"),
+          zones,
+          ZONE_DOMAINS,
+          "zone_ref_invalid",
+          "a home zone is ha:zone.<id>",
+        );
   return {
     trackers: parseRefs(
       report,
@@ -133,17 +175,8 @@ function parsePresence(report: Report, path: string, value: unknown): PresenceSe
       "tracker_ref_invalid",
       "a tracker is ha:person.<id>, ha:device_tracker.<id>, ha:group.<id>, ha:binary_sensor.<id> or ha:input_boolean.<id>",
     ),
-    homeZones:
-      zones === undefined
-        ? defaults.homeZones
-        : parseRefs(
-            report,
-            at(path, "home_zones"),
-            zones,
-            ZONE_DOMAINS,
-            "zone_ref_invalid",
-            "a home zone is ha:zone.<id>",
-          ),
+    homeZones,
+    nearZones: parseNearZones(report, at(path, "near_zones"), read(obj, "near_zones"), homeZones),
     keepHome: parseRefs(
       report,
       at(path, "keep_home"),
@@ -152,6 +185,9 @@ function parsePresence(report: Report, path: string, value: unknown): PresenceSe
       "keep_home_ref_invalid",
       "a keep-home entity is ha:input_boolean.<id>, ha:binary_sensor.<id> or ha:switch.<id>",
     ),
+    unreporting:
+      optionalChoice(report, at(path, "unreporting"), read(obj, "unreporting"), UNREPORTINGS) ??
+      defaults.unreporting,
   };
 }
 
@@ -247,7 +283,9 @@ export function houseModesToRaw(houseModes: HouseModeSettings): RawHouseModes {
     presence: {
       trackers: [...presence.trackers],
       home_zones: [...presence.homeZones],
+      near_zones: [...presence.nearZones],
       keep_home: [...presence.keepHome],
+      unreporting: presence.unreporting,
     },
     away: {
       delay_min: away.delayMs / MS_PER_MINUTE,

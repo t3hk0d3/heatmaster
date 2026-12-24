@@ -2564,7 +2564,7 @@ describe("house-mode settings in the config", () => {
     describe("With no house-mode keys", () => {
       const config = validateConfig(validRaw());
       it("gives the house no trackers, home zones [ha:zone.home], no keep-home entities", () => {
-        expect(config.settings.houseModes.presence).toEqual({
+        expect(config.settings.houseModes.presence).toMatchObject({
           trackers: [],
           homeZones: ["ha:zone.home"],
           keepHome: [],
@@ -2816,7 +2816,13 @@ describe("house-mode settings in the config", () => {
       const raw = configToRaw(validateConfig(validRaw()));
       it("writes settings.house_modes and house_mode_change in full, and no quiet_hours", () => {
         expect(raw.settings?.house_modes).toStrictEqual({
-          presence: { trackers: [], home_zones: ["ha:zone.home"], keep_home: [] },
+          presence: {
+            trackers: [],
+            home_zones: ["ha:zone.home"],
+            near_zones: [],
+            keep_home: [],
+            unreporting: "ignore",
+          },
           away: { delay_min: 30, target: "eco", notify: false },
           vacation: { after_away_h: 24, target: "frost" },
           forced_until: "change",
@@ -2845,6 +2851,77 @@ describe("house-mode settings in the config", () => {
         if (schedule === undefined) throw new Error("no schedule");
         expect(houseModeSetting(schedule, "away")).toEqual({ kind: "follow" });
         expect(houseModeSetting(schedule, "vacation")).toEqual({ kind: "follow" });
+      });
+    });
+  });
+
+  describe("validateConfig (presence)", () => {
+    const NEAR_ZONES = "settings.house_modes.presence.near_zones";
+
+    describe("With near_zones and unreporting set", () => {
+      it("reads them, and configToRaw writes them back", () => {
+        const set = { near_zones: ["ha:zone.near_home", "ha:zone.school"], unreporting: "away" };
+        const config = validateConfig(withPresence(set));
+        expect(config.settings.houseModes.presence).toMatchObject({
+          nearZones: ["ha:zone.near_home", "ha:zone.school"],
+          unreporting: "away",
+        });
+        expect(configToRaw(config).settings?.house_modes?.presence).toMatchObject(set);
+      });
+    });
+
+    describe("With neither", () => {
+      it("gives no near zone and `ignore`", () => {
+        const { presence } = validateConfig(withPresence({})).settings.houseModes;
+        expect([presence.nearZones, presence.unreporting]).toEqual([[], "ignore"]);
+      });
+    });
+
+    describe("With a near zone that is also a home zone, or zone.home itself", () => {
+      it("reports zone_in_both at that entry", () => {
+        const near = ["ha:zone.school", "ha:zone.near_home"];
+        expectIssue(
+          withPresence({ home_zones: ["ha:zone.near_home"], near_zones: near }),
+          "zone_in_both",
+          `${NEAR_ZONES}[1]`,
+        );
+        // Also where the home zones do not list it: the state `home` always is home.
+        expectIssue(
+          withPresence({ home_zones: ["ha:zone.near_home"], near_zones: ["ha:zone.home"] }),
+          "zone_in_both",
+          `${NEAR_ZONES}[0]`,
+        );
+      });
+    });
+
+    describe("With a near zone that is no zone, listed twice, or a 33rd one", () => {
+      it("reports the code of the home zones for each", () => {
+        const zone = "ha:zone.near_home";
+        const many = Array.from({ length: 33 }, (_, i) => `ha:zone.z${String(i)}`);
+        expectIssue(
+          withPresence({ near_zones: ["ha:person.igor"] }),
+          "zone_ref_invalid",
+          `${NEAR_ZONES}[0]`,
+        );
+        expectIssue(
+          withPresence({ near_zones: [zone, zone] }),
+          "presence_ref_duplicate",
+          `${NEAR_ZONES}[1]`,
+        );
+        expectIssue(withPresence({ near_zones: many }), "presence_refs_too_many", NEAR_ZONES);
+        expect(() =>
+          validateConfig(withPresence({ near_zones: many.slice(0, MAX_PRESENCE_REFS) })),
+        ).not.toThrow();
+      });
+    });
+
+    describe('With unreporting "warm"', () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          withPresence({ unreporting: "warm" }),
+          "window_value_unsupported",
+          "settings.house_modes.presence.unreporting",
+        );
       });
     });
   });

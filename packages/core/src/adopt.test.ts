@@ -5,6 +5,7 @@ import {
   BUILDER_VALVE,
   makeExpectation,
   makeOpening,
+  makePresenceMemo,
   makeSpec,
   makeThermostat,
 } from "../test/builders.ts";
@@ -12,6 +13,7 @@ import { adopt, clampThermostatState, withWeek, withWritten } from "./adopt.ts";
 import type { AdoptInput, Adoption, JudgedValve } from "./adopt.ts";
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, DEFAULT_SETTINGS } from "./model.ts";
 import type { Room } from "./model.ts";
+import type { SilentTracker } from "./presence.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import type { ValveMode } from "./settings.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
@@ -1669,14 +1671,39 @@ describe("adopt", () => {
           ...EMPTY_THERMOSTAT_STATE,
           house: {
             ...EMPTY_THERMOSTAT_STATE.house,
-            presence: { occupied: false, unknownSince: nowMs + DAY_MS, lostAt: nowMs + DAY_MS },
+            presence: makePresenceMemo({ unknownSince: nowMs + DAY_MS, lostAt: nowMs + DAY_MS }),
           },
         };
-        expect(clampThermostatState(state, nowMs).house.presence).toEqual({
-          occupied: false,
-          unknownSince: nowMs,
-          lostAt: nowMs,
-        });
+        expect(clampThermostatState(state, nowMs).house.presence).toEqual(
+          makePresenceMemo({ unknownSince: nowMs, lostAt: nowMs }),
+        );
+      });
+    });
+    describe("With a silent tracker's instant now in the future", () => {
+      it("moves it to now", () => {
+        const earlier = { since: nowMs - MINUTE_MS, home: undefined };
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          house: {
+            ...EMPTY_THERMOSTAT_STATE.house,
+            presence: makePresenceMemo({
+              far: ["ha:person.yulia"],
+              silent: new Map<string, SilentTracker>([
+                ["ha:person.igor", { since: nowMs + DAY_MS, home: true }],
+                ["ha:person.guest", earlier],
+              ]),
+            }),
+          },
+        };
+        expect(clampThermostatState(state, nowMs).house.presence).toEqual(
+          makePresenceMemo({
+            far: ["ha:person.yulia"],
+            silent: new Map<string, SilentTracker>([
+              ["ha:person.igor", { since: nowMs, home: true }],
+              ["ha:person.guest", earlier],
+            ]),
+          }),
+        );
       });
     });
     describe("With an entry since after now", () => {
