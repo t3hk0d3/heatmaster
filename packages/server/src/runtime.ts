@@ -95,6 +95,7 @@ import type {
   HeatRequestReason,
   HouseChoice,
   HouseInput,
+  HouseState,
   HouseStatus,
   Inbox,
   Ledger,
@@ -859,24 +860,31 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
  * The first instant that may be the start or the end of an absence, or of a pause or a wait in one;
  * undefined when none is known. It is taken down to the minute, as a room changes on whole minutes.
  * The end of an absence that runs is always after its start, also when its event was moved to later.
+ * `house` is the last good tick's status; `saved` is the state the end of an override made now comes
+ * from, and may hold an absence that no tick has seen yet.
  */
-function firstAbsenceEdge(house: HouseStatus | undefined): number | undefined {
-  if (house === undefined) return undefined;
-  const { planned, calendar, pausedUntil, awayEndsAt } = house;
-  const edges = [planned?.from, calendar?.event.from, pausedUntil, awayEndsAt].filter(
-    (at) => at !== undefined,
-  );
+function firstAbsenceEdge(
+  house: HouseStatus | undefined,
+  saved: HouseState | undefined,
+): number | undefined {
+  const edges = [
+    house?.planned?.from,
+    house?.calendar?.event.from,
+    house?.pausedUntil,
+    house?.awayEndsAt,
+    saved?.planned?.from,
+    saved?.calendar?.event?.from,
+  ].filter((at) => at !== undefined);
   if (edges.length === 0) return undefined;
   return Math.floor(Math.min(...edges) / MINUTE_MS) * MINUTE_MS;
 }
 
 /**
- * A room without since when the house's mode holds it. From the first edge of an absence on, its
+ * A room without since when the house's mode holds it. From `edge`, the first of an absence, on, its
  * next change, and the end of an override that lasts until then, may tell of the absence: they are
  * hidden too. What comes before is the schedule's.
  */
-function roomDiagnostics(room: RoomSnapshot, house: HouseStatus | undefined): unknown {
-  const edge = firstAbsenceEdge(house);
+function roomDiagnostics(room: RoomSnapshot, edge: number | undefined): unknown {
   const change = (at: number | undefined): number | string | undefined =>
     at !== undefined && edge !== undefined && at >= edge ? hidden(at) : at;
   const { status } = room;
@@ -2532,6 +2540,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     } catch (error) {
       previewed = { error: String(error) };
     }
+    const edge = firstAbsenceEdge(snapshot.houseMode, thermostats?.house);
     const result = {
       revision: snapshot.revision,
       configState,
@@ -2543,7 +2552,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       memory: memoryDiagnostics(nowMs),
       house: snapshot.house,
       houseFrozenReason: snapshot.houseFrozenReason,
-      rooms: snapshot.rooms.map((room) => roomDiagnostics(room, snapshot.houseMode)),
+      rooms: snapshot.rooms.map((room) => roomDiagnostics(room, edge)),
       unusedEntries: snapshot.unusedEntries,
       problems: snapshot.problems,
       preview: previewed,

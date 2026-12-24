@@ -5351,6 +5351,58 @@ describe("runtime", () => {
       });
     });
 
+    describe("With an absence in the saved state that the last good tick did not see", () => {
+      /** The end of an override made now, as the diagnostics and as the snapshot tell it. */
+      const ends = (rig: Rig): Readonly<{ shown: unknown; real: unknown }> => ({
+        shown: (rig.rt.diagnostics().rooms as Record<string, unknown>[])[0]?.nextChangeEndAt,
+        real: rig.rt.snapshot().rooms[0]?.nextChangeEndAt,
+      });
+
+      it("hides the start of a range whose tick failed", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "home", [YULIA_REF]: "home" }, T - HOUR));
+        const rig = await boot({ seed: houseSeed(), ha });
+        await hear(rig, [A]);
+        const range = { from: T + 5 * HOUR, until: T + 72 * HOUR };
+        tickFault.message = "broken";
+        await rig.rt.vacationCommand(range).catch(() => undefined);
+        expect(rig.rt.snapshot().houseMode?.planned).toBeUndefined();
+        expect(ends(rig)).toEqual({ shown: "<redacted>", real: range.from });
+      });
+
+      it("hides the end of an event when no tick could save its state", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(
+          presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - 3 * HOUR),
+        );
+        const event = { title: "Vacation", from: T - 2 * HOUR, until: T + 5 * HOUR };
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "vacation" as const,
+          reason: "planned" as const,
+          since: T - HOUR,
+          emptySince: T - 3 * HOUR,
+          calendar: {
+            ref: CALENDAR_REF,
+            match: "Vacation",
+            event,
+            startedAt: T - HOUR,
+            missedAt: undefined,
+            next: undefined,
+            arrivedAt: undefined,
+            dismissed: [],
+          },
+        };
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        const state = { ...EMPTY_THERMOSTAT_STATE, house };
+        const rig = await boot({ seed: { ...seed, state }, ha, start: false });
+        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        await rig.rt.start();
+        expect(rig.rt.snapshot().houseMode).toBeUndefined();
+        expect(ends(rig)).toEqual({ shown: "<redacted>", real: event.until });
+      });
+    });
+
     describe("With a calendar and a match text in the config", () => {
       it("redacts both", async () => {
         const ha = createStubHaLink();

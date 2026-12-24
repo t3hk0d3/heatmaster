@@ -162,6 +162,15 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
+/**
+ * Why a text is not JSON, for the log. Where the parser quotes the text around the fault (in double
+ * quotes) the quote is left out, as it may hold a piece of an event's title (H16).
+ */
+function jsonFaultOf(error: unknown): string {
+  const reason = reasonOf(error);
+  return reason.includes('"') ? "SyntaxError: the text is not valid JSON" : reason;
+}
+
 /** A file that does not exist is missing; one that exists but is not a JSON object is unreadable. */
 async function readJson(file: string): Promise<Read> {
   let text: string;
@@ -178,7 +187,7 @@ async function readJson(file: string): Promise<Read> {
       ? { kind: "ok", file: parsed }
       : { kind: "unreadable", reason: "the file holds no JSON object" };
   } catch (error) {
-    return { kind: "unreadable", reason: reasonOf(error) };
+    return { kind: "unreadable", reason: jsonFaultOf(error) };
   }
 }
 

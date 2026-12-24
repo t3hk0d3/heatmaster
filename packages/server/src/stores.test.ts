@@ -1366,6 +1366,25 @@ describe("stores", () => {
           expect((await store(w).load()).reason).toMatch(/^SyntaxError: /);
         });
       });
+      describe("With the opening quote of an event's title missing", () => {
+        it("its reason names a JSON error and holds nothing of the file", async () => {
+          const w = world();
+          const raw = {
+            calendar: { event: { title: "Rome with Yulia", from: 1, until: 2 } },
+          };
+          put(stateFile(w), JSON.stringify(raw, null, 2).replace('"Rome', "Rome"));
+          const { state, reason } = await store(w).load();
+          expect(state).toBe("unreadable");
+          expect(reason).toBe("SyntaxError: the text is not valid JSON");
+        });
+      });
+      describe("With a file that was cut off", () => {
+        it("its reason still says where", async () => {
+          const w = world();
+          put(stateFile(w), '{ "rooms": {}, "house": { "mode": "ho');
+          expect((await store(w).load()).reason).toMatch(/^SyntaxError: .* at position \d+/);
+        });
+      });
       describe("With a file holding version 7, a text or null", () => {
         it("ok, and the key is ignored", async () => {
           for (const version of [7, "six", null]) {
