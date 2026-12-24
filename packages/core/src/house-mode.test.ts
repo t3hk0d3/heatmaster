@@ -37,7 +37,7 @@ import {
   vacationCommand,
 } from "./thermostat.ts";
 import { calendarStep } from "./vacation-calendar.ts";
-import type { CalendarEvent, CalendarMemo, CalendarReading } from "./vacation-calendar.ts";
+import type { CalendarEvent, CalendarReading } from "./vacation-calendar.ts";
 import { vacationWeek } from "./vacation.ts";
 
 const MINUTE_MS = 60 * 1000;
@@ -252,7 +252,7 @@ function household(options: HouseholdOptions = {}) {
       readCalendar();
     }
     const { calendar: saved, planned } = state;
-    const calendar = calendarStep(saved, reading, settings.vacation, planned, nowMs);
+    const calendar = calendarStep(saved, reading, settings.vacation, planned, now);
     const result = houseStep(state, verdict, memo, calendar, settings, now);
     if (result.state.mode !== state.mode || result.state.reason !== state.reason) {
       modes.push(`${stamp()} ${result.state.mode} ${result.state.reason}`);
@@ -2665,12 +2665,11 @@ describe("house-mode", () => {
     });
 
     describe("With an arrival a minute after the event's end with `date` or `either`", () => {
-      it("ends nothing, so another event that had begun is still taken", () => {
+      it("ends nothing", () => {
         for (const end of ["date", "either"] as const) {
-          const second = december("27T00:00", "31T00:00", "Vacation Yulia");
-          const house = onVacation({ vacation: { end } }, [EVENT, second]);
+          const house = onVacation({ vacation: { end } });
           house.at("29T00:01", { igor: "home" });
-          expect(house.at("29T00:10").calendar).toEqual(makeCalendarMemo({ event: second }));
+          expect(house.at("29T00:10").calendar).toEqual(makeCalendarMemo());
         }
       });
     });
@@ -2822,17 +2821,217 @@ describe("house-mode", () => {
       });
     });
 
-    describe("With two overlapping events, the first one over", () => {
-      it("the second one starts one Away delay later", () => {
-        const second = december("27T00:00", "31T00:00", "Vacation Yulia");
+    describe("With two events that overlap, touch or lie one inside the other", () => {
+      const FIRST = december("25T00:00", "28T00:00", "Vacation Igor");
+      const yulia = (from: string): CalendarEvent => december(from, "31T00:00", "Vacation Yulia");
+      const PAIRS = [
+        [FIRST, yulia("26T00:00")],
+        [FIRST, yulia("28T00:00")],
+        [december("25T00:00", "31T00:00"), december("26T00:00", "28T00:00", "Vacation Yulia")],
+        [december("25T00:00", "28T00:00"), december("25T00:00", "31T00:00", "Vacation Yulia")],
+      ];
+      const UNTRACKED = { presence: { trackers: [] } };
+      const eachPair = (check: (end: VacationEnd, events: CalendarEvent[]) => void): void => {
+        eachEnd((end) => {
+          for (const events of PAIRS) check(end, events);
+        });
+      };
+      /** The same Vacation still, begun on the 25th, and frost on the valves now. */
+      const expectNoBreak = (house: ReturnType<typeof household>): void => {
+        const { calendar, emptySince } = house.state();
+        expect(house.modes).toEqual([STARTED]);
+        expect(calendar?.startedAt).toBe(ms("2026-12-25T08:30"));
+        expect(calendar?.event?.until).toBe(ms("2026-12-31T00:00"));
+        expect(emptySince).toBe(ms("2026-12-25T08:00"));
+      };
+      it("the Vacation goes on without a break, and ends with the last one", () => {
+        eachPair((end, events) => {
+          const house = onVacation({ vacation: { end } }, events);
+          house.at("28T00:00");
+          expectNoBreak(house);
+          house.at("30T23:59");
+          expectNoBreak(house);
+          house.at("31T00:40");
+          const over = ["31T00:00 home presence", "31T00:30 away presence"];
+          expect(house.modes).toEqual(end === "arrival" ? [STARTED] : [STARTED, ...over]);
+        });
+      });
+      it("also without trackers", () => {
+        eachPair((end, events) => {
+          const house = withEvents(events, { ...UNTRACKED, vacation: { end } });
+          house.at("31T01:00");
+          expect(house.modes.slice(1)).toEqual([
+            "25T00:00 vacation planned",
+            "31T00:00 home untracked",
+          ]);
+        });
+      });
+      it("Home forced until cleared stays, with trackers and without", () => {
+        eachPair((end, events) => {
+          for (const presence of [{}, UNTRACKED.presence]) {
+            const options = { presence, vacation: { end }, forcedUntil: "cleared" } as const;
+            const house = withEvents(events, options);
+            house.at("25T08:00", { igor: "not_home" });
+            house.choose("25T12:00", "home");
+            const { emptySince } = house.state();
+            const state = house.at("30T23:59");
+            expect(house.modes.at(-1)).toBe("25T12:00 home forced");
+            expect(state.emptySince).toBe(emptySince);
+          }
+        });
+      });
+      it("the valves have the Vacation past the first one's end before it comes", () => {
+        for (const end of ["date", "either"] as const) {
+          for (const events of PAIRS) {
+            const house = onVacation({ vacation: { end } }, events);
+            const until = ms("2026-12-31T00:00");
+            const spans = [{ from: ms("2026-12-25T08:30"), until }];
+            for (const at of ["27T23:59", "28T00:00", "28T00:01"]) {
+              house.at(at);
+              expect(
+                vacationSpans(house.state(), house.settings, house.now().epochMilliseconds),
+              ).toEqual(spans);
+            }
+          }
+        }
+      });
+      it("goes on through a restart of Home Assistant at that moment, and of Heatmaster too", () => {
+        eachPair((end, events) => {
+          const ofHa = onVacation({ vacation: { end } }, events);
+          ofHa.calendar("27T23:57", undefined);
+          ofHa.calendar("27T23:59", []);
+          ofHa.calendar("28T00:06", events);
+          ofHa.at("28T12:00");
+          expectNoBreak(ofHa);
+          const unread = onVacation({ vacation: { end } }, events);
+          unread.calendar("27T23:57", undefined);
+          unread.calendar("28T00:06", []);
+          unread.calendar("28T00:12", events);
+          unread.at("28T12:00");
+          expectNoBreak(unread);
+          const ofBoth = onVacation({ vacation: { end } }, events);
+          ofBoth.restart("27T23:58", true);
+          ofBoth.calendar("28T00:05", events);
+          ofBoth.at("28T12:00");
+          expectNoBreak(ofBoth);
+        });
+      });
+      it("Home forced until cleared stays through such a restart", () => {
+        eachPair((end, events) => {
+          const house = onVacation({ vacation: { end }, forcedUntil: "cleared" }, events);
+          house.choose("25T12:00", "home");
+          house.restart("27T23:58", true);
+          house.calendar("28T00:05", events);
+          house.at("30T23:59");
+          expect(house.modes).toEqual([STARTED, "25T12:00 home forced"]);
+        });
+      });
+      it("an arrival before the first one's end drops both", () => {
+        const house = onVacation({}, [FIRST, yulia("26T00:00")]);
+        expect(house.at("27T12:00", { igor: "home" }).calendar).toEqual(
+          makeCalendarMemo({ arrivedAt: ms("2026-12-27T12:00") }),
+        );
+      });
+      it("an arrival after the first one's end ends the Vacation for good", () => {
+        const house = onVacation({}, [FIRST, yulia("26T00:00")]);
+        house.at("28T00:01", { igor: "home" });
+        house.at("28T10:00", { igor: "not_home" });
+        house.at("30T00:00");
+        expect(house.modes.slice(0, 3)).toEqual([
+          STARTED,
+          "28T00:01 home presence",
+          "28T10:30 away presence",
+        ]);
+        expect(house.state().calendar?.event).toBeUndefined();
+      });
+    });
+
+    describe("With an event that begins only after the one that ran", () => {
+      it("ends at the first one's end with `date`, and starts once the house has been empty for the Away delay", () => {
+        const second = december("29T06:00", "31T00:00", "Vacation Yulia");
         const house = onVacation({}, [EVENT, second]);
-        const state = house.at("29T02:00");
+        house.at("29T08:00");
         expect(house.modes).toEqual([
           STARTED,
           "29T00:00 home presence",
-          "29T00:30 vacation planned",
+          "29T00:30 away presence",
+          "29T06:00 vacation planned",
         ]);
-        expect(state.calendar?.event).toEqual(second);
+      });
+    });
+
+    describe("With `arrival`, a trip that ended on the 28th, one that starts that day, and somebody home from 10:00 to 14:00", () => {
+      it("the second one runs from 14:30", () => {
+        for (const from of ["28T00:00", "28T08:00"]) {
+          const trips = [
+            december("25T00:00", "28T00:00"),
+            december(from, "31T00:00", "Vacation B"),
+          ];
+          const house = onVacation({ vacation: { end: "arrival" } }, trips);
+          house.at("28T10:00", { igor: "home" });
+          house.at("28T14:00", { igor: "not_home" });
+          house.at("28T16:00");
+          expect(house.modes).toEqual([
+            STARTED,
+            "28T10:00 home presence",
+            "28T14:30 vacation planned",
+          ]);
+        }
+      });
+    });
+
+    describe("With an event from 00:00 and an arrival at 23:59 that day", () => {
+      it("only stops it", () => {
+        const house = onVacation();
+        house.at("25T23:59", { igor: "home" });
+        house.at("26T08:00", { igor: "not_home" });
+        house.at("26T10:00");
+        expect(house.modes).toEqual([
+          STARTED,
+          "25T23:59 home presence",
+          "26T08:30 vacation planned",
+        ]);
+      });
+    });
+
+    describe("With an event from 23:50 and a visit at 00:05", () => {
+      const LATE = december("25T23:50", "29T00:00");
+      const visited = (at: string, gone: string) => {
+        const house = withEvents([LATE]);
+        house.at("25T22:00", { igor: "not_home" });
+        house.at(at, { igor: "home" });
+        house.at(gone, { igor: "not_home" });
+        house.at("26T16:00");
+        return house.modes.slice(2);
+      };
+      it("only stops it", () => {
+        expect(visited("26T00:05", "26T00:20")).toEqual([
+          "26T00:05 home presence",
+          "26T00:50 vacation planned",
+        ]);
+      });
+      it("ends it for good from 12 hours after its start on", () => {
+        expect(visited("26T11:49", "26T12:00")).toEqual([
+          "26T11:49 home presence",
+          "26T12:30 vacation planned",
+        ]);
+        expect(visited("26T11:50", "26T12:00")).toEqual([
+          "26T11:50 home presence",
+          "26T12:30 away presence",
+        ]);
+      });
+    });
+
+    describe("With two restarts of Home Assistant, each with one empty list", () => {
+      it("stays Vacation", () => {
+        const house = onVacation();
+        house.calendar("26T10:00", undefined);
+        house.calendar("26T10:02", []);
+        house.calendar("26T10:20", undefined);
+        house.calendar("26T10:22", []);
+        house.calendar("26T10:30", [EVENT]);
+        house.at("26T18:00");
+        expect(house.modes).toEqual([STARTED]);
       });
     });
 
@@ -3047,7 +3246,7 @@ describe("house-mode", () => {
       now: Temporal.ZonedDateTime;
       verdict: PresenceVerdict;
       result: ReturnType<typeof houseStep>;
-      calendar: CalendarMemo | undefined;
+      reading: CalendarReading | undefined;
       command: { choice: HouseChoice } | { range: PlannedVacation | undefined } | undefined;
       restart: boolean;
       back: boolean;
@@ -3107,7 +3306,7 @@ describe("house-mode", () => {
           : { ref: BUILDER_CALENDAR, state: item.calendar, readAt: nowMs, events };
         const { verdict, memo } = presenceStep(settings.presence, input, given.presence, nowMs);
         const { calendar: taken, planned } = given;
-        const calendar = calendarStep(taken, reading, settings.vacation, planned, nowMs);
+        const calendar = calendarStep(taken, reading, settings.vacation, planned, now);
         const result = houseStep(given, verdict, memo, calendar, settings, now);
         house = result.state;
         each({
@@ -3115,7 +3314,7 @@ describe("house-mode", () => {
           input,
           now,
           verdict,
-          calendar,
+          reading,
           result,
           command,
           restart: item.restart,
@@ -3273,24 +3472,24 @@ describe("house-mode", () => {
       fcTest.prop([arbSettings, moves()])(
         "a second step at the same instant changes nothing",
         (settings, list) => {
-          runMoves(settings, list, ({ input, now, before, calendar, result: { state } }) => {
+          runMoves(settings, list, ({ input, now, before, reading, result: { state } }) => {
             const { verdict, memo } = presenceStep(
               settings.presence,
               input,
               state.presence,
               now.epochMilliseconds,
             );
-            // An event that ended makes room for the next one, which a second step takes.
-            const { event } = state.calendar ?? {};
-            if (event === undefined && (before.calendar?.event ?? calendar?.event) !== undefined) {
-              return;
-            }
+            // An event that ended or stopped makes room for another, which a second step takes.
+            const { event, startedAt } = state.calendar ?? {};
+            const { calendar } = before;
+            if (event === undefined && calendar?.event !== undefined) return;
+            if (startedAt === undefined && calendar?.startedAt !== undefined) return;
             const again = calendarStep(
               state.calendar,
-              undefined,
+              reading,
               settings.vacation,
               state.planned,
-              now.epochMilliseconds,
+              now,
             );
             expect(houseStep(state, verdict, memo, again, settings, now).state).toBe(state);
           });

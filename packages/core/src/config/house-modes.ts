@@ -264,6 +264,12 @@ function parseAway(report: Report, path: string, value: unknown): AwaySettings {
   };
 }
 
+/** The text that an event's title contains: a name, without the spaces around it. */
+function parseCalendarMatch(report: Report, path: string, value: unknown): string {
+  if (value === undefined) return DEFAULT_HOUSE_MODES.vacation.calendarMatch;
+  return parseName(report, path, typeof value === "string" ? value.trim() : value);
+}
+
 /** The calendar that plans a vacation, or undefined for none. */
 function parseCalendar(report: Report, path: string, value: unknown): string | undefined {
   if (value === undefined) return undefined;
@@ -287,7 +293,6 @@ function parseVacation(report: Report, path: string, value: unknown): VacationSe
     "calendar",
     "calendar_match",
   ]);
-  const match = read(obj, "calendar_match");
   const afterPath = at(path, "after_away_h");
   const rawAfter = read(obj, "after_away_h");
   const after =
@@ -300,10 +305,11 @@ function parseVacation(report: Report, path: string, value: unknown): VacationSe
     target: parseWindowTarget(report, at(path, "target"), read(obj, "target")) ?? defaults.target,
     end: optionalChoice(report, at(path, "end"), read(obj, "end"), VACATION_ENDS) ?? defaults.end,
     calendar: parseCalendar(report, at(path, "calendar"), read(obj, "calendar")),
-    calendarMatch:
-      match === undefined
-        ? defaults.calendarMatch
-        : parseName(report, at(path, "calendar_match"), match),
+    calendarMatch: parseCalendarMatch(
+      report,
+      at(path, "calendar_match"),
+      read(obj, "calendar_match"),
+    ),
   };
 }
 

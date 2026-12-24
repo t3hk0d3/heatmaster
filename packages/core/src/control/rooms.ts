@@ -273,7 +273,7 @@ export function stepHouseMode(
     world.calendar,
     settings.vacation,
     state.house.planned,
-    nowMs,
+    world.now,
   );
   const step = houseStep(
     state.house,

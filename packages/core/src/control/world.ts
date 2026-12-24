@@ -60,14 +60,15 @@ export type BucketStart = Readonly<{
  * read of the trackers, keep-home entities and home zones (undefined: no Home Assistant link is
  * configured). `calendar` is what it read of the calendar that plans a Vacation (undefined: none is
  * set, or no link is configured). `heatOutputs` holds the heat output entities' states, keyed by
- * entity id (without `ha:`); empty while the Home Assistant link is down (D26). `noticeOutcomes` are the deliveries
- * the server carried out since the last tick (plan 4b); `notifyServices` are the `notify.` services
- * Home Assistant offers (undefined: not known). `startedAt` is when the server started (epoch ms):
- * notices retire nothing in the first `NOTICE_START_GRACE_MS` (T10-4). `haReloadedAt` is when the
- * Home Assistant link last loaded again after a drop during this run (undefined: not since the
- * start): a bell shown before it is shown again (F2). `runtimeProblems` are the problems the
- * runtime raises itself (failed store writes, the pacing file, label writes): notices are planned
- * for them as for the tick's own (I2), and they are not returned among the tick's problems.
+ * entity id (without `ha:`); empty while the Home Assistant link is down (D26). `noticeOutcomes`
+ * are the deliveries the server carried out since the last tick (plan 4b); `notifyServices` are the
+ * `notify.` services Home Assistant offers (undefined: not known). `startedAt` is when the server
+ * started (epoch ms): notices retire nothing in the first `NOTICE_START_GRACE_MS` (T10-4).
+ * `haReloadedAt` is when the Home Assistant link last loaded again after a drop during this run
+ * (undefined: not since the start): a bell shown before it is shown again (F2). `runtimeProblems`
+ * are the problems the runtime raises itself (failed store writes, the pacing file, label writes):
+ * notices are planned for them as for the tick's own (I2), and they are not returned among the
+ * tick's problems.
  */
 export type World = Readonly<{
   configState: ConfigState;

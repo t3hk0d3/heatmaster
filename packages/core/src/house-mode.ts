@@ -2,7 +2,8 @@ import { SCHEDULE_SKEW_MS } from "./desired.ts";
 import type { ForcedUntil, HouseMode, HouseModeSettings, VacationEnd } from "./model.ts";
 import { sameMemo } from "./presence.ts";
 import type { PresenceMemo, PresenceVerdict } from "./presence.ts";
-import type { CalendarEvent, CalendarMemo } from "./vacation-calendar.ts";
+import { arrivalOnlyStops } from "./vacation-calendar.ts";
+import type { CalendarMemo } from "./vacation-calendar.ts";
 
 /** Why the house is in its mode (H6, H7). */
 export type HouseReason =
@@ -262,24 +263,14 @@ type EventStep = Readonly<{
 }>;
 
 /**
- * H11a: whether an arrival only stops the event's Vacation, so that it waits for an empty house
- * again: on the event's first day in the house's zone, or before it once the event was moved. From
- * the next day on an arrival ends it for good. With `false` here it does so on any day.
- */
-function arrivalOnlyStops(event: CalendarEvent, now: Temporal.ZonedDateTime): boolean {
-  const from = Temporal.Instant.fromEpochMilliseconds(event.from);
-  const firstDay = from.toZonedDateTimeISO(now.timeZoneId).toPlainDate();
-  return Temporal.PlainDate.compare(now.toPlainDate(), firstDay) <= 0;
-}
-
-/**
  * What becomes of the Vacation of the calendar's event (H11), from the memo before (`before`) and
  * the one `calendarStep` gave. It has ended when the event it runs by is gone. A tracker that
  * reports somebody home ends it at once, whatever `vacation.end` says and however short the absence
  * was, also while a keep-home entity suspends it: it began in an empty house. Else it runs as a
  * range by hand does (`rangeRuns`) from the moment it started, also when the event's start was moved
  * since. With `arrival` the event is dropped in the step past its end that it does not run in; else
- * once `until + SCHEDULE_SKEW_MS ≤ now`. An event over before its Vacation started is dropped.
+ * once `until + SCHEDULE_SKEW_MS ≤ now`. An event over before its Vacation started is dropped. When
+ * another event took its place at its end, `calendarStep` gave that one, and nothing has ended.
  */
 function eventStep(
   before: CalendarMemo | undefined,
@@ -296,13 +287,19 @@ function eventStep(
     return { calendar: without, runs: false, endedAt: nowMs };
   }
   const { event } = calendar;
-  const gone = { ...calendar, event: undefined, startedAt: undefined, missedAt: undefined };
+  const gone = {
+    ...calendar,
+    event: undefined,
+    startedAt: undefined,
+    missedAt: undefined,
+    next: undefined,
+  };
   const over = nowMs >= event.until;
   if (startedAt === undefined) {
     return { calendar: over ? gone : calendar, runs: false, endedAt: undefined };
   }
   if (verdict.homeReported && (!over || end === "arrival")) {
-    if (!arrivalOnlyStops(event, now)) {
+    if (!arrivalOnlyStops(event, nowMs, now.timeZoneId)) {
       return { calendar: { ...gone, arrivedAt: nowMs }, runs: false, endedAt: nowMs };
     }
     const waiting = over ? gone : { ...calendar, startedAt: undefined };
@@ -651,7 +648,8 @@ export function houseStep(
  *   the house is suspended (reason `keep_home`, or a forced `home`); with `arrival` it is open, as
  *   its end is not known, until the house step drops it;
  * - an event of the calendar from the start of its Vacation, with the same end and suspended as well;
- *   none before that, as the house may not be empty (H11);
+ *   none before that, as the house may not be empty (H11). It lasts to the end of the event that
+ *   takes its place, so that the valves have no gap between the two (H12);
  * - an open span from `since` while the mode is `vacation` and the reason is not `planned`.
  *
  * During a pause a span of the mode it interrupted starts at the end of the pause: the valves then
@@ -677,7 +675,7 @@ export function vacationSpans(
     }
   }
   if (calendar?.event !== undefined && calendar.startedAt !== undefined && !suspended) {
-    const { until } = calendar.event;
+    const { until } = calendar.next ?? calendar.event;
     const from = Math.max(calendar.startedAt, pausedUntil ?? calendar.startedAt);
     if (end === "arrival") spans.push({ from, until: undefined });
     else if (from < until && nowMs < until + SCHEDULE_SKEW_MS) spans.push({ from, until });

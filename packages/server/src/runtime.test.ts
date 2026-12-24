@@ -4989,6 +4989,7 @@ describe("runtime", () => {
           event,
           startedAt: undefined,
           missedAt: undefined,
+          next: undefined,
           arrivedAt: undefined,
           dismissed: [],
         };

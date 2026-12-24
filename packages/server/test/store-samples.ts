@@ -289,6 +289,7 @@ export function sampleThermostats(): ThermostatState {
         event: { title: "Vacation", from: 1_700_000_000_000, until: 1_700_259_200_000 },
         startedAt: 1_700_000_500_000,
         missedAt: 1_700_000_600_000,
+        next: { title: "Vacation Yulia", from: 1_700_172_800_000, until: 1_700_432_000_000 },
         arrivedAt: 1_699_000_000_000,
         dismissed: [{ title: "Vacation Igor", from: 1_700_086_400_000, until: 1_700_172_800_000 }],
       },

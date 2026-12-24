@@ -9,13 +9,17 @@ export const CALENDAR_AHEAD_MS = 14 * 24 * 60 * 60 * 1000;
 /** How far apart two readings that lack the event taken are before it is dropped (H15). */
 export const CALENDAR_MISS_MS = 10 * 60 * 1000;
 
+/** How long the first day of an event is at least, for one that begins late in the evening (H11a). */
+const FIRST_DAY_MS = 12 * 60 * 60 * 1000;
+
 /** An event of the calendar, `from` inclusive, `until` exclusive. */
 export type CalendarEvent = Readonly<{ title: string; from: number; until: number }>;
 
 /**
  * What the link read of the calendar `ref`: its events (running, or to come) as of `readAt`,
  * undefined while none were read. `state`: the entity's (`unknown` while the Home Assistant link is
- * down, `missing` when Home Assistant does not have it).
+ * down, `missing` when Home Assistant does not have it). `readAt` is undefined again from when the
+ * entity stops showing a value until the next reading, so that no old one counts as new (H15).
  */
 export type CalendarReading = Readonly<{
   ref: string;
@@ -27,7 +31,8 @@ export type CalendarReading = Readonly<{
 /**
  * What is saved of the calendar `ref` (in `HouseState.calendar`). `event`: the one taken, whose
  * title contains `match`. `startedAt`: when its Vacation began (H11). `missedAt`: the first reading
- * that lacks it (H15). `arrivedAt`: the last arrival that ended a calendar Vacation for good (H14).
+ * that lacks it (H15). `next`: the event that takes its place at its end, as both are one Vacation
+ * (H12). `arrivedAt`: the last arrival that ended a calendar Vacation for good (H14).
  * `dismissed`: the events ignored by a person or replaced by a range by hand, until they are over.
  */
 export type CalendarMemo = Readonly<{
@@ -36,9 +41,23 @@ export type CalendarMemo = Readonly<{
   event: CalendarEvent | undefined;
   startedAt: number | undefined;
   missedAt: number | undefined;
+  next: CalendarEvent | undefined;
   arrivedAt: number | undefined;
   dismissed: readonly CalendarEvent[];
 }>;
+
+/**
+ * H11a: whether an arrival at `atMs` only stops the event's Vacation, so that it waits for an empty
+ * house again: on the event's first day in the house's zone and in its first 12 hours, or before it
+ * once the event was moved. Later an arrival ends it for good, and no event that had begun by then
+ * is taken any more (H14). With `false` here that holds for an arrival on any day.
+ */
+export function arrivalOnlyStops(event: CalendarEvent, atMs: number, timeZone: string): boolean {
+  const dateOf = (ms: number): Temporal.PlainDate =>
+    Temporal.Instant.fromEpochMilliseconds(ms).toZonedDateTimeISO(timeZone).toPlainDate();
+  if (atMs < event.from + FIRST_DAY_MS) return true;
+  return Temporal.PlainDate.compare(dateOf(atMs), dateOf(event.from)) <= 0;
+}
 
 /** A title that contains the text to look for, ignoring case (H12). */
 function matches(title: string, match: string): boolean {
@@ -69,6 +88,11 @@ function firstOf(events: readonly CalendarEvent[]): CalendarEvent | undefined {
   return best;
 }
 
+/** Whether `other` has begun by the end of `event` and goes on past it: both are one Vacation (H12). */
+function goesOn(event: CalendarEvent, other: CalendarEvent): boolean {
+  return other.from <= event.until && other.until > event.until;
+}
+
 /** `event` with the end that `events` give it now; itself when that is the same, or not known. */
 function followed(event: CalendarEvent, events: readonly CalendarEvent[]): CalendarEvent {
   const now = firstOf(events.filter((other) => isSame(other, event)));
@@ -82,6 +106,7 @@ function sameMemo(a: CalendarMemo, b: CalendarMemo): boolean {
     a.event === b.event &&
     a.startedAt === b.startedAt &&
     a.missedAt === b.missedAt &&
+    a.next === b.next &&
     a.arrivedAt === b.arrivedAt &&
     a.dismissed.length === b.dismissed.length &&
     a.dismissed.every((event, i) => event === b.dismissed[i])
@@ -118,17 +143,44 @@ function readStep(
 }
 
 /**
+ * The event that takes the place of `event` at its end (H12), of `candidates` the one that starts
+ * first; undefined for none. The `saved` one stays while no reading shows better: `events` are those
+ * of the reading, empty without one. A reading that shows neither `event` nor what became of the
+ * saved one may be a calendar that is only starting.
+ */
+function nextStep(
+  event: CalendarEvent,
+  saved: CalendarEvent | undefined,
+  events: readonly CalendarEvent[],
+  candidates: readonly CalendarEvent[],
+): CalendarEvent | undefined {
+  const found = firstOf(candidates.filter((other) => goesOn(event, other)));
+  if (saved === undefined) return found;
+  if (found !== undefined) {
+    return isSame(found, saved) && found.until === saved.until ? saved : found;
+  }
+  const changed = (other: CalendarEvent): boolean =>
+    other.title === saved.title && overlap(other, saved);
+  const shown = events.some((other) => isSame(other, event) || changed(other));
+  return shown || !goesOn(event, saved) ? undefined : saved;
+}
+
+/**
  * Which event of the calendar is taken (H12 to H15), over the memo saved and what the link read.
  * `planned` is the range by hand. Undefined with no calendar set; `memo` itself when nothing changes.
  *
  * - Only an available calendar's reading counts, and only one of the calendar set. Another calendar
  *   starts anew, but for the last arrival.
- * - An event that overlaps the range by hand is dismissed for good (H13). A dismissed one follows
- *   its end in the calendar, and is forgotten once a reading `CALENDAR_MISS_MS` or more after its end
- *   does not show it longer: the calendar may tell of a new end late.
- * - No event is taken that had begun when an arrival ended a Vacation for good (H14).
+ * - An event that overlaps the range by hand is dismissed for good, however far ahead it is, as soon
+ *   as a reading shows it (H13). A dismissed one follows its end in the calendar, and is forgotten
+ *   once a reading `CALENDAR_MISS_MS` or more after its end does not show it longer: the calendar may
+ *   tell of a new end late.
+ * - No event is taken that had begun when an arrival ended a Vacation for good, but for one on its
+ *   first day then (H14, `arrivalOnlyStops`).
  * - Until its Vacation begins, the event taken gives way to one that starts earlier. While it runs,
- *   only its own changes count, and past its end no reading does (H15).
+ *   only its own changes count, and past its end no reading does (H15). At its end the `next` one
+ *   takes its place, if another has begun by then, and the Vacation goes on (H12).
+ * - A reading that lacks the event is forgotten once the calendar shows no value (H15).
  *
  * `startedAt` is left as it is, also without the event it belongs to: the house step ends that
  * Vacation, and the next step takes another event.
@@ -138,14 +190,16 @@ export function calendarStep(
   reading: CalendarReading | undefined,
   settings: VacationSettings,
   planned: PlannedVacation | undefined,
-  nowMs: number,
+  now: Temporal.ZonedDateTime,
 ): CalendarMemo | undefined {
+  const nowMs = now.epochMilliseconds;
   const { calendar: ref, calendarMatch: match } = settings;
   if (ref === undefined) return undefined;
   const saved = memo?.ref === ref ? memo : undefined;
   const startedAt = memo?.startedAt;
   const arrivedAt = memo?.arrivedAt;
-  const readAt = reading?.ref === ref && reading.state === "available" ? reading.readAt : undefined;
+  const shows = reading?.ref === ref && reading.state === "available";
+  const readAt = shows ? reading.readAt : undefined;
   const events =
     readAt === undefined
       ? []
@@ -154,44 +208,74 @@ export function calendarStep(
         );
   const matching = events.filter(({ title }) => matches(title, match));
 
-  const taken =
-    saved?.event !== undefined && matches(saved.event.title, match) ? saved.event : undefined;
+  const matched = (event: CalendarEvent | undefined): CalendarEvent | undefined =>
+    event !== undefined && matches(event.title, match) ? event : undefined;
+  const taken = matched(saved?.event);
+  const savedNext = matched(saved?.next);
   const kept = (saved?.dismissed ?? [])
     .map((event) => followed(event, events))
     .filter(
       ({ until }) => readAt === undefined || Math.min(readAt, nowMs) < until + CALENDAR_MISS_MS,
     );
   const isKept = (event: CalendarEvent): boolean => kept.some((other) => isSame(other, event));
-  const current = matching.filter(
-    (event) => event.until > nowMs && event.from <= nowMs + CALENDAR_AHEAD_MS && !isKept(event),
+  const current = matching.filter((event) => event.until > nowMs && !isKept(event));
+  // Those saved count as well, as the calendar may not be readable now.
+  const unread = [taken, savedNext].filter(
+    (event): event is CalendarEvent =>
+      event !== undefined && !current.some((other) => isSame(other, event)),
   );
   const replaced =
-    planned === undefined
-      ? []
-      : [
-          ...(taken === undefined || current.some((event) => isSame(event, taken)) ? [] : [taken]),
-          ...current,
-        ].filter((event) => overlap(event, planned));
+    planned === undefined ? [] : [...unread, ...current].filter((event) => overlap(event, planned));
   const dismissed = replaced.length === 0 ? kept : [...kept, ...replaced];
   const isDismissed = (event: CalendarEvent): boolean =>
     dismissed.some((other) => isSame(other, event));
-  const open = current.filter((event) => !isDismissed(event));
-  const candidates = open.filter(({ from }) => arrivedAt === undefined || from > arrivedAt);
+  const open = current.filter(
+    (event) => event.from <= nowMs + CALENDAR_AHEAD_MS && !isDismissed(event),
+  );
+  const candidates = open.filter(
+    (event) =>
+      arrivedAt === undefined ||
+      event.from > arrivedAt ||
+      arrivalOnlyStops(event, arrivedAt, now.timeZoneId),
+  );
+  /** What takes the place of `event` at its end, after this reading. */
+  const after = (event: CalendarEvent): CalendarEvent | undefined => {
+    const still = savedNext !== undefined && savedNext.until > nowMs && !isDismissed(savedNext);
+    return nextStep(event, still ? savedNext : undefined, matching, candidates);
+  };
 
   let event = taken === undefined || isDismissed(taken) ? undefined : taken;
-  let missedAt = event === undefined ? undefined : saved?.missedAt;
+  let missedAt = event === undefined || !shows ? undefined : saved?.missedAt;
   const runs = startedAt !== undefined;
   if (event !== undefined && readAt !== undefined && !(runs && event.until <= nowMs)) {
     const changed = runs ? open : candidates;
     ({ event, missedAt } = readStep(event, missedAt, matching, changed, readAt, nowMs));
+  }
+  if (runs && event !== undefined && event.until <= nowMs) {
+    const follower = after(event);
+    if (follower !== undefined) {
+      ({ event, missedAt } =
+        readAt === undefined
+          ? { event: follower, missedAt: undefined }
+          : readStep(follower, undefined, matching, open, readAt, nowMs));
+    }
   }
   if (!runs) {
     const first = firstOf(event === undefined ? candidates : [event, ...candidates]);
     if (first !== event) missedAt = undefined;
     event = first;
   }
-  const next: CalendarMemo = { ref, match, event, startedAt, missedAt, arrivedAt, dismissed };
-  return memo !== undefined && sameMemo(memo, next) ? memo : next;
+  const stepped: CalendarMemo = {
+    ref,
+    match,
+    event,
+    startedAt,
+    missedAt,
+    next: event === undefined ? undefined : after(event),
+    arrivedAt,
+    dismissed,
+  };
+  return memo !== undefined && sameMemo(memo, stepped) ? memo : stepped;
 }
 
 /**

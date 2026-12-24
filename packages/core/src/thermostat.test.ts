@@ -1440,6 +1440,7 @@ describe("thermostat", () => {
             event: RUNNING,
             startedAt: RUNNING.from,
             missedAt,
+            next: { ...RUNNING, title: "Vacation Yulia", until: RUNNING.until + DAY },
             dismissed: [{ ...RUNNING, title: "Vacation Igor" }],
           });
           const house = savedHouse(ignoreEventCommand(worldOf(onVacation({ calendar, paused }))));
@@ -2534,6 +2535,7 @@ describe("thermostat", () => {
         event: { ...event, from: NOW_MS - MINUTE_MS },
         startedAt: NOW_MS - 3 * MINUTE_MS,
         missedAt: NOW_MS - 2 * MINUTE_MS,
+        next: { ...event, title: "Vacation Yulia" },
         arrivedAt: NOW_MS - MINUTE_MS,
         dismissed,
       };
@@ -2544,6 +2546,7 @@ describe("thermostat", () => {
           event: full.event,
           started_at: full.startedAt,
           missed_at: full.missedAt,
+          next: full.next,
           arrived_at: full.arrivedAt,
           dismissed,
         });
@@ -2567,6 +2570,7 @@ describe("thermostat", () => {
           { ...base, event: over },
           { ...base, event: { ...event, from: -1 } },
           { ...base, event: { ...event, title: 5 } },
+          { ...base, next: over },
           { ...base, dismissed: [over] },
           { ...base, dismissed: event },
           { match: "Vacation" },

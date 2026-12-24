@@ -547,6 +547,7 @@ export function ignoreEventCommand(world: World): readonly Effect[] {
     event: undefined,
     startedAt: undefined,
     missedAt: undefined,
+    next: undefined,
     dismissed: [...house.calendar.dismissed, event],
   };
   const ended =
@@ -951,7 +952,7 @@ function eventToRaw(event: CalendarEvent): Record<string, unknown> {
 
 function calendarToRaw(calendar: CalendarMemo | undefined): Record<string, unknown> | undefined {
   if (calendar === undefined) return undefined;
-  const { event, dismissed } = calendar;
+  const { event, next, dismissed } = calendar;
   return instantsRaw(
     {
       ref: calendar.ref,
@@ -959,6 +960,7 @@ function calendarToRaw(calendar: CalendarMemo | undefined): Record<string, unkno
       ...optional("event", event === undefined ? undefined : eventToRaw(event)),
       ...optional("started_at", calendar.startedAt),
       ...optional("missed_at", calendar.missedAt),
+      ...optional("next", next === undefined ? undefined : eventToRaw(next)),
       ...optional("arrived_at", calendar.arrivedAt),
       ...optional("dismissed", dismissed.length === 0 ? undefined : dismissed.map(eventToRaw)),
     },
@@ -1320,7 +1322,7 @@ function calendarFromRaw(value: unknown): CalendarMemo {
   const obj = objectOf(
     value,
     ["ref", "match"],
-    ["event", "started_at", "missed_at", "arrived_at", "dismissed"],
+    ["event", "started_at", "missed_at", "next", "arrived_at", "dismissed"],
   );
   return {
     ref: text(obj.ref),
@@ -1328,6 +1330,7 @@ function calendarFromRaw(value: unknown): CalendarMemo {
     event: maybe(obj.event, eventFromRaw),
     startedAt: maybe(obj.started_at, instant),
     missedAt: maybe(obj.missed_at, instant),
+    next: maybe(obj.next, eventFromRaw),
     arrivedAt: maybe(obj.arrived_at, instant),
     dismissed: eventsFromRaw(obj.dismissed),
   };

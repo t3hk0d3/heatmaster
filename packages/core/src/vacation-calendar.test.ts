@@ -15,6 +15,10 @@ const NOW_MS = Date.UTC(2026, 11, 1, 9);
 
 const SETTINGS: VacationSettings = { ...DEFAULT_HOUSE_MODES.vacation, calendar: REF };
 
+function inUtc(at: number): Temporal.ZonedDateTime {
+  return Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO("UTC");
+}
+
 /** An event from `fromDay` to `untilDay` days from now. */
 function event(fromDay: number, untilDay: number, title = "Vacation"): CalendarEvent {
   return { title, from: NOW_MS + fromDay * DAY_MS, until: NOW_MS + untilDay * DAY_MS };
@@ -39,7 +43,13 @@ function step(
 ): CalendarMemo | undefined {
   const readAt = reading?.readAt ?? NOW_MS;
   const nowMs = options.minutes === undefined ? readAt : NOW_MS + options.minutes * MINUTE_MS;
-  return calendarStep(memo, reading, { ...SETTINGS, ...options.settings }, options.planned, nowMs);
+  return calendarStep(
+    memo,
+    reading,
+    { ...SETTINGS, ...options.settings },
+    options.planned,
+    inUtc(nowMs),
+  );
 }
 
 /** `E` taken; with `ran` its Vacation began an hour ago. */
@@ -92,7 +102,7 @@ describe("vacation-calendar", () => {
         expect(step(undefined, read([first, longer]))?.event).toEqual(longer);
       });
       it("takes one that starts earlier in place of one whose Vacation has not begun", () => {
-        expect(step(taken(event(3, 9)), read([event(3, 9), first]))).toEqual(taken(first));
+        expect(step(taken(event(3, 9)), read([event(3, 9), first]))?.event).toEqual(first);
       });
       it("counts no missed reading against the one it takes instead", () => {
         const memo = taken(event(3, 9), { missedAt: NOW_MS });
@@ -138,7 +148,7 @@ describe("vacation-calendar", () => {
           reading,
           SETTINGS,
           undefined,
-          back,
+          inUtc(back),
         );
         expect(atBack).toEqual(memo);
         expect(step(atBack, reading)).toEqual(missed);
@@ -165,12 +175,12 @@ describe("vacation-calendar", () => {
     });
 
     describe("With an unavailable, missing or unknown calendar", () => {
+      const memo = taken(event(-1, 5), {
+        ...RAN,
+        next: event(3, 8, "Vacation Yulia"),
+        dismissed: [event(-3, -2)],
+      });
       it("keeps the memo as it is", () => {
-        const memo = taken(event(-1, 5), {
-          ...RAN,
-          missedAt: NOW_MS - DAY_MS,
-          dismissed: [event(-3, -2)],
-        });
         for (const state of ["unavailable", "missing", "unknown"] as const) {
           for (const readAt of [undefined, NOW_MS]) {
             expect(step(memo, makeCalendarReading({ state, readAt }))).toBe(memo);
@@ -178,6 +188,15 @@ describe("vacation-calendar", () => {
         }
         expect(step(memo, undefined)).toBe(memo);
         expect(step(memo, makeCalendarReading({ readAt: undefined }))).toBe(memo);
+      });
+      it("forgets the reading that lacked the event", () => {
+        const missed = { ...memo, missedAt: NOW_MS - DAY_MS };
+        for (const state of ["unavailable", "missing", "unknown"] as const) {
+          expect(step(missed, makeCalendarReading({ state, readAt: undefined }))).toEqual(memo);
+        }
+        expect(step(missed, undefined)).toEqual(memo);
+        // It shows a value again, and was not read yet.
+        expect(step(missed, makeCalendarReading({ readAt: undefined }))).toBe(missed);
       });
     });
 
@@ -285,7 +304,7 @@ describe("vacation-calendar", () => {
       it("does not take an event with another title for it, nor one that does not overlap it", () => {
         const memo = taken(event(-1, 5), RAN);
         for (const other of [event(0, 6, "Vacation Yulia"), event(5, 8)]) {
-          expect(step(memo, read([other]))).toEqual({ ...memo, missedAt: NOW_MS });
+          expect(step(memo, read([other]))).toEqual({ ...memo, next: other, missedAt: NOW_MS });
         }
       });
       it("does not take a dismissed event with its title for it", () => {
@@ -318,6 +337,94 @@ describe("vacation-calendar", () => {
         expect(step(undefined, read(events), { planned })).toEqual(
           taken(event(9, 10), { dismissed: [event(1, 5), event(4, 6, "Vacation Yulia")] }),
         );
+      });
+    });
+
+    describe("With a range by hand that overlaps an event more than 14 days ahead", () => {
+      it("dismisses it as soon as a reading shows it, so it is not taken once the range is over", () => {
+        // From 25 December to 20 January, and the family back on the 27th.
+        const day = (month: number, date: number): number => Date.UTC(2026, month, date);
+        const planned = { from: day(11, 25), until: day(11, 51) };
+        const later = { title: "Vacation", from: day(11, 43), until: day(11, 51) };
+        const readOn = (at: number): CalendarReading =>
+          makeCalendarReading({ readAt: at, events: [later] });
+        const onDay = (memo: CalendarMemo | undefined, at: number, range?: PlannedVacation) =>
+          calendarStep(memo, readOn(at), SETTINGS, range, inUtc(at));
+        const saved = onDay(undefined, day(11, 25), planned);
+        expect(saved).toEqual(makeCalendarMemo({ dismissed: [later] }));
+        expect(onDay(saved, day(11, 27))).toBe(saved);
+        expect(onDay(saved, day(11, 44))).toBe(saved);
+      });
+    });
+
+    describe("With another event that has begun by the end of the one taken", () => {
+      const A = event(-3, 2);
+      const B = event(-1, 6, "Vacation Yulia");
+      const both = taken(A, { ...RAN, next: B });
+      const atEnd = { minutes: 2 * 24 * 60 };
+      it("keeps it as the next one, of several the one that starts first", () => {
+        const c = event(1, 9, "Vacation C");
+        expect(step(taken(A, RAN), read([c, B, A]))).toEqual(both);
+        expect(step(taken(A, RAN), read([A, event(2, 6)]))?.next).toEqual(event(2, 6));
+      });
+      it("has no next one that begins later, ends before it, or was there at the last arrival", () => {
+        const others = [event(3, 6), event(-2, 1, "Vacation C"), event(-2, 2, "Vacation D")];
+        const alone = taken(A, RAN);
+        expect(step(alone, read([A, ...others]))).toBe(alone);
+        const arrivedAt = NOW_MS - 2 * DAY_MS;
+        const memo = taken(event(-1, 2), { ...RAN, arrivedAt });
+        expect(step(memo, read([event(-1, 2), event(-9, 9, "Vacation E")]))).toBe(memo);
+      });
+      it("takes its place at that end, also when the calendar cannot be read", () => {
+        expect(step(both, undefined, atEnd)).toEqual(taken(B, RAN));
+        expect(step(both, read([B], atEnd.minutes))).toEqual(taken(B, RAN));
+      });
+      it("counts the first reading that lacks it there as one missed", () => {
+        expect(step(both, read([], atEnd.minutes))).toEqual(
+          taken(B, { ...RAN, missedAt: NOW_MS + 2 * DAY_MS }),
+        );
+      });
+      it("counts no reading from before its turn against it", () => {
+        const missed = { ...both, missedAt: NOW_MS + 2 * DAY_MS - 30 * MINUTE_MS };
+        expect(step(missed, makeCalendarReading({ readAt: undefined }), atEnd)).toEqual(
+          taken(B, RAN),
+        );
+        expect(step(missed, read([], atEnd.minutes))).toEqual(
+          taken(B, { ...RAN, missedAt: NOW_MS + 2 * DAY_MS }),
+        );
+      });
+      it("keeps the next one through a reading that lacks both, not through one that lacks only it", () => {
+        expect(step(both, read([]))).toEqual({ ...both, missedAt: NOW_MS });
+        expect(step(both, read([A]))).toEqual(taken(A, RAN));
+      });
+      it("follows the next one's end, and drops it once it was moved past that end or a range by hand overlaps it", () => {
+        const longer = event(-1, 9, "Vacation Yulia");
+        expect(step(both, read([A, longer]))?.next).toEqual(longer);
+        const moved = event(3, 9, "Vacation Yulia");
+        expect(step(both, read([moved], atEnd.minutes))?.event).toEqual(A);
+        const planned = { from: B.until - DAY_MS, until: B.until + DAY_MS };
+        expect(step(both, undefined, { planned })).toEqual(taken(A, { ...RAN, dismissed: [B] }));
+      });
+      it("does not take its place once it is over too, or its title does not match any more", () => {
+        expect(step(both, undefined, { minutes: 6 * 24 * 60 })?.event).toEqual(A);
+        const igor = taken(event(-3, 2, "Vacation Igor"), { ...RAN, next: B });
+        const settings = { calendarMatch: "igor" };
+        expect(step(igor, undefined, { settings })?.next).toBeUndefined();
+      });
+      it("does not take its place while its Vacation has not begun", () => {
+        const waiting = taken(A, { next: B });
+        expect(step(waiting, undefined, atEnd)?.event).toEqual(A);
+      });
+    });
+
+    describe("With an arrival that ended one event for good, and another on its first day then", () => {
+      it("takes the other one, not one whose first day was over", () => {
+        const memo = makeCalendarMemo({ arrivedAt: NOW_MS });
+        const morning = { ...event(0, 4), from: NOW_MS - 2 * HOUR_MS };
+        const evening = { ...event(0, 4), from: NOW_MS - 13 * HOUR_MS };
+        expect(step(memo, read([morning], 60))?.event).toEqual(morning);
+        expect(step(memo, read([morning], 3 * 24 * 60))?.event).toEqual(morning);
+        expect(step(memo, read([evening], 60))).toBe(memo);
       });
     });
 

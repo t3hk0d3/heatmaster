@@ -25,6 +25,7 @@ import {
 import { windowTargetCelsius } from "../model.ts";
 import type { HouseModeSetting, WindowTarget } from "../model.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, resolveRooms } from "../house.ts";
+import { calendarStep } from "../vacation-calendar.ts";
 import { MAX_CONTACTS, MAX_PRESENCE_REFS, MAX_SEASON_STARTS } from "./read.ts";
 
 function resolveRoomsOf(config: Config): readonly Room[] {
@@ -3022,9 +3023,31 @@ describe("house-mode settings in the config", () => {
         );
       });
     });
-    describe("With an empty text, 65 characters or a control character", () => {
+    describe("With spaces around the text to look for", () => {
+      it("reads it without them, so it matches an event with that title", () => {
+        const [{ calendarMatch }] = vacationOf({ calendar_match: "  Trip " });
+        expect(calendarMatch).toBe("Trip");
+        const now = Temporal.ZonedDateTime.from("2026-12-24T12:00[UTC]");
+        const from = now.epochMilliseconds;
+        const event = { title: "Trip", from, until: from + 60 * 60 * 1000 };
+        const ref = "ha:calendar.family";
+        const reading = { ref, state: "available", readAt: from, events: [event] } as const;
+        const settings = { ...DEFAULT_HOUSE_MODES.vacation, calendar: ref, calendarMatch };
+        expect(calendarStep(undefined, reading, settings, undefined, now)?.event).toEqual(event);
+      });
+      it("configToRaw writes it without them, and it reads back the same", () => {
+        const [read, written] = vacationOf({ calendar_match: "  Trip " });
+        expect(written?.calendar_match).toBe("Trip");
+        expect(vacationOf(written)[0]).toEqual(read);
+      });
+      it("counts 64 characters without them", () => {
+        const [read] = vacationOf({ calendar_match: ` ${"x".repeat(64)} ` });
+        expect(read.calendarMatch).toBe("x".repeat(64));
+      });
+    });
+    describe("With an empty text, only spaces, 65 characters or a control character", () => {
       it("reports name_invalid", () => {
-        for (const text of ["", "x".repeat(65), "a\nb"]) {
+        for (const text of ["", " ", "   ", "x".repeat(65), "a\nb"]) {
           expectIssue(
             withVacation({ calendar_match: text }),
             "name_invalid",
