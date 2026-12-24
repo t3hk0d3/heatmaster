@@ -58,6 +58,7 @@ describe("outdoor", () => {
         const reading = makeOutdoorReading({ samples: [sample(6.5, 30)] });
         expect(aggregateOutdoor(reading, "average", DAY_MS, NOW)).toEqual({
           celsius: 6.5,
+          lowest: 6.5,
           samples: 1,
         });
       });
@@ -89,6 +90,7 @@ describe("outdoor", () => {
       it("returns undefined", () => {
         expect(aggregateOutdoor(makeOutdoorReading(), "average", DAY_MS, NOW)).toEqual({
           celsius: undefined,
+          lowest: undefined,
           samples: 0,
         });
       });
@@ -97,7 +99,24 @@ describe("outdoor", () => {
     describe("With one sample at now", () => {
       it("returns its value", () => {
         const reading = makeOutdoorReading({ samples: [sample(4.2, 0)] });
-        expect(aggregateOutdoor(reading, "average", DAY_MS, NOW).celsius).toBe(4.2);
+        expect(aggregateOutdoor(reading, "average", DAY_MS, NOW)).toEqual({
+          celsius: 4.2,
+          lowest: 4.2,
+          samples: 1,
+        });
+      });
+    });
+
+    describe("With a colder sample before the window and one after the source went out", () => {
+      it("gives the lowest value in the window, whatever the method", () => {
+        const reading = makeOutdoorReading({
+          samples: [sample(-9, 40), sample(8, 25), sample(5, 12), sample(14, 6), sample(-3, 1)],
+          state: "unavailable",
+          since: NOW - 2 * HOUR_MS,
+        });
+        for (const method of ["average", "min"] as const) {
+          expect(aggregateOutdoor(reading, method, DAY_MS, NOW).lowest).toBe(5);
+        }
       });
     });
 

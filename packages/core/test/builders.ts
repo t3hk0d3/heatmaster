@@ -1523,6 +1523,7 @@ export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVer
     reporting: 2,
     latestChangeAt: undefined,
     trackers: [],
+    keepHome: [],
     entered: false,
     lastLeftAt: undefined,
     homeReported: occupied && reason === "trackers",

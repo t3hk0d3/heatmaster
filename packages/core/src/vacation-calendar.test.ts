@@ -362,10 +362,21 @@ describe("vacation-calendar", () => {
       const B = event(-1, 6, "Vacation Yulia");
       const both = taken(A, { ...RAN, next: B });
       const atEnd = { minutes: 2 * 24 * 60 };
-      it("keeps it as the next one, of several the one that starts first", () => {
+      it("keeps it as the next one, of several the one that ends last", () => {
         const c = event(1, 9, "Vacation C");
-        expect(step(taken(A, RAN), read([c, B, A]))).toEqual(both);
+        expect(step(taken(A, RAN), read([A, B]))).toEqual(both);
+        expect(step(taken(A, RAN), read([c, B, A]))?.next).toEqual(c);
+        expect(step(both, read([A, B, c]))?.next).toEqual(c);
         expect(step(taken(A, RAN), read([A, event(2, 6)]))?.next).toEqual(event(2, 6));
+      });
+      it("of two that end together keeps the one that starts first", () => {
+        const c = event(1, 6, "Vacation C");
+        for (const events of [
+          [A, B, c],
+          [c, B, A],
+        ]) {
+          expect(step(taken(A, RAN), read(events))?.next).toEqual(B);
+        }
       });
       it("has no next one that begins later, ends before it, or was there at the last arrival", () => {
         const others = [event(3, 6), event(-2, 1, "Vacation C"), event(-2, 2, "Vacation D")];

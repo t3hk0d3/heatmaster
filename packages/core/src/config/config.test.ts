@@ -6,6 +6,7 @@ import {
   EMPTY_CONFIG,
   configToRaw,
   effectivePresets,
+  seasonsAndModesToRaw,
   sensorId,
   validateConfig,
 } from "../index.ts";
@@ -2807,6 +2808,17 @@ describe("house-mode settings in the config", () => {
       it("writes no house_modes on it", () => {
         const raw = configToRaw(validateConfig(validRaw()));
         expect(raw.schedules?.map((schedule) => "house_modes" in schedule)).toEqual([false, false]);
+      });
+    });
+
+    describe("With the parts for the seasons and modes alone", () => {
+      fcTest.prop([arbConfig])("writes them as in the whole document", (config) => {
+        const { settings } = configToRaw(config);
+        expect(seasonsAndModesToRaw(config.settings)).toStrictEqual({
+          seasons: settings?.seasons,
+          season_off: settings?.season_off,
+          house_modes: settings?.house_modes,
+        });
       });
     });
 

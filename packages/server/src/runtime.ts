@@ -29,6 +29,7 @@ import {
   findProfile,
   forgetValve as coreForgetValve,
   houseModeCommand as coreHouseModeCommand,
+  ignoreEventCommand as coreIgnoreEventCommand,
   importDue,
   importSensors,
   isThermostatWrite,
@@ -52,6 +53,7 @@ import {
   roomLimits,
   sameMembership,
   seasonCommand as coreSeasonCommand,
+  seasonsAndModesToRaw,
   sensorId,
   scheduleToRaw,
   storedToRaw,
@@ -113,6 +115,7 @@ import type {
   PlannedVacation,
   Presets,
   Problem,
+  RawSeasonsAndModes,
   Room,
   RoomChoice,
   RoomHouseModes,
@@ -343,6 +346,13 @@ export type Snapshot = Readonly<{
   defaultScheduleId: string | undefined;
   /** The house's presets; undefined while the config is unreadable. */
   presets: Presets | undefined;
+  /** The settings of the seasons and the house modes; undefined while the config is unreadable. */
+  seasonsAndModes: RawSeasonsAndModes | undefined;
+  /**
+   * Home Assistant's names of the entities and zones that `seasonsAndModes` names, by ref; one it
+   * does not name is left out.
+   */
+  settingNames: Readonly<Record<string, string>>;
   /** The house's season as the last tick found it; undefined before it or with no config. */
   season: SeasonStatus | undefined;
   /**
@@ -405,6 +415,11 @@ export type HeatmasterRuntime = Readonly<{
    * leaves the range as it was (R20).
    */
   vacationCommand(range: PlannedVacation | undefined): Promise<void>;
+  /**
+   * Dismisses the event taken from the calendar (`ignoreEventCommand`), and saves it; then a tick.
+   * With none taken it changes nothing. A failed save rejects and leaves the event as it was (R20).
+   */
+  ignoreEventCommand(): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
   /** Saves the house's child-lock policy (`withHouseChildLock`); then a tick. */
@@ -416,6 +431,11 @@ export type HeatmasterRuntime = Readonly<{
   entities(filter: HaEntityFilter): readonly EntityView[];
   /** Home Assistant's areas, sorted by name. Throws `ha_link_missing` as `entities` does. */
   areas(): readonly AreaView[];
+  /**
+   * Home Assistant's services for a phone push, as `notify.<name>`, sorted. Throws
+   * `ha_link_missing` as `entities` does.
+   */
+  notifyServices(): readonly string[];
   /**
    * Puts the device of an unassigned valve in the room's area (a Home Assistant registry write);
    * the valve joins through the registry event as usual. Refuses with `ha_link_missing`, then
@@ -759,6 +779,19 @@ function entityOf(ref: string): string | undefined {
 /** The entity ids of the `ha:` refs, in order. */
 function entitiesOf(refs: readonly string[]): string[] {
   return refs.map(entityOf).filter((entity) => entity !== undefined);
+}
+
+/** The refs of the entities and zones that the seasons and the house modes name. */
+function settingRefs({ seasons, houseModes }: Config["settings"]): readonly string[] {
+  const { presence, vacation } = houseModes;
+  return [
+    seasons.outdoor.source,
+    ...presence.trackers,
+    ...presence.homeZones,
+    ...presence.nearZones,
+    ...presence.keepHome,
+    vacation.calendar,
+  ].filter((ref) => ref !== undefined);
 }
 
 // ---- diagnostics redaction (H17) -----------------------------------------------------------------
@@ -2427,6 +2460,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       const name = ha?.entityName(entity);
       if (name !== undefined) entityNames[entity] = name;
     }
+    const settings = readable?.config.settings;
+    const settingNames: Record<string, string> = {};
+    for (const ref of settings === undefined ? [] : settingRefs(settings)) {
+      const entity = entityOf(ref);
+      const name = entity === undefined ? undefined : ha?.entityName(entity);
+      if (name !== undefined) settingNames[ref] = name;
+    }
 
     return {
       revision: readable?.revision ?? 0,
@@ -2461,9 +2501,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       })),
       defaultScheduleId: config.defaultScheduleId,
       presets: readable?.config.presets,
+      seasonsAndModes: settings && seasonsAndModesToRaw(settings),
+      settingNames,
       season: lastTick?.season,
       houseMode: lastTick?.house,
-      childLock: readable?.config.settings.childLock,
+      childLock: settings?.childLock,
       heat: lastTick?.heat,
     };
   }
@@ -2577,6 +2619,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ...(presence?.keepHome ?? []),
       ...(snapshot.houseMode?.verdict.home ?? []),
       ...(snapshot.houseMode?.verdict.trackers ?? []).map((tracker) => tracker.ref),
+      ...(snapshot.houseMode?.verdict.keepHome ?? []).map((entity) => entity.ref),
       ...(stored?.config.settings.notifications.push ?? []),
       ...(vacation?.calendar === undefined ? [] : [vacation.calendar]),
       ...snapshot.problems
@@ -2885,6 +2928,14 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       });
     },
 
+    ignoreEventCommand() {
+      if (!started || stopping) return Promise.reject(notStarted());
+      return withLock(async () => {
+        requireStarted();
+        await carryOut(coreIgnoreEventCommand(buildWorld(clock.nowMs())), false);
+      });
+    },
+
     roomChoice(roomId, choice) {
       return configChoice((current) => withRoomChoice(current, roomId, choice, clock.nowMs()));
     },
@@ -2912,6 +2963,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
     areas() {
       return requireHaUp().areas();
+    },
+
+    notifyServices() {
+      return [...(requireHaUp().notifyServices() ?? [])].sort();
     },
 
     async addValve(roomId, valveId) {

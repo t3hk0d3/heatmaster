@@ -27,14 +27,17 @@ import type {
   RoomHouseModes,
   Season,
   SeasonOffAction,
+  VacationEnd,
   ValveDetection,
   WindowAction,
   WindowEnd,
   WindowTarget,
 } from "./model.ts";
 import type { RawSchedule } from "./config/schedules.ts";
+import type { RawSeasonsAndModes } from "./config/settings.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason } from "./outdoor.ts";
+import type { TrackerStatus } from "./presence.ts";
 import type { Evidence, LockState, SettingKey, ValveMode } from "./settings.ts";
 import type {
   FixAction,
@@ -143,6 +146,16 @@ export type HouseHoldView = Readonly<{
  * ending by `forcedRule`; `planned` is the planned vacation range. `occupied`, `tracked` and `home`
  * (the tracker and keep-home refs counted home) are the presence verdict; `emptySince` is when the
  * house last became empty by trackers. Instants are epoch milliseconds.
+ *
+ * `trackers` are all trackers in the config's order, where each is, and whether it counts as home
+ * (`countsHome` left out: it counts for nothing now). `keepHome` are the keep-home entities and whether
+ * each is on (left out: not known). `awayEndsAt`: Away goes on until then after somebody arrived;
+ * `pausedUntil`: the house is Home until then because somebody came near. A range by hand that starts
+ * earlier ends either sooner, and they say so. `vacationEnd`: when a range by hand ends.
+ *
+ * `calendar`: the event of the calendar that plans a Vacation, beside `planned`; `startedAt` is when
+ * its Vacation began, left out while it waits for an empty house. `until` is the end of the last event
+ * known that goes on from it, as they are one Vacation. The title goes nowhere else (H16).
  */
 export type HouseView = Readonly<{
   mode: HouseMode;
@@ -155,6 +168,12 @@ export type HouseView = Readonly<{
   tracked: boolean;
   home: readonly string[];
   emptySince?: number;
+  trackers: readonly Readonly<{ ref: string; status: TrackerStatus; countsHome?: boolean }>[];
+  keepHome: readonly Readonly<{ ref: string; on?: boolean }>[];
+  awayEndsAt?: number;
+  pausedUntil?: number;
+  vacationEnd: VacationEnd;
+  calendar?: Readonly<{ title: string; from: number; until: number; startedAt?: number }>;
 }>;
 
 /** A room's merged season-off settings as JSON. */
@@ -170,6 +189,7 @@ export type SeasonOffSettingsView = Readonly<{
  * are the house-wide verdict. `gate` is left out while no gate is tracked (the state file is
  * unreadable). `outdoor` is the aggregate over `windowMs` with the count of the samples that count:
  * `source` is the source's ref, left out when none is set; `celsius` left out: no aggregate;
+ * `lowest` is the lowest value in the window whatever the `method`, left out with no value;
  * `state` left out: no reading of the source. Instants are epoch milliseconds.
  */
 export type SeasonView = Readonly<{
@@ -184,6 +204,7 @@ export type SeasonView = Readonly<{
   outdoor: Readonly<{
     source?: string;
     celsius?: number;
+    lowest?: number;
     samples: number;
     method: OutdoorMethod;
     windowMs: number;
@@ -452,6 +473,16 @@ export type StateView = Readonly<{
    * unreadable. Not `house`, which is the membership's kind.
    */
   houseMode?: HouseView;
+  /**
+   * The settings of the seasons and the house modes as the config document holds them, for who may
+   * not read the config (H19); left out while the config is unreadable.
+   */
+  seasonsAndModes?: RawSeasonsAndModes;
+  /**
+   * Home Assistant's name of each entity and zone that `seasonsAndModes` names, by its ref
+   * (`ha:<entity id>`); one it does not know is left out.
+   */
+  settingNames: Readonly<Record<string, string>>;
   /** The house's child-lock policy; left out while the config is unreadable. */
   childLock?: ChildLockPolicy;
   /** Left out before the first tick and while the config or the state is unreadable. */

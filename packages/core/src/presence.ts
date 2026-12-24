@@ -71,6 +71,8 @@ export type TrackerStatus = "home" | "near" | "away" | "not_reporting" | "missin
  * it counts as (`countsHome` undefined: it is left out). `entered`: in this step a tracker came from
  * far into a near zone (H1). `homeReported`: a tracker that reports now is home (H5), whatever the
  * reason; false while the link is not up, and for a silent tracker that counts as home.
+ * `keepHome`: every keep-home entity in config order and whether it is on; undefined where that is not
+ * known. One that was on when the link was lost still counts, and says so.
  * `silentAtHome`: a tracker that says nothing now last reported home, whatever it counts as; false
  * while the link is not up. With `ignore` only the link knows it, so not over a restart.
  * `lastLeftAt`: the latest leaving (H5), the newest `lastAt` among the trackers whose last reported
@@ -88,6 +90,7 @@ export type PresenceVerdict = Readonly<{
     status: TrackerStatus;
     countsHome: boolean | undefined;
   }>[];
+  keepHome: readonly Readonly<{ ref: string; on: boolean | undefined }>[];
   entered: boolean;
   homeReported: boolean;
   silentAtHome: boolean;
@@ -350,7 +353,12 @@ export function presenceStep(
   }));
   const trackersHome = trackers.filter((tracker) => tracker.countsHome === true);
 
-  const keepHomeOn = settings.keepHome.filter((ref) => readings.get(ref)?.state === "on");
+  const keepHome = settings.keepHome.map((ref) => {
+    const state = readings.get(ref)?.state;
+    const known = state === "on" || (up && !NOT_REPORTING.includes(state));
+    return { ref, on: known ? state === "on" : undefined };
+  });
+  const keepHomeOn = keepHome.filter(({ on }) => on === true).map(({ ref }) => ref);
   const home = [...new Set([...trackersHome.map((tracker) => tracker.ref), ...keepHomeOn])];
 
   const verdictOf = (occupied: boolean, reason: PresenceReason): PresenceVerdict => ({
@@ -361,6 +369,7 @@ export function presenceStep(
     reporting,
     latestChangeAt,
     trackers,
+    keepHome,
     entered,
     homeReported: trackers.some((tracker) => tracker.status === "home"),
     silentAtHome,

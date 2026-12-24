@@ -106,6 +106,7 @@ function view(extra: Partial<StateView> = {}): StateView {
     problems: [],
     haChanges: [],
     schedules: [],
+    settingNames: {},
     ...extra,
   };
 }
@@ -973,6 +974,7 @@ describe("discovery", () => {
       outdoor: {
         source: "ha:weather.home",
         celsius: 13.1,
+        lowest: 9.4,
         samples: 12,
         method: "average",
         windowMs: 6 * 60 * 60 * 1000,
@@ -1221,6 +1223,9 @@ describe("discovery", () => {
       tracked: true,
       home: [],
       emptySince: Date.UTC(2026, 11, 2, 8, 0, 0),
+      trackers: [],
+      keepHome: [],
+      vacationEnd: "date",
     };
     const housePayload = (houseMode: HouseView): Config =>
       parse(stateMessages(view({ houseMode })).get(HOUSE_TOPIC));
@@ -1269,6 +1274,9 @@ describe("discovery", () => {
             occupied: true,
             tracked: true,
             home: ["ha:person.igor"],
+            trackers: [],
+            keepHome: [],
+            vacationEnd: "date",
             planned: {
               from: Date.UTC(2026, 11, 18, 13, 0, 0),
               until: Date.UTC(2026, 11, 27, 17, 0, 0),
@@ -1282,6 +1290,35 @@ describe("discovery", () => {
           home: ["person.igor"],
           empty_since: null,
         });
+      });
+    });
+    describe("With an event taken", () => {
+      const calendar = {
+        title: "Rome with Yulia",
+        from: Date.UTC(2026, 11, 28, 23, 0, 0),
+        until: Date.UTC(2027, 0, 3, 23, 0, 0),
+        startedAt: Date.UTC(2026, 11, 29, 9, 17, 0),
+      };
+      const planned = {
+        from: Date.UTC(2026, 11, 18, 13, 0, 0),
+        until: Date.UTC(2026, 11, 27, 17, 0, 0),
+      };
+      const houseMode: HouseView = { ...AWAY, planned, calendar };
+      it("the Vacation text stays the range by hand, and the title is in no payload", () => {
+        expect(housePayload(houseMode)).toEqual(housePayload({ ...AWAY, planned }));
+        expect(housePayload(houseMode).vacation_text).toBe("2026-12-18 14:00 – 2026-12-27 18:00");
+        expect(housePayload({ ...AWAY, calendar })).toMatchObject({
+          vacation_from: null,
+          vacation_until: null,
+          vacation_text: "",
+        });
+        const state = view({ houseMode, rooms: [room("a")] });
+        const without = view({ houseMode: { ...AWAY, planned }, rooms: [room("a")] });
+        // Nothing of the event at all, so neither its dates in any form.
+        expect([...stateMessages(state)]).toEqual([...stateMessages(without)]);
+        expect([...configMessages(state, OPTIONS)]).toEqual([...configMessages(without, OPTIONS)]);
+        const all = JSON.stringify([...stateMessages(state), ...configMessages(state, OPTIONS)]);
+        expect(all).not.toMatch(/Rome|Yulia/);
       });
     });
     describe("With the initial house (home since 0, untracked)", () => {
@@ -2689,6 +2726,9 @@ describe("discovery (createDiscovery)", () => {
       occupied: true,
       tracked: true,
       home: ["ha:person.igor"],
+      trackers: [],
+      keepHome: [],
+      vacationEnd: "date",
     };
     const RANGE: PlannedVacation = {
       from: Date.UTC(2026, 11, 18, 13, 0, 0),

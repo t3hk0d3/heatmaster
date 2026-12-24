@@ -5,7 +5,7 @@ import { trackRoom } from "../feed.ts";
 import type { HeatOutputState } from "../heat-output.ts";
 import { houseHoldStep, roomMode } from "../house-hold.ts";
 import type { HouseHoldStatus } from "../house-hold.ts";
-import { houseStep, pauseEnd, vacationSpans } from "../house-mode.ts";
+import { awayEndsAt, houseStep, pausedUntil, vacationSpans } from "../house-mode.ts";
 import type { HouseState, VacationSpan } from "../house-mode.ts";
 import type { Membership } from "../ledger.ts";
 import { markByAge } from "../memory.ts";
@@ -69,7 +69,7 @@ import type {
   ThermostatState,
   ValveExpectation,
 } from "../thermostat.ts";
-import { calendarStep } from "../vacation-calendar.ts";
+import { calendarStep, vacationUntil } from "../vacation-calendar.ts";
 import { vacationWeek } from "../vacation.ts";
 import {
   pruneOpenings,
@@ -217,6 +217,7 @@ type SeasonView = Readonly<{
   season: Season;
   forced: ForcedSeason | undefined;
   celsius: number | undefined;
+  lowest: number | undefined;
   samples: number;
   gate: GateState | undefined;
   reason: GateReason | undefined;
@@ -232,15 +233,15 @@ export function seasonView(
   const { starts, outdoor } = config.settings.seasons;
   const forced = activeForce(state?.season.forced, nowMs);
   const season = seasonOf(world.now.toPlainDate(), starts, forced, world.now.timeZoneId);
-  const { celsius, samples } =
+  const { celsius, lowest, samples } =
     world.outdoor === undefined
-      ? { celsius: undefined, samples: 0 }
+      ? { celsius: undefined, lowest: undefined, samples: 0 }
       : aggregateOutdoor(world.outdoor, outdoor.method, outdoor.windowMs, nowMs);
   if (state === undefined) {
-    return { season, forced, celsius, samples, gate: undefined, reason: undefined };
+    return { season, forced, celsius, lowest, samples, gate: undefined, reason: undefined };
   }
   const step = gateStep(state.season.gate, celsius, outdoor, world.outdoor?.watchedAt, nowMs);
-  return { season, forced, celsius, samples, gate: step.gate, reason: step.reason };
+  return { season, forced, celsius, lowest, samples, gate: step.gate, reason: step.reason };
 }
 
 /** The state with the view's gate saved; `state` itself when it is already the saved one. */
@@ -284,7 +285,7 @@ export function stepHouseMode(
     world.now,
   );
   const house = step.state;
-  const { event, startedAt } = house.calendar ?? {};
+  const { calendar: taken } = house;
   const notice: Effect | undefined =
     step.notice === "notify"
       ? { kind: "notifyAway" }
@@ -301,10 +302,17 @@ export function stepHouseMode(
       planned: house.planned,
       verdict: presence.verdict,
       emptySince: house.emptySince,
-      awayEndsAt:
-        house.arrivedAt === undefined ? undefined : house.arrivedAt + settings.away.endDelayMs,
-      pausedUntil: pauseEnd(house.paused, settings),
-      calendar: event === undefined ? undefined : { event, startedAt },
+      awayEndsAt: awayEndsAt(house, settings, nowMs),
+      pausedUntil: pausedUntil(house, settings, nowMs),
+      vacationEnd: settings.vacation.end,
+      calendar:
+        taken?.event === undefined
+          ? undefined
+          : {
+              event: taken.event,
+              startedAt: taken.startedAt,
+              until: vacationUntil(taken.event, taken),
+            },
     },
     notice,
   };
@@ -335,6 +343,7 @@ export function seasonStatus(
     outdoor: {
       source: outdoor.source,
       celsius: view.celsius,
+      lowest: view.lowest,
       samples: view.samples,
       method: outdoor.method,
       windowMs: outdoor.windowMs,

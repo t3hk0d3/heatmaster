@@ -203,6 +203,36 @@ describe("presence", () => {
         expect(verdict).toMatchObject({ reason: "keep_home", occupied: true, home: [KEEP] });
       });
     });
+    describe("With keep-home entities on, off, silent and missing", () => {
+      it("says of each whether it is on, and nothing of one that is not known", () => {
+        const refs = ["on", "off", "unavailable", "unknown"].map((state) => `ha:switch.${state}`);
+        const settings = { ...SETTINGS, keepHome: [...refs, KEEP] };
+        const states = Object.fromEntries(refs.map((ref) => [ref, ref.slice("ha:switch.".length)]));
+        const known = input({ ...states, [KEEP]: undefined });
+        const { keepHome } = presenceStep(settings, known, undefined, NOW).verdict;
+        expect(keepHome).toEqual([
+          { ref: "ha:switch.on", on: true },
+          { ref: "ha:switch.off", on: false },
+          { ref: "ha:switch.unavailable", on: undefined },
+          { ref: "ha:switch.unknown", on: undefined },
+          { ref: KEEP, on: undefined },
+        ]);
+      });
+      it("with the link lost knows only the one that was on, as it still counts", () => {
+        const settings = { ...SETTINGS, keepHome: ["ha:switch.on", "ha:switch.off"] };
+        const lost = {
+          ...input({ "ha:switch.on": "on", "ha:switch.off": "off" }),
+          up: false,
+          lostAt: NOW,
+        };
+        const { verdict } = presenceStep(settings, lost, undefined, NOW);
+        expect(verdict.reason).toBe("keep_home");
+        expect(verdict.keepHome).toEqual([
+          { ref: "ha:switch.on", on: true },
+          { ref: "ha:switch.off", on: undefined },
+        ]);
+      });
+    });
     describe("With igor home and yulia not_home", () => {
       it("gives occupied by trackers with home [ha:person.igor]", () => {
         const { verdict } = presenceStep(

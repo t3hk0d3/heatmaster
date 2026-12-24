@@ -2,7 +2,7 @@ import { SCHEDULE_SKEW_MS } from "./desired.ts";
 import type { ForcedUntil, HouseMode, HouseModeSettings, VacationEnd } from "./model.ts";
 import { sameMemo } from "./presence.ts";
 import type { PresenceMemo, PresenceVerdict } from "./presence.ts";
-import { arrivalOnlyStops } from "./vacation-calendar.ts";
+import { arrivalOnlyStops, vacationUntil } from "./vacation-calendar.ts";
 import type { CalendarMemo } from "./vacation-calendar.ts";
 
 /** Why the house is in its mode (H6, H7). */
@@ -145,12 +145,48 @@ export function rangeRuns(
 }
 
 /** When the pause ends: one Away delay after the entry, at least `MIN_PAUSE_MS` (H2). */
-export function pauseEnd(
-  paused: HousePause | undefined,
-  settings: HouseModeSettings,
-): number | undefined {
+function pauseEnd(paused: HousePause | undefined, settings: HouseModeSettings): number | undefined {
   if (paused === undefined) return undefined;
   return paused.at + Math.max(settings.away.delayMs, MIN_PAUSE_MS);
+}
+
+/** When Away ends after an arrival at `arrivedAt` (H6). */
+function waitEnd(arrivedAt: number, settings: HouseModeSettings): number {
+  return arrivedAt + settings.away.endDelayMs;
+}
+
+/** `at`, or the start of the range by hand when that comes first. */
+function orStart(at: number, planned: PlannedVacation | undefined, nowMs: number): number {
+  return planned !== undefined && planned.from > nowMs ? Math.min(at, planned.from) : at;
+}
+
+/**
+ * When Away ends after the arrival that waits (H6), as far as it is known at `nowMs`: after the end
+ * delay, or when a range by hand starts, which ends the wait with a Vacation (`waitStep`). Undefined
+ * when no arrival waits.
+ */
+export function awayEndsAt(
+  { arrivedAt, planned }: HouseState,
+  settings: HouseModeSettings,
+  nowMs: number,
+): number | undefined {
+  if (arrivedAt === undefined) return undefined;
+  return orStart(waitEnd(arrivedAt, settings), planned, nowMs);
+}
+
+/**
+ * When the pause that lasts ends (H2), as far as it is known at `nowMs`: by itself (`pauseEnd`), or
+ * when a range by hand with `date` starts, which no pause outlasts (`mayPause`). Undefined when none
+ * does.
+ */
+export function pausedUntil(
+  { paused, planned }: HouseState,
+  settings: HouseModeSettings,
+  nowMs: number,
+): number | undefined {
+  const end = pauseEnd(paused, settings);
+  if (end === undefined || settings.vacation.end !== "date") return end;
+  return orStart(end, planned, nowMs);
 }
 
 /**
@@ -391,7 +427,7 @@ function waitStep(
   }
   const awayByPresence = state.mode === "away" && state.reason === "presence";
   const at = state.arrivedAt ?? (arrived && awayByPresence ? nowMs : undefined);
-  return at !== undefined && nowMs < at + settings.away.endDelayMs ? at : undefined;
+  return at !== undefined && nowMs < waitEnd(at, settings) ? at : undefined;
 }
 
 /**
@@ -663,26 +699,26 @@ export function vacationSpans(
   const spans: VacationSpan[] = [];
   const { planned, paused, calendar } = state;
   const { end } = settings.vacation;
-  const pausedUntil = pauseEnd(paused, settings);
+  const pauseEndsAt = pauseEnd(paused, settings);
   const suspended = state.reason === "keep_home" || state.forced?.mode === "home";
   if (planned !== undefined && !suspended) {
     // No entry pauses a range with `date`: one that starts during a pause ends it.
     const from =
-      end === "date" ? planned.from : Math.max(planned.from, pausedUntil ?? planned.from);
+      end === "date" ? planned.from : Math.max(planned.from, pauseEndsAt ?? planned.from);
     if (end === "arrival") spans.push({ from, until: undefined });
     else if (from < planned.until && nowMs < planned.until + SCHEDULE_SKEW_MS) {
       spans.push({ from, until: planned.until });
     }
   }
   if (calendar?.event !== undefined && calendar.startedAt !== undefined && !suspended) {
-    const { until } = calendar.next ?? calendar.event;
-    const from = Math.max(calendar.startedAt, pausedUntil ?? calendar.startedAt);
+    const until = vacationUntil(calendar.event, calendar);
+    const from = Math.max(calendar.startedAt, pauseEndsAt ?? calendar.startedAt);
     if (end === "arrival") spans.push({ from, until: undefined });
     else if (from < until && nowMs < until + SCHEDULE_SKEW_MS) spans.push({ from, until });
   }
   const { mode, reason } = paused ?? state;
   if (mode === "vacation" && reason !== "planned") {
-    spans.push({ from: pausedUntil ?? state.since, until: undefined });
+    spans.push({ from: pauseEndsAt ?? state.since, until: undefined });
   }
   return spans;
 }

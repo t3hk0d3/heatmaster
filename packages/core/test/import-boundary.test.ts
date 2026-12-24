@@ -428,6 +428,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "seasonSetting",
   "seasonSince",
   "seasonWeek",
+  "seasonsAndModesToRaw",
   "segmentAt",
   "sensorId",
   "spend",

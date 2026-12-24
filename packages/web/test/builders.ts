@@ -42,6 +42,7 @@ export function stateView(over: Partial<StateView> = {}): StateView {
     problems: [],
     haChanges: [],
     schedules: [],
+    settingNames: {},
     ...over,
   };
 }
@@ -62,6 +63,9 @@ export function houseView(over: Partial<HouseView> = {}): HouseView {
     occupied: true,
     tracked: true,
     home: [],
+    trackers: [],
+    keepHome: [],
+    vacationEnd: "date",
     ...over,
   };
 }

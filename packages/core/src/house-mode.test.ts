@@ -21,7 +21,7 @@ import {
 import type { HouseState as HouseStateOf012 } from "../test/fixtures/house-mode-0-12.ts";
 import { clampThermostatState } from "./adopt.ts";
 import type { Effect } from "./control/world.ts";
-import { houseStep, rangeRuns, vacationSpans } from "./house-mode.ts";
+import { awayEndsAt, houseStep, pausedUntil, rangeRuns, vacationSpans } from "./house-mode.ts";
 import type { HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
 import { DEFAULT_HOUSE_MODES, VACATION_ENDS } from "./model.ts";
 import type { HouseModeSettings, VacationEnd } from "./model.ts";
@@ -2278,6 +2278,97 @@ describe("house-mode", () => {
     });
   });
 
+  describe("awayEndsAt and pausedUntil", () => {
+    const AWAY = "24T08:30 away presence";
+    /** The instants the house says that its wait and its pause end at, `DDTHH:MM`. */
+    const said = (house: ReturnType<typeof household>): readonly (string | undefined)[] => {
+      const state = house.state();
+      const nowMs = house.now().epochMilliseconds;
+      return [awayEndsAt, pausedUntil].map((endOf) => {
+        const at = endOf(state, house.settings, nowMs);
+        if (at === undefined) return undefined;
+        const there =
+          Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO("Europe/Amsterdam");
+        return `${String(there.day)}T${there.toPlainTime().toString({ smallestUnit: "minute" })}`;
+      });
+    };
+    /** Away since 08:30, with an end delay of 15 minutes. */
+    const away = (end: VacationEnd, range?: readonly [string, string]) => {
+      const house = household({ away: { endDelayMs: 15 * MINUTE_MS }, vacation: { end } });
+      if (range !== undefined) house.plan("24T07:10", ...range);
+      house.at("24T08:00", { igor: "not_home" });
+      house.at("24T09:59");
+      expect(said(house)).toEqual([undefined, undefined]);
+      return house;
+    };
+
+    describe("With an arrival that waits for the end delay", () => {
+      it("says when Away ends, and it ends then", () => {
+        const house = away("date");
+        house.at("24T10:00", { igor: "home" });
+        expect(said(house)).toEqual(["24T10:15", undefined]);
+        house.at("24T10:14");
+        expect(said(house)).toEqual(["24T10:15", undefined]);
+        house.at("24T10:15");
+        expect(house.modes).toEqual([AWAY, "24T10:15 home presence"]);
+        expect(said(house)).toEqual([undefined, undefined]);
+      });
+    });
+
+    describe("With an arrival that waits, and a range by hand that starts before the end delay is over", () => {
+      it("says the start of the range, and Away ends then", () => {
+        for (const end of VACATION_ENDS) {
+          const house = away(end, ["24T10:10", "26T18:00"]);
+          house.at("24T10:00", { igor: "home" });
+          expect(said(house)).toEqual(["24T10:10", undefined]);
+          house.at("24T10:10");
+          expect(house.modes).toEqual([AWAY, "24T10:10 vacation planned"]);
+          expect(said(house)).toEqual([undefined, undefined]);
+        }
+      });
+    });
+
+    describe("With a pause after somebody came near", () => {
+      it("says when it ends, and it ends then", () => {
+        const house = away("date");
+        house.at("24T10:00", { igor: "Near Home" });
+        expect(said(house)).toEqual([undefined, "24T10:30"]);
+        house.at("24T10:30");
+        expect(house.modes).toEqual([AWAY, "24T10:00 home near_home", "24T10:30 away presence"]);
+        expect(said(house)).toEqual([undefined, undefined]);
+      });
+    });
+
+    describe("With a pause, and a range by hand that starts during it", () => {
+      it("says the start of a range with `date`, which ends the pause, and its own end with the others", () => {
+        for (const end of VACATION_ENDS) {
+          const house = away(end, ["24T10:10", "26T18:00"]);
+          house.at("24T10:00", { igor: "Near Home" });
+          const at = end === "date" ? "24T10:10" : "24T10:30";
+          expect(said(house)).toEqual([undefined, at]);
+          house.at("24T10:31");
+          expect(house.modes).toEqual([AWAY, "24T10:00 home near_home", `${at} vacation planned`]);
+        }
+      });
+    });
+
+    describe("With a range by hand that is just over", () => {
+      it("does not say its start, which is in the past", () => {
+        const state = makeHouseState({
+          mode: "away",
+          reason: "presence",
+          arrivedAt: ms("2026-12-24T10:00"),
+          paused: { at: ms("2026-12-24T10:00"), mode: "away", reason: "presence" },
+          planned: { from: ms("2026-12-24T09:00"), until: ms("2026-12-24T10:00") },
+        });
+        const settings = withAway({ endDelayMs: 15 * MINUTE_MS });
+        const nowMs = ms("2026-12-24T10:01");
+        expect(awayEndsAt(state, settings, nowMs)).toBe(ms("2026-12-24T10:15"));
+        expect(pausedUntil(state, settings, nowMs)).toBe(ms("2026-12-24T10:30"));
+      });
+    });
+  });
+
   describe("vacationSpans (end and pause)", () => {
     const RANGE = { from: ms("2026-12-24T09:00"), until: ms("2026-12-26T18:00") };
     const onVacation = (end: VacationEnd) => {
@@ -2924,6 +3015,20 @@ describe("house-mode", () => {
           house.calendar("28T00:05", events);
           house.at("30T23:59");
           expect(house.modes).toEqual([STARTED, "25T12:00 home forced"]);
+        });
+      });
+      it("of three it lasts to the end of the last one, also when the calendar cannot be read any more", () => {
+        eachEnd((end) => {
+          const second = december("26T00:00", "29T00:00", "Vacation Yulia");
+          const third = december("27T00:00", "31T00:00", "Vacation Rome");
+          const house = onVacation({ vacation: { end } }, [FIRST, second, third]);
+          house.calendar("25T12:00", undefined);
+          house.at("28T12:00");
+          expectNoBreak(house);
+          house.at("30T23:59");
+          expectNoBreak(house);
+          house.at("31T00:00");
+          expect(house.modes.slice(1)).toEqual(end === "arrival" ? [] : ["31T00:00 home presence"]);
         });
       });
       it("an arrival before the first one's end drops both", () => {

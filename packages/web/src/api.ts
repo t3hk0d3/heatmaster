@@ -8,6 +8,7 @@ import type {
   EntitiesView,
   HouseChoice,
   MeView,
+  NotifyServicesView,
   OffRequest,
   OverrideRequest,
   PlanView,
@@ -34,8 +35,8 @@ export function eventsUrl(pageUrl: string): string {
 /** What `entities` keeps: a field left out keeps everything; the device classes are any-of. */
 export type EntityFilter = Readonly<{ domain?: string; deviceClass?: readonly string[] }>;
 
-/** The answer to `notifyServices`: the core's `NotifyServicesView`. */
-export type NotifyServices = Readonly<{ services: readonly string[] }>;
+/** The answer to `notifyServices`. */
+export type NotifyServices = NotifyServicesView;
 
 export type ApiClient = Readonly<{
   /** Who is looking. */

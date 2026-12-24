@@ -67,10 +67,12 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
     seasonCommand: (choice) => current().seasonCommand(choice),
     houseModeCommand: (choice) => current().houseModeCommand(choice),
     vacationCommand: (range) => current().vacationCommand(range),
+    ignoreEventCommand: () => current().ignoreEventCommand(),
     roomChoice: (roomId, choice) => current().roomChoice(roomId, choice),
     houseChildLock: (policy) => current().houseChildLock(policy),
     entities: (filter) => current().entities(filter),
     areas: () => current().areas(),
+    notifyServices: () => current().notifyServices(),
     addRoom: (target, valveId) => current().addRoom(target, valveId),
     addValve: (roomId, valveId) => current().addValve(roomId, valveId),
   };

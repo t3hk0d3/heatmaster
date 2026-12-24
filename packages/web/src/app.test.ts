@@ -567,6 +567,9 @@ describe("app", () => {
             occupied: true,
             tracked: true,
             home: [],
+            trackers: [],
+            keepHome: [],
+            vacationEnd: "date",
           },
         });
       const field = (page: ReturnType<typeof setup>, name: string): HTMLInputElement => {

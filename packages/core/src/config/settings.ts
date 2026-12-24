@@ -209,6 +209,24 @@ export function parseSettings(report: Report, path: string, value: unknown): Set
   };
 }
 
+/**
+ * The parts of the raw `settings` that the page of the seasons and modes shows to everybody (H19), as
+ * `configToRaw` writes them.
+ */
+export type RawSeasonsAndModes = Readonly<{
+  seasons: RawSeasons;
+  season_off: RawSeasonOff;
+  house_modes: RawHouseModes;
+}>;
+
+export function seasonsAndModesToRaw(settings: Settings): RawSeasonsAndModes {
+  return {
+    seasons: seasonsToRaw(settings.seasons),
+    season_off: seasonOffToRaw(settings.seasonOff),
+    house_modes: houseModesToRaw(settings.houseModes),
+  };
+}
+
 /** The raw `settings` of a Config: `configToRaw`'s settings part. */
 export function settingsToRaw(settings: Settings): RawSettings {
   return {
@@ -223,9 +241,7 @@ export function settingsToRaw(settings: Settings): RawSettings {
       ? {}
       : { override_max_h: settings.overrideMaxMs / MS_PER_HOUR }),
     window: windowToRaw(settings.window),
-    seasons: seasonsToRaw(settings.seasons),
-    season_off: seasonOffToRaw(settings.seasonOff),
-    house_modes: houseModesToRaw(settings.houseModes),
+    ...seasonsAndModesToRaw(settings),
     house_mode_change: settings.houseModeChange,
     child_lock: settings.childLock,
     heat_demand: {

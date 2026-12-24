@@ -146,7 +146,8 @@ export type {
   RawWeekBlock,
 } from "./config/schedules.ts";
 export type { RawOutdoor, RawSeasonOff, RawSeasons, RawSeasonStart } from "./config/seasons.ts";
-export type { RawSettings } from "./config/settings.ts";
+export { seasonsAndModesToRaw } from "./config/settings.ts";
+export type { RawSeasonsAndModes, RawSettings } from "./config/settings.ts";
 export type { RawValveEntry } from "./config/valves.ts";
 export type { RawWindow, RawWindowTemperature } from "./config/window.ts";
 export { PRESENCE_HOLD_MS, presenceProblems, presenceStep, trackerHome } from "./presence.ts";
@@ -660,6 +661,7 @@ export type {
   HouseView,
   JoiningView,
   MeView,
+  NotifyServicesView,
   OffRequest,
   OriginalView,
   OriginView,

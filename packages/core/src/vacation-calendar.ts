@@ -32,7 +32,7 @@ export type CalendarReading = Readonly<{
  * What is saved of the calendar `ref` (in `HouseState.calendar`). `event`: the one taken, whose
  * title contains `match`. `startedAt`: when its Vacation began (H11). `missedAt`: the first reading
  * that lacks it (H15). `next`: the event that takes its place at its end, as both are one Vacation
- * (H12). `arrivedAt`: the last arrival that ended a calendar Vacation for good (H14).
+ * (H12; `vacationUntil`). `arrivedAt`: the last arrival that ended a calendar Vacation for good (H14).
  * `dismissed`: the events ignored by a person or replaced by a range by hand, until they are over.
  */
 export type CalendarMemo = Readonly<{
@@ -86,6 +86,26 @@ function firstOf(events: readonly CalendarEvent[]): CalendarEvent | undefined {
     }
   }
   return best;
+}
+
+/** The event that ends last, and of these the one that starts first; the first of equals. */
+function lastOf(events: readonly CalendarEvent[]): CalendarEvent | undefined {
+  let best: CalendarEvent | undefined;
+  for (const event of events) {
+    if (
+      best === undefined ||
+      event.until > best.until ||
+      (event.until === best.until && event.from < best.from)
+    ) {
+      best = event;
+    }
+  }
+  return best;
+}
+
+/** When the Vacation of the event taken is over by the calendar: at the end of `next`, if any (H12). */
+export function vacationUntil(event: CalendarEvent, { next }: Pick<CalendarMemo, "next">): number {
+  return (next ?? event).until;
 }
 
 /** Whether `other` has begun by the end of `event` and goes on past it: both are one Vacation (H12). */
@@ -143,10 +163,11 @@ function readStep(
 }
 
 /**
- * The event that takes the place of `event` at its end (H12), of `candidates` the one that starts
- * first; undefined for none. The `saved` one stays while no reading shows better: `events` are those
- * of the reading, empty without one. A reading that shows neither `event` nor what became of the
- * saved one may be a calendar that is only starting.
+ * The event that takes the place of `event` at its end (H12), of `candidates` the one that ends last,
+ * so that the Vacation is known as far ahead as one saved event can tell; undefined for none. The
+ * `saved` one stays while no reading shows better: `events` are those of the reading, empty without
+ * one. A reading that shows neither `event` nor what became of the saved one may be a calendar that
+ * is only starting.
  */
 function nextStep(
   event: CalendarEvent,
@@ -154,7 +175,7 @@ function nextStep(
   events: readonly CalendarEvent[],
   candidates: readonly CalendarEvent[],
 ): CalendarEvent | undefined {
-  const found = firstOf(candidates.filter((other) => goesOn(event, other)));
+  const found = lastOf(candidates.filter((other) => goesOn(event, other)));
   if (saved === undefined) return found;
   if (found !== undefined) {
     return isSame(found, saved) && found.until === saved.until ? saved : found;

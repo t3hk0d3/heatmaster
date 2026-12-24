@@ -22,6 +22,7 @@ import type {
   HouseChildLockRequest,
   HouseChoice,
   MeView,
+  NotifyServicesView,
   OffRequest,
   Origin,
   OverrideRequest,
@@ -81,10 +82,12 @@ export type ApiRuntime = Pick<
   | "seasonCommand"
   | "houseModeCommand"
   | "vacationCommand"
+  | "ignoreEventCommand"
   | "roomChoice"
   | "houseChildLock"
   | "entities"
   | "areas"
+  | "notifyServices"
   | "addRoom"
   | "addValve"
 >;
@@ -857,6 +860,10 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       areas: runtime.areas(),
     }));
 
+    routes.get("/api/ha/notify-services", { config: FOR_ADMIN }, (): NotifyServicesView => ({
+      services: runtime.notifyServices(),
+    }));
+
     routes.post<{ Body: AddRoomRequest }>(
       "/api/rooms",
       { config: FOR_ADMIN, schema: { body: SCHEMAS.addRoom } },
@@ -920,6 +927,11 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
     routes.delete("/api/house/vacation", { config: FOR_FAMILY }, async (_request, reply) => {
       await runtime.vacationCommand(undefined);
+      return noContent(reply);
+    });
+
+    routes.delete("/api/house/vacation/event", { config: FOR_FAMILY }, async (_request, reply) => {
+      await runtime.ignoreEventCommand();
       return noContent(reply);
     });
 

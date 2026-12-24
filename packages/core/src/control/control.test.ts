@@ -6961,6 +6961,7 @@ describe("control", () => {
           outdoor: {
             source: BUILDER_OUTDOOR_SOURCE,
             celsius: 8,
+            lowest: 8,
             samples: 1,
             method: "average",
             windowMs: 24 * HOUR_MS,
@@ -7104,11 +7105,21 @@ describe("control", () => {
           mode: "vacation",
           reason: "planned",
           planned: undefined,
-          calendar: { event, startedAt: NOW_MS },
+          vacationEnd: "date",
+          calendar: { event, startedAt: NOW_MS, until: event.until },
         });
         expect(saved(result).map((state) => state.house.calendar)).toEqual([
           makeCalendarMemo({ event, startedAt: NOW_MS }),
         ]);
+      });
+      it("with another event that takes over at its end, the status has the end of that one", () => {
+        const until = event.until + 48 * HOUR_MS;
+        const next = { title: "Vacation in Rome", from: event.until, until };
+        expect(tick(calendarWorld({ events: [event, next] })).house?.calendar).toEqual({
+          event,
+          startedAt: NOW_MS,
+          until,
+        });
       });
       it("the title is in no effect but the save, and in no problem", () => {
         const rest = result.effects.filter((effect) => effect.kind !== "saveThermostats");
