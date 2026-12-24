@@ -1,6 +1,6 @@
 import type { ApiError, ScheduleView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
-import type { TemplateResult } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
 import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
@@ -64,6 +64,8 @@ export type OpenDialog =
 const SAVED_MS = 6000;
 /** How long an edit of a form leaves it, unless it is about that form: it may still be read. */
 const READ_MS = 3000;
+/** What the page scrolls to stays this far above the form bar, with its focus ring. */
+const BAR_GAP_PX = 8;
 
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
@@ -709,6 +711,15 @@ export class HmApp extends LitElement {
     clearTimeout(this.savedTimer);
     for (const stop of this.unsubscribe) stop();
     this.unsubscribe = [];
+    this.barHeight = undefined;
+    this.makeRoom(undefined);
+  }
+
+  /** Keeps what the page scrolls to, such as a control reached with Tab, above the form bar. */
+  private makeRoom(barHeight: number | undefined): void {
+    const { style } = this.ownerDocument.documentElement;
+    if (barHeight === undefined) style.removeProperty("scroll-padding-bottom");
+    else style.setProperty("scroll-padding-bottom", `${String(barHeight + BAR_GAP_PX)}px`);
   }
 
   /** Asks the browser to warn before the page goes with a draft in it. */
@@ -733,7 +744,8 @@ export class HmApp extends LitElement {
     void this.act({ kind: "stop" }, (store) => store.stopWriting());
   }
 
-  protected override updated(): void {
+  protected override updated(changed: PropertyValues<this>): void {
+    if (changed.has("barHeight")) this.makeRoom(this.barHeight);
     if (this.snapshot !== undefined) {
       this.ownerDocument.documentElement.lang = this.snapshot.language;
     }

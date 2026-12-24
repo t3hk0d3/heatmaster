@@ -218,7 +218,9 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   changes or their room or schedule is gone, so none opens by itself later; one that has to say that
   its save failed stays until it is closed. The YAML editor stays open: it may hold text that is not
   applied.
-- A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
+- A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`, and
+  the page does not scroll. A question that a save brings up takes the focus itself, not one of its
+  answers, and is scrolled into view (`askWithFocus`).
 - An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks. Discard
   (`askToDiscard`) and a copy that replaces a different week ask too. Without a yes, also where the
   browser shows no question, nothing happens.

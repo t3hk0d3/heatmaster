@@ -659,6 +659,7 @@ export const en = {
   "panel.settings.leave_question":
     "Leave this page without saving? Your changes to the settings are lost.",
   "panel.settings.refused": "Not saved. The page shows why.",
+  "panel.settings.refused_in": "Not saved. The page shows why beside: {settings}.",
   "panel.settings.group.presets": "Presets",
   "panel.settings.group.changes": "Changes and overrides",
   "panel.settings.group.windows": "Windows (house defaults)",
@@ -668,11 +669,16 @@ export const en = {
   "panel.settings.presets_follow":
     "When you save, the schedules and rooms that use a changed preset follow it. Rooms with their own temperature for it do not.",
   "panel.settings.windows_off":
-    "The other window settings are kept. To change them, turn on “Open windows turn heating down”.",
+    "Only rooms that watch their windows themselves use the values here. The valves' own window detection applies in any case.",
+  "panel.settings.windows_off_advanced":
+    "Only rooms that watch their windows themselves use the window settings here.",
+  "panel.settings.set_time_rooms": "Only rooms whose changes end after a set time use this.",
   "panel.settings.notified":
     "A critical problem is shown in Home Assistant and pushed. An error is only shown there, a warning only in this panel.",
   "panel.settings.language_names":
     "When you save, names in Home Assistant change to this language. Entity ids stay as they are.",
+  "panel.settings.timezone_missing":
+    "Choose a time zone here: no Home Assistant link is set up to give it.",
   "panel.settings.timezone_now": "The time zone in force is {zone}.",
   "panel.settings.timezone_until_saved": "Until you save, the time zone in force is {zone}.",
   "panel.settings.writes_held": "Writing to the valves is stopped for the whole house.",
@@ -684,7 +690,7 @@ export const en = {
   "panel.settings.heat_source": "The heat source's settings are on the Classic page for now.",
   "panel.push.add": "Add service",
   "panel.push.again": "Try again",
-  "panel.push.missing": "Home Assistant no longer has this service, so nothing is pushed to it.",
+  "panel.push.missing": "Home Assistant does not have this service now.",
   "panel.push.none_left": "Home Assistant has no other service to add.",
   "panel.push.link_down": "The Home Assistant link is down, so no service can be added.",
   "panel.push.unavailable": "Home Assistant's services cannot be listed, so none can be added.",

@@ -559,7 +559,7 @@ export class HmRoomSetup extends LitElement {
   }
 
   private bar(t: Translate): TemplateResult {
-    const refused = this.error === undefined ? undefined : "panel.setup.refused";
+    const refused = this.error === undefined ? undefined : t("panel.setup.refused");
     return saveBar(
       this.form,
       {

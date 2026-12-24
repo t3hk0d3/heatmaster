@@ -9,7 +9,6 @@ import type { FieldConflict } from "./draft-outcome.ts";
 import { conflictNote, formStyles } from "./form-parts.ts";
 import "./hm-entity-picker.ts";
 import { DELETE_ICON, LOCK_ICON } from "./icons.ts";
-import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { choiceOf, leftToPage, listOf, noLimitOf, unitOf } from "./setting-controls.ts";
 import type { EntitySource } from "./setting-controls.ts";
@@ -52,7 +51,6 @@ export class HmSettingRows extends LitElement {
     fields: { attribute: false },
     form: { attribute: false },
     locked: { attribute: false },
-    kept: { attribute: false },
     notes: { attribute: false },
     busy: { attribute: false },
     refused: { attribute: false },
@@ -187,8 +185,6 @@ export class HmSettingRows extends LitElement {
   declare form: SettingsForm | undefined;
   /** Only an admin may change them: the values are text. */
   declare locked: boolean;
-  /** The fields that cannot be changed as the form is now: their values are text, too. */
-  declare kept: ReadonlySet<string>;
   /** What the page says about a field, by its id; it stands under the control. */
   declare notes: Readonly<Record<string, string>>;
   /** A save is in flight: the controls stay as they are, and take nothing. */
@@ -218,9 +214,7 @@ export class HmSettingRows extends LitElement {
   private readonly typed = new TypedTexts<SettingsForm, TypedId>(this, {
     fields: () =>
       this.fields.flatMap((field) =>
-        partsOf(field, this.kept.has(field.id) ? undefined : this.form?.[field.id]).map(
-          (part): TypedId => `${field.id}#${part}`,
-        ),
+        partsOf(field, this.form?.[field.id]).map((part): TypedId => `${field.id}#${part}`),
       ),
     value: () => this.form ?? {},
     taken: (form, name, text, typed) => this.taken(form, name, text, typed),
@@ -238,7 +232,6 @@ export class HmSettingRows extends LitElement {
     this.fields = [];
     this.form = undefined;
     this.locked = true;
-    this.kept = new Set();
     this.notes = {};
     this.busy = false;
     this.refused = new Map();
@@ -271,8 +264,6 @@ export class HmSettingRows extends LitElement {
       select.value = select.dataset.value ?? "";
     }
     if (changed.has("form")) this.focusAfterRemoval();
-    const before = changed.get("conflict");
-    if (before !== undefined) this.focusQuestion(before);
   }
 
   // ---- changes ----------------------------------------------------------------------------------
@@ -343,21 +334,15 @@ export class HmSettingRows extends LitElement {
     (left[at] ?? left.at(-1) ?? row?.querySelector<HTMLElement>(".add, .choose"))?.focus();
   }
 
-  /** To the first question, also when it has just come up; after the last one to its control. */
-  private focusQuestion(before: HmSettingRows["conflict"]): void {
-    const own = (list: HmSettingRows["conflict"]) =>
-      list.filter(({ field }) => this.fields.some(({ id }) => id === field));
-    const [was, now] = [own(before), own(this.conflict)];
-    if (was.length === now.length) return;
-    const answered = was.find(({ field }) => !now.some((one) => one.field === field));
-    const row = answered === undefined ? undefined : this.rowOf(answered.field);
-    takeLostFocus(
-      this.renderRoot.querySelector<HTMLElement>(".conflict button") ??
-        row?.querySelector<HTMLElement>(
-          ".control input, .control select, .control button, .control[tabindex]",
-        ) ??
-        null,
-    );
+  /** The open question about the field, if there is one. */
+  questionOf(id: string): HTMLElement | null {
+    return this.rowOf(id)?.querySelector<HTMLElement>(".conflict") ?? null;
+  }
+
+  /** The first control of the field; that of a page's own control is its place in the row. */
+  controlOf(id: string): HTMLElement | null {
+    const controls = ".control input, .control select, .control button, .control[tabindex]";
+    return this.rowOf(id)?.querySelector<HTMLElement>(controls) ?? null;
   }
 
   // ---- the controls -----------------------------------------------------------------------------
@@ -676,7 +661,7 @@ export class HmSettingRows extends LitElement {
     const slotted = leftToPage(field);
     const label = t(field.label);
     const wide = kind === "refs" || kind === "starts" ? "wide" : "";
-    if ((this.locked || this.kept.has(id)) && !slotted) {
+    if (this.locked && !slotted) {
       return html`<div class="row" data-field=${id}>
         <span class="label">${label}</span>
         <span class="value">${LOCK_ICON}${this.text(field, value)}</span>
@@ -739,7 +724,6 @@ export class HmSettingRows extends LitElement {
         title: label,
         what: label,
         value: value === undefined ? "" : this.text(field, value),
-        id: `${id}-question`,
       },
       {
         useTheirs: () => {

@@ -238,15 +238,6 @@ describe("hm-setting-rows", () => {
           [{ id: DELAY, answer: "mine" }],
         ]);
       });
-      it("an answered question hands the focus on to the row's control", async () => {
-        const { element } = await rows([DELAY], {
-          conflict: [{ field: DELAY, theirs: SAMPLE, parts: [] }],
-        });
-        within(element, DELAY, ".keep-mine").focus();
-        element.conflict = [];
-        await settled(element);
-        expect(deepActive(document)).toBe(input(element, DELAY));
-      });
     });
 
     describe("In Russian", () => {
@@ -736,26 +727,6 @@ describe("hm-setting-rows", () => {
     it("shows its value as text while the page puts nothing there", async () => {
       const { element } = await rows([PUSH], { locked: true });
       expect(deepText(row(element, PUSH))).toContain("notify.phone_one");
-    });
-  });
-
-  describe("With a field that is kept", () => {
-    const kept = new Set([DELAY]);
-    it("shows its value locked, and the other fields as controls", async () => {
-      const { element } = await rows([DELAY, DROP], { kept });
-      expect(controlsIn(row(element, DELAY))).toEqual([]);
-      expect(deepText(within(element, DELAY, ".value"))).toBe("20 min");
-      expect(maybe(row(element, DELAY), ".value svg")).toBeDefined();
-      expect(input(element, DROP).value).toBe("0.6");
-    });
-    it("drops a text that was refused in it", async () => {
-      const { element, told } = await rows([DELAY]);
-      await type(element, input(element, DELAY), "soon");
-      await leave(element);
-      expect(told.reason).toBeDefined();
-      element.kept = kept;
-      await settled(element);
-      expect(told).toEqual({ typing: false, reason: undefined });
     });
   });
 

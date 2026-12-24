@@ -38,14 +38,32 @@ function giveFocus(page: Document, target: HTMLElement | undefined): void {
   pageTitle(page)?.focus();
 }
 
+/** The control that had the focus is gone or can no longer be used. */
+function focusIsLost(page: Document): boolean {
+  const active = deepActive(page);
+  return active === undefined || active.matches(":disabled");
+}
+
 /**
  * Focuses `target` when the control that had the focus is gone or can no longer be used, so that a
  * keyboard goes on from there; a control focused since keeps it. The page does not scroll.
  */
 export function takeLostFocus(target: HTMLElement | null): void {
   if (target === null) return;
-  const active = deepActive(target.ownerDocument);
-  if (active === undefined || active.matches(":disabled")) target.focus({ preventScroll: true });
+  if (focusIsLost(target.ownerDocument)) target.focus({ preventScroll: true });
+}
+
+/**
+ * As `takeLostFocus`, for a question that has to be answered: the page scrolls to it, once
+ * everything that came with it has its place. The question itself takes the focus, not an answer, so
+ * that a key pressed again answers nothing.
+ */
+export function askWithFocus(question: HTMLElement): void {
+  if (!focusIsLost(question.ownerDocument)) return;
+  question.focus({ preventScroll: true });
+  requestAnimationFrame(() => {
+    question.scrollIntoView({ block: "nearest" });
+  });
 }
 
 /**

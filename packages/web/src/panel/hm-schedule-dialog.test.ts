@@ -1541,6 +1541,18 @@ describe("hm-schedule-dialog", () => {
       expect(at(".error")).toBeUndefined();
     });
 
+    it("of a part that the dialog does not show is listed after its introduction", async () => {
+      const { client, confirm, need, type } = await open("rename", "work");
+      await type("Office");
+      client.apply.mockResolvedValueOnce(
+        fail("config_invalid", {
+          issues: [{ path: "schedules[1].week", code: "week_bad", message: "no" }],
+        }),
+      );
+      await confirm();
+      expect(deepText(need(".error"))).toBe(`${en["error.config_invalid"]} week_bad — no`);
+    });
+
     it("is not shown when the dialog opens again", async () => {
       const { app, client, confirm, at, toggle, ask, need } = await open("assign", "work");
       await toggle("cellar");

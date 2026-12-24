@@ -31,9 +31,6 @@ const barNote = ({ page }: HousePanel) => deepText(find(page(), ".bar .unsaved-t
 const saveButton = ({ page }: HousePanel) => find(page(), ".bar .save") as HTMLButtonElement;
 const writes = ({ page }: HousePanel) => find(page(), ".writes");
 
-/** What the server was asked to save, as the changes of its last config. */
-const applied = ({ client }: HousePanel) => client.apply.mock.calls.at(-1)?.[0].config;
-
 afterEach(() => {
   unmountPanels();
 });
@@ -43,8 +40,8 @@ describe("hm-house-settings", () => {
     describe("For an admin", () => {
       it("has a heading for each group, in the order of the page", async () => {
         const { page } = await mountHousePanel();
-        expect(findAll(page(), "h2").map(deepText)).toEqual([
-          "House settings",
+        expect(findAll(page(), "h2").map(deepText)).toEqual(["House settings"]);
+        expect(findAll(page(), "h3").map(deepText)).toEqual([
           "Presets",
           "Changes and overrides",
           "Windows (house defaults)",
@@ -89,29 +86,16 @@ describe("hm-house-settings", () => {
 
   describe("changes", () => {
     describe('With "After a set time" chosen', () => {
-      it("shows the set time; with another rule it is hidden and kept", async () => {
-        const panel = await mountHousePanel({ config: { [ENDS]: "manual", [SET_TIME]: 90 } });
-        expect(panel.shownRow(SET_TIME)).toBeUndefined();
-        await panel.choose(ENDS, "timer");
-        expect(panel.input(SET_TIME).value).toBe("90");
-        await panel.type(SET_TIME, "45");
-        await panel.choose(ENDS, "next_change");
-        expect(panel.shownRow(SET_TIME)).toBeUndefined();
-        await panel.choose(ENDS, "timer");
-        expect(panel.input(SET_TIME).value).toBe("45");
-      });
-      it("saves another rule without the hidden time, which stays as it was", async () => {
+      it("shows the set time; with another rule it stays, and a note says that only rooms with that rule use it", async () => {
         const panel = await mountHousePanel({ config: { [ENDS]: "timer", [SET_TIME]: 90 } });
-        const before = panel.config();
-        await panel.type(SET_TIME, "45");
+        const note = en["panel.settings.set_time_rooms"];
+        expect(panel.input(SET_TIME).value).toBe("90");
+        expect(deepText(panel.row(SET_TIME))).not.toContain(note);
         await panel.choose(ENDS, "manual");
+        expect(deepText(panel.row(SET_TIME))).toContain(note);
+        await panel.type(SET_TIME, "45");
         await panel.save();
-        expect(applied(panel)).toEqual({
-          ...before,
-          settings: { ...(before.settings as object), override_end: "manual" },
-        });
-        await panel.choose(ENDS, "timer");
-        expect(panel.input(SET_TIME).value).toBe("45");
+        expect([ENDS, SET_TIME].map(panel.saved)).toEqual(["manual", 45]);
       });
       it("writes no time that the configuration does not have", async () => {
         const panel = await mountHousePanel({ config: { [ENDS]: "timer", [SET_TIME]: undefined } });
@@ -121,101 +105,44 @@ describe("hm-house-settings", () => {
         expect(panel.saved("settings")).not.toHaveProperty("override_duration_min");
       });
     });
-    describe("With a set time edited, hidden, and saved elsewhere meanwhile", () => {
-      it("shows the saved one, not the edit it was not asked about", async () => {
-        const panel = await mountHousePanel({ config: { [ENDS]: "timer", [SET_TIME]: 90 } });
-        await panel.type(SET_TIME, "45");
-        await panel.choose(ENDS, "manual");
-        await panel.save();
-        panel.elsewhere({ [SET_TIME]: 60 });
-        await panel.arrive();
-        await panel.choose(ENDS, "timer");
-        expect(panel.input(SET_TIME).value).toBe("60");
-      });
-    });
-    describe("With a set time edited, hidden, and the changes discarded", () => {
-      it("shows the saved one with the rule again", async () => {
-        const panel = await mountHousePanel({ config: { [ENDS]: "timer", [SET_TIME]: 90 } });
-        await panel.type(SET_TIME, "45");
-        await panel.choose(ENDS, "manual");
-        await panel.press(find(panel.page(), ".bar .discard"));
-        await panel.choose(ENDS, "manual");
-        await panel.choose(ENDS, "timer");
-        expect(panel.input(SET_TIME).value).toBe("90");
-      });
-    });
-    describe("With a refused text in the set time, and another rule chosen", () => {
-      it("drops the text, so that it does not keep the rule from being saved", async () => {
-        const panel = await mountHousePanel({ config: { [ENDS]: "timer", [SET_TIME]: 90 } });
-        await panel.type(SET_TIME, "soon");
-        expect(saveButton(panel).disabled).toBe(true);
-        await panel.choose(ENDS, "manual");
-        expect(barNote(panel)).toBe(en["panel.setup.unsaved"]);
-        await panel.save();
-        expect(panel.saved(ENDS)).toBe("manual");
-        expect(panel.saved(SET_TIME)).toBe(90);
-      });
-    });
-    describe("With the rule changed by someone else while the set time was edited here", () => {
-      it("still shows the changed time, so that nothing hidden is saved", async () => {
-        const panel = await mountHousePanel({ config: { [ENDS]: "timer", [SET_TIME]: 90 } });
-        await panel.type(SET_TIME, "45");
-        panel.elsewhere({ [ENDS]: "manual", [SET_TIME]: 60 });
-        await panel.save();
-        expect(panel.shownRow(SET_TIME)).toBeDefined();
-        expect(deepActive(document)).toBe(find(panel.row(SET_TIME), ".use-theirs"));
-        await panel.press(find(panel.row(SET_TIME), ".use-theirs"));
-        expect(panel.shownRow(SET_TIME)).toBeUndefined();
-        expect(maybe(panel.page(), ".bar")).toBeUndefined();
-      });
-    });
   });
 
   describe("windows", () => {
     describe("With open windows turned off", () => {
-      it("keeps the other values and shows them locked", async () => {
+      it("keeps the other values open to change, and a note says that rooms which watch their windows themselves use them", async () => {
         const panel = await mountHousePanel();
-        const before = panel.config();
+        const notes = [en["panel.settings.windows_off"], en["panel.settings.windows_off_advanced"]];
+        for (const note of notes) expect(deepText(panel.page())).not.toContain(note);
         await panel.turn(WINDOWS, false);
-        for (const [id, value] of [
-          [OPEN_AFTER, "45 s"],
-          [DROP, "0.6 °C"],
-        ] as const) {
-          expect(maybe(panel.row(id), "input, select, button")).toBeUndefined();
-          expect(deepText(find(panel.row(id), ".value"))).toBe(value);
-        }
+        expect(deepText(panel.row(WINDOWS))).toContain(notes[0]);
+        expect(deepText(find(panel.page(), ".advanced-rows"))).toContain(notes[1]);
+        expect(panel.input(OPEN_AFTER).value).toBe("45");
+        await panel.type(DROP, "1.5");
         await panel.save();
-        const settings = before.settings as Readonly<Record<string, object>>;
-        expect(applied(panel)).toEqual({
-          ...before,
-          settings: { ...settings, window: { ...settings.window, enabled: false } },
-        });
+        expect([WINDOWS, OPEN_AFTER, DROP].map(panel.saved)).toEqual([false, 45, 1.5]);
       });
-      it("says how they can be changed", async () => {
+      it("saves an edit made before, and nothing later that was not shown", async () => {
         const panel = await mountHousePanel();
-        expect(deepText(panel.page())).not.toContain(en["panel.settings.windows_off"]);
+        await panel.type(DROP, "1.5");
         await panel.turn(WINDOWS, false);
-        expect(deepText(find(panel.page(), "section.windows"))).toContain(
-          en["panel.settings.windows_off"],
-        );
+        expect(panel.input(DROP).value).toBe("1.5");
+        await panel.save();
+        expect(panel.saved(DROP)).toBe(1.5);
+        await panel.type(DROP, "0.6");
+        await panel.save();
+        await panel.turn(WINDOWS, true);
+        await panel.save();
+        expect(panel.saved(DROP)).toBe(0.6);
       });
-      it("keeps a value edited before, and has it again once they are on", async () => {
+      it("leaves an open question about one of them", async () => {
         const panel = await mountHousePanel();
         await panel.type(OPEN_AFTER, "70");
-        await panel.turn(WINDOWS, false);
+        panel.elsewhere({ [OPEN_AFTER]: 20 });
         await panel.save();
-        expect(panel.saved(OPEN_AFTER)).toBe(45);
+        await panel.turn(WINDOWS, false);
         await panel.turn(WINDOWS, true);
-        expect(panel.input(OPEN_AFTER).value).toBe("70");
-      });
-      it("drops a refused text, so that it does not keep the change from being saved", async () => {
-        const panel = await mountHousePanel();
-        await panel.type(DROP, "a lot");
+        expect(maybe(panel.row(OPEN_AFTER), ".conflict")).toBeDefined();
         expect(saveButton(panel).disabled).toBe(true);
-        await panel.turn(WINDOWS, false);
-        expect(saveButton(panel).disabled).toBe(false);
-        await panel.save();
-        expect(panel.saved(WINDOWS)).toBe(false);
       });
     });
   });
@@ -269,6 +196,20 @@ describe("hm-house-settings", () => {
         answers[1]?.(ok({ services: [] }));
         await settled(panel.app);
         expect(list()).toContain(en["panel.push.missing"]);
+      });
+    });
+    describe("With the services to add listed, and the changes discarded", () => {
+      it("closes that list", async () => {
+        const panel = await mountHousePanel({
+          notifyServices: vi.fn<ApiClient["notifyServices"]>(() =>
+            Promise.resolve(ok({ services: ["notify.phone_two"] })),
+          ),
+        });
+        await panel.type(COMFORT, "21.5");
+        await panel.press(find(panel.page(), "hm-push-list", "button.add"));
+        expect(maybe(panel.page(), "hm-push-list", "button.offer")).toBeDefined();
+        await panel.press(find(panel.page(), ".bar .discard"));
+        expect(maybe(panel.page(), "hm-push-list", "button.offer")).toBeUndefined();
       });
     });
     describe("With a service added", () => {
@@ -437,7 +378,21 @@ describe("hm-house-settings", () => {
         panel.elsewhere({ [STALE]: 200 });
         await panel.save();
         expect(isOpen(panel)).toBe(true);
-        expect(deepActive(document)).toBe(find(panel.row(STALE), ".use-theirs"));
+        expect(deepActive(document)).toBe(find(panel.row(STALE), ".conflict"));
+      });
+    });
+    describe('With a question in "Advanced", closed again, and one before it answered', () => {
+      it("opens it for the question that is left", async () => {
+        const panel = await mountHousePanel();
+        await panel.type(COMFORT, "21.5");
+        await panel.type(STALE, "120");
+        panel.elsewhere({ [COMFORT]: 23, [STALE]: 200 });
+        await panel.save();
+        await panel.press(advanced(panel));
+        expect(isOpen(panel)).toBe(false);
+        await panel.press(find(panel.row(COMFORT), ".keep-mine"));
+        expect(isOpen(panel)).toBe(true);
+        expect(deepActive(document)).toBe(find(panel.row(STALE), ".conflict"));
       });
     });
     describe('With a refused text in "Advanced", which is then closed', () => {
@@ -454,10 +409,34 @@ describe("hm-house-settings", () => {
     describe("With a refusal that names no field", () => {
       it("shows it on the page", async () => {
         const panel = await mountHousePanel();
+        await panel.type(COMFORT, "21.5");
+        panel.client.apply.mockResolvedValueOnce(fail("store_locked"));
+        await panel.save();
+        expect(deepText(find(panel.page(), ".form-error"))).toBe(en["error.store_locked"]);
+        expect(barNote(panel)).toBe(en["panel.settings.refused"]);
+      });
+    });
+    describe("With a refusal far from the bar", () => {
+      it("shows the missing time zone beside it, and names it in the bar", async () => {
+        const panel = await mountHousePanel();
         await panel.choose(ZONE, "");
         panel.client.apply.mockResolvedValueOnce(fail("timezone_missing"));
         await panel.save();
-        expect(deepText(find(panel.page(), ".form-error"))).toBe(en["error.timezone_missing"]);
+        expect(deepText(find(panel.row(ZONE), ".field-error"))).toBe(
+          en["panel.settings.timezone_missing"],
+        );
+        expect(maybe(panel.page(), ".form-error")).toBeUndefined();
+        expect(barNote(panel)).toBe("Not saved. The page shows why beside: Time zone.");
+      });
+      it("names every one that was refused, in the order of the page", async () => {
+        const panel = await mountHousePanel();
+        await panel.type(COMFORT, "21.5");
+        panel.refuse(
+          { path: FLOOR, code: "setting_out_of_range" },
+          { path: COMFORT, code: "temperature_invalid" },
+        );
+        await panel.save();
+        expect(barNote(panel)).toBe("Not saved. The page shows why beside: Comfort, Frost floor.");
       });
     });
   });

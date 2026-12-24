@@ -1738,7 +1738,7 @@ describe("hm-schedule-page", () => {
         expect((mini as HTMLElementTagNameMap["hm-mini-week"]).week).toEqual(weekOf(MILD));
         expect(note.querySelector("button.use-theirs")).not.toBeNull();
         expect(note.querySelector("button.keep-mine")).not.toBeNull();
-        expect(deepActive(document)?.className).toBe("use-theirs");
+        expect(deepActive(document)).toBe(note);
       });
 
       it("keeps the draft, and Save disabled, until one is chosen", async () => {

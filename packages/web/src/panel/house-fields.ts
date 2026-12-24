@@ -1,4 +1,5 @@
 import {
+  TIME_ZONE,
   choiceField,
   degreesField,
   limitField,
@@ -12,14 +13,14 @@ import type { SettingField, SettingsForm } from "./settings-form.ts";
 
 const DROP = "settings.window.temperature";
 
-const WINDOWS_ON = "settings.window.enabled";
+/** Whether open windows turn heating down. */
+export const WINDOWS_ON = "settings.window.enabled";
 const OVERRIDE_END = "settings.override_end";
 /** How long a change lasts that ends "After a set time". */
 export const SET_TIME = "settings.override_duration_min";
 /** The services for a push, which the page lists itself (`hm-push-list`). */
 export const PUSH_SERVICES = "settings.notifications.push";
 export const LANGUAGE = "settings.language";
-export const TIME_ZONE = "settings.timezone";
 
 /** The groups of the House settings page, in its order; `advanced` is closed at first. */
 export const HOUSE_GROUPS = {
@@ -110,14 +111,8 @@ export type HouseGroup = keyof typeof HOUSE_GROUPS;
  */
 export const HOUSE_FIELDS: readonly SettingField[] = Object.values(HOUSE_GROUPS).flat();
 
-/** Whether open windows turn heating down in the form. */
+/** Whether the house itself uses its window settings; rooms that watch their windows may anyway. */
 export const windowsOn = (form: SettingsForm): boolean => form[WINDOWS_ON] === true;
 
-/**
- * Whether the page lets the field be changed: the set time only with the rule that uses it, and the
- * window settings only while open windows turn heating down.
- */
-export function houseFieldInUse({ id }: SettingField, form: SettingsForm): boolean {
-  if (id === SET_TIME) return form[OVERRIDE_END] === "timer";
-  return !id.startsWith("settings.window.") || id === WINDOWS_ON || windowsOn(form);
-}
+/** Whether the house's own changes end after the set time; those of some rooms may anyway. */
+export const setTimeUsed = (form: SettingsForm): boolean => form[OVERRIDE_END] === "timer";

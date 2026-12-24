@@ -451,6 +451,7 @@ export type PlacedRefusal<Field = SetupField> = Readonly<{
 /**
  * Places a refusal's text under the form and each of its config issues where `place` says: beside a
  * field, or under the form after a label. An issue shows as `code — message`, or as `say` has it.
+ * The refusal's text introduces what follows it, so it goes when every issue is beside a field.
  */
 export function placeIssues<Field>(
   error: ApiError,
@@ -467,7 +468,7 @@ export function placeIssues<Field>(
     if ("field" in placed) fields.set(placed.field, [...(fields.get(placed.field) ?? []), line]);
     else general.push(`${placed.label}: ${line}`);
   }
-  return { fields, general };
+  return { fields, general: fields.size > 0 && general.length === 1 ? [] : general };
 }
 
 /** The field of the room's entry that an issue path names. */

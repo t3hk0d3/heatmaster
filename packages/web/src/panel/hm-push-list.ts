@@ -1,3 +1,4 @@
+import type { ApiError } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
@@ -23,6 +24,7 @@ export class HmPushList extends LitElement {
     offered: { attribute: false },
     linked: { attribute: false },
     language: { attribute: false },
+    resets: { attribute: false },
     adding: { state: true },
   };
 
@@ -73,6 +75,10 @@ export class HmPushList extends LitElement {
         stroke: currentColor;
         stroke-width: 1.8;
       }
+      .again[aria-disabled="true"] {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
       .offers {
         display: flex;
         flex-wrap: wrap;
@@ -88,6 +94,8 @@ export class HmPushList extends LitElement {
   /** Whether the Home Assistant link is up. */
   declare linked: boolean;
   declare language: Language;
+  /** Goes up when the form drops what is not saved: the list of what can be added closes. */
+  declare resets: number;
   /** Whether what can be added is listed. */
   declare adding: boolean;
 
@@ -95,8 +103,8 @@ export class HmPushList extends LitElement {
   private asked = false;
   /** The place in the list whose button gets the focus with the next change of it. */
   private next: number | undefined = undefined;
-  /** "Try again" was pressed; what comes in its place takes the focus. */
-  private retried = false;
+  /** Asked again after a failure: "Try again" stays, for the focus, but does nothing. */
+  private retrying = false;
 
   constructor() {
     super();
@@ -104,6 +112,7 @@ export class HmPushList extends LitElement {
     this.offered = undefined;
     this.linked = false;
     this.language = "en";
+    this.resets = 0;
     this.adding = false;
   }
 
@@ -117,6 +126,11 @@ export class HmPushList extends LitElement {
     this.requestUpdate();
   }
 
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (changed.has("resets")) this.adding = false;
+    if (changed.has("offered") && this.offered?.kind !== "loading") this.retrying = false;
+  }
+
   protected override updated(changed: PropertyValues<this>): void {
     const back = changed.get("linked") === false && this.linked && this.offered?.kind !== "loaded";
     if (this.isConnected && (!this.asked || back)) this.load();
@@ -126,14 +140,16 @@ export class HmPushList extends LitElement {
       (buttons[this.next] ?? buttons.at(-1) ?? adder)?.focus();
       this.next = undefined;
     }
-    if (this.retried && this.offered?.kind !== "loading") {
-      takeLostFocus(adder ?? this.renderRoot.querySelector<HTMLElement>(".remove"));
-      this.retried = false;
+    // "Try again" may have gone with the focus.
+    if (changed.get("offered") !== undefined && this.offered?.kind === "loaded") {
+      takeLostFocus(adder ?? this.renderRoot.querySelector<HTMLElement>(".remove, .none-left"));
     }
   }
 
   private load(): void {
+    this.retrying = this.asked && this.offered?.kind === "failed";
     this.asked = true;
+    this.requestUpdate();
     emit(this, "hm-load-notify-services", {});
   }
 
@@ -168,32 +184,38 @@ export class HmPushList extends LitElement {
     </li>`;
   }
 
+  private why(error: ApiError, t: Translate): string {
+    return error.code === "ha_link_missing"
+      ? t("panel.push.link_down")
+      : `${t("panel.push.unavailable")} ${errorText(error, t)}`;
+  }
+
   /** Add with what it offers, or why nothing can be added. */
   private adder(t: Translate): TemplateResult {
-    const { offered } = this;
-    if (offered === undefined || offered.kind === "loading") {
-      return html`<span class="muted">${t("panel.picker.loading")}</span>`;
-    }
-    if (offered.kind === "failed") {
-      const { error } = offered;
-      const why =
-        error.code === "ha_link_missing"
-          ? t("panel.push.link_down")
-          : `${t("panel.push.unavailable")} ${errorText(error, t)}`;
-      return html`<span class="unavailable muted" role="status">${why}</span>
+    const { offered, retrying } = this;
+    if (retrying || offered?.kind === "failed") {
+      const why = offered?.kind === "failed" ? this.why(offered.error, t) : "";
+      return html`<span class="unavailable muted" role="status">
+          ${retrying ? t("panel.picker.loading") : why}
+        </span>
         <button
           type="button"
           class="again"
+          aria-disabled=${retrying ? "true" : "false"}
           @click=${() => {
-            this.retried = true;
-            this.load();
+            if (!retrying) this.load();
           }}
         >
           ${t("panel.push.again")}
         </button>`;
     }
+    if (offered?.kind !== "loaded") {
+      return html`<span class="muted">${t("panel.picker.loading")}</span>`;
+    }
     const others = offered.value.filter((service) => !this.services.includes(service));
-    if (others.length === 0) return html`<span class="muted">${t("panel.push.none_left")}</span>`;
+    if (others.length === 0) {
+      return html`<span class="none-left muted" tabindex="-1">${t("panel.push.none_left")}</span>`;
+    }
     return html`<button
         type="button"
         class="add"

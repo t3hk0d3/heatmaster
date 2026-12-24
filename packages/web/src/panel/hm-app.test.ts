@@ -1169,6 +1169,55 @@ describe("hm-app", () => {
     });
   });
 
+  describe("the form bar", () => {
+    const room = "#/rooms/living";
+    const padding = () => document.documentElement.style.getPropertyValue("scroll-padding-bottom");
+    const withBar = async () => {
+      const panel = await setup({ state: living, hash: room });
+      emit(find(panel.app, "hm-room-page"), "hm-form-bar", { height: 90 });
+      await settled(panel.app);
+      return panel;
+    };
+    describe("With the Save bar shown", () => {
+      it("a control reached with Tab is not covered by it", async () => {
+        await withBar();
+        expect(padding()).toBe("98px");
+      });
+    });
+    describe("Once the bar goes", () => {
+      it("leaves no room for it", async () => {
+        const { app } = await withBar();
+        emit(find(app, "hm-room-page"), "hm-form-bar", { height: undefined });
+        await settled(app);
+        expect(padding()).toBe("");
+      });
+    });
+    describe("Once its page is left, or its room is gone", () => {
+      it.each([
+        [
+          "left",
+          ({ hash }: Awaited<ReturnType<typeof withBar>>) => {
+            hash.set("#/schedules");
+            return Promise.resolve();
+          },
+        ],
+        ["gone", ({ push }: Awaited<ReturnType<typeof withBar>>) => push(stateView())],
+      ] as const)("leaves no room for it (%s)", async (_, act) => {
+        const panel = await withBar();
+        await act(panel);
+        await settled(panel.app);
+        expect(padding()).toBe("");
+      });
+    });
+    describe("Once the panel is taken off the page", () => {
+      it("leaves no room for it", async () => {
+        const { app } = await withBar();
+        app.remove();
+        expect(padding()).toBe("");
+      });
+    });
+  });
+
   describe("a config call", () => {
     describe("Without a store", () => {
       it("answers not_started", async () => {

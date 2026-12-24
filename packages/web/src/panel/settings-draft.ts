@@ -2,13 +2,13 @@ import type { ApiError, EntityView, MeView, StateView } from "@heatmaster/core";
 import { html, nothing } from "lit";
 import type { LitElement, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
-import type { Language, TextKey } from "../i18n.ts";
+import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
-import { sameValue } from "./config-form.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { FormWatch, askToDiscard, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
 import "./hm-setting-rows.ts";
+import { askWithFocus, takeLostFocus } from "./modal.ts";
 import {
   followedPresets,
   housePresets,
@@ -16,7 +16,7 @@ import {
   placeSettingsRefusal,
   settingsFields,
 } from "./settings-form.ts";
-import type { SettingField, SettingValue, SettingsFields, SettingsForm } from "./settings-form.ts";
+import type { SettingField, SettingsFields, SettingsForm } from "./settings-form.ts";
 import type { ActionKey, Loaded } from "./store.ts";
 
 /** A settings page; these are its properties. */
@@ -37,11 +37,6 @@ export type SettingsPage = Readonly<{
   key: ActionKey;
   title: TextKey;
   table: readonly SettingField[];
-  /**
-   * Whether the field can be changed with the form's other values; every field can when left out. An
-   * edit of one that no longer can is set aside: it is not saved, and is there again with the field.
-   */
-  inUse?(field: SettingField, form: SettingsForm): boolean;
   /** Gets the focus that goes with the form's own controls. */
   heading(): HTMLElement | null;
 }>;
@@ -82,21 +77,20 @@ export class SettingsDraft {
   private readonly title: TextKey;
   private readonly table: readonly SettingField[];
   private readonly fields: SettingsFields;
-  private readonly inUse: (field: SettingField, form: SettingsForm) => boolean;
-  /** The edits of fields that are not in use now; `over`: the saved value that each was to replace. */
-  private readonly aside = new Map<string, Readonly<{ value: SettingValue; over: SettingValue }>>();
   private readonly texts = new Map<EventTarget, Typing>();
   /** Goes up when all typed texts are to be dropped. */
   private resets = 0;
   /** How often someone else's value was taken for each field, which drops what is typed for it. */
   private readonly taken = new Map<string, number>();
+  /** The field whose question was answered last. */
+  private answered: string | undefined = undefined;
+  /** The number of questions in the last render. */
+  private asked = 0;
 
-  constructor(host: SettingsHost, page: SettingsPage) {
-    const { id, key, title, table, heading } = page;
+  constructor(host: SettingsHost, { id, key, title, table, heading }: SettingsPage) {
     this.host = host;
     this.title = title;
     this.table = table;
-    this.inUse = (field, form) => page.inUse?.(field, form) ?? true;
     const fields = settingsFields(table, followedPresets);
     this.fields = fields;
     this.form = new ConfigDraft<SettingsForm, string, string>(host, {
@@ -112,13 +106,21 @@ export class SettingsDraft {
       missing: () => false,
       same: (a, b) => fields.changed(a, b).length === 0,
     });
-    // A question is in its row, which then takes the focus itself.
+    // The questions are in the rows, where `handOn` finds them.
     new FormWatch(host, () => (this.form.conflict.length > 0 ? null : heading()), this.form);
+    host.addController({
+      hostUpdated: () => {
+        const asked = this.form.conflict.length;
+        if (asked !== this.asked) void this.handOn();
+        this.asked = asked;
+      },
+    });
     host.addEventListener("hm-edit-settings", (event) => {
       this.edit(event.detail.values);
     });
     host.addEventListener("hm-answer-setting", (event) => {
       const { id: field, answer } = event.detail;
+      this.answered = field;
       if (answer === "theirs") {
         // The control gets this with the new value, and drops its text before it takes that in.
         this.taken.set(field, (this.taken.get(field) ?? 0) + 1);
@@ -168,20 +170,6 @@ export class SettingsDraft {
     ]);
   }
 
-  /**
-   * The fields that cannot be changed now (`inUse`). Not one that has something to show: a change
-   * that a save would write, a refusal or a question.
-   */
-  get unused(): ReadonlySet<string> {
-    const { form } = this.form;
-    if (form === undefined) return new Set();
-    const { changed, disputed } = this;
-    const idle = this.table.filter(
-      (field) => !this.inUse(field, form) && !changed.has(field.id) && !disputed.has(field.id),
-    );
-    return new Set(idle.map(({ id }) => id));
-  }
-
   /** Whether a text was refused in one of the elements in `part`. */
   refusesIn(part: Element | null): boolean {
     return [...this.texts].some(
@@ -191,29 +179,8 @@ export class SettingsDraft {
   }
 
   edit(values: SettingsForm): void {
-    const { form, baseline, busy } = this.form;
-    if (form === undefined || baseline === undefined || busy) return;
-    const edited = { ...form, ...values };
-    this.form.edit({ ...edited, ...this.moved(form, edited, baseline) });
-  }
-
-  /** The values of the fields that the edit takes out of use, or back into it. */
-  private moved(from: SettingsForm, to: SettingsForm, saved: SettingsForm): SettingsForm {
-    const values: Record<string, SettingValue> = {};
-    for (const field of this.table) {
-      const { id } = field;
-      const [value, over, used] = [to[id], saved[id], this.inUse(field, to)];
-      if (value === undefined || over === undefined || used === this.inUse(field, from)) continue;
-      const kept = this.aside.get(id);
-      this.aside.delete(id);
-      if (!used) {
-        if (sameValue(value, over)) continue;
-        this.aside.set(id, { value, over });
-        values[id] = over;
-        // Not over a value that someone else has saved since.
-      } else if (kept !== undefined && sameValue(kept.over, over)) values[id] = kept.value;
-    }
-    return values;
+    const { form } = this.form;
+    if (form !== undefined) this.form.edit({ ...form, ...values });
   }
 
   /** Takes what is typed first, as leaving its field does; a text that is refused stops the save. */
@@ -227,7 +194,6 @@ export class SettingsDraft {
   discard(): void {
     this.resets += 1;
     this.texts.clear();
-    this.aside.clear();
     this.form.discard();
   }
 
@@ -239,7 +205,6 @@ export class SettingsDraft {
     const { form, host, title, invalid } = this;
     if (this.locked || !form.unsaved) return nothing;
     const t = translator(host.language);
-    const refused = this.placed === undefined ? undefined : "panel.settings.refused";
     return saveBar(
       {
         busy: form.busy,
@@ -250,7 +215,7 @@ export class SettingsDraft {
       },
       {
         title: t(title),
-        note: invalid ?? waitingNote(form, refused, t),
+        note: invalid ?? waitingNote(form, this.refusedNote(t), t),
         save: t("panel.setup.save"),
       },
       () => {
@@ -294,7 +259,6 @@ export class SettingsDraft {
       .fields=${fields}
       .form=${shown}
       .locked=${locked}
-      .kept=${this.unused}
       .notes=${notes}
       .busy=${form.busy}
       .refused=${this.placed?.fields ?? NO_REASONS}
@@ -309,6 +273,39 @@ export class SettingsDraft {
           html`<div slot=${id}>${control(this.resets + (this.taken.get(id) ?? 0))}</div>`,
       )}</hm-setting-rows
     >`;
+  }
+
+  /** That the last save was refused, with the names of the settings that have the reasons. */
+  private refusedNote(t: Translate): string | undefined {
+    const { placed } = this;
+    if (placed === undefined) return undefined;
+    const names = this.table.filter(({ id }) => placed.fields.has(id)).map(({ label }) => t(label));
+    return names.length === 0
+      ? t("panel.settings.refused")
+      : t("panel.settings.refused_in", { settings: names.join(", ") });
+  }
+
+  /**
+   * Hands the focus on once the rows have drawn the questions: to the next open one after the one
+   * that was answered, in whichever group it is, then to those before it; after the last one to the
+   * control it was about.
+   */
+  private async handOn(): Promise<void> {
+    const groups = [...this.host.renderRoot.querySelectorAll("hm-setting-rows")];
+    await Promise.all(groups.map((rows) => rows.updateComplete));
+    const { answered } = this;
+    this.answered = undefined;
+    const shown = groups.flatMap((rows) => rows.fields.map(({ id }) => ({ id, rows })));
+    const at = shown.findIndex(({ id }) => id === answered);
+    const next = [...shown.slice(at + 1), ...shown.slice(0, at + 1)].find(({ id }) =>
+      this.form.conflict.some(({ field }) => field === id),
+    );
+    if (next !== undefined) {
+      const question = next.rows.questionOf(next.id);
+      if (question !== null) askWithFocus(question);
+    } else if (answered !== undefined) {
+      takeLostFocus(shown[at]?.rows.controlOf(answered) ?? null);
+    }
   }
 
   private told(event: Event, news: Partial<Typing>): void {

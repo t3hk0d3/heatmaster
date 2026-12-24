@@ -65,6 +65,17 @@ describe("hm-push-list", () => {
         expect(deepActive(document)).toBe(findAll(element, "button.remove")[2]);
       });
     });
+    describe("With the list open, and the changes discarded", () => {
+      it("closes it", async () => {
+        const { element, press } = await list();
+        await press(find(element, "button.add"));
+        expect(offers(element)).toEqual([THREE]);
+        element.resets += 1;
+        await settled(element);
+        expect(offers(element)).toEqual([]);
+        expect(find(element, "button.add").getAttribute("aria-expanded")).toBe("false");
+      });
+    });
     describe("With every service in the list", () => {
       it("says that there is no other", async () => {
         const { element } = await list({ services: [ONE, TWO, THREE] });
@@ -124,13 +135,35 @@ describe("hm-push-list", () => {
       });
       it("asks again with “Try again”, and keeps the focus in the list", async () => {
         const { element, loads, press } = await list({ offered });
-        await press(find(element, "button.again"));
+        const again = find(element, "button.again");
+        await press(again);
         expect(loads()).toBe(2);
         element.offered = { kind: "loading" };
         await settled(element);
+        expect(deepActive(document)).toBe(again);
+        expect(again.getAttribute("aria-disabled")).toBe("true");
+        expect(deepText(element)).toContain(en["panel.picker.loading"]);
+        await press(again);
+        expect(loads()).toBe(2);
         element.offered = { kind: "loaded", value: [THREE] };
         await settled(element);
         expect(deepActive(document)).toBe(find(element, "button.add"));
+      });
+    });
+    describe("With a second refusal after “Try again”", () => {
+      it("has the same button ready again, still with the focus", async () => {
+        const offered = { kind: "failed", error: apiError("ha_link_missing") } as const;
+        const { element, loads, press } = await list({ offered });
+        const again = find(element, "button.again");
+        await press(again);
+        element.offered = { kind: "loading" };
+        await settled(element);
+        element.offered = { ...offered };
+        await settled(element);
+        expect(deepActive(document)).toBe(again);
+        expect(again.getAttribute("aria-disabled")).toBe("false");
+        await press(again);
+        expect(loads()).toBe(3);
       });
     });
     describe("When the Home Assistant link is back after a failure", () => {

@@ -463,6 +463,20 @@ describe("settings-form", () => {
         expect(placed.general).toEqual([]);
       });
     });
+    describe("With no time zone from anywhere", () => {
+      it("shows it beside the time zone", () => {
+        const placed = placeSettingsRefusal(HOUSE_FIELDS, apiError("timezone_missing"), t);
+        expect([...placed.fields]).toEqual([
+          ["settings.timezone", [t("panel.settings.timezone_missing")]],
+        ]);
+        expect(placed.general).toEqual([]);
+      });
+      it("shows it under a form that has no time zone", () => {
+        const placed = placeSettingsRefusal(MODES_FIELDS, apiError("timezone_missing"), t);
+        expect(placed.fields.size).toBe(0);
+        expect(placed.general).toEqual([t("error.timezone_missing")]);
+      });
+    });
     describe("With an issue of another part of the document", () => {
       it("shows it under the form", () => {
         const issue = {

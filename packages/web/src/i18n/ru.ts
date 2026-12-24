@@ -559,6 +559,7 @@ export const ru: Dictionary = {
   "panel.settings.leave_question":
     "Уйти со страницы без сохранения? Несохранённые изменения настроек пропадут.",
   "panel.settings.refused": "Не сохранено. Причина указана на странице.",
+  "panel.settings.refused_in": "Не сохранено. Причина указана рядом с настройками: {settings}.",
   "panel.settings.group.presets": "Предустановки",
   "panel.settings.group.changes": "Ручные изменения",
   "panel.settings.group.windows": "Окна (по умолчанию для дома)",
@@ -568,11 +569,17 @@ export const ru: Dictionary = {
   "panel.settings.presets_follow":
     "После сохранения расписания и комнаты с изменённой предустановкой перейдут на новую температуру. Комнаты, где для неё задана своя температура, не изменятся.",
   "panel.settings.windows_off":
-    "Остальные настройки окон сохраняются. Чтобы изменить их, включите «Открытое окно снижает отопление».",
+    "Эти значения используют только комнаты, которые сами следят за своими окнами. Собственное определение окна у клапанов действует в любом случае.",
+  "panel.settings.windows_off_advanced":
+    "Настройки окон здесь используют только комнаты, которые сами следят за своими окнами.",
+  "panel.settings.set_time_rooms":
+    "Это время используют только комнаты, где изменения заканчиваются через заданное время.",
   "panel.settings.notified":
     "Критическая проблема показывается в Home Assistant и отправляется в выбранные службы. Ошибка показывается только в Home Assistant, предупреждение только в этой панели.",
   "panel.settings.language_names":
     "После сохранения названия в Home Assistant сменят язык. Идентификаторы объектов останутся прежними.",
+  "panel.settings.timezone_missing":
+    "Выберите часовой пояс здесь: связь с Home Assistant не настроена, и он его не сообщит.",
   "panel.settings.timezone_now": "Сейчас действует часовой пояс {zone}.",
   "panel.settings.timezone_until_saved": "До сохранения действует часовой пояс {zone}.",
   "panel.settings.writes_held": "Запись в клапаны остановлена для всего дома.",
@@ -584,8 +591,7 @@ export const ru: Dictionary = {
   "panel.settings.heat_source": "Настройки источника тепла пока на классической странице.",
   "panel.push.add": "Добавить службу",
   "panel.push.again": "Попробовать снова",
-  "panel.push.missing":
-    "В Home Assistant больше нет этой службы, поэтому туда ничего не отправляется.",
+  "panel.push.missing": "Сейчас в Home Assistant нет этой службы.",
   "panel.push.none_left": "В Home Assistant нет других служб, которые можно добавить.",
   "panel.push.link_down": "Связи с Home Assistant нет, поэтому службу не добавить.",
   "panel.push.unavailable":

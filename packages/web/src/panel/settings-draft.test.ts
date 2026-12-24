@@ -11,7 +11,7 @@ import {
   planView,
   stateView,
 } from "../../test/builders.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
 import { SETTINGS_SAMPLE, withValue } from "../../test/settings-sample.ts";
 import type { Language } from "../i18n.ts";
 import { saveEdit } from "./config-form.ts";
@@ -231,7 +231,9 @@ describe("SettingsDraft", () => {
           "Type a whole number from 0 to 240.",
         );
         expect(maybe(host, "div hm-setting-rows", ".field-error")).toBeUndefined();
-        expect(deepText(find(host, ".bar .unsaved-text"))).toBe("Not saved. The page shows why.");
+        expect(deepText(find(host, ".bar .unsaved-text"))).toBe(
+          "Not saved. The page shows why beside: Away starts when the house is empty for.",
+        );
       });
     });
     describe("With the same field changed by someone else", () => {
@@ -241,14 +243,62 @@ describe("SettingsDraft", () => {
         held.config = withValue(SETTINGS_SAMPLE, DELAY, 60);
         held.revision += 1;
         await save();
-        const theirs = find(host, "section hm-setting-rows", ".use-theirs");
+        const question = find(host, "section hm-setting-rows", ".conflict");
         expect(deepText(host)).toContain("Theirs: 60 min");
-        expect(deepActive(document)).toBe(theirs);
-        theirs.click();
+        expect(deepActive(document)).toBe(question);
+        find(host, "section hm-setting-rows", ".use-theirs").click();
         await settled(host);
         expect(input("section").value).toBe("60");
         expect(deepActive(document)).toBe(input("section"));
         expect(host.settings.form.unsaved).toBe(false);
+      });
+    });
+  });
+
+  describe("questions", () => {
+    /** Both change a field of the first group and one of the second. */
+    const both = async () => {
+      const panel = await mount();
+      await panel.type("section", "45");
+      await panel.type("div", "9");
+      const theirs = withValue(withValue(SETTINGS_SAMPLE, DELAY, 60), WINDOW, 18);
+      panel.held.config = theirs;
+      panel.held.revision += 1;
+      return panel;
+    };
+    const question = (host: Element, group: "section" | "div") =>
+      find(host, `${group} hm-setting-rows`, ".conflict");
+    const answer = async (host: Element, group: "section" | "div", how: string) => {
+      const button = find(host, `${group} hm-setting-rows`, how);
+      button.focus();
+      button.click();
+      await settled(host);
+    };
+    describe("With one off screen after a save", () => {
+      it("scrolls to it and puts the focus on it, so that a repeated Enter answers nothing", async () => {
+        const { host, save } = await both();
+        const scrolled = await scrolledBy(save);
+        expect(deepActive(document)).toBe(question(host, "section"));
+        expect(scrolled).toEqual([[question(host, "section"), { block: "nearest" }]]);
+        deepActive(document)?.click();
+        await settled(host);
+        expect(host.settings.form.conflict).toHaveLength(2);
+      });
+    });
+    describe("With one in each of two groups", () => {
+      it("an answer leads to the next open one, wherever it is, and the last to its control", async () => {
+        const { host, save, input } = await both();
+        await save();
+        await answer(host, "section", ".keep-mine");
+        expect(deepActive(document)).toBe(question(host, "div"));
+        await answer(host, "div", ".use-theirs");
+        expect(deepActive(document)).toBe(input("div"));
+      });
+      it("an answer to the later one leads back to the one before", async () => {
+        const { host, save } = await both();
+        await save();
+        await answer(host, "div", ".keep-mine");
+        expect(deepActive(document)).toBe(question(host, "section"));
       });
     });
   });

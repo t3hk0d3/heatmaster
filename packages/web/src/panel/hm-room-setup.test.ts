@@ -14,7 +14,7 @@ import {
   stateView,
 } from "../../test/builders.ts";
 import type { ClientMocks } from "../../test/builders.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import { deepActive } from "./modal.ts";
 
@@ -389,12 +389,24 @@ describe("hm-room-setup", () => {
         expect(role.value).toBe("inner_door");
       });
       it("the focus goes from Save to the question, and after the answer back to Save", async () => {
-        const { setup } = await both();
-        expect(deepActive(document)).toBe(find(setup, ".conflict button.use-theirs"));
+        let setup: HTMLElement = document.body;
+        const scrolled = await scrolledBy(async () => {
+          ({ setup } = await both());
+        });
+        const question = find(setup, ".conflict");
+        expect(scrolled).toEqual([[question, { block: "nearest" }]]);
+        expect(deepActive(document)).toBe(question);
+        // A second Enter does not answer it: it is no control, and it says what is asked.
+        expect(question.matches("button")).toBe(false);
+        const text = question.getAttribute("aria-describedby") ?? "";
+        expect(deepText(find(setup, `[id="${text}"]`))).toContain("Theirs:");
         find(setup, ".conflict button.keep-mine").focus();
-        find(setup, ".conflict button.keep-mine").click();
-        await settled(setup);
+        const again = await scrolledBy(async () => {
+          find(setup, ".conflict button.keep-mine").click();
+          await settled(setup);
+        });
         expect(deepActive(document)).toBe(saveButton(setup));
+        expect(again).toEqual([]);
       });
     });
 

@@ -5,7 +5,7 @@ import { errorText } from "../render.ts";
 import type { ConfigDraft } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import type { Extent } from "./draft-outcome.ts";
-import { takeLostFocus } from "./modal.ts";
+import { askWithFocus, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 
 /*
@@ -60,6 +60,15 @@ export const formStyles = css`
     background: var(--hm-bg-warning);
     color: var(--hm-text-warning);
   }
+  /* Scrolled to from below, it brings the control above it along: its last answer leads there. */
+  .conflict {
+    scroll-margin-top: 88px;
+  }
+  /* It takes the focus itself, which has to be seen. */
+  .conflict:focus-visible {
+    outline: 2px solid var(--hm-text-accent);
+    outline-offset: 2px;
+  }
   .conflict .mine,
   .conflict .theirs {
     display: block;
@@ -81,13 +90,13 @@ type FormDraft = Pick<
 >;
 
 /**
- * Why changes wait for Save, as the notes on the page say it too; `refused`: the text of a form
- * whose last save was refused, undefined while there is no refusal; `parts`: the names of what is
+ * Why changes wait for Save, as the notes on the page say it too; `refused`: what a form
+ * whose last save was refused says of it, undefined while there is no refusal; `parts`: the names of what is
  * changed, empty where the form does not name them.
  */
 export function waitingNote(
   form: FormDraft,
-  refused: TextKey | undefined,
+  refused: string | undefined,
   t: Translate,
   parts = "",
 ): string {
@@ -95,7 +104,7 @@ export function waitingNote(
   if (conflict.length > 0) return t("panel.conflict.choose");
   // A discarded save says nothing of the changes made since.
   if (outcome?.kind === "unanswered" && !outcome.discarded) return t("panel.setup.unanswered");
-  if (refused !== undefined) return t(refused);
+  if (refused !== undefined) return refused;
   if (outcome?.kind === "checked") {
     if (outcome.added || news.length > 0) return t("panel.setup.save_again");
     // It may still arrive, so it is not called unsaved.
@@ -156,22 +165,26 @@ export function saveBar(
 
 /**
  * That someone else changed `what` too and that the form shows this person's, with the other value
- * and the two answers. `value` is it as text, `picture` what shows it better than a text, `id` that
- * of the question, for a control that names it as its description.
+ * and the two answers. `value` is it as text, `picture` what shows it better than a text. The question
+ * takes the focus, and its text has the id `<field>-question`, for a control that names it as its
+ * description.
  */
 export function conflictNote(
-  about: Readonly<{ field: string; title: string; what: string; value: string; id?: string }>,
+  about: Readonly<{ field: string; title: string; what: string; value: string }>,
   answers: Readonly<{ useTheirs: () => void; keepMine: () => void }>,
   t: Translate,
   picture: TemplateResult | typeof nothing = nothing,
 ): TemplateResult {
+  const id = `${about.field}-question`;
   return html`<div
     class="conflict"
     role="group"
+    tabindex="-1"
     aria-label=${about.title}
+    aria-describedby=${id}
     data-field=${about.field}
   >
-    <div id=${about.id ?? nothing}>
+    <div id=${id}>
       <span class="mine">${t("panel.conflict.mine", { what: about.what })}</span>
       <span class="theirs">${t("panel.conflict.theirs", { value: about.value })}</span>
     </div>
@@ -286,18 +299,21 @@ export class FormWatch implements ReactiveController {
     const bar = renderRoot.querySelector<HTMLElement>(".bar") ?? undefined;
     const { busy, conflict } = this.form;
     const asked = conflict.length;
-    if (asked !== this.asked || (this.busy && !busy)) {
-      const next = ".conflict button, .bar .save:not([disabled])";
-      takeLostFocus(renderRoot.querySelector<HTMLElement>(next) ?? this.heading());
-    } else if (this.bar !== undefined && bar === undefined) takeLostFocus(this.heading());
-    this.asked = asked;
-    this.busy = busy;
     if (bar !== this.bar) {
       this.sizes.disconnect();
       if (bar !== undefined) this.sizes.observe(bar);
-      this.bar = bar;
     }
+    const hadBar = this.bar !== undefined;
+    this.bar = bar;
     this.measure();
+    if (asked !== this.asked || (this.busy && !busy)) {
+      const question = renderRoot.querySelector<HTMLElement>(".conflict");
+      const save = renderRoot.querySelector<HTMLElement>(".bar .save:not([disabled])");
+      if (question === null) takeLostFocus(save ?? this.heading());
+      else askWithFocus(question);
+    } else if (hadBar && bar === undefined) takeLostFocus(this.heading());
+    this.asked = asked;
+    this.busy = busy;
   }
 
   private measure(): void {

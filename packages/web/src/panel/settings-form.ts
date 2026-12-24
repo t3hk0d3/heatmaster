@@ -444,6 +444,8 @@ export function presetsIn(
   return { ...saved, ...Object.fromEntries(typedIn) };
 }
 
+export const TIME_ZONE = "settings.timezone";
+
 /** The issue in words; undefined for a code without a text. */
 function issueText(code: string, limits: NumberLimits | undefined, t: Translate) {
   if (limits !== undefined && NUMBER_CODES.includes(code)) return limitsText(limits, t);
@@ -453,13 +455,17 @@ function issueText(code: string, limits: NumberLimits | undefined, t: Translate)
 
 /**
  * Places a refusal of a settings form: each issue in words beside the field one of whose paths
- * begins the issue's, an entry of a list included, and any other issue under the form.
+ * begins the issue's, an entry of a list included, and any other issue under the form. That no time
+ * zone is known names no path, but belongs beside the time zone.
  */
 export function placeSettingsRefusal(
   table: readonly SettingField[],
   error: ApiError,
   t: Translate,
 ): PlacedRefusal<string> {
+  if (error.code === "timezone_missing" && table.some(({ id }) => id === TIME_ZONE)) {
+    return { fields: new Map([[TIME_ZONE, [t("panel.settings.timezone_missing")]]]), general: [] };
+  }
   const places = table.flatMap(({ id, paths, limits }) =>
     paths.map((path, n) => ({ id, path: path.join("."), limits: limits[n] })),
   );
@@ -481,7 +487,5 @@ export function placeSettingsRefusal(
   );
   // Two entries of a list may be refused with the same words.
   const once = [...fields].map(([id, lines]) => [id, [...new Set(lines)]] as const);
-  // The first general line only introduces the others.
-  const placedAll = fields.size > 0 && general.length === 1;
-  return { fields: new Map(once), general: placedAll ? [] : general };
+  return { fields: new Map(once), general };
 }
