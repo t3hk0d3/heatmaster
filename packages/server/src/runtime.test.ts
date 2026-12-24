@@ -5158,6 +5158,199 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a forced Vacation, with and without a pause over it", () => {
+      it("does not tell when it was forced, but its mode, rule and whether somebody was home", async () => {
+        const near = "ha:zone.near_home";
+        const ha = createStubHaLink();
+        const show = (igor: string, at: number): void => {
+          const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at);
+          const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+          ha.setPresence({ ...presence, zoneNames });
+        };
+        show("not_home", T - HOUR);
+        const rig = await boot({ seed: houseSeed({ nearZones: [near] }), ha });
+        await rig.advance(5 * MINUTE + 7);
+        const at = rig.clock.nowMs();
+        await rig.rt.houseModeCommand("vacation");
+        expect(rig.rt.snapshot().houseMode?.forced?.at).toBe(at);
+        const plain = rig.rt.diagnostics();
+        await rig.advance(MINUTE);
+        show("Near Home", rig.clock.nowMs());
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        const paused = rig.rt.diagnostics();
+
+        const forced = { mode: "vacation", rule: "change", occupied: false, at: "<redacted>" };
+        expect(plain.houseMode).toMatchObject({ mode: "vacation", reason: "forced", forced });
+        expect(paused.houseMode).toMatchObject({ mode: "home", reason: "near_home", forced });
+        for (const result of [plain, paused]) {
+          const rest = JSON.stringify({ ...result, memory: undefined, devices: undefined });
+          expect(rest).not.toContain(String(at));
+        }
+      });
+    });
+
+    describe("With an absence ahead, or one that runs", () => {
+      const DAY_MS = 24 * HOUR;
+      /** The next schedule step after T, 10:00 in Amsterdam: tonight's midnight. */
+      const TONIGHT = T + 14 * HOUR;
+
+      type Told = Readonly<{
+        mode: unknown;
+        next: unknown;
+        nextEnd: unknown;
+        overrideEnd: unknown;
+      }>;
+      /**
+       * What the diagnostics tell of the living room, with an override until the next change, while
+       * somebody is home (or `away`: nobody for an hour) and `events` are in the calendar. After the
+       * override was made, `range` is planned by hand, and the calendar has the `moved` events.
+       */
+      async function told(
+        options: Readonly<{
+          away?: boolean;
+          events?: readonly CalendarEvent[];
+          moved?: readonly CalendarEvent[];
+          range?: Readonly<{ from: number; until: number }>;
+        }>,
+      ): Promise<Told> {
+        const ha = createStubHaLink();
+        const igor = options.away === true ? "not_home" : "home";
+        ha.setPresence(presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, T - HOUR));
+        ha.setCalendar(calendarOf(options.events ?? [], T));
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        const rig = await boot({ seed, ha });
+        await hear(rig, [A]);
+        if (options.away === true) await rig.advance(HOUR);
+        await rig.rt.roomCommand("living", setTarget(22), API);
+        if (options.range !== undefined) await rig.rt.vacationCommand(options.range);
+        if (options.moved !== undefined) {
+          await rig.advance(MINUTE);
+          ha.setCalendar(calendarOf(options.moved, rig.clock.nowMs()));
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          const { event, startedAt } = rig.rt.snapshot().houseMode?.calendar ?? {};
+          expect(event).toEqual(options.moved[0]);
+          expect(startedAt).toEqual(expect.any(Number));
+        }
+        const room = (rig.rt.diagnostics().rooms as Record<string, unknown>[])[0];
+        const status = room?.status as Record<string, unknown>;
+        return {
+          mode: rig.rt.snapshot().houseMode?.mode,
+          next: status.nextChangeAt,
+          nextEnd: room?.nextChangeEndAt,
+          overrideEnd: (status.thermostat as Record<string, unknown>).endsAt,
+        };
+      }
+
+      it("tells tonight's schedule step with an event 10 days ahead", async () => {
+        const event = { title: "Vacation", from: T + 10 * DAY_MS, until: T + 17 * DAY_MS };
+        expect(await told({ events: [event] })).toMatchObject({ next: TONIGHT, nextEnd: TONIGHT });
+      });
+
+      it("tells the end of an override before the event", async () => {
+        const event = { title: "Vacation", from: T + 10 * DAY_MS, until: T + 17 * DAY_MS };
+        expect(await told({ events: [event] })).toMatchObject({ overrideEnd: TONIGHT });
+      });
+
+      it("hides the edge of the absence itself, and all after it", async () => {
+        const range = { from: T + 5 * HOUR, until: T + 3 * DAY_MS };
+        expect(await told({ range })).toMatchObject({ next: "<redacted>", nextEnd: "<redacted>" });
+      });
+
+      it("hides a step in the minute in which an absence begins", async () => {
+        const event = { title: "Vacation", from: TONIGHT + 30_000, until: T + 3 * DAY_MS };
+        expect(await told({ events: [event] })).toMatchObject({
+          next: "<redacted>",
+          nextEnd: "<redacted>",
+        });
+      });
+
+      it("hides the end of an absence that runs", async () => {
+        const event = { title: "Vacation", from: T - HOUR, until: T + 3 * DAY_MS };
+        const range = { from: T, until: T + 2 * DAY_MS };
+        for (const options of [{ away: true, events: [event] }, { range }]) {
+          expect(await told(options)).toEqual({
+            mode: "vacation",
+            next: "<redacted>",
+            nextEnd: "<redacted>",
+            overrideEnd: "<redacted>",
+          });
+        }
+      });
+
+      it("hides the end of an absence that runs when its event was moved to later", async () => {
+        const event = { title: "Vacation", from: T - HOUR, until: T + 3 * DAY_MS };
+        const moved = { ...event, from: T + 2 * DAY_MS };
+        expect(await told({ away: true, events: [event], moved: [moved] })).toMatchObject({
+          mode: "vacation",
+          next: "<redacted>",
+        });
+      });
+
+      it("counts from the earlier of a range by hand and an event", async () => {
+        const event = { title: "Vacation", from: T + 10 * DAY_MS, until: T + 17 * DAY_MS };
+        const range = { from: T + 5 * HOUR, until: T + 3 * DAY_MS };
+        expect(await told({ events: [event], range })).toMatchObject({
+          next: "<redacted>",
+          nextEnd: "<redacted>",
+        });
+      });
+
+      it("hides the end of a pause, and what comes after the end of a wait", async () => {
+        const near = "ha:zone.near_home";
+        /** The house status and the living room's next change after Igor went to `place`. */
+        const after = async (
+          place: string,
+          forced: boolean,
+        ): Promise<Readonly<{ house: Snapshot["houseMode"]; at: unknown; shown: unknown }>> => {
+          const ha = createStubHaLink();
+          const show = (igor: string, at: number): void => {
+            const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at);
+            const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+            ha.setPresence({ ...presence, zoneNames });
+          };
+          show("not_home", T - HOUR);
+          const away = { delay_min: 0, end_delay_min: 15 };
+          const rig = await boot({ seed: houseSeed({ nearZones: [near], away }), ha });
+          await hear(rig, [A]);
+          if (forced) await rig.rt.houseModeCommand("vacation");
+          await rig.advance(MINUTE);
+          show(place, rig.clock.nowMs());
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          const { houseMode: house, rooms } = rig.rt.snapshot();
+          const room = (rig.rt.diagnostics().rooms as Record<string, unknown>[])[0];
+          const shown = (room?.status as Record<string, unknown>).nextChangeAt;
+          return { house, at: rooms[0]?.status?.nextChangeAt, shown };
+        };
+
+        const paused = await after("Near Home", true);
+        const end = paused.house?.pausedUntil ?? Number.NaN;
+        // The pause ends on a whole minute for the room: this is its end, not a schedule step.
+        expect(paused.at).toBe(Math.ceil(end / MINUTE) * MINUTE);
+        expect(paused.shown).toBe("<redacted>");
+
+        const waits = await after("home", false);
+        expect(waits.house).toMatchObject({
+          mode: "away",
+          awayEndsAt: expect.any(Number) as number,
+        });
+        expect(waits.at).toEqual(expect.any(Number));
+        expect(waits.shown).toBe("<redacted>");
+      });
+
+      it("hides the end of the event that takes the place of the one that runs", async () => {
+        const event = { title: "Vacation", from: T - HOUR, until: T + DAY_MS };
+        const next = { title: "Vacation", from: T + DAY_MS, until: T + 3 * DAY_MS };
+        expect(await told({ away: true, events: [event, next] })).toMatchObject({
+          mode: "vacation",
+          next: "<redacted>",
+          nextEnd: "<redacted>",
+        });
+      });
+    });
+
     describe("With a calendar and a match text in the config", () => {
       it("redacts both", async () => {
         const ha = createStubHaLink();

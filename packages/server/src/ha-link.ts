@@ -200,11 +200,11 @@ export type HaLink = Readonly<{
   /**
    * Sets the calendar that plans a Vacation (an entity id without `ha:`; undefined: none), the
    * house's zone, in which an all-day event runs from midnight to midnight, and how far to read when
-   * that is more than `CALENDAR_AHEAD_MS` ahead (H13). The calendar is asked for its events
-   * (`calendar.get_events`, which changes nothing) at each load, every `CALENDAR_READ_MS`, when its
-   * entity starts to show a value, and at once when the calendar or the zone changes or `readTo`
-   * moves past what was asked for last; never while its entity shows no value (H15). Calling it
-   * again with nothing changed asks nothing.
+   * that is more than `CALENDAR_AHEAD_MS` ahead (H13), at most `CALENDAR_MAX_AHEAD_MS`. The calendar
+   * is asked for its events (`calendar.get_events`, which changes nothing) at each load, every
+   * `CALENDAR_READ_MS`, when its entity starts to show a value, and at once when the calendar or the
+   * zone changes or `readTo` moves past what was asked for last; never while its entity shows no
+   * value (H15). Calling it again with nothing changed asks nothing.
    */
   watchCalendar(entityId: string | undefined, timeZone: string, readTo?: number): void;
   /**

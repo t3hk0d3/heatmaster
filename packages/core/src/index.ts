@@ -120,7 +120,6 @@ export type { ChildLockStep, LockEdit } from "./child-lock.ts";
 export {
   AREA_ID_PATTERN,
   MAX_CONTACTS,
-  MAX_NAME_LENGTH,
   MAX_PRESENCE_REFS,
   MAX_SEASON_STARTS,
 } from "./config/read.ts";

@@ -81,12 +81,20 @@ describe("ha-calendar", () => {
       });
     });
 
-    describe("With a title of many lines or of more than 64 characters", () => {
-      it("gives it on one line, cut to 64 characters", () => {
-        const titles = (summary: string): unknown =>
-          read([allDay("2026-12-25", "2026-12-26", summary)])?.map((event) => event.title);
+    describe("With a long title, one of many lines, or one of more than 1024 characters", () => {
+      const titles = (summary: string): unknown =>
+        read([allDay("2026-12-25", "2026-12-26", summary)])?.map((event) => event.title);
+
+      it("gives the long one in full, so that the text to look for is found at its end", () => {
+        const long = "Igor, Yulia and the children at the grandparents' house by the sea: Vacation";
+        expect(long.indexOf("Vacation")).toBeGreaterThan(64);
+        expect(titles(long)).toEqual([long]);
+      });
+
+      it("gives the others on one line, cut to 1024 characters", () => {
         expect(titles("  Vacation\r\nin\u0000Rome ")).toEqual(["Vacation in Rome"]);
-        expect(titles("🏖".repeat(65))).toEqual(["🏖".repeat(64)]);
+        expect(titles("🏖".repeat(1024))).toEqual(["🏖".repeat(1024)]);
+        expect(titles("🏖".repeat(1025))).toEqual(["🏖".repeat(1024)]);
       });
     });
 

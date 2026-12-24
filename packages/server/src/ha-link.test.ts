@@ -6,7 +6,7 @@ import type { LabelOp } from "@heatmaster/core";
 import { LABEL_WRITES, startFakeHa, type FakeHa } from "../test/fake-ha.ts";
 import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
 import { rejectionOf } from "../test/rejection.ts";
-import { CALENDAR_READ_MS, CALENDAR_TIMEOUT_MS } from "./ha-calendar.ts";
+import { CALENDAR_MAX_AHEAD_MS, CALENDAR_READ_MS, CALENDAR_TIMEOUT_MS } from "./ha-calendar.ts";
 import {
   HA_LABEL_TIMEOUT_MS,
   HA_POLL_MS,
@@ -2487,6 +2487,35 @@ describe("ha-link", () => {
         await w.sync();
         expect(w.link.calendar()?.events).toEqual([TRIP_READ, FAR_READ]);
         expect(w.changedCount()).toBe(1);
+      });
+    });
+
+    describe("With `readTo` more than two years ahead", () => {
+      const YEARS = [Date.UTC(2126, 0, 1), Date.UTC(20270, 0, 1)] as const;
+      const cap = T + CALENDAR_MAX_AHEAD_MS;
+
+      it("asks up to two years ahead", async () => {
+        expect(CALENDAR_MAX_AHEAD_MS).toBe(2 * 365 * DAY_MS);
+        for (const readTo of YEARS) {
+          const w = await started({ readTo });
+          await read(w, T);
+          expect(asked(w).map(({ to }) => to)).toEqual([iso(cap)]);
+          expect(w.link.calendar()?.events).toEqual([TRIP_READ, FAR_READ]);
+        }
+      });
+
+      it("does not ask again as time goes by, until the 30 minutes are over", async () => {
+        const w = await started({ readTo: YEARS[0] });
+        await read(w, T);
+        for (let tick = 0; tick < 5; tick += 1) {
+          w.clock.advance(MINUTE_MS);
+          for (const readTo of YEARS) w.link.watchCalendar(FAMILY, ZONE, readTo);
+        }
+        await w.sync();
+        expect(asked(w)).toHaveLength(1);
+        w.clock.advance(CALENDAR_READ_MS - 5 * MINUTE_MS);
+        await read(w, T + CALENDAR_READ_MS);
+        expect(asked(w)[1]?.to).toBe(iso(cap + CALENDAR_READ_MS));
       });
     });
 

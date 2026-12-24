@@ -6,14 +6,18 @@
  */
 
 import type { CalendarEvent, CalendarReading } from "@heatmaster/core";
-import { CALENDAR_AHEAD_MS, MAX_NAME_LENGTH, startOfDay } from "@heatmaster/core";
+import { CALENDAR_AHEAD_MS, startOfDay } from "@heatmaster/core";
 import type { Clock } from "./clock.ts";
 import { codeOf } from "./errors.ts";
 
 /** How long after a question the next one is asked, answered or not. */
 export const CALENDAR_READ_MS = 30 * 60 * 1000;
+/** The farthest a question goes, whatever `readTo` says: a mistyped year asks for no century. */
+export const CALENDAR_MAX_AHEAD_MS = 2 * 365 * 24 * 60 * 60 * 1000;
 /** How long a question waits for its answer. */
 export const CALENDAR_TIMEOUT_MS = 10 * 1000;
+/** The most characters kept of a title: only against abuse, as the match text may be at its end. */
+const MAX_TITLE_LENGTH = 1024;
 
 /** The question as sent, without its id. Home Assistant answers it only with `return_response`. */
 export type CalendarQuestion = Readonly<{
@@ -60,11 +64,14 @@ function parseInstant(value: unknown, timeZone: string): number | undefined {
   }
 }
 
-/** A title on one line, at most as long as a name; undefined when nothing is left. */
+/**
+ * A title on one line, undefined when nothing is left. It is not cut to the length of a name: the
+ * core looks for the match text in it (H12), and the page shortens what it shows.
+ */
 function parseTitle(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const line = value.replace(/\p{Cc}+/gu, " ").trim();
-  const title = Array.from(line).slice(0, MAX_NAME_LENGTH).join("").trimEnd();
+  const title = Array.from(line).slice(0, MAX_TITLE_LENGTH).join("").trimEnd();
   return title === "" ? undefined : title;
 }
 
@@ -131,7 +138,8 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
   let state: CalendarReading["state"] = "unknown";
   let readAt: number | undefined;
   let events: readonly CalendarEvent[] = [];
-  // How far the last question went.
+  // When the last question was asked, and how far it went.
+  let askedAt = 0;
   let askedTo = 0;
   // Ends the open question unheard.
   let closeQuestion: (() => void) | undefined;
@@ -144,12 +152,18 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
     cancelNext = undefined;
   }
 
+  /** How far a question asked at `at` goes. */
+  function endFor(at: number): number {
+    return Math.max(at + CALENDAR_AHEAD_MS, Math.min(readTo ?? 0, at + CALENDAR_MAX_AHEAD_MS));
+  }
+
   function ask(): void {
     if (entityId === undefined) return;
     quiet();
     cancelNext = clock.after(CALENDAR_READ_MS, ask);
-    const [asked, zone, askedAt] = [entityId, timeZone, clock.nowMs()];
-    askedTo = Math.max(askedAt + CALENDAR_AHEAD_MS, readTo ?? 0);
+    const [asked, zone, from] = [entityId, timeZone, clock.nowMs()];
+    askedAt = from;
+    askedTo = endFor(from);
 
     let open = true;
     /** Closes this question: true when it was open. */
@@ -167,7 +181,7 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
     });
     closeQuestion = close;
 
-    deps.send(questionFor(asked, askedAt, askedTo)).then(
+    deps.send(questionFor(asked, from, askedTo)).then(
       (answer) => {
         const found = parseEvents(answer, asked, zone);
         if (found === undefined) {
@@ -177,7 +191,7 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
         if (!close()) return;
         events = found;
         // When it was asked: the calendar may have changed since.
-        readAt = askedAt;
+        readAt = from;
         deps.changed();
       },
       (error: unknown) => {
@@ -204,7 +218,9 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
     watch(nextId, nextZone, nextReadTo) {
       readTo = nextReadTo;
       if (nextId === entityId && nextZone === timeZone) {
-        if (state === "available" && readTo !== undefined && readTo > askedTo) ask();
+        // Against the end the last question could have had: one from now would move on with the clock
+        // and ask at every call.
+        if (state === "available" && endFor(askedAt) > askedTo) ask();
         return;
       }
       // The instants of all-day events belong to the zone they were read in.

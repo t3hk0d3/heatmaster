@@ -833,13 +833,15 @@ function hidden(at: number | undefined): string | undefined {
 
 /**
  * The house status without when somebody left, arrived or came near, which the start of its mode
- * tells as well, and without what is planned.
+ * and the moment it was forced tell as well, and without what is planned.
  */
 function houseDiagnostics(house: HouseStatus | undefined): unknown {
   if (house === undefined) return undefined;
   return {
     ...house,
     since: hidden(house.since),
+    forced:
+      house.forced === undefined ? undefined : { ...house.forced, at: hidden(house.forced.at) },
     verdict: {
       ...house.verdict,
       latestChangeAt: hidden(house.verdict.latestChangeAt),
@@ -854,17 +856,29 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
 }
 
 /**
- * A room without since when the house's mode holds it. While something is planned, or a wait or a
- * pause runs, its next change may be the start or the end of an absence, and so may the end of an
- * override that lasts until then: they are hidden too.
+ * The first instant that may be the start or the end of an absence, or of a pause or a wait in one;
+ * undefined when none is known. It is taken down to the minute, as a room changes on whole minutes.
+ * The end of an absence that runs is always after its start, also when its event was moved to later.
+ */
+function firstAbsenceEdge(house: HouseStatus | undefined): number | undefined {
+  if (house === undefined) return undefined;
+  const { planned, calendar, pausedUntil, awayEndsAt } = house;
+  const edges = [planned?.from, calendar?.event.from, pausedUntil, awayEndsAt].filter(
+    (at) => at !== undefined,
+  );
+  if (edges.length === 0) return undefined;
+  return Math.floor(Math.min(...edges) / MINUTE_MS) * MINUTE_MS;
+}
+
+/**
+ * A room without since when the house's mode holds it. From the first edge of an absence on, its
+ * next change, and the end of an override that lasts until then, may tell of the absence: they are
+ * hidden too. What comes before is the schedule's.
  */
 function roomDiagnostics(room: RoomSnapshot, house: HouseStatus | undefined): unknown {
-  const tells =
-    house !== undefined &&
-    [house.planned, house.calendar, house.awayEndsAt, house.pausedUntil].some(
-      (item) => item !== undefined,
-    );
-  const change = (at: number | undefined): number | string | undefined => (tells ? hidden(at) : at);
+  const edge = firstAbsenceEdge(house);
+  const change = (at: number | undefined): number | string | undefined =>
+    at !== undefined && edge !== undefined && at >= edge ? hidden(at) : at;
   const { status } = room;
   if (status === undefined) return { ...room, nextChangeEndAt: change(room.nextChangeEndAt) };
   const { thermostat, house: hold } = status;
