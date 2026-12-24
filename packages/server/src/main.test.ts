@@ -11,6 +11,7 @@ import { startFakeZ2m, type FakeZ2m, type Received } from "../test/fake-z2m.ts";
 import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
 import { startRawBroker } from "../test/raw-broker.ts";
 import {
+  HOUSE_MODE_COMMAND_TOPIC,
   PRESS_TOPIC,
   roomCommandTopic,
   roomConfigTopic,
@@ -1500,6 +1501,25 @@ describe("main (discovery)", () => {
             target: 21,
             origin: { source: "climate" },
           });
+        }, WAIT);
+      });
+    });
+
+    describe("With Home forced until cleared, and modes chosen on the house mode's select", () => {
+      it("Home again keeps that rule, and Away takes the setting's", async () => {
+        const { fake, running } = await restarted(false);
+        await running.runtime.houseModeCommand("home", "cleared");
+        const forced = () => running.runtime.snapshot().houseMode?.forced;
+        const before = forced();
+        expect(before).toMatchObject({ mode: "home", rule: "cleared" });
+        fake.inject(HOUSE_MODE_COMMAND_TOPIC, "Home");
+        await vi.waitFor(() => {
+          expect(forced()).not.toBe(before);
+        }, WAIT);
+        expect(forced()).toMatchObject({ mode: "home", rule: "cleared" });
+        fake.inject(HOUSE_MODE_COMMAND_TOPIC, "Away");
+        await vi.waitFor(() => {
+          expect(forced()).toMatchObject({ mode: "away", rule: "change" });
         }, WAIT);
       });
     });

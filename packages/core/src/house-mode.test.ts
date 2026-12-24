@@ -2021,6 +2021,15 @@ describe("house-mode", () => {
         house.at("26T12:00");
         expect(house.modes).toEqual(["24T07:30 home forced"]);
       });
+      it("stays Home when an automation sends Home again with no rule", () => {
+        const house = household();
+        house.choose("24T07:30", "home", "cleared");
+        house.choose("24T07:45", "home");
+        house.at("24T08:00", { igor: "not_home" });
+        house.choose("24T09:00", "home");
+        house.at("26T12:00");
+        expect(house.modes).toEqual(["24T07:30 home forced"]);
+      });
     });
 
     describe("With Home forced at the very end date", () => {
@@ -3835,10 +3844,10 @@ describe("house-mode", () => {
         let given = before;
         if (item.choose !== undefined) {
           const chosen = item.choose;
-          command = { choice: chosen, rule: item.until ?? settings.forcedUntil };
           given = commanded(settings, before, input, now, (w) =>
             houseModeCommand(w, chosen, item.until),
           );
+          command = { choice: chosen, rule: given.forced?.rule ?? settings.forcedUntil };
         } else if (item.plan !== undefined) {
           const { range } = item.plan;
           const from = minute + (range?.fromMin ?? 0) * MINUTE_MS;

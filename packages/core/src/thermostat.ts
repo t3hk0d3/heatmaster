@@ -437,10 +437,11 @@ export function seasonCommand(world: World, choice: SeasonChoice): readonly Effe
 
 /**
  * Forces a house mode or, with `auto`, lets presence and the planned range decide (H7). A mode
- * saves `{ mode, at: nowMs, rule, occupied }` in place of any force: `rule` is `until`, or the
- * setting `forcedUntil` when none is given (H24), and `occupied` comes from the presence step at now
- * over the saved memo; `auto` saves the house without its force. Either
- * ends a pause (H2). The mode itself changes at the next tick. Returns
+ * saves `{ mode, at: nowMs, rule, occupied }` in place of any force: `rule` is `until`; when none is
+ * given the same mode sent again keeps the rule it has, so that an automation that repeats it does
+ * not shorten it, and another mode takes the setting `forcedUntil` (H24). `occupied` comes from the
+ * presence step at now over the saved memo. `auto` saves the house without its force. Either ends a
+ * pause (H2). The mode itself changes at the next tick. Returns
  * `[{ kind: "saveThermostats", state }]`, or `[]` for `auto` with no force. Refuses with
  * `config_unreadable`, then `state_unreadable`.
  */
@@ -461,7 +462,8 @@ export function houseModeCommand(
     const nowMs = world.now.epochMilliseconds;
     const settings = config.settings.houseModes;
     const { verdict } = presenceStep(settings.presence, world.presence, house.presence, nowMs);
-    const rule = until ?? settings.forcedUntil;
+    const kept = house.forced?.mode === choice ? house.forced.rule : undefined;
+    const rule = until ?? kept ?? settings.forcedUntil;
     forced = { mode: choice, at: nowMs, rule, occupied: verdict.occupied };
   }
   return [

@@ -38,6 +38,7 @@ import {
 } from "./model.ts";
 import type {
   Config,
+  ForcedUntil,
   HouseModeSettings,
   Presets,
   Room,
@@ -1086,14 +1087,21 @@ describe("thermostat", () => {
   describe("houseModeCommand", () => {
     const IGOR = "ha:person.igor";
     const YULIA = "ha:person.yulia";
-    /** `roomWorld` with two trackers configured, both home, and the house state given. */
-    const houseWorld = (house: HouseState = INITIAL_HOUSE_STATE): World => {
+    /**
+     * `roomWorld` with two trackers configured, both home, the house state given and the setting for
+     * how long a mode lasts.
+     */
+    const houseWorld = (
+      house: HouseState = INITIAL_HOUSE_STATE,
+      forcedUntil: ForcedUntil = "change",
+    ): World => {
       const world = roomWorld({ thermostats: { ...EMPTY_THERMOSTAT_STATE, house } });
       const stored = world.stored ?? FRESH_STORED;
       const settings = stored.config.settings;
       const houseModes = {
         ...DEFAULT_HOUSE_MODES,
         presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: [IGOR, YULIA] },
+        forcedUntil,
       };
       return {
         ...world,
@@ -1112,6 +1120,14 @@ describe("thermostat", () => {
       rule: "change",
       occupied: true,
     } as const;
+    /** The force that the only effect saves. */
+    const savedForce = (effects: readonly Effect[]): HouseState["forced"] => {
+      const [effect] = effects;
+      if (effects.length !== 1 || effect?.kind !== "saveThermostats") {
+        throw new Error("expected one saveThermostats");
+      }
+      return effect.state.house.forced;
+    };
     describe("With away and both trackers home", () => {
       it("saves forced away at now with rule change and occupied true (from presenceStep)", () => {
         expect(houseModeCommand(houseWorld(), "away")).toEqual([
@@ -1129,14 +1145,6 @@ describe("thermostat", () => {
       });
     });
     describe("With a rule of its own", () => {
-      /** The force that the only effect saves. */
-      const savedForce = (effects: readonly Effect[]): HouseState["forced"] => {
-        const [effect] = effects;
-        if (effects.length !== 1 || effect?.kind !== "saveThermostats") {
-          throw new Error("expected one saveThermostats");
-        }
-        return effect.state.house.forced;
-      };
       it("saves that rule in place of the setting's", () => {
         expect(savedForce(houseModeCommand(houseWorld(), "home", "cleared"))).toEqual({
           mode: "home",
@@ -1151,6 +1159,38 @@ describe("thermostat", () => {
           ...FORCED_AWAY,
           at: NOW_MS,
           rule: "cleared",
+        });
+        const cleared = makeHouseState({ forced: { ...FORCED_AWAY, rule: "cleared" } });
+        expect(savedForce(houseModeCommand(houseWorld(cleared), "away", "change"))?.rule).toBe(
+          "change",
+        );
+      });
+    });
+    describe("With the same mode sent again and no rule", () => {
+      it("keeps the rule of the force that is there, with at and occupied of now", () => {
+        const forced = { ...FORCED_AWAY, rule: "cleared", occupied: false } as const;
+        const house = makeHouseState({ forced });
+        expect(savedForce(houseModeCommand(houseWorld(house), "away"))).toEqual({
+          mode: "away",
+          at: NOW_MS,
+          rule: "cleared",
+          occupied: true,
+        });
+      });
+      it("keeps `change` too, when the setting says until cleared", () => {
+        const house = makeHouseState({ forced: FORCED_AWAY });
+        const world = houseWorld(house, "cleared");
+        expect(savedForce(houseModeCommand(world, "away"))?.rule).toBe("change");
+      });
+    });
+    describe("With another mode and no rule", () => {
+      it("takes the setting's rule", () => {
+        const house = makeHouseState({ forced: { ...FORCED_AWAY, rule: "cleared" } });
+        expect(savedForce(houseModeCommand(houseWorld(house), "home"))).toEqual({
+          mode: "home",
+          at: NOW_MS,
+          rule: "change",
+          occupied: true,
         });
       });
     });

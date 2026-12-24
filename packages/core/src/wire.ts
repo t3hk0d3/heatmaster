@@ -524,8 +524,9 @@ export type RoomChoiceRequest =
 
 /**
  * Body of `POST /api/house/mode`. `until` is how long the mode lasts: until the next presence change,
- * or until it is cleared. Left out, `settings.house_modes.forced_until` decides. It is refused with
- * the mode `auto`, which forces nothing (H24).
+ * or until it is cleared. Left out, the same mode sent again keeps what it has, and for another one
+ * `settings.house_modes.forced_until` decides. It is refused with the mode `auto`, which forces
+ * nothing (H24).
  */
 export type HouseModeRequest = Readonly<{ mode: HouseChoice; until?: ForcedUntil }>;
 
