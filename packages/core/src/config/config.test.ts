@@ -2584,6 +2584,8 @@ describe("house-mode settings in the config", () => {
           afterAwayMs: 24 * 60 * 60 * 1000,
           target: { kind: "preset", preset: "frost" },
           end: "date",
+          calendar: undefined,
+          calendarMatch: "Vacation",
         });
       });
       it("gives forced_until change and house_mode_change resume_heating", () => {
@@ -2826,7 +2828,12 @@ describe("house-mode settings in the config", () => {
             unreporting: "ignore",
           },
           away: { delay_min: 30, target: "eco", notify: false, end_delay_min: 0 },
-          vacation: { after_away_h: 24, target: "frost", end: "date" },
+          vacation: {
+            after_away_h: 24,
+            target: "frost",
+            end: "date",
+            calendar_match: "Vacation",
+          },
           forced_until: "change",
         });
         expect(raw.settings?.house_mode_change).toBe("resume_heating");
@@ -2971,6 +2978,60 @@ describe("house-mode settings in the config", () => {
           "window_value_unsupported",
           "settings.house_modes.vacation.end",
         );
+      });
+    });
+  });
+
+  describe("validateConfig (vacation calendar)", () => {
+    const vacationOf = (vacation: unknown) => {
+      const config = validateConfig(withVacation(vacation));
+      const written = configToRaw(config).settings?.house_modes?.vacation;
+      return [config.settings.houseModes.vacation, written] as const;
+    };
+    describe("With a calendar and a text to look for", () => {
+      it("reads both, and configToRaw writes them back", () => {
+        const [read, written] = vacationOf({
+          calendar: "ha:calendar.family",
+          calendar_match: "Отпуск",
+        });
+        expect(read).toMatchObject({ calendar: "ha:calendar.family", calendarMatch: "Отпуск" });
+        expect(written).toMatchObject({ calendar: "ha:calendar.family", calendar_match: "Отпуск" });
+      });
+    });
+    describe("With no calendar", () => {
+      it('gives none and the text "Vacation", and writes no calendar key', () => {
+        const [read, written] = vacationOf({});
+        expect(read).toMatchObject({ calendar: undefined, calendarMatch: "Vacation" });
+        expect(written).toMatchObject({ calendar_match: "Vacation" });
+        expect(Object.keys(written ?? {})).not.toContain("calendar");
+      });
+    });
+    describe("With an entity that is no calendar", () => {
+      it("reports calendar_ref_invalid", () => {
+        for (const calendar of ["ha:person.igor", "calendar.family", "ha:calendar.", ""]) {
+          expectIssue(
+            withVacation({ calendar }),
+            "calendar_ref_invalid",
+            "settings.house_modes.vacation.calendar",
+          );
+        }
+        expectIssue(
+          withVacation({ calendar: 5 }),
+          "type_invalid",
+          "settings.house_modes.vacation.calendar",
+        );
+      });
+    });
+    describe("With an empty text, 65 characters or a control character", () => {
+      it("reports name_invalid", () => {
+        for (const text of ["", "x".repeat(65), "a\nb"]) {
+          expectIssue(
+            withVacation({ calendar_match: text }),
+            "name_invalid",
+            "settings.house_modes.vacation.calendar_match",
+          );
+        }
+        expect(() => vacationOf({ calendar_match: "x".repeat(64) })).not.toThrow();
       });
     });
   });

@@ -143,6 +143,11 @@ export const en: ServerTexts = {
       title: "Home zone missing",
       description: "The home zone does not exist in Home Assistant, so it does not count",
     },
+    vacation_calendar_missing: {
+      title: "Vacation calendar missing",
+      description:
+        "The vacation calendar does not exist in Home Assistant, so it plans no vacation",
+    },
     frost_floor: {
       title: "Below the frost floor",
       description: "The room is below the frost floor, so it calls for heat",

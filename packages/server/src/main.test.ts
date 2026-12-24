@@ -1189,7 +1189,15 @@ const HOUSE_MODES: Shape = {
         end_delay_min: "leaf",
       },
     },
-    vacation: { fields: { after_away_h: "leaf", target: "leaf", end: "leaf" } },
+    vacation: {
+      fields: {
+        after_away_h: "leaf",
+        target: "leaf",
+        end: "leaf",
+        calendar: "leaf",
+        calendar_match: "leaf",
+      },
+    },
     forced_until: "leaf",
   },
 };

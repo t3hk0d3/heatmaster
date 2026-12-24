@@ -508,13 +508,14 @@ function clampHolds(
 
 /**
  * The house state with its `since`, `emptySince`, `notifiedAt`, `goneSince`, `arrivedAt`,
- * `returnedAt`, the force's and the pause's `at` and the presence memo's `unknownSince`, `lostAt`
- * and trackers' `silentSince` not after `nowMs`; itself if so. The planned range is ahead by design
- * and is kept.
+ * `returnedAt`, the force's and the pause's `at`, the presence memo's `unknownSince`, `lostAt` and
+ * trackers' `silentSince`, and the calendar memo's `startedAt`, `missedAt` and `arrivedAt` not after
+ * `nowMs`; itself if so. The planned range and the calendar's events are ahead by design and are
+ * kept.
  */
 function clampHouse(house: HouseState, nowMs: number): HouseState {
   const { since, emptySince, notifiedAt, goneSince, arrivedAt, returnedAt } = house;
-  const { forced, paused, presence } = house;
+  const { forced, paused, presence, calendar } = house;
   const late = (at: number | undefined): boolean => at !== undefined && at > nowMs;
   const instants = [
     since,
@@ -528,6 +529,9 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
     presence?.unknownSince,
     presence?.lostAt,
     ...[...(presence?.trackers.values() ?? [])].map((tracker) => tracker.silentSince),
+    calendar?.startedAt,
+    calendar?.missedAt,
+    calendar?.arrivedAt,
   ];
   if (!instants.some(late)) return house;
   const notAfter = (at: number | undefined): number | undefined =>
@@ -555,6 +559,15 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
                 { ...tracker, silentSince: notAfter(tracker.silentSince) },
               ]),
             ),
+          },
+    calendar:
+      calendar === undefined
+        ? undefined
+        : {
+            ...calendar,
+            startedAt: notAfter(calendar.startedAt),
+            missedAt: notAfter(calendar.missedAt),
+            arrivedAt: notAfter(calendar.arrivedAt),
           },
   };
 }

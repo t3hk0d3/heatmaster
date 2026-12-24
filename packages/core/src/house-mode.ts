@@ -2,6 +2,7 @@ import { SCHEDULE_SKEW_MS } from "./desired.ts";
 import type { ForcedUntil, HouseMode, HouseModeSettings, VacationEnd } from "./model.ts";
 import { sameMemo } from "./presence.ts";
 import type { PresenceMemo, PresenceVerdict } from "./presence.ts";
+import type { CalendarEvent, CalendarMemo } from "./vacation-calendar.ts";
 
 /** Why the house is in its mode (H6, H7). */
 export type HouseReason =
@@ -51,7 +52,7 @@ export type HousePause = Readonly<{ at: number; mode: HouseMode; reason: HouseRe
  * setting needs it. `arrivedAt`: the arrival that the end delay of Away counts from (H6); undefined
  * when none waits. `returnedAt`: when somebody came back after a short absence while a range runs
  * that an arrival ends (H7); undefined when nobody did. `paused`: the pause that lasts; undefined
- * when none does.
+ * when none does. `calendar`: the event taken from the calendar; undefined when none is set.
  */
 export type HouseState = Readonly<{
   mode: HouseMode;
@@ -66,6 +67,7 @@ export type HouseState = Readonly<{
   arrivedAt: number | undefined;
   returnedAt: number | undefined;
   paused: HousePause | undefined;
+  calendar: CalendarMemo | undefined;
 }>;
 
 /** Home since the epoch, untracked, with nothing saved. */
@@ -82,6 +84,7 @@ export const INITIAL_HOUSE_STATE: HouseState = {
   arrivedAt: undefined,
   returnedAt: undefined,
   paused: undefined,
+  calendar: undefined,
 };
 
 /** A span the week overlay flattens (H8); `until` undefined: open. */
@@ -114,6 +117,12 @@ const RETURN_STAY_MS = 30 * 60 * 1000;
 
 /** The mode and its reason, as a step finds them. */
 type ModeFound = Readonly<{ mode: HouseMode; reason: HouseReason }>;
+
+/** The later of two instants, either of which may be missing. */
+function latest(a: number | undefined, b: number | undefined): number | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  return Math.max(a, b);
+}
 
 /** Whether the trackers say that the house is empty, or said so just before they were lost. */
 function saysEmpty(verdict: PresenceVerdict): boolean {
@@ -191,15 +200,11 @@ type RangeStep = Readonly<{
 function returnStep(
   returnedAt: number | undefined,
   verdict: PresenceVerdict,
-  memo: PresenceMemo | undefined,
   arrived: boolean,
   nowMs: number,
 ): number | undefined {
   if (verdict.homeReported) return returnedAt ?? (arrived ? nowMs : undefined);
-  const silentAtHome = verdict.trackers.some(
-    ({ ref, status }) => status === "not_reporting" && memo?.trackers.get(ref)?.home === true,
-  );
-  return verdict.reporting > 0 && !silentAtHome ? undefined : returnedAt;
+  return verdict.reporting > 0 && !verdict.silentAtHome ? undefined : returnedAt;
 }
 
 /**
@@ -214,7 +219,6 @@ function rangeStep(
   saved: PlannedVacation | undefined,
   savedReturnedAt: number | undefined,
   verdict: PresenceVerdict,
-  memo: PresenceMemo | undefined,
   arrivedAfterMs: number | undefined,
   settings: HouseModeSettings,
   nowMs: number,
@@ -236,7 +240,7 @@ function rangeStep(
     const returnedAt =
       end === "date"
         ? undefined
-        : returnStep(savedReturnedAt, verdict, memo, arrivedAfterMs !== undefined, nowMs);
+        : returnStep(savedReturnedAt, verdict, arrivedAfterMs !== undefined, nowMs);
     const stayed = returnedAt !== undefined && nowMs - returnedAt >= RETURN_STAY_MS;
     if (stayed && verdict.homeReported) return { ...gone, endedAt: nowMs };
     return { range: saved, runs, endedAt: undefined, returnedAt };
@@ -245,6 +249,92 @@ function rangeStep(
   if (end === "arrival") return { ...gone, endedAt: nowMs };
   const dropped = saved.until + SCHEDULE_SKEW_MS <= nowMs;
   return { ...gone, range: dropped ? undefined : saved, endedAt: saved.until };
+}
+
+/**
+ * The event of the calendar after a step: the memo, whether its Vacation runs, and since when that
+ * is over; undefined when none ended.
+ */
+type EventStep = Readonly<{
+  calendar: CalendarMemo | undefined;
+  runs: boolean;
+  endedAt: number | undefined;
+}>;
+
+/**
+ * H11a: whether an arrival only stops the event's Vacation, so that it waits for an empty house
+ * again: on the event's first day in the house's zone, or before it once the event was moved. From
+ * the next day on an arrival ends it for good. With `false` here it does so on any day.
+ */
+function arrivalOnlyStops(event: CalendarEvent, now: Temporal.ZonedDateTime): boolean {
+  const from = Temporal.Instant.fromEpochMilliseconds(event.from);
+  const firstDay = from.toZonedDateTimeISO(now.timeZoneId).toPlainDate();
+  return Temporal.PlainDate.compare(now.toPlainDate(), firstDay) <= 0;
+}
+
+/**
+ * What becomes of the Vacation of the calendar's event (H11), from the memo before (`before`) and
+ * the one `calendarStep` gave. It has ended when the event it runs by is gone. A tracker that
+ * reports somebody home ends it at once, whatever `vacation.end` says and however short the absence
+ * was, also while a keep-home entity suspends it: it began in an empty house. Else it runs as a
+ * range by hand does (`rangeRuns`) from the moment it started, also when the event's start was moved
+ * since. With `arrival` the event is dropped in the step past its end that it does not run in; else
+ * once `until + SCHEDULE_SKEW_MS ≤ now`. An event over before its Vacation started is dropped.
+ */
+function eventStep(
+  before: CalendarMemo | undefined,
+  calendar: CalendarMemo | undefined,
+  verdict: PresenceVerdict,
+  end: VacationEnd,
+  now: Temporal.ZonedDateTime,
+): EventStep {
+  const nowMs = now.epochMilliseconds;
+  const startedAt = before?.startedAt;
+  if (calendar?.event === undefined) {
+    if (startedAt === undefined) return { calendar, runs: false, endedAt: undefined };
+    const without = calendar === undefined ? undefined : { ...calendar, startedAt: undefined };
+    return { calendar: without, runs: false, endedAt: nowMs };
+  }
+  const { event } = calendar;
+  const gone = { ...calendar, event: undefined, startedAt: undefined, missedAt: undefined };
+  const over = nowMs >= event.until;
+  if (startedAt === undefined) {
+    return { calendar: over ? gone : calendar, runs: false, endedAt: undefined };
+  }
+  if (verdict.homeReported && (!over || end === "arrival")) {
+    if (!arrivalOnlyStops(event, now)) {
+      return { calendar: { ...gone, arrivedAt: nowMs }, runs: false, endedAt: nowMs };
+    }
+    const waiting = over ? gone : { ...calendar, startedAt: undefined };
+    return { calendar: waiting, runs: false, endedAt: nowMs };
+  }
+  const range = { from: Math.min(startedAt, nowMs), until: event.until };
+  if (rangeRuns(range, end, verdict, nowMs)) return { calendar, runs: true, endedAt: undefined };
+  if (end === "arrival") return { calendar: gone, runs: false, endedAt: nowMs };
+  // An end moved to before now ends it now, and not in the past.
+  const endedAt = before?.event?.until === event.until ? event.until : nowMs;
+  const dropped = event.until + SCHEDULE_SKEW_MS <= nowMs;
+  return { calendar: dropped ? gone : calendar, runs: false, endedAt };
+}
+
+/**
+ * Whether the event's Vacation starts in this step (H11): the event has begun and is not over, and
+ * the trackers say that the house has been empty for the Away delay (`emptySince` brought up to
+ * date). A lost link or silent trackers never start it; without trackers it starts with the event.
+ */
+function eventStarts(
+  calendar: CalendarMemo | undefined,
+  verdict: PresenceVerdict,
+  emptySince: number | undefined,
+  settings: HouseModeSettings,
+  nowMs: number,
+): boolean {
+  if (calendar?.event === undefined || calendar.startedAt !== undefined) return false;
+  const { from, until } = calendar.event;
+  if (nowMs < from || nowMs >= until) return false;
+  if (verdict.reason === "untracked") return true;
+  if (verdict.reason !== "trackers" || verdict.occupied || emptySince === undefined) return false;
+  return emptySince + settings.away.delayMs <= nowMs;
 }
 
 /**
@@ -260,17 +350,16 @@ function homeBySettingOnly(verdict: PresenceVerdict, memo: PresenceMemo | undefi
 
 /**
  * The force after this step (H7): one by `change` ends when the occupied value differs from the one
- * saved with it, not while a forced Home suspends a range that runs, and not when trackers count as
- * home by the setting only. A forced Home that suspends a range ends past the range's end date, once
- * the range does (H10).
+ * saved with it, not while a forced Home suspends a planned Vacation that `runs`, and not when
+ * trackers count as home by the setting only. A forced Home that suspends one ends once the Vacation
+ * does past its end date (H10), at `overAt`; not while the other one still runs.
  */
 function forceStep(
   forced: ForcedMode | undefined,
   verdict: PresenceVerdict,
   memo: PresenceMemo | undefined,
-  saved: PlannedVacation | undefined,
-  { runs, endedAt }: RangeStep,
-  nowMs: number,
+  runs: boolean,
+  overAt: number | undefined,
 ): ForcedMode | undefined {
   if (forced === undefined) return undefined;
   if (
@@ -282,8 +371,8 @@ function forceStep(
   ) {
     return undefined;
   }
-  const rangeOver = saved !== undefined && nowMs >= saved.until && endedAt !== undefined;
-  return forced.mode === "home" && rangeOver && forced.at < endedAt ? undefined : forced;
+  const over = !runs && overAt !== undefined && forced.at < overAt;
+  return forced.mode === "home" && over ? undefined : forced;
 }
 
 /**
@@ -310,7 +399,8 @@ function waitStep(
 
 /**
  * Whether a near-home entry may pause this mode in an empty house (H2): not Home, nor a mode forced
- * until it is cleared, nor any mode while a range with `date` runs, whose week stays on the valves.
+ * until it is cleared, nor any mode while a range by hand with `date` runs, whose week stays on the
+ * valves. An event of the calendar can always be paused, as an arrival ends it anyway (H11).
  */
 function mayPause(
   { mode }: ModeFound,
@@ -346,7 +436,7 @@ function inQuietHours(settings: HouseModeSettings, now: Temporal.ZonedDateTime):
 
 /**
  * The automatic mode (H6) over the verdict, `emptySince` already brought up to date, whether a
- * planned range runs, and the previous mode and reason.
+ * planned Vacation runs (the range by hand or an event), and the previous mode and reason.
  */
 function automaticMode(
   previous: ModeFound,
@@ -362,7 +452,7 @@ function automaticMode(
   const kept =
     previous.mode === "home" && previous.reason !== "forced" && previous.reason !== "near_home";
   const homeReason = REASON_OF[verdict.reason] ?? (kept ? previous.reason : "presence");
-  // (1) A planned range, unless a keep-home entity suspends it (a forced home never gets here).
+  // (1) A planned Vacation, unless a keep-home entity suspends it (a forced home never gets here).
   if (runs && verdict.reason !== "keep_home") {
     return { mode: "vacation", reason: "planned" };
   }
@@ -401,8 +491,9 @@ function automaticMode(
  *   change if later (never earlier), and the memo's `lostAt` is cleared;
  * - `emptySince` is set when the house is empty by trackers and cleared by a verdict that says
  *   who is home, except while an arrival waits for the end delay (`waitStep`);
- * - the planned range is kept or dropped (`rangeStep`); once it is over, the Away delay counts from
- *   its end;
+ * - the planned range is kept or dropped (`rangeStep`), and so is the event of `given`, the memo
+ *   that `calendarStep` gave (`eventStep`); once one is over, the Away delay counts from its end;
+ * - then the event's Vacation starts if the house has been empty for long enough (`eventStarts`);
  * - the force is kept or dropped (`forceStep`);
  * - the mode is the force's, or Away while an arrival waits, or the automatic one, all of them from
  *   the mode a pause interrupted; a pause that lasts makes it Home (H2), also through a lost link;
@@ -416,6 +507,7 @@ export function houseStep(
   state: HouseState,
   verdict: PresenceVerdict,
   memo: PresenceMemo | undefined,
+  given: CalendarMemo | undefined,
   settings: HouseModeSettings,
   now: Temporal.ZonedDateTime,
 ): Readonly<{ state: HouseState; notice: "notify" | "dismiss" | undefined }> {
@@ -443,12 +535,19 @@ export function houseStep(
 
   const { goneSince, arrivedAfterMs } = goneStep(state, verdict, settings, nowMs);
   const saved = state.planned;
-  const range = rangeStep(saved, state.returnedAt, verdict, memo, arrivedAfterMs, settings, nowMs);
+  const range = rangeStep(saved, state.returnedAt, verdict, arrivedAfterMs, settings, nowMs);
   const { returnedAt } = range;
   const planned = range.range;
-  const forced = forceStep(state.forced, verdict, memo, saved, range, nowMs);
+  const event = eventStep(state.calendar, given, verdict, settings.vacation.end, now);
+  const running = range.runs || event.runs;
+  // Of the Vacations that ended in this step or just before, those past their end date.
+  const overAt = [
+    ...(saved !== undefined && nowMs >= saved.until ? [range.endedAt] : []),
+    ...(nowMs >= (given?.event?.until ?? Infinity) ? [event.endedAt] : []),
+  ].reduce(latest, undefined);
+  const forced = forceStep(state.forced, verdict, memo, running, overAt);
   const arrived = arrivedAfterMs !== undefined;
-  const overruled = forced !== undefined || range.runs;
+  const overruled = forced !== undefined || running;
   const arrivedAt = waitStep(state, verdict, arrived, overruled, settings, nowMs);
 
   // Somebody was home when an arrival that waited is lost sight of: the house is not empty since
@@ -460,16 +559,21 @@ export function houseStep(
   ) {
     emptySince = undefined;
   }
-  if (range.endedAt !== undefined && emptySince !== undefined) {
-    emptySince = Math.max(emptySince, range.endedAt);
+  if (emptySince !== undefined) {
+    emptySince = [range.endedAt, event.endedAt].reduce(latest, emptySince);
   }
+
+  let { calendar } = event;
+  const starts = eventStarts(calendar, verdict, emptySince, settings, nowMs);
+  if (starts && calendar !== undefined) calendar = { ...calendar, startedAt: nowMs };
+  const runs = running || starts;
 
   // The mode without the pause, from the one that a pause interrupted.
   const previous: ModeFound = state.paused ?? state;
   let found: ModeFound;
   if (forced !== undefined) found = { mode: forced.mode, reason: "forced" };
   else if (arrivedAt !== undefined) found = { mode: "away", reason: "presence" };
-  else found = automaticMode(previous, verdict, emptySince, range.runs, settings, now);
+  else found = automaticMode(previous, verdict, emptySince, runs, settings, now);
 
   // H2: the pause after an entry.
   let paused: HousePause | undefined =
@@ -518,7 +622,8 @@ export function houseStep(
     goneSince === state.goneSince &&
     arrivedAt === state.arrivedAt &&
     returnedAt === state.returnedAt &&
-    paused === state.paused;
+    paused === state.paused &&
+    calendar === state.calendar;
   if (unchanged) return { state, notice };
   return {
     state: {
@@ -534,6 +639,7 @@ export function houseStep(
       arrivedAt,
       returnedAt,
       paused,
+      calendar,
     },
     notice,
   };
@@ -544,6 +650,8 @@ export function houseStep(
  * - the planned range from the moment it is saved until `until + SCHEDULE_SKEW_MS ≤ now`, unless
  *   the house is suspended (reason `keep_home`, or a forced `home`); with `arrival` it is open, as
  *   its end is not known, until the house step drops it;
+ * - an event of the calendar from the start of its Vacation, with the same end and suspended as well;
+ *   none before that, as the house may not be empty (H11);
  * - an open span from `since` while the mode is `vacation` and the reason is not `planned`.
  *
  * During a pause a span of the mode it interrupted starts at the end of the pause: the valves then
@@ -555,7 +663,7 @@ export function vacationSpans(
   nowMs: number,
 ): readonly VacationSpan[] {
   const spans: VacationSpan[] = [];
-  const { planned, paused } = state;
+  const { planned, paused, calendar } = state;
   const { end } = settings.vacation;
   const pausedUntil = pauseEnd(paused, settings);
   const suspended = state.reason === "keep_home" || state.forced?.mode === "home";
@@ -567,6 +675,12 @@ export function vacationSpans(
     else if (from < planned.until && nowMs < planned.until + SCHEDULE_SKEW_MS) {
       spans.push({ from, until: planned.until });
     }
+  }
+  if (calendar?.event !== undefined && calendar.startedAt !== undefined && !suspended) {
+    const { until } = calendar.event;
+    const from = Math.max(calendar.startedAt, pausedUntil ?? calendar.startedAt);
+    if (end === "arrival") spans.push({ from, until: undefined });
+    else if (from < until && nowMs < until + SCHEDULE_SKEW_MS) spans.push({ from, until });
   }
   const { mode, reason } = paused ?? state;
   if (mode === "vacation" && reason !== "planned") {

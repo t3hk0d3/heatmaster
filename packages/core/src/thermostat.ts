@@ -60,6 +60,7 @@ import {
   sameThermostat,
   sameWanted,
 } from "./thermostat-rules.ts";
+import type { CalendarEvent, CalendarMemo } from "./vacation-calendar.ts";
 import { windowHolds } from "./window.ts";
 import type { WindowOpening } from "./window.ts";
 
@@ -478,6 +479,8 @@ function minuteUp(ms: number): number {
  * `emptySince` is raised to now, so the Away delay counts from the range's end (spec). A range runs
  * as `rangeRuns` says: with `arrival` also past its end while it waits for somebody. A range saved
  * or cleared ends a pause (H2). Only an edit of the end keeps a return after a short absence (H7).
+ * An event of the calendar is left as it is: the next tick dismisses it if the range overlaps it
+ * (`calendarStep`), and any other goes on.
  * Returns `[{ kind: "saveThermostats", state }]`, or `[]` when there is no range to clear. Refuses
  * with `config_unreadable`, then `state_unreadable`, then `vacation_range_invalid` when `until` is
  * not after `from` or not after now, or an instant is not finite.
@@ -523,6 +526,41 @@ export function vacationCommand(
   const returnedAt = continues ? house.returnedAt : undefined;
   const changed = { ...house, planned, emptySince, returnedAt, paused: undefined };
   return [{ kind: "saveThermostats", state: { ...state, house: changed } }];
+}
+
+/**
+ * Ignores the event taken from the calendar (H14): it is dismissed until it is over. A Vacation that
+ * it runs ends now, as in `vacationCommand`: `emptySince` is raised to now, and a pause ends. Returns
+ * `[{ kind: "saveThermostats", state }]`, or `[]` with no event. Refuses with `config_unreadable`,
+ * then `state_unreadable`.
+ */
+export function ignoreEventCommand(world: World): readonly Effect[] {
+  const config = world.configState === "ok" ? world.stored?.config : undefined;
+  if (config === undefined) throw new ChangeRefused("config_unreadable");
+  const state = world.thermostats;
+  if (state === undefined) throw new ChangeRefused("state_unreadable");
+  const { house } = state;
+  const { event, startedAt } = house.calendar ?? {};
+  if (house.calendar === undefined || event === undefined) return [];
+  const calendar: CalendarMemo = {
+    ...house.calendar,
+    event: undefined,
+    startedAt: undefined,
+    missedAt: undefined,
+    dismissed: [...house.calendar.dismissed, event],
+  };
+  const ended =
+    startedAt === undefined
+      ? {}
+      : {
+          emptySince:
+            house.emptySince === undefined
+              ? undefined
+              : Math.max(house.emptySince, world.now.epochMilliseconds),
+          paused: undefined,
+        };
+  const ignored = { ...house, calendar, ...ended };
+  return [{ kind: "saveThermostats", state: { ...state, house: ignored } }];
 }
 
 type WindowChoice = Extract<RoomChoice, { kind: `window_${string}` }>;
@@ -902,6 +940,33 @@ function pausedToRaw(paused: HousePause | undefined): Record<string, unknown> | 
   return instantsRaw(raw, "the pause", ["at"]);
 }
 
+function eventToRaw(event: CalendarEvent): Record<string, unknown> {
+  // The title was written by a person, so no error holds it.
+  if (!(event.until > event.from)) {
+    throw new RangeError("an event of the calendar does not end after it starts");
+  }
+  const raw = { title: event.title, from: event.from, until: event.until };
+  return instantsRaw(raw, "an event of the calendar", ["from", "until"]);
+}
+
+function calendarToRaw(calendar: CalendarMemo | undefined): Record<string, unknown> | undefined {
+  if (calendar === undefined) return undefined;
+  const { event, dismissed } = calendar;
+  return instantsRaw(
+    {
+      ref: calendar.ref,
+      match: calendar.match,
+      ...optional("event", event === undefined ? undefined : eventToRaw(event)),
+      ...optional("started_at", calendar.startedAt),
+      ...optional("missed_at", calendar.missedAt),
+      ...optional("arrived_at", calendar.arrivedAt),
+      ...optional("dismissed", dismissed.length === 0 ? undefined : dismissed.map(eventToRaw)),
+    },
+    "the calendar memo",
+    ["started_at", "missed_at", "arrived_at"],
+  );
+}
+
 function houseToRaw(house: HouseState): Record<string, unknown> {
   return instantsRaw(
     {
@@ -917,6 +982,7 @@ function houseToRaw(house: HouseState): Record<string, unknown> {
       ...optional("arrived_at", house.arrivedAt),
       ...optional("returned_at", house.returnedAt),
       ...optional("paused", pausedToRaw(house.paused)),
+      ...optional("calendar", calendarToRaw(house.calendar)),
     },
     "the house",
     ["since", "empty_since", "notified_at", "gone_since", "arrived_at", "returned_at"],
@@ -942,7 +1008,8 @@ function finiteRaw(raw: Record<string, unknown>, what: string): Record<string, u
  * `state.json` (S2, H2, D14). Keys left undefined are left out. Throws a RangeError
  * for a state holding a number that is not finite (JSON would write `null`, and the file could not
  * be read back), an opening, a forced season, the gate, a season or house hold, the house, a heat
- * output or a notice holding a negative instant, or a planned vacation that does not end after it starts.
+ * output or a notice holding a negative instant, or a planned vacation or an event of the calendar
+ * that does not end after it starts.
  */
 export function thermostatStateToRaw(state: ThermostatState): Record<string, unknown> {
   const rooms: Record<string, unknown> = {};
@@ -1237,7 +1304,36 @@ function pausedFromRaw(value: unknown): HousePause {
   };
 }
 
-/** A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at` and `paused`. */
+function eventFromRaw(value: unknown): CalendarEvent {
+  const obj = objectOf(value, ["title", "from", "until"]);
+  const from = instant(obj.from);
+  const until = instant(obj.until);
+  return until > from ? { title: text(obj.title), from, until } : malformed();
+}
+
+function eventsFromRaw(value: unknown): readonly CalendarEvent[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? (value as readonly unknown[]).map(eventFromRaw) : malformed();
+}
+
+function calendarFromRaw(value: unknown): CalendarMemo {
+  const obj = objectOf(
+    value,
+    ["ref", "match"],
+    ["event", "started_at", "missed_at", "arrived_at", "dismissed"],
+  );
+  return {
+    ref: text(obj.ref),
+    match: text(obj.match),
+    event: maybe(obj.event, eventFromRaw),
+    startedAt: maybe(obj.started_at, instant),
+    missedAt: maybe(obj.missed_at, instant),
+    arrivedAt: maybe(obj.arrived_at, instant),
+    dismissed: eventsFromRaw(obj.dismissed),
+  };
+}
+
+/** A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at`, `paused` and `calendar`. */
 function houseFromRaw(value: unknown): HouseState {
   const obj = objectOf(
     value,
@@ -1252,6 +1348,7 @@ function houseFromRaw(value: unknown): HouseState {
       "arrived_at",
       "returned_at",
       "paused",
+      "calendar",
     ],
   );
   return {
@@ -1267,6 +1364,7 @@ function houseFromRaw(value: unknown): HouseState {
     arrivedAt: maybe(obj.arrived_at, instant),
     returnedAt: maybe(obj.returned_at, instant),
     paused: maybe(obj.paused, pausedFromRaw),
+    calendar: maybe(obj.calendar, calendarFromRaw),
   };
 }
 
@@ -1352,9 +1450,9 @@ export type ThermostatStateRead = Readonly<{ state: ThermostatState; dropped: re
  * nothing was.
  *
  * Undefined for anything else not well formed: a heat output missing `on`, `since` or `pulse`, an
- * unknown season, gate state, house mode, reason or force rule, a planned vacation that does not
- * end after it starts, an unknown key, or an instant of an opening, the season, a hold, the house
- * or a heat output that is not finite or is negative.
+ * unknown season, gate state, house mode, reason or force rule, a planned vacation or an event of
+ * the calendar that does not end after it starts, an unknown key, or an instant of an opening, the
+ * season, a hold, the house or a heat output that is not finite or is negative.
  */
 export function readThermostatState(raw: unknown): ThermostatStateRead | undefined {
   return readOrUndefined(() => {

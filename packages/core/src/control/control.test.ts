@@ -2,6 +2,7 @@ import { fc, test as fcTest } from "@fast-check/vitest";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  BUILDER_CALENDAR,
   BUILDER_DAY,
   BUILDER_NOW,
   BUILDER_ROOM,
@@ -23,6 +24,8 @@ import {
   makeOriginals,
   makeOutdoorReading,
   makeOutdoorSettings,
+  makeCalendarMemo,
+  makeCalendarReading,
   makePresenceInput,
   makePresenceMemo,
   makeSpec,
@@ -121,6 +124,7 @@ import {
   problemHeatOutputMaxOn,
   problemHeatOutputNotArmed,
   problemTrackerMissing,
+  problemVacationCalendarMissing,
   problemValveNoHeatNetwork,
   problemValveTemperatureImplausible,
 } from "../status.ts";
@@ -140,6 +144,7 @@ import type {
   ThermostatWanted,
   ValveExpectation,
 } from "../thermostat.ts";
+import type { CalendarReading } from "../vacation-calendar.ts";
 import type { ContactReading, WindowOpening } from "../window.ts";
 import type { OutdoorReading } from "../outdoor.ts";
 import {
@@ -780,6 +785,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           thermostats: EMPTY_THERMOSTAT_STATE,
           outdoor: undefined,
           presence: undefined,
+          calendar: undefined,
           heatOutputs: new Map(),
           noticeOutcomes: [],
           notifyServices: undefined,
@@ -7059,6 +7065,60 @@ describe("control", () => {
         const readings = new Map([[IGOR, makeTrackerReading("not_home")]]);
         const result = tick({ ...world, presence: makePresenceInput({ readings }) });
         expect(result.problems).toContainEqual(problemTrackerMissing(YULIA));
+      });
+    });
+
+    /** `houseWorld` with `BUILDER_CALENDAR` set, and what the link read of it. */
+    const calendarWorld = (calendar: Partial<CalendarReading>): World => {
+      const world = houseWorld();
+      const stored = storedOf(world);
+      const { settings } = stored.config;
+      const { vacation } = settings.houseModes;
+      const houseModes = {
+        ...settings.houseModes,
+        vacation: { ...vacation, calendar: BUILDER_CALENDAR },
+      };
+      const config = { ...stored.config, settings: { ...settings, houseModes } };
+      return { ...world, stored: { ...stored, config }, calendar: makeCalendarReading(calendar) };
+    };
+
+    describe("With the calendar missing in Home Assistant", () => {
+      it("reports vacation_calendar_missing, not while frozen or with the link down", () => {
+        const missing = calendarWorld({ state: "missing", readAt: undefined });
+        const problem = problemVacationCalendarMissing(BUILDER_CALENDAR);
+        expect(tick(missing).problems).toContainEqual(problem);
+        const { membership } = storedOf(missing);
+        const house: HouseInput = { kind: "frozen", membership, reason: "link_down" };
+        const frozen = { ...missing, house };
+        expect(tick(frozen).problems).not.toContainEqual(problem);
+        const down = calendarWorld({ state: "unknown", readAt: undefined });
+        expect(tick(down).problems).not.toContainEqual(problem);
+      });
+    });
+
+    describe("With an event that runs, read in this tick", () => {
+      const event = { title: "Vacation", from: NOW_MS - HOUR_MS, until: NOW_MS + 90 * HOUR_MS };
+      const result = tick(calendarWorld({ events: [event] }));
+      it("starts its Vacation, and the status and the saved state have it", () => {
+        expect(result.house).toMatchObject({
+          mode: "vacation",
+          reason: "planned",
+          planned: undefined,
+          calendar: { event, startedAt: NOW_MS },
+        });
+        expect(saved(result).map((state) => state.house.calendar)).toEqual([
+          makeCalendarMemo({ event, startedAt: NOW_MS }),
+        ]);
+      });
+      it("the title is in no effect but the save, and in no problem", () => {
+        const rest = result.effects.filter((effect) => effect.kind !== "saveThermostats");
+        expect(JSON.stringify([rest, result.problems])).not.toContain("Vacation");
+      });
+    });
+
+    describe("With a calendar set and no event in it", () => {
+      it("the status has none", () => {
+        expect(tick(calendarWorld({})).house).toMatchObject({ calendar: undefined });
       });
     });
   });

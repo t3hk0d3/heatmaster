@@ -277,11 +277,17 @@ export type VacationEnd = "date" | "arrival" | "either";
 
 export const VACATION_ENDS: readonly VacationEnd[] = ["date", "arrival", "either"];
 
-/** `afterAwayMs` undefined: Away never turns into Vacation by itself. */
+/**
+ * `afterAwayMs` undefined: Away never turns into Vacation by itself. `calendar` is the Home Assistant
+ * calendar whose events plan a Vacation, `ha:calendar.<id>`, undefined for none; `calendarMatch` the
+ * text that the title of such an event contains, ignoring case.
+ */
 export type VacationSettings = Readonly<{
   afterAwayMs: number | undefined;
   target: WindowTarget;
   end: VacationEnd;
+  calendar: string | undefined;
+  calendarMatch: string;
 }>;
 
 /** How long a forced house mode lasts: until presence changes, or until it is cleared. */
@@ -568,6 +574,8 @@ export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
     afterAwayMs: 24 * 60 * 60 * 1000,
     target: { kind: "preset", preset: "frost" },
     end: "date",
+    calendar: undefined,
+    calendarMatch: "Vacation",
   },
   forcedUntil: "change",
 };

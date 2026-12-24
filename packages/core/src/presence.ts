@@ -71,6 +71,8 @@ export type TrackerStatus = "home" | "near" | "away" | "not_reporting" | "missin
  * it counts as (`countsHome` undefined: it is left out). `entered`: in this step a tracker came from
  * far into a near zone (H1). `homeReported`: a tracker that reports now is home (H5), whatever the
  * reason; false while the link is not up, and for a silent tracker that counts as home.
+ * `silentAtHome`: a tracker that says nothing now last reported home, whatever it counts as; false
+ * while the link is not up. With `ignore` only the link knows it, so not over a restart.
  * `lastLeftAt`: the latest leaving (H5), the newest `lastAt` among the trackers whose last reported
  * value is not home, with `ignore` only among those that report; undefined while the link is not up.
  */
@@ -88,6 +90,7 @@ export type PresenceVerdict = Readonly<{
   }>[];
   entered: boolean;
   homeReported: boolean;
+  silentAtHome: boolean;
   lastLeftAt: number | undefined;
 }>;
 
@@ -331,6 +334,15 @@ export function presenceStep(
     const lastAt = readings.get(ref)?.lastAt;
     if (lastAt !== undefined) lastLeftAt = Math.max(lastLeftAt ?? lastAt, lastAt);
   }
+  // With `ignore` the memo keeps nothing of the trackers.
+  const silentAtHome =
+    up &&
+    [...statuses].some(([ref, status]) => {
+      if (status !== "not_reporting") return false;
+      return settings.unreporting === "ignore"
+        ? lastHome(ref, readings.get(ref), zoneNames) === true
+        : kept.get(ref)?.home === true;
+    });
   const trackers = [...statuses].map(([ref, status]) => ({
     ref,
     status,
@@ -351,6 +363,7 @@ export function presenceStep(
     trackers,
     entered,
     homeReported: trackers.some((tracker) => tracker.status === "home"),
+    silentAtHome,
     lastLeftAt,
   });
   /** The memo with these fields and the trackers' parts; `memo` itself when it holds the same. */

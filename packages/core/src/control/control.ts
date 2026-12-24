@@ -34,6 +34,7 @@ import {
 import type { Problem, RoomStatus, ValveStatus } from "../status.ts";
 import { overrideLimits, roomLimits } from "../thermostat-rules.ts";
 import type { ThermostatWanted, ValveExpectation } from "../thermostat.ts";
+import { calendarProblems } from "../vacation-calendar.ts";
 import { windowStatus } from "../window-room.ts";
 import type { Trails } from "../window.ts";
 import { orderEffects } from "./effects.ts";
@@ -423,8 +424,9 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   if (config !== undefined) {
     const outdoor = config.settings.seasons.outdoor;
     houseProblems.push(...outdoorProblems(outdoor, world.outdoor, houseFrozen(world), nowMs));
-    const presence = config.settings.houseModes.presence;
+    const { presence, vacation } = config.settings.houseModes;
     houseProblems.push(...presenceProblems(presence, world.presence, houseFrozen(world)));
+    houseProblems.push(...calendarProblems(vacation, world.calendar, houseFrozen(world)));
   }
 
   const prune =

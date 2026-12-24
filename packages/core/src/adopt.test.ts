@@ -5,6 +5,7 @@ import {
   BUILDER_VALVE,
   makeExpectation,
   makeOpening,
+  makeCalendarMemo,
   makePresenceMemo,
   makeSpec,
   makeThermostat,
@@ -29,6 +30,7 @@ import type {
   ThermostatWanted,
   ValveExpectation,
 } from "./thermostat.ts";
+import type { CalendarMemo } from "./vacation-calendar.ts";
 
 const V = BUILDER_VALVE;
 const V2 = "z2m:0x00124b0000000002";
@@ -1644,6 +1646,7 @@ describe("adopt", () => {
           arrivedAt: undefined,
           returnedAt: undefined,
           paused: undefined,
+          calendar: undefined,
         },
         houseHolds: new Map([
           [BUILDER_ROOM, { since: nowMs + DAY_MS, droppedAt: nowMs + DAY_MS }],
@@ -1737,6 +1740,28 @@ describe("adopt", () => {
           paused: { ...paused, at: early },
         };
         expect(clamped(late, kept)).toMatchObject({ since: nowMs, ...kept });
+      });
+    });
+    describe("With instants of the calendar memo now in the future", () => {
+      it("moves startedAt, missedAt and arrivedAt to now", () => {
+        const late = nowMs + DAY_MS;
+        const early = nowMs - MINUTE_MS;
+        const event = { title: "Vacation", from: late, until: late + DAY_MS };
+        const memo = makeCalendarMemo({ event, dismissed: [event] });
+        const clamped = (calendar: CalendarMemo): CalendarMemo | undefined =>
+          clampThermostatState(
+            { ...EMPTY_THERMOSTAT_STATE, house: { ...EMPTY_THERMOSTAT_STATE.house, calendar } },
+            nowMs,
+          ).house.calendar;
+        for (const key of ["startedAt", "missedAt", "arrivedAt"] as const) {
+          const others = { startedAt: early, missedAt: early, arrivedAt: early };
+          expect(clamped({ ...memo, ...others, [key]: late })).toEqual({
+            ...memo,
+            ...others,
+            [key]: nowMs,
+          });
+        }
+        expect(clamped(memo)).toBe(memo);
       });
     });
     describe("With an entry since after now", () => {

@@ -9,6 +9,7 @@ import {
   makeHouseState,
   makeManaged,
   makeOpening,
+  makeCalendarMemo,
   makePresenceInput,
   makePresenceMemo,
   makeSpec,
@@ -53,6 +54,7 @@ import {
   ended,
   endsAt,
   houseModeCommand,
+  ignoreEventCommand,
   nextChangeEndAt,
   readThermostatState,
   roomLimits,
@@ -72,6 +74,7 @@ import type {
   ThermostatState,
   ValveExpectation,
 } from "./thermostat.ts";
+import type { CalendarMemo } from "./vacation-calendar.ts";
 import { MAX_ROOMS } from "./config/read.ts";
 
 const MINUTE_MS = 60 * 1000;
@@ -1238,7 +1241,7 @@ describe("thermostat", () => {
     };
     /** The house after `houseStep` at `minutes` after now, everyone still away. */
     const stepped = (house: HouseState, minutes: number): HouseState =>
-      houseStep(house, EMPTY, EMPTY_MEMO, SETTINGS, BUILDER_NOW.add({ minutes })).state;
+      houseStep(house, EMPTY, EMPTY_MEMO, undefined, SETTINGS, BUILDER_NOW.add({ minutes })).state;
     /** A range running since three days ago for four more days. */
     const ACTIVE = { from: NOW_MS - 3 * DAY_MS, until: NOW_MS + 4 * DAY_MS };
     /** In the planned vacation, everyone away since just before it began. */
@@ -1345,7 +1348,7 @@ describe("thermostat", () => {
         }),
       };
       const after = (house: HouseState, minutes: number): HouseState =>
-        houseStep(house, EMPTY, EMPTY_MEMO, ARRIVAL, BUILDER_NOW.add({ minutes })).state;
+        houseStep(house, EMPTY, EMPTY_MEMO, undefined, ARRIVAL, BUILDER_NOW.add({ minutes })).state;
       it("clearing it ends the Vacation now", () => {
         expect(after(waiting, 0)).toMatchObject({ mode: "vacation", reason: "planned" });
         const house = savedHouse(vacationCommand(trackedWorld, undefined));
@@ -1399,6 +1402,104 @@ describe("thermostat", () => {
           if (effect?.kind !== "saveThermostats") throw new Error("expected saveThermostats");
           expect(effect.state.house.paused).toBeUndefined();
         }
+      });
+    });
+  });
+
+  describe("ignoreEventCommand and vacationCommand (calendar)", () => {
+    const HOUR = 60 * MINUTE_MS;
+    const DAY = 24 * HOUR;
+    const RUNNING = { title: "Vacation", from: NOW_MS - 2 * DAY, until: NOW_MS + 5 * DAY };
+    const LATER = { from: NOW_MS + 6 * DAY, until: NOW_MS + 8 * DAY };
+    /** In the Vacation of `RUNNING`, everyone away since an hour before it. */
+    const onVacation = (options: Partial<HouseState> = {}): HouseState =>
+      makeHouseState({
+        mode: "vacation",
+        since: RUNNING.from,
+        reason: "planned",
+        emptySince: RUNNING.from - HOUR,
+        calendar: makeCalendarMemo({ event: RUNNING, startedAt: RUNNING.from }),
+        ...options,
+      });
+    const worldOf = (house: HouseState): World =>
+      roomWorld({ thermostats: { ...EMPTY_THERMOSTAT_STATE, house } });
+    const savedHouse = (effects: readonly Effect[]): HouseState => {
+      const [effect] = effects;
+      if (effects.length !== 1 || effect?.kind !== "saveThermostats") {
+        throw new Error("expected one saveThermostats");
+      }
+      return effect.state.house;
+    };
+
+    describe("ignoreEventCommand", () => {
+      describe("With an event that runs", () => {
+        it("dismisses it and ends the Vacation", () => {
+          const paused = { at: NOW_MS - MINUTE_MS, mode: "vacation", reason: "planned" } as const;
+          const missedAt = NOW_MS - MINUTE_MS;
+          const calendar = makeCalendarMemo({
+            event: RUNNING,
+            startedAt: RUNNING.from,
+            missedAt,
+            dismissed: [{ ...RUNNING, title: "Vacation Igor" }],
+          });
+          const house = savedHouse(ignoreEventCommand(worldOf(onVacation({ calendar, paused }))));
+          expect(house).toEqual({
+            ...onVacation(),
+            emptySince: NOW_MS,
+            calendar: makeCalendarMemo({
+              dismissed: [{ ...RUNNING, title: "Vacation Igor" }, RUNNING],
+            }),
+          });
+        });
+        it("leaves emptySince unset while somebody is home", () => {
+          const house = onVacation({ emptySince: undefined });
+          expect(savedHouse(ignoreEventCommand(worldOf(house))).emptySince).toBeUndefined();
+        });
+      });
+      describe("With an event to come", () => {
+        it("dismisses it", () => {
+          const event = { title: "Vacation", ...LATER };
+          const paused = { at: NOW_MS - MINUTE_MS, mode: "away", reason: "presence" } as const;
+          const house = makeHouseState({
+            emptySince: NOW_MS - DAY,
+            paused,
+            calendar: makeCalendarMemo({ event }),
+          });
+          expect(savedHouse(ignoreEventCommand(worldOf(house)))).toEqual({
+            ...house,
+            calendar: makeCalendarMemo({ dismissed: [event] }),
+          });
+        });
+      });
+      describe("With none", () => {
+        it("does nothing", () => {
+          expect(ignoreEventCommand(worldOf(makeHouseState()))).toEqual([]);
+          const calendar = makeCalendarMemo({ dismissed: [RUNNING] });
+          expect(ignoreEventCommand(worldOf(makeHouseState({ calendar })))).toEqual([]);
+        });
+      });
+      describe("With an unreadable config or state file", () => {
+        it("refuses with config_unreadable, then state_unreadable", () => {
+          const world: World = { ...worldOf(onVacation()), thermostats: undefined };
+          const unread: World = { ...world, configState: "unreadable" };
+          expect(refusal(() => ignoreEventCommand(unread)).code).toBe("config_unreadable");
+          expect(refusal(() => ignoreEventCommand(world)).code).toBe("state_unreadable");
+        });
+      });
+    });
+
+    describe("vacationCommand (calendar)", () => {
+      describe("With an event that runs and a later range by hand saved", () => {
+        it("leaves the running Vacation", () => {
+          const house = savedHouse(vacationCommand(worldOf(onVacation()), LATER));
+          expect(house).toEqual(onVacation({ planned: LATER }));
+        });
+      });
+      describe("With the range by hand cleared", () => {
+        it("leaves the event as it was", () => {
+          const house = onVacation({ planned: LATER });
+          expect(savedHouse(vacationCommand(worldOf(house), undefined))).toEqual(onVacation());
+        });
       });
     });
   });
@@ -2391,7 +2492,7 @@ describe("thermostat", () => {
         const old = thermostatStateFromRaw({ ...RAW_EMPTY, house: RAW_HOUSE })?.house;
         expect(old).toStrictEqual(INITIAL_HOUSE_STATE);
         expect(Object.keys(old ?? {})).toEqual(
-          expect.arrayContaining(["goneSince", "arrivedAt", "returnedAt", "paused"]),
+          expect.arrayContaining(["goneSince", "arrivedAt", "returnedAt", "paused", "calendar"]),
         );
         expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).house).toStrictEqual(RAW_HOUSE);
       });
@@ -2408,6 +2509,87 @@ describe("thermostat", () => {
             thermostatStateFromRaw({ ...RAW_EMPTY, house: { ...RAW_HOUSE, ...broken } }),
             JSON.stringify(broken),
           ).toBeUndefined();
+        }
+      });
+    });
+  });
+
+  describe("thermostatStateFromRaw / thermostatStateToRaw (calendar)", () => {
+    const event = { title: "Отпуск, Vacation", from: NOW_MS, until: NOW_MS + 60 * MINUTE_MS };
+    const withCalendar = (options: Partial<CalendarMemo>): ThermostatState => ({
+      ...EMPTY_THERMOSTAT_STATE,
+      house: makeHouseState({ calendar: makeCalendarMemo(options) }),
+    });
+    /** The `calendar` of the house as the file holds it. */
+    const written = (options: Partial<CalendarMemo>): Record<string, unknown> =>
+      (
+        JSON.parse(JSON.stringify(thermostatStateToRaw(withCalendar(options)))) as {
+          house: { calendar: Record<string, unknown> };
+        }
+      ).house.calendar;
+
+    describe("With an event taken and two dismissed", () => {
+      const dismissed = [event, { ...event, title: "Vacation Igor" }];
+      const full = {
+        event: { ...event, from: NOW_MS - MINUTE_MS },
+        startedAt: NOW_MS - 3 * MINUTE_MS,
+        missedAt: NOW_MS - 2 * MINUTE_MS,
+        arrivedAt: NOW_MS - MINUTE_MS,
+        dismissed,
+      };
+      it("reads back what it wrote; a 0.12.0 file has none", () => {
+        expect(written(full)).toEqual({
+          ref: "ha:calendar.family",
+          match: "Vacation",
+          event: full.event,
+          started_at: full.startedAt,
+          missed_at: full.missedAt,
+          arrived_at: full.arrivedAt,
+          dismissed,
+        });
+        const house = { ...RAW_HOUSE, calendar: written(full) };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house })).toEqual(withCalendar(full));
+        expect(written({})).toEqual({ ref: "ha:calendar.family", match: "Vacation" });
+        const none = { ...RAW_HOUSE, calendar: written({}) };
+        expect(thermostatStateFromRaw({ ...RAW_EMPTY, house: none })).toEqual(withCalendar({}));
+        const old = thermostatStateFromRaw({ ...RAW_EMPTY, house: RAW_HOUSE })?.house;
+        expect(old?.calendar).toBeUndefined();
+      });
+    });
+    describe("With an instant of -1, an event that does not end after it starts, or no ref", () => {
+      it("is unreadable", () => {
+        const base = { ref: "ha:calendar.family", match: "Vacation" };
+        const over = { ...event, until: event.from };
+        for (const broken of [
+          { ...base, started_at: -1 },
+          { ...base, missed_at: -1 },
+          { ...base, arrived_at: -1 },
+          { ...base, event: over },
+          { ...base, event: { ...event, from: -1 } },
+          { ...base, event: { ...event, title: 5 } },
+          { ...base, dismissed: [over] },
+          { ...base, dismissed: event },
+          { match: "Vacation" },
+          { ref: "ha:calendar.family" },
+        ]) {
+          const house = { ...RAW_HOUSE, calendar: broken };
+          expect(
+            thermostatStateFromRaw({ ...RAW_EMPTY, house }),
+            JSON.stringify(broken),
+          ).toBeUndefined();
+        }
+      });
+      it("is not written, and the error does not hold the title", () => {
+        const over = { ...event, until: event.from };
+        for (const broken of [
+          { startedAt: -1 },
+          { event: over },
+          { event: { ...event, from: -1 } },
+          { dismissed: [over] },
+        ]) {
+          const write = (): unknown => thermostatStateToRaw(withCalendar(broken));
+          expect(write).toThrow(RangeError);
+          expect(write).not.toThrow("Vacation");
         }
       });
     });

@@ -806,7 +806,7 @@ function redactRefs(value: unknown, refs: ReadonlySet<string>): unknown {
   return value;
 }
 
-/** The house status without when somebody left, arrived or came near, and without the range. */
+/** The house status without when somebody left, arrived or came near, and without what is planned. */
 function houseDiagnostics(house: HouseStatus | undefined): unknown {
   if (house === undefined) return undefined;
   const hidden = (at: number | undefined): string | undefined =>
@@ -822,6 +822,7 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
     awayEndsAt: hidden(house.awayEndsAt),
     pausedUntil: hidden(house.pausedUntil),
     planned: house.planned === undefined ? undefined : REDACTED,
+    calendar: house.calendar === undefined ? undefined : REDACTED,
   };
 }
 
@@ -1533,6 +1534,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           : withUnsavedNotices(clampThermostatState(thermostats, nowMs)),
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
+      calendar: undefined,
       heatOutputs: ha?.heatOutputs() ?? new Map(),
       noticeOutcomes: [...noticeOutcomes],
       notifyServices: ha?.notifyServices(),

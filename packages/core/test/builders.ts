@@ -43,6 +43,9 @@ import type {
   TrackerReading,
 } from "../src/presence.ts";
 import type {
+  CalendarEvent,
+  CalendarMemo,
+  CalendarReading,
   Config,
   ContactRef,
   ContactRole,
@@ -398,6 +401,8 @@ export const arbHouseModeSettings: fc.Arbitrary<HouseModeSettings> = fc.record({
     afterAwayMs: maybe(fc.integer({ min: 1, max: 336 }).map((n) => n * 3_600_000)),
     target: windowTarget,
     end: fc.constantFrom(...VACATION_ENDS),
+    calendar: maybe(fc.stringMatching(/^ha:calendar\.[a-z0-9_]{1,16}$/)),
+    calendarMatch: fc.stringMatching(/^[A-Za-z0-9 ]{1,16}$/),
   }),
   forcedUntil: fc.constantFrom<ForcedUntil>("change", "cleared"),
 });
@@ -927,6 +932,7 @@ export function makeWorld(
     thermostats: BUILDER_THERMOSTATS,
     outdoor: undefined,
     presence: undefined,
+    calendar: undefined,
     heatOutputs: new Map(),
     noticeOutcomes: [],
     notifyServices: undefined,
@@ -1350,7 +1356,11 @@ const arbHold: fc.Arbitrary<SeasonHold> = fc.record({ since: instant, droppedAt:
 
 const trackerRef = fc.stringMatching(/^ha:person\.[a-z0-9_]{1,8}$/);
 
-/** Any house state the reader accepts: a planned range ends after it starts. */
+const arbCalendarEvent: fc.Arbitrary<CalendarEvent> = fc
+  .tuple(fc.string({ maxLength: 16 }), instant, fc.integer({ min: 1, max: 60 * 24 * 60 * 60_000 }))
+  .map(([title, from, lengthMs]) => ({ title, from, until: from + lengthMs }));
+
+/** Any house state the reader accepts: a planned range and an event end after they start. */
 export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
   mode: fc.constantFrom(...HOUSE_MODES),
   since: instant,
@@ -1390,6 +1400,17 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
       at: instant,
       mode: fc.constantFrom(...HOUSE_MODES),
       reason: fc.constantFrom(...HOUSE_REASONS),
+    }),
+  ),
+  calendar: maybe(
+    fc.record({
+      ref: fc.stringMatching(/^ha:calendar\.[a-z0-9_]{1,16}$/),
+      match: fc.string({ minLength: 1, maxLength: 16 }),
+      event: maybe(arbCalendarEvent),
+      startedAt: maybe(instant),
+      missedAt: maybe(instant),
+      arrivedAt: maybe(instant),
+      dismissed: fc.array(arbCalendarEvent, { maxLength: 3 }),
     }),
   ),
 });
@@ -1504,6 +1525,35 @@ export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVer
     entered: false,
     lastLeftAt: undefined,
     homeReported: occupied && reason === "trackers",
+    silentAtHome: false,
+    ...options,
+  };
+}
+
+/** The calendar the calendar builders name. */
+export const BUILDER_CALENDAR = "ha:calendar.family";
+
+/** What is saved of `BUILDER_CALENDAR` with no event taken, with the given fields. */
+export function makeCalendarMemo(options: Partial<CalendarMemo> = {}): CalendarMemo {
+  return {
+    ref: BUILDER_CALENDAR,
+    match: "Vacation",
+    event: undefined,
+    startedAt: undefined,
+    missedAt: undefined,
+    arrivedAt: undefined,
+    dismissed: [],
+    ...options,
+  };
+}
+
+/** `BUILDER_CALENDAR` read at `BUILDER_NOW` with no events, with the given fields. */
+export function makeCalendarReading(options: Partial<CalendarReading> = {}): CalendarReading {
+  return {
+    ref: BUILDER_CALENDAR,
+    state: "available",
+    readAt: BUILDER_NOW_MS,
+    events: [],
     ...options,
   };
 }

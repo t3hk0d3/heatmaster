@@ -1090,6 +1090,8 @@ export const en = {
     "The presence entity {name} does not exist in Home Assistant, so it does not count",
   "problem.zone_missing":
     "The home zone {name} does not exist in Home Assistant, so it does not count",
+  "problem.vacation_calendar_missing":
+    "The vacation calendar {name} does not exist in Home Assistant, so it plans no vacation",
   "problem.frost_floor": "{name} is below the frost floor, so it calls for heat",
   "problem.heat_fail_safe":
     "The inputs of heat network {name} are stale, so its demand follows the fail-safe",

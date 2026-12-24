@@ -21,6 +21,7 @@ import {
   optionalBoolean,
   optionalChoice,
   optionalDuration,
+  parseName,
   parseWindowTarget,
   read,
   requiredKey,
@@ -58,6 +59,10 @@ export type RawVacation = Readonly<{
   target?: number | PresetName;
   /** When a planned vacation ends. */
   end?: VacationEnd;
+  /** A calendar whose events plan a vacation: `ha:calendar.<id>`. */
+  calendar?: string;
+  /** The text that such an event's title contains, ignoring case. */
+  calendar_match?: string;
 }>;
 
 export type RawHouseModes = Readonly<{
@@ -80,6 +85,7 @@ const ZONE_DOMAINS: readonly string[] = ["zone"];
 /** The zone whose state is `home`, so it is home whether or not `home_zones` lists it. */
 const HOME_ZONE = "ha:zone.home";
 const KEEP_HOME_DOMAINS: readonly string[] = ["input_boolean", "binary_sensor", "switch"];
+const CALENDAR_DOMAINS: readonly string[] = ["calendar"];
 
 /** `ha:<domain>.<id>` with the domain one of `domains`. */
 function validRef(value: string, domains: readonly string[]): boolean {
@@ -258,13 +264,30 @@ function parseAway(report: Report, path: string, value: unknown): AwaySettings {
   };
 }
 
+/** The calendar that plans a vacation, or undefined for none. */
+function parseCalendar(report: Report, path: string, value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") {
+    typeInvalid(report, path, "a text");
+    return undefined;
+  }
+  if (!validRef(value, CALENDAR_DOMAINS)) {
+    report(path, "calendar_ref_invalid", "a calendar is ha:calendar.<id>");
+    return undefined;
+  }
+  return value;
+}
+
 function parseVacation(report: Report, path: string, value: unknown): VacationSettings {
   const defaults = DEFAULT_HOUSE_MODES.vacation;
   const obj = asObject(report, path, value === undefined ? {} : value, [
     "after_away_h",
     "target",
     "end",
+    "calendar",
+    "calendar_match",
   ]);
+  const match = read(obj, "calendar_match");
   const afterPath = at(path, "after_away_h");
   const rawAfter = read(obj, "after_away_h");
   const after =
@@ -276,6 +299,11 @@ function parseVacation(report: Report, path: string, value: unknown): VacationSe
     afterAwayMs: after,
     target: parseWindowTarget(report, at(path, "target"), read(obj, "target")) ?? defaults.target,
     end: optionalChoice(report, at(path, "end"), read(obj, "end"), VACATION_ENDS) ?? defaults.end,
+    calendar: parseCalendar(report, at(path, "calendar"), read(obj, "calendar")),
+    calendarMatch:
+      match === undefined
+        ? defaults.calendarMatch
+        : parseName(report, at(path, "calendar_match"), match),
   };
 }
 
@@ -324,6 +352,8 @@ export function houseModesToRaw(houseModes: HouseModeSettings): RawHouseModes {
       after_away_h: vacation.afterAwayMs === undefined ? "off" : vacation.afterAwayMs / MS_PER_HOUR,
       target: windowTargetToRaw(vacation.target),
       end: vacation.end,
+      ...(vacation.calendar === undefined ? {} : { calendar: vacation.calendar }),
+      calendar_match: vacation.calendarMatch,
     },
     forced_until: houseModes.forcedUntil,
   };

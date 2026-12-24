@@ -988,6 +988,8 @@ export const ru: Dictionary = {
   "problem.tracker_missing":
     "Объекта присутствия {name} нет в Home Assistant, поэтому он не учитывается",
   "problem.zone_missing": "Зоны дома {name} нет в Home Assistant, поэтому она не учитывается",
+  "problem.vacation_calendar_missing":
+    "Календаря отпуска {name} нет в Home Assistant, поэтому отпуск по нему не планируется",
   "problem.frost_floor":
     "В комнате {name} температура ниже порога защиты от замерзания, поэтому комната запрашивает тепло",
   "problem.heat_fail_safe":

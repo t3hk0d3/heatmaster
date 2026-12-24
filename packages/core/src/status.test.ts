@@ -54,6 +54,7 @@ import {
   problemValveUnsupported,
   problemOutdoorSourceMissing,
   problemTrackerMissing,
+  problemVacationCalendarMissing,
   problemZoneMissing,
   problemOutdoorUnavailable,
   problemWindowOpenTooLong,
@@ -615,6 +616,13 @@ describe("status", () => {
           ],
           [problemTrackerMissing("ha:person.igor"), "tracker_missing", "sensor", "warning", []],
           [problemZoneMissing("ha:zone.near_home"), "zone_missing", "sensor", "warning", []],
+          [
+            problemVacationCalendarMissing("ha:calendar.family"),
+            "vacation_calendar_missing",
+            "sensor",
+            "warning",
+            [],
+          ],
           [problemFrostFloor("living"), "frost_floor", "room", "critical", []],
           [problemHeatFailSafe("a", true), "heat_fail_safe", "heat_network", "critical", []],
           [problemHeatOutputMaxOn("a"), "heat_output_max_on", "heat_network", "error", []],
@@ -671,7 +679,7 @@ describe("status", () => {
             ["expected", "shown"],
           ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(49);
+        expect(new Set(table.map((row) => row[1])).size).toBe(50);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);
@@ -822,19 +830,20 @@ describe("status", () => {
         expect(PROBLEM_FIXES.state_unreadable).toBe("reset_state");
       });
     });
-    describe("With outdoor_source_missing, heat_output_missing, tracker_missing, zone_missing and notify_service_missing", () => {
+    describe("With outdoor_source_missing, heat_output_missing, tracker_missing, zone_missing, vacation_calendar_missing and notify_service_missing", () => {
       it("gives pick_entity", () => {
         expect(kindsOf("pick_entity")).toEqual([
           "heat_output_missing",
           "notify_service_missing",
           "outdoor_source_missing",
           "tracker_missing",
+          "vacation_calendar_missing",
           "zone_missing",
         ]);
       });
     });
     describe("With any other kind", () => {
-      it("gives undefined, so exactly the 12 kinds of the fix table have a fix", () => {
+      it("gives undefined, so exactly the 13 kinds of the fix table have a fix", () => {
         const withFix = Object.entries(PROBLEM_FIXES)
           .filter(([, fix]) => fix !== undefined)
           .map(([kind]) => kind)
@@ -852,6 +861,7 @@ describe("status", () => {
             "heat_output_missing",
             "tracker_missing",
             "zone_missing",
+            "vacation_calendar_missing",
             "notify_service_missing",
           ].sort(),
         );

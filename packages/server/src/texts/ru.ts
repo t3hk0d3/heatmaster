@@ -146,6 +146,10 @@ export const ru: ServerTexts = {
       title: "Нет домашней зоны",
       description: "Домашней зоны нет в Home Assistant, поэтому она не учитывается",
     },
+    vacation_calendar_missing: {
+      title: "Нет календаря отпуска",
+      description: "Календаря отпуска нет в Home Assistant, поэтому отпуск по нему не планируется",
+    },
     frost_floor: {
       title: "Ниже порога замерзания",
       description: "Комната ниже порога замерзания, поэтому она запрашивает тепло",

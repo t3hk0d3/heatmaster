@@ -170,6 +170,13 @@ export type {
   VacationSpan,
 } from "./house-mode.ts";
 export {
+  CALENDAR_AHEAD_MS,
+  CALENDAR_MISS_MS,
+  calendarProblems,
+  calendarStep,
+} from "./vacation-calendar.ts";
+export type { CalendarEvent, CalendarMemo, CalendarReading } from "./vacation-calendar.ts";
+export {
   activeForce,
   forcedUntil,
   nextSeasonChange,
@@ -350,6 +357,7 @@ export {
   problemConfigUnreadable,
   problemFeedLost,
   problemContactBatteryLow,
+  problemVacationCalendarMissing,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
@@ -510,6 +518,7 @@ export {
   ended,
   endsAt,
   houseModeCommand,
+  ignoreEventCommand,
   newOverrideEndsAt,
   nextChangeEndAt,
   overrideEndsAt,

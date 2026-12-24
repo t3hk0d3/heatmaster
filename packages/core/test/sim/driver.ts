@@ -500,6 +500,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
       thermostats,
       outdoor: undefined,
       presence,
+      calendar: undefined,
       heatOutputs: heatOutputReadings(haUp),
       noticeOutcomes,
       notifyServices: SIM_NOTIFY_SERVICES,

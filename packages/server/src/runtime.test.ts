@@ -1062,7 +1062,7 @@ function houseSeed(
     keepHome?: boolean;
     nearZones?: readonly string[];
     away?: Readonly<Record<string, number>>;
-    vacation?: Readonly<{ end: VacationEnd }>;
+    vacation?: Readonly<{ end: VacationEnd; calendar?: string }>;
   }> = {},
 ): Seed {
   const config = raw();
@@ -4976,6 +4976,31 @@ describe("runtime", () => {
         const { returned_at } = savedHouse(rig);
         expect(returned_at).toBeGreaterThanOrEqual(T + 5 * MINUTE);
         expect(JSON.stringify(rig.rt.diagnostics().houseMode)).not.toContain(String(returned_at));
+      });
+    });
+
+    describe("With an event taken from the calendar", () => {
+      it("redacts it in the house status", async () => {
+        const calendar = "ha:calendar.family";
+        const event = { title: "Vacation of Igor", from: T + HOUR, until: T + 24 * HOUR };
+        const memo = {
+          ref: calendar,
+          match: "Vacation",
+          event,
+          startedAt: undefined,
+          missedAt: undefined,
+          arrivedAt: undefined,
+          dismissed: [],
+        };
+        const house = { ...EMPTY_THERMOSTAT_STATE.house, calendar: memo };
+        const seed = houseSeed({ vacation: { end: "date", calendar } });
+        const rig = await boot({
+          seed: { ...seed, state: { ...EMPTY_THERMOSTAT_STATE, house } },
+          ha: createStubHaLink(),
+        });
+        const { houseMode } = rig.rt.diagnostics();
+        expect(houseMode).toMatchObject({ calendar: "<redacted>" });
+        expect(JSON.stringify(houseMode)).not.toContain(event.title);
       });
     });
 

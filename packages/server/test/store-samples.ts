@@ -283,6 +283,15 @@ export function sampleThermostats(): ThermostatState {
       arrivedAt: 1_700_000_650_000,
       returnedAt: 1_700_000_655_000,
       paused: { at: 1_700_000_660_000, mode: "vacation", reason: "after_away" },
+      calendar: {
+        ref: "ha:calendar.family",
+        match: "Vacation",
+        event: { title: "Vacation", from: 1_700_000_000_000, until: 1_700_259_200_000 },
+        startedAt: 1_700_000_500_000,
+        missedAt: 1_700_000_600_000,
+        arrivedAt: 1_699_000_000_000,
+        dismissed: [{ title: "Vacation Igor", from: 1_700_086_400_000, until: 1_700_172_800_000 }],
+      },
     },
     houseHolds: new Map([["living_room", { since: 1_700_000_500_000, droppedAt: undefined }]]),
     heatOutputs: new Map([
@@ -395,6 +404,7 @@ export function stateV6Thermostats(): ThermostatState {
       arrivedAt: undefined,
       returnedAt: undefined,
       paused: undefined,
+      calendar: undefined,
     },
     houseHolds: new Map([["study", { since: 1_765_695_600_000, droppedAt: undefined }]]),
     heatOutputs: new Map([["boiler", { on: true, since: 1_765_702_860_000, pulse: false }]]),

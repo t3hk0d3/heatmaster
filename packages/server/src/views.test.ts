@@ -239,11 +239,13 @@ const PLANNED_VACATION: HouseStatus = {
     trackers: [],
     entered: false,
     homeReported: false,
+    silentAtHome: false,
     lastLeftAt: Date.UTC(2026, 11, 18, 12, 0, 0),
   },
   emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
   awayEndsAt: undefined,
   pausedUntil: undefined,
+  calendar: undefined,
 };
 
 function viewOf(over: Partial<Snapshot>) {
@@ -1256,6 +1258,7 @@ describe("views", () => {
       outdoor_source_missing: true,
       tracker_missing: true,
       zone_missing: true,
+      vacation_calendar_missing: true,
       frost_floor: true,
       heat_fail_safe: true,
       heat_output_max_on: true,

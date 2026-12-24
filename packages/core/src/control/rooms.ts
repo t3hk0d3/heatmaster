@@ -69,6 +69,7 @@ import type {
   ThermostatState,
   ValveExpectation,
 } from "../thermostat.ts";
+import { calendarStep } from "../vacation-calendar.ts";
 import { vacationWeek } from "../vacation.ts";
 import {
   pruneOpenings,
@@ -255,9 +256,9 @@ export function withGate(
 
 /**
  * The house step of the tick (H5–H7, H14) over `state` (readable, the gate saved): the presence
- * step at now over the saved memo, then `houseStep`. Returns the state with the stepped house
- * (`state` itself when the house is unchanged), the house's status, and the Away notice to emit
- * (undefined: none).
+ * step and the calendar step at now over the saved memos, then `houseStep`. Returns the state with
+ * the stepped house (`state` itself when the house is unchanged), the house's status, and the Away
+ * notice to emit (undefined: none).
  */
 export function stepHouseMode(
   config: Config,
@@ -267,8 +268,23 @@ export function stepHouseMode(
 ): Readonly<{ state: ThermostatState; status: HouseStatus; notice: Effect | undefined }> {
   const settings = config.settings.houseModes;
   const presence = presenceStep(settings.presence, world.presence, state.house.presence, nowMs);
-  const step = houseStep(state.house, presence.verdict, presence.memo, settings, world.now);
+  const calendar = calendarStep(
+    state.house.calendar,
+    world.calendar,
+    settings.vacation,
+    state.house.planned,
+    nowMs,
+  );
+  const step = houseStep(
+    state.house,
+    presence.verdict,
+    presence.memo,
+    calendar,
+    settings,
+    world.now,
+  );
   const house = step.state;
+  const { event, startedAt } = house.calendar ?? {};
   const notice: Effect | undefined =
     step.notice === "notify"
       ? { kind: "notifyAway" }
@@ -288,6 +304,7 @@ export function stepHouseMode(
       awayEndsAt:
         house.arrivedAt === undefined ? undefined : house.arrivedAt + settings.away.endDelayMs,
       pausedUntil: pauseEnd(house.paused, settings),
+      calendar: event === undefined ? undefined : { event, startedAt },
     },
     notice,
   };

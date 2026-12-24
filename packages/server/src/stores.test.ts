@@ -187,7 +187,11 @@ function currentConfigFile(): Record<string, unknown> {
       ...houseModes,
       presence,
       away: { ...(houseModes.away as Section), end_delay_min: 0 },
-      vacation: { ...(houseModes.vacation as Section), end: "date" },
+      vacation: {
+        ...(houseModes.vacation as Section),
+        end: "date",
+        calendar_match: "Vacation",
+      },
     },
     notifications: { enabled: true, delay_min: 5, push: [] },
   };

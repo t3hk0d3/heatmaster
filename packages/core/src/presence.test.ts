@@ -693,6 +693,32 @@ describe("presence", () => {
       });
     });
 
+    describe("With a silent tracker that last reported home, and one that reports away", () => {
+      it("silentAtHome is true whatever `unreporting` is, and false once that tracker reports away", () => {
+        for (const settings of [SETTINGS, COUNT_HOME, COUNT_AWAY]) {
+          const steps = run(settings, [
+            { at: 0, states: { [IGOR]: "home", [YULIA]: "not_home" } },
+            { at: 1, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+            { at: 2, states: { [IGOR]: "not_home", [YULIA]: "not_home" } },
+            { at: 3, states: { [IGOR]: "unavailable", [YULIA]: "not_home" } },
+          ]);
+          expect(steps.map(({ verdict }) => verdict.silentAtHome)).toEqual([
+            false,
+            true,
+            false,
+            false,
+          ]);
+        }
+      });
+      it("is false while the link is down", () => {
+        const verdict = lastOf(COUNT_HOME, [
+          { at: 0, states: { [IGOR]: "home", [YULIA]: "not_home" } },
+          { at: 1, states: { lost: 1 } },
+        ]);
+        expect(verdict.silentAtHome).toBe(false);
+      });
+    });
+
     describe("With a keep-home entity on and a tracker at home", () => {
       it("says keep_home, and homeReported is true", () => {
         const verdict = lastOf(WITH_KEEP, [
