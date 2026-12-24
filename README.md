@@ -111,14 +111,17 @@ or "Not home", and the title and dates of the calendar event that plans the vaca
   Vacation and how long it lasts, then press "Save mode"; the panel says before you save what ends the
   mode. "Planned vacation" has its own dates, with "Save vacation" and "Clear vacation", and says what
   ends such a vacation and what follows. It asks before it saves a vacation that starts now or earlier, as
-  the rooms cool down at once. "Close" asks when something is not saved. "From the calendar" appears when
-  an event plans a vacation: its title, its dates, what starts and ends it, and "Ignore this event". The
-  panel also says when Away is about to end after an arrival, and when someone near home interrupts Away
-  or Vacation. See [House modes](#house-modes).
+  the rooms cool down at once, and one that a mode set by hand until Auto would keep from beginning.
+  "Close" asks when something is not saved. "From the calendar" appears when an event plans a vacation:
+  its title, its dates, what starts and ends it, and "Ignore this event". The panel also says when Away is
+  about to end after an arrival, and when someone near home interrupts Away or Vacation. See
+  [House modes](#house-modes).
 - **A notice above the rooms** says when something concerns the whole house: writes are stopped, a
   link is down, the rooms are frozen or the config cannot be read.
-- **A note about a planned vacation** appears here a day before it begins, and while it goes on although
-  someone is home.
+- **A note about a vacation** appears here a day before one set by hand begins, and while a planned one
+  goes on although someone is home. It also says when a Home set by hand lasts through the vacation, when
+  an Away or Vacation until Auto goes on with people home, and when a mode until Auto keeps a planned
+  vacation from beginning, however far ahead that is.
 - **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
   its sensors, with those that are "left out"; its contacts; its options, with a link to its schedule; and
   the house child lock.
@@ -1155,23 +1158,40 @@ lasts are saved in `state.json`.
 choice "The mode lasts" is beside the mode; in the API it is `until`, for example
 `{"mode": "home", "until": "cleared"}`:
 
-- `change`, "Until someone comes or everyone has left": the next presence change ends it. Home ends when the
-  last tracker leaves, Away and Vacation when someone comes home.
-- `cleared`, "Until it is set back to Auto": nothing else ends it.
+- `change`: the next presence change ends it. Home ends when the last tracker leaves, Away and Vacation
+  when someone comes home. The panel names this choice for the mode and for who is home, for example
+  "Until everyone with a phone has left" or "Until someone with a phone comes home". In the settings it is
+  "Until someone comes or all leave". Without trackers nobody is seen to come or go, so the mode lasts
+  until `auto`, and a Home at most until a planned vacation ends.
+- `cleared`, "Until it is set back to Auto": nobody who comes or goes ends it. Only `auto` does, or
+  another mode, also when an automation sets it. Beside Home the panel adds "(someone stays without a
+  phone)".
 
 Without `until`, as from Home Assistant's select or an automation, the same mode sent again keeps how long
 it lasts, and another mode takes the setting `settings.house_modes.forced_until`: `change` (the default)
 or `cleared`. `until` together with `auto` is refused (400 `body_invalid`).
 
-**Home during a vacation.** A forced Home suspends a planned vacation, set by hand or from the calendar.
-With `change` it ends together with that vacation. Someone who comes home ends it only when that ends the
-vacation too. With `cleared` it stays after the end of the vacation too.
+**Home during a vacation.** A forced Home suspends a planned vacation, set by hand or from the calendar,
+and the house is heated even when it is empty. With `cleared` it stays after the end of the vacation too.
+With `change` it ends together with the vacation, whether it was set during the vacation or before it and
+still lasted when the vacation began. There are three exceptions:
+
+- **On the first day of a calendar event** someone who comes home only pauses the vacation, but ends a
+  Home that was set in the empty house. Say a guest without a phone is there and you look in: once you
+  have been gone for the Away delay (30 minutes by default), the house is in Vacation with the guest in
+  it. On a later day you end the vacation too, and the house goes to Away then. Choose `cleared` for a
+  guest.
+- **When you clear the range, or ignore or delete the event,** the Home stays until the next presence
+  change. If somebody was home when it was set and everyone has left since, it ends at once.
+- **With `either` or `arrival`,** if somebody was home when Home was set and an arrival ends the vacation,
+  the Home stays until everyone with a phone has left.
 
 **When somebody stays without a phone,** such as a guest or a grandparent, the house sees nobody once the
 last phone has left, so a Home with `change` ends and the rooms cool down. There are two ways out:
 
-- Set Home until it is set back to Auto. It also keeps a planned vacation from starting for as long as it
-  lasts, so set it back once the guest has left.
+- Set Home until it is set back to Auto, and set it back once the guest has left. Until then no planned
+  vacation and no trip from the calendar begins, and the house is heated even when it is empty. The Rooms
+  tab says so, and the panel asks before it saves a vacation that would not begin.
 - Switch on a [keep-home entity](#presence), such as a guest mode switch. The house then stays Home, also
   through a vacation and after it, until the entity is off.
 
@@ -2087,8 +2107,11 @@ leave` to keep it as it is.
 
 ## Upgrading to 0.13.0
 
-- **One thing changes by itself, only with `forced_until: cleared`:** a Home that is forced during a
-  vacation no longer ends with that vacation. It stays until it is set back to `auto`.
+- **One thing changes by itself, only with `forced_until: cleared`:** a Home that is forced before or
+  during a vacation no longer ends with that vacation. It stays until it is set back to `auto`.
+- **The same mode sent again keeps how long it lasts,** also from the select or an automation. 0.12.0 took
+  `forced_until` as it was at that moment. You notice this only if you change `forced_until` while a mode
+  is forced.
 - **Else nothing changes until you set something new.** The new settings start with values that keep the
   house as it was: no near-home zones, no calendar, silent trackers left out, no delay at the end of Away,
   and a planned vacation that ends on its date.

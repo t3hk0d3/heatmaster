@@ -336,6 +336,9 @@ Open decisions of the owner, from the browser review:
   vacation, so a family that is two hours late comes home to a cold house. For now the panel says so.
 - **Let any single tracker's arrival end a Vacation.** Now one phone left at home hides every other arrival, as the
   house was never empty. For now the panel names the phone.
+- **Let a Home until presence changes end when everyone leaves for a trip.** Set over a planned vacation, it lasts
+  through it and heats the house even when it is empty. For now the panel says so before you save, and on the Rooms
+  tab.
 
 House modes and the calendar:
 
@@ -373,8 +376,11 @@ The panel:
 - **The first setup:** without a schedule a room's card says only that Heatmaster does not manage it, with no way to
   the Schedules tab, which explains it. In a Russian Home Assistant the language still starts as English, and the
   calendar's word as "Vacation".
-- **"Home ends together with the planned vacation"** is not so when the calendar event is ignored or deleted: the Home
-  then stays until the next presence change, and the panel does not say it.
+- **The latest end of a Home over a vacation** ("… at the latest") is not so when the range is cleared, or the event
+  is ignored or deleted: the Home can then stay until the next presence change, and that text does not say it.
+- **Home, End and Page Up on the season strip** scroll the page, as the strip takes only the arrow keys.
+- **From the season strip to the bar with Save** it takes 73 presses of Tab.
+- **At 320 px width** the third tab is cut off.
 - **A season date moved by someone else** takes the focus from its edge, as the strip knows an edge by its date.
 - **Repeated code:** `hm-season-strip.ts` keeps typed dates on its own beside `TypedTexts`, and `hm-setting-rows.ts`
   has grown to 800 lines. Split them when one is changed next.
