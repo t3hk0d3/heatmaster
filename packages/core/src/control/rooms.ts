@@ -302,8 +302,8 @@ export function stepHouseMode(
       planned: house.planned,
       verdict: presence.verdict,
       emptySince: house.emptySince,
-      awayEndsAt: awayEndsAt(house, settings, nowMs),
-      pausedUntil: pausedUntil(house, settings, nowMs),
+      awayEndsAt: awayEndsAt(house, settings, world.now),
+      pausedUntil: pausedUntil(house, settings, world.now),
       vacationEnd: settings.vacation.end,
       calendar:
         taken?.event === undefined

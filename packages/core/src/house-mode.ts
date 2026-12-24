@@ -155,38 +155,74 @@ function waitEnd(arrivedAt: number, settings: HouseModeSettings): number {
   return arrivedAt + settings.away.endDelayMs;
 }
 
+/**
+ * Until when the planned Vacation that runs at `nowMs` in an empty house goes on, by the event of the
+ * calendar, the range by hand or one after the other; undefined when it has no end, as with
+ * `arrival`. An event that has not started its Vacation follows only without an Away delay
+ * (`eventStarts`).
+ */
+function plannedUntil(
+  { calendar, planned }: HouseState,
+  settings: HouseModeSettings,
+  nowMs: number,
+): number | undefined {
+  if (settings.vacation.end === "arrival") return undefined;
+  const atOnce = settings.away.delayMs === 0 ? calendar?.event?.from : undefined;
+  const from = calendar?.startedAt ?? atOnce;
+  const event =
+    calendar?.event === undefined || from === undefined
+      ? undefined
+      : { from, until: vacationUntil(calendar.event, calendar) };
+  let until = nowMs;
+  // The event twice, as either may follow the other.
+  for (const span of [event, planned, event]) {
+    if (span !== undefined && span.from <= until) until = Math.max(until, span.until);
+  }
+  return until;
+}
+
 /** `at`, or the start of the range by hand when that comes first. */
 function orStart(at: number, planned: PlannedVacation | undefined, nowMs: number): number {
   return planned !== undefined && planned.from > nowMs ? Math.min(at, planned.from) : at;
 }
 
 /**
- * When Away ends after the arrival that waits (H6), as far as it is known at `nowMs`: after the end
+ * When Away ends after the arrival that waits (H6), as far as it is known at `now`: after the end
  * delay, or when a range by hand starts, which ends the wait with a Vacation (`waitStep`). Undefined
  * when no arrival waits.
  */
 export function awayEndsAt(
   { arrivedAt, planned }: HouseState,
   settings: HouseModeSettings,
-  nowMs: number,
+  now: Temporal.ZonedDateTime,
 ): number | undefined {
   if (arrivedAt === undefined) return undefined;
-  return orStart(waitEnd(arrivedAt, settings), planned, nowMs);
+  return orStart(waitEnd(arrivedAt, settings), planned, now.epochMilliseconds);
 }
 
 /**
- * When the pause that lasts ends (H2), as far as it is known at `nowMs`: by itself (`pauseEnd`), or
+ * When the pause that lasts ends (H2), as far as it is known at `now`: by itself (`pauseEnd`), or
  * when a range by hand with `date` starts, which no pause outlasts (`mayPause`). Undefined when none
- * does.
+ * does, and when it pauses a planned Vacation that is over before: the house is Home then, as its
+ * Away delay counts from there, and nothing is left to pause (`automaticMode`). Without a delay and
+ * outside the quiet hours that is Away at once, which stays paused.
  */
 export function pausedUntil(
-  { paused, planned }: HouseState,
+  state: HouseState,
   settings: HouseModeSettings,
-  nowMs: number,
+  now: Temporal.ZonedDateTime,
 ): number | undefined {
-  const end = pauseEnd(paused, settings);
-  if (end === undefined || settings.vacation.end !== "date") return end;
-  return orStart(end, planned, nowMs);
+  const { paused, planned } = state;
+  const nowMs = now.epochMilliseconds;
+  const byItself = pauseEnd(paused, settings);
+  if (paused === undefined || byItself === undefined) return undefined;
+  const { end } = settings.vacation;
+  const at = end === "date" ? orStart(byItself, planned, nowMs) : byItself;
+  if (paused.mode !== "vacation" || paused.reason !== "planned") return at;
+  const over = plannedUntil(state, settings, nowMs);
+  if (over === undefined || over >= at) return at;
+  const then = Temporal.Instant.fromEpochMilliseconds(over).toZonedDateTimeISO(now.timeZoneId);
+  return settings.away.delayMs === 0 && !inQuietHours(settings, then) ? at : undefined;
 }
 
 /**

@@ -150,8 +150,10 @@ export type HouseHoldView = Readonly<{
  * `trackers` are all trackers in the config's order, where each is, and whether it counts as home
  * (`countsHome` left out: it counts for nothing now). `keepHome` are the keep-home entities and whether
  * each is on (left out: not known). `awayEndsAt`: Away goes on until then after somebody arrived;
- * `pausedUntil`: the house is Home until then because somebody came near. A range by hand that starts
- * earlier ends either sooner, and they say so. `vacationEnd`: when a range by hand ends.
+ * `pausedUntil`: the house is Home until then because somebody came near, left out when the Vacation
+ * that this pauses is over before. Both say the start of a range by hand that comes sooner and ends
+ * them: `awayEndsAt` with any `vacationEnd`, `pausedUntil` only with `date`. A lost link can make
+ * either later than it says. `vacationEnd`: when a range by hand ends.
  *
  * `calendar`: the event of the calendar that plans a Vacation, beside `planned`; `startedAt` is when
  * its Vacation began, left out while it waits for an empty house. `until` is the end of the last event
@@ -547,6 +549,12 @@ export type AreasView = Readonly<{ areas: readonly AreaView[] }>;
 export type AddRoomRequest =
   | Readonly<{ valveId: string; areaId: string; name?: never }>
   | Readonly<{ valveId: string; name: string; areaId?: never }>;
+
+/**
+ * Body of `POST /api/house/vacation/event/ignore`: the event shown, by `title` and `from` of
+ * `HouseView.calendar`.
+ */
+export type IgnoreEventRequest = Readonly<{ title: string; from: number }>;
 
 /** Body of `POST /api/rooms/:id/valves`: the unassigned valve. */
 export type AddValveRequest = Readonly<{ valveId: string }>;

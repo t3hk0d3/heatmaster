@@ -1443,7 +1443,9 @@ describe("thermostat", () => {
             next: { ...RUNNING, title: "Vacation Yulia", until: RUNNING.until + DAY },
             dismissed: [{ ...RUNNING, title: "Vacation Igor" }],
           });
-          const house = savedHouse(ignoreEventCommand(worldOf(onVacation({ calendar, paused }))));
+          const house = savedHouse(
+            ignoreEventCommand(worldOf(onVacation({ calendar, paused })), RUNNING),
+          );
           expect(house).toEqual({
             ...onVacation(),
             emptySince: NOW_MS,
@@ -1454,7 +1456,9 @@ describe("thermostat", () => {
         });
         it("leaves emptySince unset while somebody is home", () => {
           const house = onVacation({ emptySince: undefined });
-          expect(savedHouse(ignoreEventCommand(worldOf(house))).emptySince).toBeUndefined();
+          expect(
+            savedHouse(ignoreEventCommand(worldOf(house), RUNNING)).emptySince,
+          ).toBeUndefined();
         });
       });
       describe("With an event to come", () => {
@@ -1466,25 +1470,47 @@ describe("thermostat", () => {
             paused,
             calendar: makeCalendarMemo({ event }),
           });
-          expect(savedHouse(ignoreEventCommand(worldOf(house)))).toEqual({
+          expect(savedHouse(ignoreEventCommand(worldOf(house), event))).toEqual({
             ...house,
             calendar: makeCalendarMemo({ dismissed: [event] }),
           });
         });
       });
-      describe("With none", () => {
-        it("does nothing", () => {
-          expect(ignoreEventCommand(worldOf(makeHouseState()))).toEqual([]);
-          const calendar = makeCalendarMemo({ dismissed: [RUNNING] });
-          expect(ignoreEventCommand(worldOf(makeHouseState({ calendar })))).toEqual([]);
+      describe("With an event that is dismissed already", () => {
+        it("does nothing, also with another one taken since", () => {
+          for (const event of [undefined, { title: "Vacation", ...LATER }]) {
+            const calendar = makeCalendarMemo({ event, dismissed: [RUNNING] });
+            const world = worldOf(makeHouseState({ calendar }));
+            expect(ignoreEventCommand(world, { title: RUNNING.title, from: RUNNING.from })).toEqual(
+              [],
+            );
+          }
+        });
+      });
+      describe("With an event that is not the one taken, or with none taken", () => {
+        it("refuses with vacation_event_changed, and without the title", () => {
+          const next = { title: "Vacation Yulia", ...LATER };
+          const calendar = makeCalendarMemo({ event: RUNNING, startedAt: RUNNING.from, next });
+          const taken = worldOf(onVacation({ calendar }));
+          for (const [world, event] of [
+            [taken, { title: "Vacation in Rome", from: RUNNING.from }],
+            [taken, { title: RUNNING.title, from: RUNNING.from + DAY }],
+            [taken, next],
+            [worldOf(makeHouseState({ calendar: makeCalendarMemo() })), RUNNING],
+            [worldOf(makeHouseState()), RUNNING],
+          ] as const) {
+            const refused = refusal(() => ignoreEventCommand(world, event));
+            expect([refused.code, refused.data]).toEqual(["vacation_event_changed", {}]);
+            expect(refused.message).not.toContain(event.title);
+          }
         });
       });
       describe("With an unreadable config or state file", () => {
         it("refuses with config_unreadable, then state_unreadable", () => {
           const world: World = { ...worldOf(onVacation()), thermostats: undefined };
           const unread: World = { ...world, configState: "unreadable" };
-          expect(refusal(() => ignoreEventCommand(unread)).code).toBe("config_unreadable");
-          expect(refusal(() => ignoreEventCommand(world)).code).toBe("state_unreadable");
+          expect(refusal(() => ignoreEventCommand(unread, RUNNING)).code).toBe("config_unreadable");
+          expect(refusal(() => ignoreEventCommand(world, RUNNING)).code).toBe("state_unreadable");
         });
       });
     });

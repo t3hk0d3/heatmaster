@@ -5455,6 +5455,27 @@ describe("runtime", () => {
         expect(rig.rt.snapshot().houseMode).toBeUndefined();
         expect(ends(rig)).toEqual({ shown: "<redacted>", real: event.until });
       });
+
+      it("hides the end of a pause when no tick could save its state", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(
+          presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - 72 * HOUR),
+        );
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "home" as const,
+          reason: "near_home" as const,
+          since: T - MINUTE,
+          emptySince: T - 72 * HOUR,
+          paused: { at: T - MINUTE, mode: "vacation" as const, reason: "after_away" as const },
+        };
+        const state = { ...EMPTY_THERMOSTAT_STATE, house };
+        const rig = await boot({ seed: { ...houseSeed(), state }, ha, start: false });
+        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        await rig.rt.start();
+        expect(rig.rt.snapshot().houseMode).toBeUndefined();
+        expect(ends(rig)).toEqual({ shown: "<redacted>", real: T + 29 * MINUTE });
+      });
     });
 
     describe("With a calendar and a match text in the config", () => {
@@ -8792,19 +8813,37 @@ describe("runtime", () => {
         const vacation = { end: "date" as const, calendar: CALENDAR_REF };
         const rig = await boot({ seed: houseSeed({ vacation }), ha });
         expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(event);
-        await rig.rt.ignoreEventCommand();
+        await rig.rt.ignoreEventCommand({ title: event.title, from: event.from });
         expect(rig.rt.snapshot().houseMode?.calendar).toBeUndefined();
         expect(savedHouse(rig).calendar).toMatchObject({ dismissed: [event] });
       });
     });
 
-    describe("With no event taken", () => {
-      it("does nothing, as clearing a range that is not there", async () => {
-        const rig = await boot({ seed: managedSeed([A]) });
-        const before = rig.rt.snapshot().houseMode;
-        await rig.rt.vacationCommand(undefined);
-        await rig.rt.ignoreEventCommand();
-        expect(rig.rt.snapshot().houseMode).toEqual(before);
+    describe("With two events, and the first one ignored twice", () => {
+      const first = { title: "Vacation in Rome", from: T + 24 * HOUR, until: T + 72 * HOUR };
+      const second = { title: "Vacation in Oslo", from: T + 96 * HOUR, until: T + 120 * HOUR };
+      const twoEvents = async (): Promise<Rig> => {
+        const ha = createStubHaLink();
+        ha.setCalendar(calendarOf([first, second], T));
+        const vacation = { end: "date" as const, calendar: CALENDAR_REF };
+        return boot({ seed: houseSeed({ vacation }), ha });
+      };
+      it("changes nothing the second time: the other event stays taken", async () => {
+        const rig = await twoEvents();
+        await rig.rt.ignoreEventCommand(first);
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(second);
+        const saved = savedHouse(rig);
+        await rig.rt.ignoreEventCommand(first);
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(second);
+        expect(savedHouse(rig)).toEqual(saved);
+      });
+      it("refuses vacation_event_changed for one that is not taken, and dismisses nothing", async () => {
+        const rig = await twoEvents();
+        const saved = savedHouse(rig);
+        const error = await rejectionOf(rig.rt.ignoreEventCommand(second));
+        expect(codeOf(error)).toBe("vacation_event_changed");
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(first);
+        expect(savedHouse(rig)).toEqual(saved);
       });
     });
   });

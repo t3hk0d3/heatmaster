@@ -165,6 +165,27 @@ describe("vacation-calendar", () => {
       });
     });
 
+    describe("With two readings that lack the event that runs, and another that has begun", () => {
+      const A = event(-1, 5, "Vacation Igor");
+      const drop = (events: readonly CalendarEvent[], options = {}): CalendarMemo | undefined =>
+        step(step(taken(A, { ...RAN, ...options }), read(events)), read(events, 10));
+      it("lets that one take its place, of several the one that ends last, and the Vacation goes on", () => {
+        const [b, c, later] = [event(-3, 2), event(-2, 4, "Vacation C"), event(3, 9)];
+        expect(drop([b])).toEqual(taken(b, RAN));
+        expect(drop([b, c, later])).toEqual(taken(c, { ...RAN, next: later }));
+      });
+      it("takes none that has not begun, is dismissed, or was there at the last arrival", () => {
+        const b = event(-3, 6, "Vacation Yulia");
+        expect(drop([event(1, 6)])).toEqual(makeCalendarMemo(RAN));
+        expect(drop([b], { dismissed: [b] })).toEqual(makeCalendarMemo({ ...RAN, dismissed: [b] }));
+        const arrivedAt = NOW_MS - 36 * HOUR_MS;
+        expect(drop([b], { arrivedAt })).toEqual(makeCalendarMemo({ ...RAN, arrivedAt }));
+      });
+      it("does not take the next one, which the readings lack too", () => {
+        expect(drop([], { next: event(-1, 9, "Vacation Yulia") })?.event).toBeUndefined();
+      });
+    });
+
     describe("With an event past its end that still runs, and readings without it", () => {
       it("keeps it, also when a later event matches", () => {
         const memo = taken(event(-5, -1), RAN);

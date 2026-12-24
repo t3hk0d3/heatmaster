@@ -17,7 +17,7 @@ export const CALENDAR_MAX_AHEAD_MS = 2 * 365 * 24 * 60 * 60 * 1000;
 /** How long a question waits for its answer. */
 export const CALENDAR_TIMEOUT_MS = 10 * 1000;
 /** The most characters kept of a title: only against abuse, as the match text may be at its end. */
-const MAX_TITLE_LENGTH = 1024;
+export const MAX_TITLE_LENGTH = 1024;
 
 /** The question as sent, without its id. Home Assistant answers it only with `return_response`. */
 export type CalendarQuestion = Readonly<{

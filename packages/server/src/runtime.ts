@@ -40,6 +40,7 @@ import {
   memberships,
   newState,
   nextChangeEndAt,
+  pausedUntil,
   planChange,
   planNotices,
   preview as previewWrites,
@@ -89,6 +90,7 @@ import type {
   DeviceView,
   Effect,
   Event,
+  EventKey,
   Group,
   HaChange,
   HaEdit,
@@ -416,10 +418,12 @@ export type HeatmasterRuntime = Readonly<{
    */
   vacationCommand(range: PlannedVacation | undefined): Promise<void>;
   /**
-   * Dismisses the event taken from the calendar (`ignoreEventCommand`), and saves it; then a tick.
-   * With none taken it changes nothing. A failed save rejects and leaves the event as it was (R20).
+   * Dismisses the event taken from the calendar, named by its title and start
+   * (`ignoreEventCommand`), and saves it; then a tick. One that is dismissed already changes nothing.
+   * `ChangeRefused` propagates (`vacation_event_changed`); a failed save rejects and leaves the event
+   * as it was (R20).
    */
-  ignoreEventCommand(): Promise<void>;
+  ignoreEventCommand(event: EventKey): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
   /** Saves the house's child-lock policy (`withHouseChildLock`); then a tick. */
@@ -894,11 +898,12 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
  * undefined when none is known. It is taken down to the minute, as a room changes on whole minutes.
  * The end of an absence that runs is always after its start, also when its event was moved to later.
  * `house` is the last good tick's status; `saved` is the state the end of an override made now comes
- * from, and may hold an absence that no tick has seen yet.
+ * from, and may hold an absence that no tick has seen yet; `savedPauseEnd` is when its pause ends.
  */
 function firstAbsenceEdge(
   house: HouseStatus | undefined,
   saved: HouseState | undefined,
+  savedPauseEnd: number | undefined,
 ): number | undefined {
   const edges = [
     house?.planned?.from,
@@ -907,6 +912,7 @@ function firstAbsenceEdge(
     house?.awayEndsAt,
     saved?.planned?.from,
     saved?.calendar?.event?.from,
+    savedPauseEnd,
   ].filter((at) => at !== undefined);
   if (edges.length === 0) return undefined;
   return Math.floor(Math.min(...edges) / MINUTE_MS) * MINUTE_MS;
@@ -2582,7 +2588,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     } catch (error) {
       previewed = { error: String(error) };
     }
-    const edge = firstAbsenceEdge(snapshot.houseMode, thermostats?.house);
+    const saved = thermostats?.house;
+    const modes = stored?.config.settings.houseModes;
+    const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone());
+    const savedPauseEnd = saved && modes && pausedUntil(saved, modes, now);
+    const edge = firstAbsenceEdge(snapshot.houseMode, saved, savedPauseEnd);
     const result = {
       revision: snapshot.revision,
       configState,
@@ -2928,11 +2938,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       });
     },
 
-    ignoreEventCommand() {
+    ignoreEventCommand(event) {
       if (!started || stopping) return Promise.reject(notStarted());
       return withLock(async () => {
         requireStarted();
-        await carryOut(coreIgnoreEventCommand(buildWorld(clock.nowMs())), false);
+        const effects = coreIgnoreEventCommand(buildWorld(clock.nowMs()), event);
+        await carryOut(effects, false);
       });
     },
 

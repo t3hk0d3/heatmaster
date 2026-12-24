@@ -1253,6 +1253,8 @@ export const ru: Dictionary = {
   "error.schedule_unknown": "Расписания {scheduleId} нет.",
   "error.vacation_range_invalid":
     "Отпуск должен закончиться после начала и позже текущего момента.",
+  "error.vacation_event_changed":
+    "Событие из календаря тем временем изменилось. Запрос не выполнен.",
   "error.heat_network_unknown": "Сети отопления {networkId} нет.",
   "error.heat_network_no_outputs":
     "У сети отопления {networkId} нет выходов, поэтому её нельзя активировать.",

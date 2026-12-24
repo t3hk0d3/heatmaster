@@ -21,6 +21,7 @@ import type {
   EventMessage,
   HouseChildLockRequest,
   HouseChoice,
+  IgnoreEventRequest,
   MeView,
   NotifyServicesView,
   OffRequest,
@@ -39,6 +40,7 @@ import type { AddressInfo } from "node:net";
 import type { WebSocket } from "ws";
 import { type Document, isScalar, parseDocument, stringify, visit } from "yaml";
 import { HeatmasterError } from "./errors.ts";
+import { MAX_TITLE_LENGTH } from "./ha-calendar.ts";
 import { API_HOST } from "./options.ts";
 import type { Role, RoleHeaders, RoleResolver, Viewer } from "./roles.ts";
 import type { ApplyOptions, HeatmasterRuntime, Snapshot } from "./runtime.ts";
@@ -362,6 +364,16 @@ const SCHEMAS = {
     additionalProperties: false,
     required: ["from", "until"],
     properties: { from: { type: "string" }, until: { type: "string" } },
+  },
+  /** The title as long as the calendar gives one, and an instant in milliseconds. */
+  ignoreEvent: {
+    type: "object",
+    additionalProperties: false,
+    required: ["title", "from"],
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: MAX_TITLE_LENGTH },
+      from: { type: "integer", minimum: 0 },
+    },
   },
   childLock: {
     type: "object",
@@ -930,10 +942,14 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       return noContent(reply);
     });
 
-    routes.delete("/api/house/vacation/event", { config: FOR_FAMILY }, async (_request, reply) => {
-      await runtime.ignoreEventCommand();
-      return noContent(reply);
-    });
+    routes.post<{ Body: IgnoreEventRequest }>(
+      "/api/house/vacation/event/ignore",
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.ignoreEvent } },
+      async (request, reply) => {
+        await runtime.ignoreEventCommand(request.body);
+        return noContent(reply);
+      },
+    );
 
     routes.post("/api/thermostats/reset", { config: FOR_ADMIN }, async (_request, reply) => {
       await runtime.resetThermostats();

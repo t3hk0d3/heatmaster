@@ -160,7 +160,13 @@ export type {
   TrackerReading,
   TrackerStatus,
 } from "./presence.ts";
-export { HOUSE_REASONS, INITIAL_HOUSE_STATE, houseStep, vacationSpans } from "./house-mode.ts";
+export {
+  HOUSE_REASONS,
+  INITIAL_HOUSE_STATE,
+  houseStep,
+  pausedUntil,
+  vacationSpans,
+} from "./house-mode.ts";
 export type {
   ForcedMode,
   HouseChoice,
@@ -176,7 +182,12 @@ export {
   calendarProblems,
   calendarStep,
 } from "./vacation-calendar.ts";
-export type { CalendarEvent, CalendarMemo, CalendarReading } from "./vacation-calendar.ts";
+export type {
+  CalendarEvent,
+  CalendarMemo,
+  CalendarReading,
+  EventKey,
+} from "./vacation-calendar.ts";
 export {
   activeForce,
   forcedUntil,
@@ -659,6 +670,7 @@ export type {
   HouseChildLockRequest,
   HouseHoldView,
   HouseView,
+  IgnoreEventRequest,
   JoiningView,
   MeView,
   NotifyServicesView,

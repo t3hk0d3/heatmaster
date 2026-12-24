@@ -315,7 +315,9 @@ function household(options: HouseholdOptions = {}) {
     /** Passes to a time, where the event taken is ignored by a person. */
     ignore(text: string): HouseState {
       pass(text, false);
-      state = commanded(settings, state, link.input(), now, ignoreEventCommand);
+      const event = state.calendar?.event;
+      if (event === undefined) throw new Error("no event to ignore");
+      state = commanded(settings, state, link.input(), now, (w) => ignoreEventCommand(w, event));
       tick();
       return state;
     },
@@ -2283,9 +2285,8 @@ describe("house-mode", () => {
     /** The instants the house says that its wait and its pause end at, `DDTHH:MM`. */
     const said = (house: ReturnType<typeof household>): readonly (string | undefined)[] => {
       const state = house.state();
-      const nowMs = house.now().epochMilliseconds;
       return [awayEndsAt, pausedUntil].map((endOf) => {
-        const at = endOf(state, house.settings, nowMs);
+        const at = endOf(state, house.settings, house.now());
         if (at === undefined) return undefined;
         const there =
           Temporal.Instant.fromEpochMilliseconds(at).toZonedDateTimeISO("Europe/Amsterdam");
@@ -2293,12 +2294,12 @@ describe("house-mode", () => {
       });
     };
     /** Away since 08:30, with an end delay of 15 minutes. */
-    const away = (end: VacationEnd, range?: readonly [string, string]) => {
+    const away = (end: VacationEnd, range?: readonly [string, string], checked = true) => {
       const house = household({ away: { endDelayMs: 15 * MINUTE_MS }, vacation: { end } });
       if (range !== undefined) house.plan("24T07:10", ...range);
       house.at("24T08:00", { igor: "not_home" });
       house.at("24T09:59");
-      expect(said(house)).toEqual([undefined, undefined]);
+      if (checked) expect(said(house)).toEqual([undefined, undefined]);
       return house;
     };
 
@@ -2362,9 +2363,137 @@ describe("house-mode", () => {
           planned: { from: ms("2026-12-24T09:00"), until: ms("2026-12-24T10:00") },
         });
         const settings = withAway({ endDelayMs: 15 * MINUTE_MS });
-        const nowMs = ms("2026-12-24T10:01");
-        expect(awayEndsAt(state, settings, nowMs)).toBe(ms("2026-12-24T10:15"));
-        expect(pausedUntil(state, settings, nowMs)).toBe(ms("2026-12-24T10:30"));
+        const now = wall("2026-12-24T10:01");
+        expect(awayEndsAt(state, settings, now)).toBe(ms("2026-12-24T10:15"));
+        expect(pausedUntil(state, settings, now)).toBe(ms("2026-12-24T10:30"));
+      });
+    });
+
+    describe("With a pause in a Vacation that is over before the pause", () => {
+      it("says no end: the pause is dropped then, and the house stays Home", () => {
+        for (const end of ["date", "either"] as const) {
+          const vacation = { end, calendar: BUILDER_CALENDAR };
+          const house = household({ vacation });
+          house.calendar("24T07:05", [december("24T08:00", "24T12:10")]);
+          house.at("24T08:00", { igor: "not_home" });
+          house.at("24T12:00", { igor: "Near Home" });
+          expect(said(house)).toEqual([undefined, undefined]);
+          expect(house.state().paused).toBeDefined();
+          expect(house.at("24T12:10").paused).toBeUndefined();
+          house.at("24T12:41");
+          expect(house.modes.slice(1)).toEqual([
+            "24T12:00 home near_home",
+            "24T12:10 home presence",
+            "24T12:40 away presence",
+          ]);
+        }
+        const byHand = away("either", ["24T09:00", "24T10:10"], false);
+        byHand.at("24T10:00", { igor: "Near Home" });
+        expect(said(byHand)).toEqual([undefined, undefined]);
+        expect(byHand.at("24T10:10").paused).toBeUndefined();
+      });
+      it("says it with `arrival`, or when an event or a range takes over at that end", () => {
+        const paused = (end: VacationEnd, events: CalendarEvent[], range?: [string, string]) => {
+          const house = household({ vacation: { end, calendar: BUILDER_CALENDAR } });
+          house.calendar("24T07:05", events);
+          if (range !== undefined) house.plan("24T07:10", ...range);
+          house.at("24T08:00", { igor: "not_home" });
+          house.at("24T12:00", { igor: "Near Home" });
+          return house;
+        };
+        const first = december("24T08:00", "24T12:10");
+        const second = december("24T12:10", "26T00:00", "Vacation Yulia");
+        for (const [house, at] of [
+          [paused("arrival", [first]), "24T12:30"],
+          [paused("date", [first, second]), "24T12:30"],
+          [paused("either", [first], ["24T12:10", "26T00:00"]), "24T12:30"],
+          [paused("date", [first], ["24T12:10", "26T00:00"]), "24T12:10"],
+        ] as const) {
+          expect(said(house)[1]).toBe(at);
+          house.at("24T12:31");
+          expect(house.modes.slice(-2)).toEqual([
+            "24T12:00 home near_home",
+            `${at} vacation planned`,
+          ]);
+        }
+      });
+    });
+
+    describe("With no Away delay, in the quiet hours, and an event that begins at the end of the range by hand", () => {
+      it("says when the pause ends by itself, as the event starts its Vacation at once", () => {
+        const quietHours = {
+          from: Temporal.PlainTime.from("10:00"),
+          to: Temporal.PlainTime.from("11:30"),
+        };
+        const house = household({
+          away: { delayMs: 0, quietHours },
+          vacation: { end: "either", calendar: BUILDER_CALENDAR },
+        });
+        house.calendar("24T07:05", [december("24T10:40", "24T10:50")]);
+        house.plan("24T07:10", "24T08:00", "24T10:40");
+        house.at("24T08:00", { igor: "not_home" });
+        house.at("24T10:31", { igor: "Near Home" });
+        expect(said(house)).toEqual([undefined, "24T10:41"]);
+        expect(house.at("24T10:40").paused).toBeDefined();
+        expect(house.at("24T10:41").paused).toBeUndefined();
+      });
+    });
+
+    describe("With any event, range by hand and delays, and nobody moving after the entry", () => {
+      /** A time on the 24th, minutes after 08:00. */
+      const clock = (minutes: number): string =>
+        `24T${wall("2026-12-24T08:00").add({ minutes }).toPlainTime().toString({ smallestUnit: "minute" })}`;
+      const span = fc.record({
+        from: fc.integer({ min: 0, max: 24 }).map((n) => n * 10),
+        minutes: fc.integer({ min: 1, max: 24 }).map((n) => n * 10),
+      });
+      fcTest.prop(
+        [
+          fc.record({
+            end: fc.constantFrom(...VACATION_ENDS),
+            delay: fc.constantFrom(0, 10, 30, 60),
+            quiet: fc.boolean(),
+            events: fc.array(span, { maxLength: 2 }),
+            range: fc.option(span, { nil: undefined }),
+            entry: fc.integer({ min: 61, max: 240 }),
+          }),
+        ],
+        { numRuns: 150 },
+      )("the pause ends when it says, or sooner when it says nothing", (any) => {
+        const [from, to] = [Temporal.PlainTime.from("10:00"), Temporal.PlainTime.from("11:30")];
+        const quietHours = any.quiet ? { from, to } : undefined;
+        const house = household({
+          away: { delayMs: any.delay * MINUTE_MS, quietHours },
+          vacation: { end: any.end, calendar: BUILDER_CALENDAR },
+        });
+        house.calendar(
+          "24T07:05",
+          any.events.map(({ from, minutes }, i) =>
+            december(clock(from), clock(from + minutes), `Vacation ${String(i)}`),
+          ),
+        );
+        if (any.range !== undefined) {
+          const { from, minutes } = any.range;
+          house.plan("24T07:10", clock(from), clock(from + minutes));
+        }
+        house.at("24T08:00", { igor: "not_home" });
+        house.at(clock(any.entry), { igor: "Near Home" });
+        if (house.state().paused === undefined) return;
+        const saying = said(house)[1];
+        const longest = any.entry + Math.max(any.delay, 10);
+        for (let minute = any.entry + 1; minute <= longest; minute += 1) {
+          const { paused, mode } = house.at(clock(minute));
+          if (paused !== undefined) {
+            expect(said(house)[1]).toBe(saying);
+            continue;
+          }
+          if (saying === undefined) {
+            expect(minute).toBeLessThan(longest);
+            expect(mode).toBe("home");
+          } else expect(clock(minute)).toBe(saying);
+          return;
+        }
+        throw new Error("the pause did not end");
       });
     });
   });
@@ -2806,6 +2935,63 @@ describe("house-mode", () => {
         house.at("26T12:00");
         expect(house.modes).toEqual([STARTED, "26T10:30 home presence", "26T11:00 away presence"]);
         expect(house.state().calendar).toEqual(makeCalendarMemo());
+      });
+    });
+
+    describe("With its event deleted while it runs, and another that has begun", () => {
+      const SHORT = december("24T00:00", "25T00:00", "Vacation Igor");
+      const MIDDLE = december("24T00:00", "28T00:00", "Vacation");
+      const LONG = december("25T00:00", "30T00:00", "Vacation Yulia");
+      const BEGUN = "24T08:30 vacation planned";
+      /** In the Vacation of `LONG`, which took over from `SHORT`; `MIDDLE` was planned later too. */
+      const inLong = (options: HouseholdOptions = {}) => {
+        const house = withEvents([SHORT], options);
+        house.at("24T08:00", { igor: "not_home" });
+        house.calendar("24T12:00", [SHORT, MIDDLE, LONG]);
+        expect(house.at("25T12:00").calendar?.event).toEqual(LONG);
+        return house;
+      };
+      it("goes on by that one without a break, on the valves too", () => {
+        eachEnd((end) => {
+          const house = inLong({ vacation: { end } });
+          house.calendar("26T10:00", [SHORT, MIDDLE]);
+          for (const at of ["26T10:29", "26T10:30", "26T10:31"]) {
+            house.at(at);
+            expect(weekNow(house).sat).toEqual(points("00:00/7"));
+          }
+          expect(house.state().calendar).toEqual(
+            makeCalendarMemo({ event: MIDDLE, startedAt: ms("2026-12-24T08:30") }),
+          );
+          house.at("28T00:00");
+          expect(house.modes).toEqual(
+            end === "arrival" ? [BEGUN] : [BEGUN, "28T00:00 home presence"],
+          );
+        });
+      });
+      it("Home forced until cleared stays", () => {
+        eachEnd((end) => {
+          const house = inLong({ vacation: { end }, forcedUntil: "cleared" });
+          house.choose("26T09:00", "home");
+          house.calendar("26T10:00", [SHORT, MIDDLE]);
+          house.at("27T23:59");
+          expect(house.modes).toEqual([BEGUN, "26T09:00 home forced"]);
+        });
+      });
+      it("ignored by a person, or replaced by a range by hand, it ends, and the other one waits for an Away delay", () => {
+        const ignored = inLong();
+        ignored.ignore("26T10:00");
+        ignored.at("26T12:00");
+        const replaced = inLong();
+        replaced.plan("26T10:00", "29T00:00", "29T12:00");
+        replaced.at("26T12:00");
+        for (const house of [ignored, replaced]) {
+          expect(house.modes).toEqual([
+            BEGUN,
+            "26T10:00 home presence",
+            "26T10:30 vacation planned",
+          ]);
+          expect(house.state().calendar).toMatchObject({ event: MIDDLE, dismissed: [LONG] });
+        }
       });
     });
 
@@ -3399,7 +3585,10 @@ describe("house-mode", () => {
           command = { range: saved };
           given = commanded(settings, before, input, now, (w) => vacationCommand(w, saved));
         } else if (item.ignore) {
-          given = commanded(settings, before, input, now, ignoreEventCommand);
+          const event = before.calendar?.event;
+          if (event !== undefined) {
+            given = commanded(settings, before, input, now, (w) => ignoreEventCommand(w, event));
+          }
         }
         events =
           item.events?.map(({ fromMin, lengthMin, title }) => {

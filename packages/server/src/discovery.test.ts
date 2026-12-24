@@ -1314,7 +1314,8 @@ describe("discovery", () => {
         });
         const state = view({ houseMode, rooms: [room("a")] });
         const without = view({ houseMode: { ...AWAY, planned }, rooms: [room("a")] });
-        // Nothing of the event at all, so neither its dates in any form.
+        // The house payload has nothing of the event, and no message has its title. A room's
+        // `next_change_at` may be the end of its Vacation, as of one by hand.
         expect([...stateMessages(state)]).toEqual([...stateMessages(without)]);
         expect([...configMessages(state, OPTIONS)]).toEqual([...configMessages(without, OPTIONS)]);
         const all = JSON.stringify([...stateMessages(state), ...configMessages(state, OPTIONS)]);

@@ -60,7 +60,8 @@ import {
   sameThermostat,
   sameWanted,
 } from "./thermostat-rules.ts";
-import type { CalendarEvent, CalendarMemo } from "./vacation-calendar.ts";
+import { isSame } from "./vacation-calendar.ts";
+import type { CalendarEvent, CalendarMemo, EventKey } from "./vacation-calendar.ts";
 import { windowHolds } from "./window.ts";
 import type { WindowOpening } from "./window.ts";
 
@@ -529,19 +530,24 @@ export function vacationCommand(
 }
 
 /**
- * Ignores the event taken from the calendar (H14): it is dismissed until it is over. A Vacation that
- * it runs ends now, as in `vacationCommand`: `emptySince` is raised to now, and a pause ends. Returns
- * `[{ kind: "saveThermostats", state }]`, or `[]` with no event. Refuses with `config_unreadable`,
- * then `state_unreadable`.
+ * Ignores `named`, the event taken from the calendar (H14): it is dismissed until it is over. A
+ * Vacation that it runs ends now, as in `vacationCommand`: `emptySince` is raised to now, and a pause
+ * ends. Returns `[{ kind: "saveThermostats", state }]`, or `[]` when it is dismissed already, so that
+ * a second call does not dismiss the event taken since. Refuses with `config_unreadable`, then
+ * `state_unreadable`, then `vacation_event_changed` when another event or none is taken.
  */
-export function ignoreEventCommand(world: World): readonly Effect[] {
+export function ignoreEventCommand(world: World, named: EventKey): readonly Effect[] {
   const config = world.configState === "ok" ? world.stored?.config : undefined;
   if (config === undefined) throw new ChangeRefused("config_unreadable");
   const state = world.thermostats;
   if (state === undefined) throw new ChangeRefused("state_unreadable");
   const { house } = state;
   const { event, startedAt } = house.calendar ?? {};
-  if (house.calendar === undefined || event === undefined) return [];
+  if (house.calendar === undefined || event === undefined || !isSame(event, named)) {
+    if (house.calendar?.dismissed.some((other) => isSame(other, named)) === true) return [];
+    // Without the title, which goes into no error (H16).
+    throw new ChangeRefused("vacation_event_changed");
+  }
   const calendar: CalendarMemo = {
     ...house.calendar,
     event: undefined,

@@ -688,7 +688,12 @@ describe("api", () => {
         { from: "2026-12-20T00:00:00Z", until: "2026-12-27T00:00:00Z" },
       ],
       ["DELETE", "/api/house/vacation", "/api/house/vacation", undefined],
-      ["DELETE", "/api/house/vacation/event", "/api/house/vacation/event", undefined],
+      [
+        "POST",
+        "/api/house/vacation/event/ignore",
+        "/api/house/vacation/event/ignore",
+        { title: "Vacation", from: 0 },
+      ],
       ["POST", "/api/rooms/:id/heat", "/api/rooms/living/heat", {}],
       [
         "POST",
@@ -2138,14 +2143,32 @@ describe("api", () => {
     });
   });
 
-  describe("DELETE /api/house/vacation/event", () => {
-    const url = "/api/house/vacation/event";
+  describe("POST /api/house/vacation/event/ignore", () => {
+    const url = "/api/house/vacation/event/ignore";
+    const SHOWN = { title: "Vacation in Rome", from: Date.UTC(2026, 11, 24, 23, 0, 0) };
     describe("As a family member", () => {
-      it("dismisses the event, and 204", async () => {
+      it("dismisses the event named, and 204", async () => {
         const { app, stub: runtime } = await rig({ viewer: FAMILY });
-        const response = await app.inject({ method: "DELETE", url });
+        const response = await post(app, url, SHOWN);
         expect(response.statusCode).toBe(204);
         expect(runtime.calls()).toEqual(["ignoreEventCommand"]);
+        expect(runtime.ignoreEventCommand.mock.calls).toEqual([[SHOWN]]);
+      });
+      it("takes a title as long as the calendar gives", async () => {
+        const { app } = await rig({ viewer: FAMILY });
+        const response = await post(app, url, { ...SHOWN, title: "🏖".repeat(1024) });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe("With an event that is not the one taken", () => {
+      it("409 vacation_event_changed", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        runtime.ignoreEventCommand.mockRejectedValue(new ChangeRefused("vacation_event_changed"));
+        const response = await post(app, url, SHOWN);
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("vacation_event_changed");
+        expect(response.body).not.toContain("Rome");
       });
     });
 
@@ -2153,9 +2176,33 @@ describe("api", () => {
       it("answers 409 state_unreadable, as clearing a range does", async () => {
         const { app, stub: runtime } = await rig({ viewer: FAMILY });
         runtime.ignoreEventCommand.mockRejectedValue(new ChangeRefused("state_unreadable"));
-        const response = await app.inject({ method: "DELETE", url });
+        const response = await post(app, url, SHOWN);
         expect(response.statusCode).toBe(409);
         expect(errorOf(response).code).toBe("state_unreadable");
+      });
+    });
+
+    describe("With a body that does not name an event", () => {
+      it("answers 400 without the title, and calls nothing", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        for (const body of [
+          {},
+          { title: SHOWN.title },
+          { from: SHOWN.from },
+          { ...SHOWN, from: SHOWN.from + 0.5 },
+          { ...SHOWN, from: -1 },
+          { ...SHOWN, from: "2026-12-25T00:00:00Z" },
+          { ...SHOWN, title: "" },
+          { ...SHOWN, title: "Rome ".repeat(205) },
+          { ...SHOWN, until: SHOWN.from },
+          '{"title": "Rome", "from": Rome}',
+        ]) {
+          const response = await post(app, url, body);
+          expect(response.statusCode, JSON.stringify(body)).toBe(400);
+          expect(errorOf(response).code).toBe("body_invalid");
+          expect(response.body).not.toContain("Rome");
+        }
+        expect(runtime.calls()).toEqual([]);
       });
     });
   });

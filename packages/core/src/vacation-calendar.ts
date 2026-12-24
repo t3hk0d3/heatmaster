@@ -64,8 +64,11 @@ function matches(title: string, match: string): boolean {
   return title.toLowerCase().includes(match.toLowerCase());
 }
 
-/** The same event of a calendar: one keeps its title and start, and its end may change (H14). */
-function isSame(a: CalendarEvent, b: CalendarEvent): boolean {
+/** What tells an event from the others of its calendar: its end may change (H14). */
+export type EventKey = Pick<CalendarEvent, "title" | "from">;
+
+/** The same event of a calendar: one keeps its title and start. */
+export function isSame(a: EventKey, b: EventKey): boolean {
   return a.title === b.title && a.from === b.from;
 }
 
@@ -200,7 +203,9 @@ function nextStep(
  *   first day then (H14, `arrivalOnlyStops`).
  * - Until its Vacation begins, the event taken gives way to one that starts earlier. While it runs,
  *   only its own changes count, and past its end no reading does (H15). At its end the `next` one
- *   takes its place, if another has begun by then, and the Vacation goes on (H12).
+ *   takes its place, if another has begun by then, and the Vacation goes on (H12). When readings that
+ *   lack it drop it before, one of theirs that has begun does so, the one that ends last (H15); not
+ *   when a person or a range by hand dismissed it.
  * - A reading that lacks the event is forgotten once the calendar shows no value (H15).
  *
  * `startedAt` is left as it is, also without the event it belongs to: the house step ends that
@@ -271,6 +276,7 @@ export function calendarStep(
   if (event !== undefined && readAt !== undefined && !(runs && event.until <= nowMs)) {
     const changed = runs ? open : candidates;
     ({ event, missedAt } = readStep(event, missedAt, matching, changed, readAt, nowMs));
+    if (runs && event === undefined) event = lastOf(candidates.filter(({ from }) => from <= nowMs));
   }
   if (runs && event !== undefined && event.until <= nowMs) {
     const follower = after(event);

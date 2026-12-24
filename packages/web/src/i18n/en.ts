@@ -1345,6 +1345,8 @@ export const en = {
   "error.state_readable": "The saved room states can be read, so there is nothing to start over.",
   "error.schedule_unknown": "Schedule {scheduleId} does not exist.",
   "error.vacation_range_invalid": "The vacation must end after it starts and after now.",
+  "error.vacation_event_changed":
+    "The event from the calendar has changed in the meantime. Nothing was ignored.",
   "error.heat_network_unknown": "Heat network {networkId} does not exist.",
   "error.heat_network_no_outputs":
     "Heat network {networkId} has no outputs, so it cannot be armed.",

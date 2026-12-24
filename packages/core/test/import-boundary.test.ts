@@ -334,6 +334,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "outdoorProblems",
   "overrideEndsAt",
   "overrideLimits",
+  "pausedUntil",
   "personThermostat",
   "planChange",
   "planNotices",
