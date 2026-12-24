@@ -29,7 +29,7 @@ import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
-import { savedRange, savedText, savedWarns, showsWarned } from "./saved-text.ts";
+import { savedRange, savedText, savedUnsent, savedWarns, showsWarned } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import {
   HOUSE_PANEL_KEYS,
@@ -286,9 +286,11 @@ export class HmApp extends LitElement {
   declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
   /**
    * The saved notice that warns of a planned Vacation. It stays in the page until it is closed, the
-   * page changes or it is true no more. `shown`: the state has shown what it speaks of.
+   * page changes or it is true no more. `shown`: the state has shown what it speaks of; `unsent`:
+   * nothing of it was sent yet.
    */
-  declare kept: Readonly<{ text: string; about: Saved; shown: boolean }> | undefined;
+  declare kept:
+    Readonly<{ text: string; about: Saved; shown: boolean; unsent: boolean }> | undefined;
   private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private unsubscribe: readonly (() => void)[] = [];
 
@@ -624,6 +626,7 @@ export class HmApp extends LitElement {
    * page goes and its draft with it, which nobody was asked about: the note then says so.
    */
   private follow(latest: PanelSnapshot): void {
+    const wasStale = this.stale !== undefined;
     if (latest.status === "lost") this.stale = latest.state;
     else if (latest.state !== this.stale) this.stale = undefined;
     const snapshot = this.withCreated(latest);
@@ -632,7 +635,7 @@ export class HmApp extends LitElement {
     for (const { id, name } of snapshot.state?.schedules ?? []) this.names.set(id, name);
     const gone = this.routeGone(snapshot.state);
     this.nameSavedRange(snapshot);
-    this.followKept(snapshot);
+    this.followKept(snapshot, wasStale && this.stale === undefined);
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
       this.drafted = false;
@@ -649,16 +652,28 @@ export class HmApp extends LitElement {
     if (text !== saved.text) this.saved = { ...saved, text };
   }
 
-  /** The same for the notice that stays, which goes with what it warns of. */
-  private followKept(snapshot: PanelSnapshot): void {
+  /**
+   * The notice that stays says what is so now, and goes with what it warns of. `reconnected`: this is
+   * the first state after a lost connection, so it shows the change if that is still there. The text
+   * is replaced only when it is another one, as a screen reader reads it again then.
+   */
+  private followKept(snapshot: PanelSnapshot, reconnected = false): void {
     const { kept } = this;
     if (kept === undefined) return;
-    const shows = showsWarned(kept.about, snapshot);
-    if (kept.shown) this.kept = shows ? kept : undefined;
-    else if (shows) {
-      const dates = kept.about.kind === "vacation";
-      const text = dates ? savedText(kept.about, snapshot) : kept.text;
-      this.kept = { ...kept, text, shown: true };
+    const { about } = kept;
+    const house = snapshot.state?.houseMode;
+    // A pause hides the mode that it interrupts, and that comes back after it.
+    if (house?.forced === true && house.reason === "near_home") return;
+    const shown = showsWarned(about, snapshot);
+    if (!savedWarns(about, snapshot) || (!shown && (kept.shown || reconnected))) {
+      this.kept = undefined;
+      return;
+    }
+    // Once it was sent, a link that is lost later changes nothing about that.
+    const unsent = kept.unsent && savedUnsent(about, snapshot.state);
+    const text = savedText(about, snapshot, false, unsent);
+    if (text !== kept.text || shown !== kept.shown || unsent !== kept.unsent) {
+      this.kept = { text, about, shown, unsent };
     }
   }
 
@@ -682,9 +697,13 @@ export class HmApp extends LitElement {
   private houseCall(saved: Saved, run: Action): void {
     if (this.houseBusy) return;
     this.houseBusy = true;
-    // The answer says what is so then.
-    this.kept = undefined;
-    void this.act(saved, run).then((result) => {
+    const change: Action = async (store) => {
+      const result = await run(store);
+      // The notice of this change takes the place of an earlier warning; a refusal changes nothing.
+      if (result.ok) this.kept = undefined;
+      return result;
+    };
+    void this.act(saved, change).then((result) => {
       this.houseBusy = false;
       if (result.ok) this.houseSaved = saved;
     });
@@ -742,7 +761,8 @@ export class HmApp extends LitElement {
     this.clearSaved();
     const text = savedText(saved, snapshot, this.holdsChoice);
     if (savedWarns(saved, snapshot)) {
-      this.kept = { text, about: saved, shown: false };
+      const unsent = savedUnsent(saved, snapshot.state);
+      this.kept = { text, about: saved, shown: false, unsent };
       this.followKept(snapshot);
       return;
     }

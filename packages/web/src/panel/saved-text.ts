@@ -162,7 +162,7 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
 }
 
 /** Whether the saved change has something to send that cannot go out now. */
-function unsent(saved: Saved, state: StateView | undefined): boolean {
+export function savedUnsent(saved: Saved, state: StateView | undefined): boolean {
   if (state === undefined || saved.kind === "stop") return false;
   // An event that has not started a Vacation changed nothing on the valves.
   if (saved.kind === "event_ignored" && !saved.running) return false;
@@ -193,21 +193,28 @@ export function savedWarns(saved: Saved, snapshot: PanelSnapshot): boolean {
   );
 }
 
-/** Whether the state shows both the mode set by hand and the Vacation that a warning is about. */
+/** Whether the state shows the saved mode, or the saved dates under a mode set by hand. */
 export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
   const house = snapshot.state?.houseMode;
   if (!house?.forced) return false;
   if (saved.kind === "vacation") return savedRange(saved, snapshot) !== undefined;
-  const planned = house.planned !== undefined || house.calendar !== undefined;
-  return saved.kind === "house_mode" && house.mode === saved.mode && planned;
+  return (
+    saved.kind === "house_mode" && house.mode === saved.mode && house.forcedRule === saved.until
+  );
 }
 
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
  * reached, that nothing was sent yet. It never says that a valve has the change. `choiceOpen`: a
- * season, a mode or dates stand beside the saved settings that have a Save of their own.
+ * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`: as
+ * it was found before, for a text that is made again later.
  */
-export function savedText(saved: Saved, snapshot: PanelSnapshot, choiceOpen = false): string {
+export function savedText(
+  saved: Saved,
+  snapshot: PanelSnapshot,
+  choiceOpen = false,
+  unsent = savedUnsent(saved, snapshot.state),
+): string {
   const t = translator(snapshot.language);
   // A mode set by hand can matter more to saved dates than that they are saved.
   const note = datesNote(saved, snapshot);
@@ -215,6 +222,6 @@ export function savedText(saved: Saved, snapshot: PanelSnapshot, choiceOpen = fa
   const parts = [t(key, { what: what(saved, snapshot) })];
   if (note !== undefined) parts.push(note.text);
   if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
-  if (unsent(saved, snapshot.state)) parts.push(t("panel.saved.unsent"));
+  if (unsent) parts.push(t("panel.saved.unsent"));
   return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);
 }

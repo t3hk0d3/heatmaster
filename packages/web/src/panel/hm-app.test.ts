@@ -580,6 +580,152 @@ describe("hm-app", () => {
       await push(after);
       expect(kept(app)).toBeUndefined();
     });
+    describe("With the house changed elsewhere", () => {
+      const RUNS = { from: Date.UTC(2026, 11, 16, 9), until: Date.UTC(2026, 11, 27, 15) };
+      const says = (app: HTMLElement): string => deepText(find(app, ".kept"));
+      const auto = (over: Parameters<typeof houseView>[0] = {}) => ({
+        ...held(),
+        houseMode: houseView({ planned, ...over }),
+      });
+      /** Dates that the state shows, saved under a Home until Auto. */
+      const dates = async (options: PanelOptions = {}) => {
+        const panel = await warned(options);
+        await panel.push(held({ planned }));
+        return panel;
+      };
+      /** A Home that the state shows, saved while `house` is what the house does. */
+      const home = async (
+        until: "change" | "cleared",
+        house: Parameters<typeof houseView>[0],
+        options: PanelOptions = {},
+      ) => {
+        const panel = await setup({ state: auto(house), ...options });
+        await send(panel.app, "hm-set-house-mode", { mode: "home", until });
+        const shows = { planned, ...house, forcedRule: until };
+        await panel.push(held(shows));
+        expect(kept(panel.app)).toBeDefined();
+        return panel;
+      };
+
+      it("names the other mode that keeps the dates from beginning", async () => {
+        const { app, push } = await dates();
+        await push(held({ planned, mode: "away" }));
+        expect(says(app)).toContain(
+          en["panel.house.blocked"].replace("{mode}", en["house.mode.away"]),
+        );
+      });
+      it("goes under a Vacation, which keeps no dates from beginning", async () => {
+        const { app, push } = await dates();
+        await push(held({ planned, mode: "vacation" }));
+        expect(kept(app)).toBeUndefined();
+      });
+      it("says what the other length of the mode does to the dates", async () => {
+        const { app, push } = await dates();
+        await push(held({ planned, forcedRule: "change" }));
+        expect(says(app)).toContain(en["panel.house.over_if"]);
+        expect(says(app)).not.toContain(en["panel.saved.blocked"].replace("{what}", "").trim());
+      });
+      it("names the other end until which a Home heats the house", async () => {
+        const { app, push } = await home("change", { planned: RUNS, vacationEnd: "date" });
+        expect(says(app)).toContain("27 Dec 16:00");
+        const cut = { ...RUNS, until: Date.UTC(2026, 11, 18, 15) };
+        await push(held({ planned: cut, vacationEnd: "date", forcedRule: "change" }));
+        expect(says(app)).toContain("18 Dec 16:00");
+        expect(says(app)).not.toContain("27 Dec");
+      });
+      it.each([
+        ["another mode", { mode: "away" }],
+        ["another length", { forcedRule: "change" }],
+      ] as const)("goes with %s than the one it says is saved", async (_, other) => {
+        const { app, push } = await home("cleared", {});
+        await push(held({ planned, ...other }));
+        expect(kept(app)).toBeUndefined();
+      });
+      it("goes with the trip that a Home held back", async () => {
+        const trip = { title: "Trip", ...planned };
+        const state = { ...held(), houseMode: houseView({ calendar: trip }) };
+        const { app, push } = await setup({ state });
+        await send(app, "hm-set-house-mode", { mode: "home", until: "cleared" });
+        await push(held({ calendar: trip }));
+        expect(kept(app)).toBeDefined();
+        await push(held());
+        expect(kept(app)).toBeUndefined();
+      });
+      it("stays through a pause, which hides the mode that it interrupts", async () => {
+        const { app, push } = await dates();
+        const before = says(app);
+        await push(held({ planned, reason: "near_home" }));
+        expect(says(app)).toBe(before);
+      });
+      it("speaks the language chosen since", async () => {
+        const { app } = await dates();
+        find(app, "hm-header", 'button[data-language="ru"]').click();
+        await settled(app);
+        const { ru } = DICTIONARIES;
+        expect(says(app)).toContain(
+          ru["panel.house.blocked"].replace("{mode}", ru["house.mode.home"]),
+        );
+      });
+      it("does not say that nothing was sent when only a later link is down", async () => {
+        const { app, push } = await dates();
+        await push({ ...held({ planned }), links: { z2m: false } });
+        expect(says(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+      it("no longer says that nothing was sent once writes are released", async () => {
+        const { app, push } = await warned({ state: { ...held(), held: true } });
+        await push({ ...held({ planned }), held: true });
+        expect(says(app)).toContain(en["panel.saved.unsent"]);
+        await push(held({ planned }));
+        expect(says(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+      it("is not read out again by a state that changes nothing in it", async () => {
+        const { app, push } = await dates();
+        const observer = new MutationObserver(() => undefined);
+        observer.observe(find(app, ".kept-region"), {
+          attributes: true,
+          characterData: true,
+          childList: true,
+          subtree: true,
+        });
+        await push({ ...held({ planned }), rooms: [] });
+        expect(observer.takeRecords()).toEqual([]);
+        observer.disconnect();
+      });
+      it("stays when a call for the house mode is refused", async () => {
+        const { app } = await dates({
+          client: { houseMode: vi.fn(() => Promise.resolve(fail("network"))) },
+        });
+        await send(app, "hm-set-house-mode", { mode: "auto" });
+        expect(kept(app)).toBeDefined();
+      });
+      describe("Before a state has shown the change", () => {
+        const saved = async () => {
+          const panel = await setup({ state: auto() });
+          await send(panel.app, "hm-set-house-mode", { mode: "home", until: "cleared" });
+          return panel;
+        };
+        it("stays with a state from before it", async () => {
+          const { app, push } = await saved();
+          await push(auto());
+          expect(kept(app)).toBeDefined();
+        });
+        it("goes when the first state after a lost connection does not show it", async () => {
+          const { app, push, status } = await saved();
+          await status("lost");
+          await status("live");
+          expect(kept(app)).toBeDefined();
+          await push(auto());
+          expect(kept(app)).toBeUndefined();
+        });
+        it("stays when that state shows it", async () => {
+          const { app, push, status } = await saved();
+          await status("lost");
+          await status("live");
+          await push(held({ planned }));
+          expect(kept(app)).toBeDefined();
+        });
+      });
+    });
     it("is shown for a Home saved before a vacation too", async () => {
       const { app } = await setup({
         state: { ...living, houseMode: houseView({ planned }) },

@@ -2,7 +2,7 @@ import type { StateView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { houseView, scheduleView, stateView } from "../../test/builders.ts";
-import { savedText, savedWarns } from "./saved-text.ts";
+import { savedText, savedWarns, showsWarned } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import type { PanelSnapshot } from "./store.ts";
 
@@ -245,6 +245,23 @@ describe("saved-text", () => {
     });
     it("is not so of what has nothing to do with a vacation", () => {
       expect(warns({ kind: "stop" }, { ...forced("home", "cleared"), planned })).toBe(false);
+    });
+  });
+
+  describe("showsWarned", () => {
+    const home: Saved = { kind: "house_mode", mode: "home", until: "cleared" };
+    const forced = { mode: "home", reason: "forced", forced: true, forcedRule: "cleared" } as const;
+    const shows = (house: Parameters<typeof houseView>[0]) =>
+      showsWarned(home, snapshot({ houseMode: houseView(house) }));
+    it("is so of the saved mode with the saved length", () => {
+      expect(shows(forced)).toBe(true);
+    });
+    it.each([
+      ["another mode", { ...forced, mode: "away" }],
+      ["another length", { ...forced, forcedRule: "change" }],
+      ["the same mode not set by hand", { mode: "home", reason: "presence" }],
+    ] as const)("is not so of %s", (_, house) => {
+      expect(shows(house)).toBe(false);
     });
   });
 });
