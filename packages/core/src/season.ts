@@ -28,7 +28,7 @@ function dateOf(at: number, timeZone: string): Temporal.PlainDate {
 }
 
 /** The first instant of the date in the zone (01:00 where midnight is skipped). */
-function startOfDay(date: Temporal.PlainDate, timeZone: string): number {
+export function startOfDay(date: Temporal.PlainDate, timeZone: string): number {
   return date.toZonedDateTime({ timeZone }).startOfDay().epochMilliseconds;
 }
 

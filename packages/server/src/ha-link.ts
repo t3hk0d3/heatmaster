@@ -9,10 +9,12 @@
  * `persistent_notification.dismiss` (`notify`, `dismiss`), `notify.<name>` (`push`, `clearPush`),
  * and `switch.turn_on`/`turn_off` and `input_boolean.turn_on`/`turn_off` on a heat output
  * (`switchHeatOutput`). It also reads the `notify` services Home Assistant offers
- * (`get_services`). It is never used for valves.
+ * (`get_services`) and the events of the Vacation calendar (`calendar.get_events`, a service that
+ * only answers). It is never used for valves.
  */
 
 import type {
+  CalendarReading,
   ContactInfo,
   ContactReading,
   HaArea,
@@ -36,6 +38,7 @@ import {
 } from "home-assistant-js-websocket";
 import type { Clock } from "./clock.ts";
 import { HeatmasterError } from "./errors.ts";
+import { createCalendarWatch, type CalendarQuestion } from "./ha-calendar.ts";
 
 /** `url` is Home Assistant's base address; the library adds `/api/websocket`, REST is `<url>/api`. */
 export type HaOptions = Readonly<{ url: string; token: string }> | undefined;
@@ -194,6 +197,24 @@ export type HaLink = Readonly<{
    * `entity_invalid` for another domain, sending nothing; otherwise rejects as `notify` does.
    */
   switchHeatOutput(entityId: string, on: boolean): Promise<void>;
+  /**
+   * Sets the calendar that plans a Vacation (an entity id without `ha:`; undefined: none), the
+   * house's zone, in which an all-day event runs from midnight to midnight, and how far to read when
+   * that is more than `CALENDAR_AHEAD_MS` ahead (H13). The calendar is asked for its events
+   * (`calendar.get_events`, which changes nothing) at each load, every `CALENDAR_READ_MS`, when its
+   * entity starts to show a value, and at once when the calendar or the zone changes or `readTo`
+   * moves past what was asked for last; never while its entity shows no value (H15). Calling it
+   * again with nothing changed asks nothing.
+   */
+  watchCalendar(entityId: string | undefined, timeZone: string, readTo?: number): void;
+  /**
+   * The calendar as last read; undefined while none is watched. `state` is `unknown` while the link
+   * is not up, `missing` with neither a state nor a registry entry, `available` while the entity is
+   * `on` or `off`, else `unavailable`. The events of a failed or unanswered question are those read
+   * before it; so are they from when the entity stops showing a value, then without `readAt` until
+   * the next answer. They hold titles, which are private (H16): never log them.
+   */
+  calendar(): CalendarReading | undefined;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
   snapshot(): HaSnapshot | undefined;
   /**
@@ -737,6 +758,17 @@ export function createHaLink(
   let heatOutputIds: ReadonlySet<string> = new Set();
   let heatOutputView: ReadonlyMap<string, HeatOutputReading> = new Map();
 
+  // The calendar that plans a Vacation (H15).
+  const calendar = createCalendarWatch({
+    clock,
+    stateOf: calendarState,
+    send: askCalendar,
+    changed,
+    failed(code) {
+      log.warn("reading the vacation calendar failed", { error: code });
+    },
+  });
+
   let connection: Connection | undefined;
   let loadId = 0;
   let cancelRetry: (() => void) | undefined;
@@ -927,9 +959,27 @@ export function createHaLink(
     return differs;
   }
 
+  /** The calendar's state; it shows a value while an event runs (`on`) or none does (`off`). */
+  function calendarState(entityId: string): CalendarReading["state"] {
+    if (state !== "up") return "unknown";
+    const record = states.get(entityId);
+    if (record === undefined) return entities.has(entityId) ? "unavailable" : "missing";
+    return record.state === "on" || record.state === "off" ? "available" : "unavailable";
+  }
+
+  async function askCalendar(question: CalendarQuestion): Promise<unknown> {
+    const conn = connection;
+    if (conn === undefined || state !== "up") throw new HeatmasterError(LINK_DOWN);
+    try {
+      return await conn.sendMessagePromise<unknown>(question);
+    } catch (error) {
+      throw new HeatmasterError(errorCode(error));
+    }
+  }
+
   /**
-   * Recomputes every watched sensor, contact, presence entity and heat output; true when any of
-   * them differs.
+   * Recomputes every watched sensor, contact, presence entity, heat output and the calendar's
+   * state; true when any of them differs.
    */
   function refresh(): boolean {
     const next = new Map<string, HaSensor>();
@@ -951,7 +1001,8 @@ export function createHaLink(
     contactView = nextContacts;
     const presenceDiffers = refreshPresence();
     const outputsDiffer = refreshHeatOutputs();
-    return presenceDiffers || outputsDiffer || differs;
+    const calendarDiffers = calendar.refresh();
+    return presenceDiffers || outputsDiffer || calendarDiffers || differs;
   }
 
   // ---- the outdoor source --------------------------------------------------------------------
@@ -1619,6 +1670,8 @@ export function createHaLink(
         void poll();
       });
       emit({ kind: "link_up" });
+      // After the listener, which knows the house's zone only now.
+      calendar.refresh();
       for (const kind of pendingReloads) enqueue({ kind: "reload", registry: kind });
       pendingReloads.clear();
       void backfill();
@@ -1656,6 +1709,7 @@ export function createHaLink(
     if (loadedOnce) presenceLostAt ??= clock.nowMs();
     const wasUp = state === "up";
     setLinkState(loadedOnce ? "down" : "connecting");
+    calendar.refresh();
     if (wasUp) emit({ kind: "link_down" });
   }
 
@@ -1717,6 +1771,7 @@ export function createHaLink(
       if (stopped) return;
       stopped = true;
       setLinkState("down");
+      calendar.refresh();
       loadId += 1;
       cancelRetry?.();
       cancelRetry = undefined;
@@ -1772,6 +1827,10 @@ export function createHaLink(
         zoneNames: new Map([...zoneView, ...nearZoneView]),
       };
     },
+    watchCalendar(entityId, timeZone, readTo) {
+      calendar.watch(entityId, timeZone, readTo);
+    },
+    calendar: () => calendar.reading(),
     outdoor() {
       if (outdoorId === undefined) return undefined;
       trimSamples(clock.nowMs());

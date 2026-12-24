@@ -763,6 +763,11 @@ function entitiesOf(refs: readonly string[]): string[] {
 // ---- diagnostics redaction (H17) -----------------------------------------------------------------
 
 const REDACTED = "<redacted>";
+/** The kinds of problem that name a phone or a calendar. */
+const PRIVATE_SUBJECTS: readonly Problem["kind"][] = [
+  "notify_service_missing",
+  "vacation_calendar_missing",
+];
 
 /**
  * A tracker or keep-home ref as `ha:<domain>.<redacted>`, a push service (`notify.<name>`, no
@@ -806,13 +811,35 @@ function redactRefs(value: unknown, refs: ReadonlySet<string>): unknown {
   return value;
 }
 
-/** The house status without when somebody left, arrived or came near, and without what is planned. */
+/** The config file's content without the text looked for in the titles of the calendar (H16). */
+function configDiagnostics(stored: StoredConfig | undefined): unknown {
+  if (stored === undefined) return undefined;
+  const config = configToRaw(stored.config);
+  const { settings } = config;
+  const modes = settings?.house_modes;
+  if (modes?.vacation === undefined) return storedToRaw(stored);
+  const vacation = { ...modes.vacation, calendar_match: REDACTED };
+  const house_modes = { ...modes, vacation };
+  return {
+    ...storedToRaw(stored),
+    config: { ...config, settings: { ...settings, house_modes } },
+  };
+}
+
+/** An instant that tells when nobody is home. */
+function hidden(at: number | undefined): string | undefined {
+  return at === undefined ? undefined : REDACTED;
+}
+
+/**
+ * The house status without when somebody left, arrived or came near, which the start of its mode
+ * tells as well, and without what is planned.
+ */
 function houseDiagnostics(house: HouseStatus | undefined): unknown {
   if (house === undefined) return undefined;
-  const hidden = (at: number | undefined): string | undefined =>
-    at === undefined ? undefined : REDACTED;
   return {
     ...house,
+    since: hidden(house.since),
     verdict: {
       ...house.verdict,
       latestChangeAt: hidden(house.verdict.latestChangeAt),
@@ -823,6 +850,36 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
     pausedUntil: hidden(house.pausedUntil),
     planned: house.planned === undefined ? undefined : REDACTED,
     calendar: house.calendar === undefined ? undefined : REDACTED,
+  };
+}
+
+/**
+ * A room without since when the house's mode holds it. While something is planned, or a wait or a
+ * pause runs, its next change may be the start or the end of an absence, and so may the end of an
+ * override that lasts until then: they are hidden too.
+ */
+function roomDiagnostics(room: RoomSnapshot, house: HouseStatus | undefined): unknown {
+  const tells =
+    house !== undefined &&
+    [house.planned, house.calendar, house.awayEndsAt, house.pausedUntil].some(
+      (item) => item !== undefined,
+    );
+  const change = (at: number | undefined): number | string | undefined => (tells ? hidden(at) : at);
+  const { status } = room;
+  if (status === undefined) return { ...room, nextChangeEndAt: change(room.nextChangeEndAt) };
+  const { thermostat, house: hold } = status;
+  return {
+    ...room,
+    nextChangeEndAt: change(room.nextChangeEndAt),
+    status: {
+      ...status,
+      nextChangeAt: change(status.nextChangeAt),
+      thermostat:
+        thermostat === undefined || thermostat.kind === "schedule"
+          ? thermostat
+          : { ...thermostat, endsAt: change(thermostat.endsAt) },
+      house: hold === undefined ? undefined : { ...hold, since: hidden(hold.since) },
+    },
   };
 }
 
@@ -1468,6 +1525,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     if (stopping) return;
     switch (event.kind) {
       case "link_up": {
+        // At once: the link reads the calendar next, and Home Assistant's zone is known only now.
+        followCalendar();
         const at = connection;
         void withLock(() => linkUp(at));
         break;
@@ -1534,7 +1593,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           : withUnsavedNotices(clampThermostatState(thermostats, nowMs)),
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
-      calendar: undefined,
+      calendar: ha?.calendar(),
       heatOutputs: ha?.heatOutputs() ?? new Map(),
       noticeOutcomes: [...noticeOutcomes],
       notifyServices: ha?.notifyServices(),
@@ -1637,6 +1696,20 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ha.watchHeatOutputs(outputs);
     }
     placeAgainIfChanged();
+  }
+
+  /**
+   * Tells the link which calendar to read, in which zone, and up to the end of the range by hand,
+   * which replaces the events it overlaps however far ahead they are (H13). The link asks nothing
+   * while none of it changed.
+   */
+  function followCalendar(): void {
+    const { calendar } = (readableStored()?.config ?? EMPTY_CONFIG).settings.houseModes.vacation;
+    ha?.watchCalendar(
+      calendar === undefined ? undefined : entityOf(calendar),
+      zone(),
+      thermostats?.house.planned?.until,
+    );
   }
 
   // ---- events ---------------------------------------------------------------------------------
@@ -1943,6 +2016,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     if (!started || stopping) return;
     const nowMs = clock.nowMs();
     checkJump(nowMs);
+    followCalendar();
     const world = buildWorld(nowMs);
     const folding = unsavedNotices !== undefined && world.thermostats !== undefined;
     const given = tick(world);
@@ -2447,7 +2521,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const result = {
       revision: snapshot.revision,
       configState,
-      config: stored === undefined ? undefined : storedToRaw(stored),
+      config: configDiagnostics(stored),
       ledger: ledger === undefined ? undefined : ledgerToRaw(ledger),
       memberships: snapshot.memberships,
       devices,
@@ -2455,7 +2529,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       memory: memoryDiagnostics(nowMs),
       house: snapshot.house,
       houseFrozenReason: snapshot.houseFrozenReason,
-      rooms: snapshot.rooms,
+      rooms: snapshot.rooms.map((room) => roomDiagnostics(room, snapshot.houseMode)),
       unusedEntries: snapshot.unusedEntries,
       problems: snapshot.problems,
       preview: previewed,
@@ -2471,17 +2545,19 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       houseMode: houseDiagnostics(snapshot.houseMode),
     };
     // Who is tracked and who is home stays private (H17): in the config, the problems' subjects
-    // and the verdict alike; so do the phones notices are pushed to (plan 4b).
+    // and the verdict alike; so do the phones notices are pushed to (plan 4b), and the calendar
+    // that plans a Vacation (H16).
     // The last tick's verdict may still name a ref that a config apply has since removed.
-    const presence = stored?.config.settings.houseModes.presence;
+    const { presence, vacation } = stored?.config.settings.houseModes ?? {};
     const refs = new Set([
       ...(presence?.trackers ?? []),
       ...(presence?.keepHome ?? []),
       ...(snapshot.houseMode?.verdict.home ?? []),
       ...(snapshot.houseMode?.verdict.trackers ?? []).map((tracker) => tracker.ref),
       ...(stored?.config.settings.notifications.push ?? []),
+      ...(vacation?.calendar === undefined ? [] : [vacation.calendar]),
       ...snapshot.problems
-        .filter((problem) => problem.kind === "notify_service_missing")
+        .filter(({ kind }) => PRIVATE_SUBJECTS.includes(kind))
         .map((problem) => problem.subject.id),
     ]);
     const notices = noticeDiagnostics(thermostats?.notices ?? unsavedNotices, refs);

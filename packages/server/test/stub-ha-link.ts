@@ -1,5 +1,6 @@
 import { applyLabelOps } from "@heatmaster/core";
 import type {
+  CalendarReading,
   ContactInfo,
   ContactReading,
   HaSnapshot,
@@ -102,6 +103,10 @@ export type StubHaLink = HaLink &
     setPresence(input: PresenceInput | undefined): void;
     /** Every `watchPresence` call, oldest first. */
     presenceWatches(): readonly PresenceWatch[];
+    /** What `calendar()` answers from now on. */
+    setCalendar(reading: CalendarReading | undefined): void;
+    /** Every `watchCalendar` call, oldest first. */
+    calendarWatches(): readonly CalendarWatchCall[];
     /** The state Home Assistant shows for an output entity; undefined: none set. */
     setHeatOutput(entityId: string, state: HeatOutputReading["state"] | undefined): void;
     /** Every set given to `watchHeatOutputs`, oldest first. */
@@ -136,6 +141,12 @@ export type PresenceWatch = Readonly<{
   keepHome: readonly string[];
   zones: readonly string[];
   nearZones: readonly string[];
+}>;
+
+export type CalendarWatchCall = Readonly<{
+  entityId: string | undefined;
+  timeZone: string;
+  readTo: number | undefined;
 }>;
 
 const UNKNOWN_CONTACT: ContactInfo = { exists: false, isBinary: false };
@@ -182,7 +193,8 @@ function reliesOn(op: LabelOp): readonly string[] {
  * `outdoor()` is undefined while no source is watched; else the reading `setOutdoor` gave (by
  * default `missing`, no sample, watched at 0), with its state `unknown` while the stub is not up.
  *
- * `presence()` answers what `setPresence` gave (undefined at first), whatever was watched.
+ * `presence()` answers what `setPresence` gave (undefined at first), whatever was watched; so does
+ * `calendar()` with `setCalendar`.
  *
  * `heatOutputs()` answers the states `setHeatOutput` gave for the entities last given to
  * `watchHeatOutputs`, and nothing while the stub is not up. A `switchHeatOutput` that succeeds
@@ -236,6 +248,8 @@ export function createStubHaLink(): StubHaLink {
   const outdoorWatches: Readonly<{ entityId: string | undefined; windowMs: number }>[] = [];
   let presence: PresenceInput | undefined;
   const presenceWatches: PresenceWatch[] = [];
+  let calendar: CalendarReading | undefined;
+  const calendarWatches: CalendarWatchCall[] = [];
   const heatOutputs = new Map<string, HeatOutputReading["state"]>();
   const heatOutputWatches: ReadonlySet<string>[] = [];
   const switches: Readonly<{ entityId: string; on: boolean }>[] = [];
@@ -345,6 +359,10 @@ export function createStubHaLink(): StubHaLink {
       });
     },
     presence: () => presence,
+    watchCalendar(entityId, timeZone, readTo) {
+      calendarWatches.push({ entityId, timeZone, readTo });
+    },
+    calendar: () => calendar,
     watchHeatOutputs(entityIds) {
       heatOutputWatches.push(new Set(entityIds));
     },
@@ -514,6 +532,10 @@ export function createStubHaLink(): StubHaLink {
       presence = next;
     },
     presenceWatches: () => [...presenceWatches],
+    setCalendar(next) {
+      calendar = next;
+    },
+    calendarWatches: () => [...calendarWatches],
     setHeatOutput(entityId, next) {
       if (next === undefined) heatOutputs.delete(entityId);
       else heatOutputs.set(entityId, next);
