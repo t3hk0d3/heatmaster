@@ -190,7 +190,7 @@ describe("hm-rooms", () => {
         const { notes } = await show({ planned: planned(NOW + 24 * HOUR + 60_000) });
         expect(notes()).toEqual([]);
       });
-      it("says that it does not begin while a mode set by hand lasts", async () => {
+      it("says what a Home set by hand does to it when they leave late", async () => {
         const { notes } = await show({
           planned: planned(NOW + HOUR),
           reason: "forced",
@@ -198,7 +198,7 @@ describe("hm-rooms", () => {
           forcedRule: "change",
         });
         expect(notes()).toEqual([
-          `${en["panel.house.coming"].replace("{at}", "14:00")} ${en["panel.house.coming_unless"].replace("{mode}", en["house.mode.home"])}`,
+          `${en["panel.house.coming"].replace("{at}", "14:00")} ${en["panel.house.over_if"]} ${en["panel.house.auto_before"]}`,
         ]);
       });
       const calendar = { title: "Trip", ...planned(NOW + HOUR) };

@@ -144,6 +144,22 @@ describe("saved-text", () => {
           `${en["panel.saved.blocked"].replace("{what}", "Planned vacation: 17 Dec 2026 13:00 – 20 Jan 2027 18:00")}. ${en["panel.house.blocked"].replace("{mode}", "Home")}`,
         );
       });
+      it("says under Home until presence changes what a late departure does, and the way out", () => {
+        const forced = {
+          mode: "home",
+          reason: "forced",
+          forced: true,
+          forcedRule: "change",
+        } as const;
+        const later = { ...typed, from: "2027-01-10T09:00:00.000Z" } as const;
+        const saved = savedText(later, {
+          ...snapshot({ houseMode: houseView({ ...forced, planned: earlier }) }),
+          nowMs,
+        });
+        expect(saved).toBe(
+          `Saved · Planned vacation: 10 Jan 2027 10:00 – 20 Jan 2027 18:00. ${en["panel.house.over_if"]} ${en["panel.house.auto_before"]}`,
+        );
+      });
       it("keeps the start of one that runs, which the server keeps", () => {
         const from = Date.UTC(2026, 11, 15, 9);
         expect(text({ from, until: Date.UTC(2027, 0, 20, 17) })).toContain("15 Dec 2026 10:00");

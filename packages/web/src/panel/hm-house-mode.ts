@@ -19,6 +19,7 @@ import {
   eventRule,
   lastsRule,
   lengthLabel,
+  lengthsOf,
   modeNote,
   rangeQuestion,
   rangeRule,
@@ -31,9 +32,6 @@ import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
 const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation"];
-
-/** How long a mode set by hand can last (H24), in the order of the setting. */
-const LASTING: readonly ForcedUntil[] = ["change", "cleared"];
 
 function sameChoice(a: HouseModeRequest | undefined, b: HouseModeRequest | undefined): boolean {
   return a?.mode === b?.mode && a?.until === b?.until;
@@ -54,15 +52,30 @@ type Sent =
   | Readonly<{ kind: "range"; fields: RangeFields }>
   | Readonly<{ kind: "event" }>;
 
+/**
+ * A choice with how long it lasts as that is offered (`lengthsOf`): where nobody is seen to come or
+ * go, a mode until presence changes is one until Auto.
+ */
+function offered(
+  choice: HouseModeRequest,
+  state: StateView | undefined,
+  nowMs: number,
+): HouseModeRequest {
+  const { mode, until } = choice;
+  if (mode === "auto" || until === undefined) return choice;
+  const lengths = lengthsOf(mode, state?.houseMode, nowMs);
+  return lengths.includes(until) ? choice : { mode, until: "cleared" };
+}
+
 /** The choice in force: the forced mode, else auto; undefined while it is not known. */
-function choiceInForce(state: StateView | undefined): HouseModeRequest | undefined {
+function choiceInForce(state: StateView | undefined, nowMs: number): HouseModeRequest | undefined {
   const house = state?.houseMode;
   if (house === undefined) return undefined;
   if (!house.forced) return { mode: "auto" };
   // A pause makes the house Home; the state does not name the forced mode that it interrupts.
   if (house.reason === "near_home") return undefined;
   const { mode, forcedRule: until } = house;
-  return until === undefined ? { mode } : { mode, until };
+  return until === undefined ? { mode } : offered({ mode, until }, state, nowMs);
 }
 
 /** The fields of the range by hand; empty for none, and for one past its end. */
@@ -295,8 +308,8 @@ export class HmHouseMode extends LitElement {
     if (!this.sending("range") && this.thawed) this.dropTyped();
     this.savedMode = undefined;
     this.savedRange = undefined;
-    const mode = choiceInForce(this.state);
-    const news = !sameChoice(choiceInForce(before), mode);
+    const mode = this.inForce;
+    const news = !sameChoice(choiceInForce(before, this.nowMs), mode);
     if (!this.sending("mode") && news && sameChoice(this.choice, mode)) this.dropMode();
     const fields = plannedFields(this.state, this.nowMs);
     const typed = this.typed !== undefined && sameFields(this.typed, fields);
@@ -372,9 +385,14 @@ export class HmHouseMode extends LitElement {
     return this.busy && this.sent?.kind === kind;
   }
 
+  /** The mode in force. */
+  private get inForce(): HouseModeRequest | undefined {
+    return choiceInForce(this.state, this.nowMs);
+  }
+
   /** The mode a choice is compared with: the one just saved, else the one in force. */
   private get baseMode(): HouseModeRequest | undefined {
-    return this.savedMode ?? choiceInForce(this.state);
+    return this.savedMode ?? this.inForce;
   }
 
   /**
@@ -386,7 +404,8 @@ export class HmHouseMode extends LitElement {
     if (mode === undefined || mode === "auto") return mode === undefined ? undefined : { mode };
     const now = mode === baseMode?.mode ? baseMode.until : undefined;
     const byDefault = this.state?.seasonsAndModes?.house_modes.forced_until;
-    return { mode, until: this.lasting ?? now ?? byDefault ?? "change" };
+    const until = this.lasting ?? now ?? byDefault ?? "change";
+    return offered({ mode, until }, this.state, this.nowMs);
   }
 
   /** While one is being sent any choice counts, as what will be in force is not known. */
@@ -570,7 +589,7 @@ export class HmHouseMode extends LitElement {
     chosen: HouseChoice | undefined,
     t: Translate,
   ): TemplateResult {
-    const inForce = mode === choiceInForce(this.state)?.mode;
+    const inForce = mode === this.inForce?.mode;
     return html`<button
       type="button"
       data-mode=${mode}
@@ -599,7 +618,7 @@ export class HmHouseMode extends LitElement {
         manual
           ? html`<div class="duration" role="group" aria-label=${t("panel.house.lasts")}>
               <span>${t("panel.house.lasts")}</span>
-              ${LASTING.map(
+              ${lengthsOf(mode, state?.houseMode, this.nowMs).map(
                 (one) =>
                   html`<button
                     type="button"
@@ -622,7 +641,7 @@ export class HmHouseMode extends LitElement {
 
   /** The mode: chosen first, sent only by Save, as it changes the whole house at once. */
   private modeBlock(t: Translate): TemplateResult {
-    const shown = this.choice ?? choiceInForce(this.state);
+    const shown = this.choice ?? this.inForce;
     const chosen = shown?.mode;
     const change = this.modeChanged;
     const error = this.errors.get("house_mode");

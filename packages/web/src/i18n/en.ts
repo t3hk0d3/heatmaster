@@ -311,6 +311,7 @@ export const en = {
     "Home ends when someone with a phone comes home; if the planned vacation has begun by then, Home lasts until that ends, and the house is heated even when it is empty.",
   "panel.house.lasts_absence":
     "{mode} ends once everyone with a phone has left and then someone comes back.",
+  "panel.house.lasts_left": "{mode} lasts at least until everyone with a phone has left.",
   "panel.house.lasts_vacation":
     "Home lasts until the planned vacation ends, {until} at the latest, and the house is heated until then, even when it is empty.",
   "panel.house.lasts_vacation_over":
@@ -338,6 +339,7 @@ export const en = {
     "After that the planned vacation applies from {from} to {until}, even with people at home.",
   "panel.house.lasts_unseen":
     "No tracker reports now, and while that lasts, {mode} does not end by itself.",
+  "panel.house.then_vacation_open": "After that the planned vacation applies, once it has begun.",
   "panel.house.lasts_kept": "The house counts as occupied while this is on: {names}.",
   "panel.house.lasts_stays":
     "If somebody stays without a phone, make the other choice; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
@@ -396,6 +398,8 @@ export const en = {
   "panel.house.coming_kept": "It will not begin while this is on: {names}.",
   "panel.house.rooms_over":
     "Home is set by hand and lasts through the planned vacation, so the house is heated even when it is empty.",
+  "panel.house.rooms_over_event":
+    "Home is set by hand, so the house is heated even when it is empty, although the planned vacation has begun.",
   "panel.house.rooms_held":
     "Home now: {names}. {mode} is set by hand and lasts until the mode is set back to Auto: press “Set house mode”, choose “Auto” and save.",
   "panel.house.rooms_home":
@@ -408,6 +412,12 @@ export const en = {
   "panel.house.ask_blocked":
     "{mode} is set by hand, so this vacation will not begin until the mode is set back to Auto.",
   "panel.house.ask_anyway": "Save it anyway?",
+  "panel.house.over_if":
+    "If Home, set by hand, is still in force when this vacation begins, it lasts through the vacation, and the house is heated even when it is empty.",
+  "panel.house.over_this":
+    "Home, set by hand, lasts through this vacation, so the house is heated even when it is empty.",
+  "panel.house.auto_before": "To avoid that, set the mode back to Auto before you leave.",
+  "panel.house.auto_now": "To avoid that, set the mode back to Auto.",
   "panel.house.range_blocked": "This vacation will not begin until the mode is set back to Auto.",
   "panel.house.range_over":
     "The end of the vacation has passed. It lasts until someone comes home, or until you clear it.",

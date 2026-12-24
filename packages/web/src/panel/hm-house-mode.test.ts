@@ -452,6 +452,37 @@ describe("hm-house-mode", () => {
         expect(element.holdsUnsaved).toBe(false);
       });
     });
+    describe("Without trackers", () => {
+      const lengths = (element: HTMLElement): (string | undefined)[] =>
+        findAll(element, LASTS).map((one) => one.dataset.until);
+      it("offers only Auto as the end, and sends that whatever the setting says", async () => {
+        const { element, press, sent } = await mount(untracked, settings("change"));
+        await press('button[data-mode="home"]');
+        expect(lengths(element)).toEqual(["cleared"]);
+        await press("button.mode-save");
+        expect(sent).toEqual([["hm-set-house-mode", { mode: "home", until: "cleared" }]]);
+      });
+      it("offers Home the end of a planned vacation, and sends that", async () => {
+        const { element, press, sent } = await mount(
+          { ...untracked, planned: RANGE },
+          settings("change"),
+        );
+        await press('button[data-mode="home"]');
+        expect(lengths(element)).toEqual(["change", "cleared"]);
+        await press("button.mode-save");
+        expect(sent).toEqual([["hm-set-house-mode", { mode: "home", until: "change" }]]);
+      });
+      it("shows a mode until presence changes as what it is, one until Auto, with nothing to save", async () => {
+        const { button, element, press } = await mount({
+          ...untracked,
+          ...{ mode: "home", reason: "forced", forced: true, forcedRule: "change" },
+        });
+        await press('button[data-mode="home"]');
+        expect(lasting(element)).toEqual(["cleared"]);
+        expect(button("button.mode-save").disabled).toBe(true);
+      });
+    });
+
     describe("With another end picked before the answer", () => {
       it("keeps it as a choice to save, and does not say done", async () => {
         const { accepted, done, element, press, sent } = await mount({}, settings("change"));
