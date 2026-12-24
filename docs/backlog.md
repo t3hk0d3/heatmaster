@@ -420,6 +420,13 @@ Tests:
   cover the way of these to the valves. Add plans with them.
 - **Branches of the panel without a test:** `homeThrough` in `holdsBack` (`house-notes.ts`), clearing the message that
   stays when the panel is removed (`hm-app.ts`), and the "equal choice" half of `isSentMode` (`hm-house-mode.ts`).
+- **The message that stays, during a near-home pause:** `followKept` (`hm-app.ts`) leaves it as it is, for a mode by hand
+  that the pause hides. The core never pauses such a mode, so the line only keeps an outdated message until the pause
+  ends, after a lost link. Remove it with its test, whose state the core cannot produce.
+- **The message that stays, overridden at once:** when somebody else changes the mode before any state has shown the
+  saved one, and the link holds, the message stays until it is closed.
+- **"Is not read out again"** in `hm-app.test.ts` cannot fail: happy-dom hands the changes to the observer's callback,
+  which the test ignores. Count them there.
 
 ## Docs
 
