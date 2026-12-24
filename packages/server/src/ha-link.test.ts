@@ -2524,15 +2524,15 @@ describe("ha-link", () => {
         const w = await started();
         await read(w, T);
         w.ha.setCalendar(FAMILY, []);
-        w.clock.advance(CALENDAR_READ_MS - 1);
+        w.clock.advance(30 * MINUTE_MS - 1);
         await w.sync();
         expect(asked(w)).toHaveLength(1);
         w.clock.advance(1);
-        await read(w, T + CALENDAR_READ_MS);
+        await read(w, T + 30 * MINUTE_MS);
         expect(asked(w)[1]).toEqual({
           entityId: FAMILY,
-          from: iso(T + CALENDAR_READ_MS),
-          to: iso(T + CALENDAR_READ_MS + 14 * DAY_MS),
+          from: iso(T + 30 * MINUTE_MS),
+          to: iso(T + 30 * MINUTE_MS + 14 * DAY_MS),
         });
         expect(w.link.calendar()?.events).toEqual([]);
       });

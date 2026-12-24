@@ -1713,21 +1713,22 @@ describe("house-mode", () => {
     });
 
     describe("With `either` or `arrival` and a silent tracker that comes to count as home", () => {
-      const houses = (["either", "arrival"] as const).map((end) => {
-        const house = onVacation(end, { presence: { unreporting: "home" } });
-        house.at("24T10:00", { yulia: "unavailable" });
-        house.at("24T11:59");
-        return house;
-      });
+      const silentHouses = () =>
+        (["either", "arrival"] as const).map((end) => {
+          const house = onVacation(end, { presence: { unreporting: "home" } });
+          house.at("24T10:00", { yulia: "unavailable" });
+          house.at("24T11:59");
+          return house;
+        });
       it("stays Vacation", () => {
-        for (const house of houses) {
+        for (const house of silentHouses()) {
           expect(house.state().presence?.occupied).toBe(true);
           expect(house.modes).toEqual([AWAY, VACATION]);
         }
       });
       describe("With another person's reporting tracker home after that", () => {
         it("Home, and the range is gone", () => {
-          for (const house of houses) {
+          for (const house of silentHouses()) {
             expect(house.at("24T12:00", { igor: "home" }).planned).toBeUndefined();
             expect(house.modes.at(-1)).toBe("24T12:00 home presence");
           }
@@ -1867,15 +1868,19 @@ describe("house-mode", () => {
     });
 
     describe("With `arrival` and Home forced until cleared, past the end date in an empty house", () => {
-      const house = onVacation("arrival", { forcedUntil: "cleared" });
-      house.choose("24T12:00", "home");
+      const homeForced = () => {
+        const house = onVacation("arrival", { forcedUntil: "cleared" });
+        house.choose("24T12:00", "home");
+        return house;
+      };
       it("stays Home", () => {
+        const house = homeForced();
         const later = house.at("25T12:00");
         expect(house.modes).toEqual([AWAY, VACATION, "24T12:00 home forced"]);
         expect(later).toMatchObject({ planned: RANGE, forced: { mode: "home" } });
       });
       it("the range ends when somebody arrives, and the Home stays", () => {
-        const home = house.at("25T13:00", { igor: "home" });
+        const home = homeForced().at("25T13:00", { igor: "home" });
         expect([home.planned, home.forced?.mode, home.reason]).toEqual([
           undefined,
           "home",
@@ -1883,14 +1888,15 @@ describe("house-mode", () => {
         ]);
       });
       it("cleared after that, nothing of the range comes back", () => {
+        const house = homeForced();
+        house.at("25T13:00", { igor: "home" });
         house.choose("25T14:00", "auto");
         house.at("25T15:00", { igor: "not_home" });
         house.at("25T16:00");
         expect(house.modes.slice(3)).toEqual(["25T14:00 home presence", "25T15:30 away presence"]);
       });
       it("cleared before anybody arrived, the range goes on, as it has not ended", () => {
-        const waiting = onVacation("arrival", { forcedUntil: "cleared" });
-        waiting.choose("24T12:00", "home");
+        const waiting = homeForced();
         waiting.choose("25T12:00", "auto");
         waiting.at("25T13:00", { igor: "home" });
         expect(waiting.modes.slice(3)).toEqual([

@@ -70,6 +70,23 @@ describe("vacation-calendar", () => {
       });
     });
 
+    describe("With a matching event that begins in 14 days to the millisecond", () => {
+      const at = Date.UTC(2026, 11, 1, 8);
+      const takenAt = (nowMs: number): CalendarEvent | undefined => {
+        const trip = {
+          title: "Vacation",
+          from: Date.UTC(2026, 11, 15, 8),
+          until: Date.UTC(2026, 11, 20, 8),
+        };
+        const reading = makeCalendarReading({ readAt: nowMs, events: [trip] });
+        return calendarStep(undefined, reading, SETTINGS, undefined, inUtc(nowMs))?.event;
+      };
+      it("takes it, and not a millisecond before", () => {
+        expect(takenAt(at)).toBeDefined();
+        expect(takenAt(at - 1)).toBeUndefined();
+      });
+    });
+
     describe("With a matching event in 15 days, one that is over, or one with another title", () => {
       it("takes none", () => {
         for (const other of [event(15, 16), event(-2, 0), event(1, 2, "Dentist")]) {
