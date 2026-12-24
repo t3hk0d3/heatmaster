@@ -63,7 +63,7 @@ export function fromLocalField(value: string, timeZone: string): string | undefi
   return new Date(guess).toISOString();
 }
 
-const locale = (language: Language): string => (language === "en" ? "en-GB" : "ru");
+export const locale = (language: Language): string => (language === "en" ? "en-GB" : "ru");
 
 /** The time of day in the house zone, `HH:MM`. */
 export function formatClockIn(at: number, timeZone: string): string {

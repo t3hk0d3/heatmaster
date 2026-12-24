@@ -8,6 +8,7 @@ import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { curvePath, dragged, nearest, placeOf, pointAt, scaleFor, snap, stepped } from "./plot.ts";
 import type { Place, PlotPoint, Scale } from "./plot.ts";
+import { STILL_PX, TAP_PX, isWithin, scrolls, travelled } from "./pointer.ts";
 import { base } from "./theme.ts";
 import type { Refusal } from "./typed-texts.ts";
 import {
@@ -48,35 +49,12 @@ type Drag = Readonly<{
   size: Readonly<{ width: number; height: number }>;
 }>;
 
-/** A pointer that moved less, in pixels, was pressed and not moved. */
-const STILL_PX = 4;
-/** A finger that taps may slip further. */
-const TAP_PX = 10;
-
 const ARROWS: Readonly<Partial<Record<string, PlotPoint>>> = {
   ArrowLeft: { minute: -1, celsius: 0 },
   ArrowRight: { minute: 1, celsius: 0 },
   ArrowUp: { minute: 0, celsius: 1 },
   ArrowDown: { minute: 0, celsius: -1 },
 };
-
-/**
- * How far the pointer went since the press, in pixels of the window: what the layout does under a
- * pointer that is held still moves no point.
- */
-const travelled = (press: Press, event: PointerEvent): Readonly<{ x: number; y: number }> => ({
-  x: event.clientX - press.x,
-  y: event.clientY - press.y,
-});
-
-const isWithin = (press: Press, event: PointerEvent, pixels: number): boolean => {
-  const { x, y } = travelled(press, event);
-  return Math.hypot(x, y) < pixels;
-};
-
-/** Whether the browser may scroll the page with this pointer. */
-const scrolls = ({ pointerType }: PointerEvent): boolean =>
-  pointerType === "touch" || pointerType === "pen";
 
 /**
  * The chosen block of a week as a curve (S13), with a handle for each point. A handle is dragged

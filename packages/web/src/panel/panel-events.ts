@@ -22,6 +22,7 @@ import type {
 } from "./config-form.ts";
 import type { Route } from "./router.ts";
 import type { ScheduleForm } from "./schedule-form.ts";
+import type { SeasonStarts } from "./season-dates.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
 import type { DraftWeek } from "./week.ts";
 
@@ -162,9 +163,12 @@ export interface PanelEvents {
   "hm-select-point": Readonly<{ block: number; point: number; unasked?: true }>;
   /** Presets asks to edit a point's free temperature, which Advanced does. */
   "hm-show-advanced": Readonly<{ block: number; point: number }>;
-  /** Whether the week lacks a text typed in a field, from the first key on, or a dragged point. */
+  /**
+   * Whether the week, or the season dates, lack a text typed in a field, from the first key on, or a
+   * dragged point.
+   */
   "hm-typing-text": Readonly<{ typing: boolean }>;
-  /** Why a typed text is no valid time or temperature; undefined once there is none. */
+  /** Why a typed text is no valid time, temperature or date; undefined once there is none. */
   "hm-invalid-text": Readonly<{ reason: string | undefined }>;
   /**
    * The plot moved a point of the shown block: a drag was released, or an arrow key pressed.
@@ -176,6 +180,11 @@ export interface PanelEvents {
   "hm-add-point": Readonly<{ minute: number; celsius: number }>;
   /** Delete was pressed on a point of the plot. */
   "hm-delete-point": Readonly<{ point: number }>;
+  /**
+   * The season start dates are changed; each start that stays keeps its place in the list. Handled by
+   * the page with the season strip, which gives them back to it as they are.
+   */
+  "hm-edit-starts": Readonly<{ starts: SeasonStarts }>;
   /** The split and copy dialog asks to be closed (handled by `hm-week-presets`). */
   "hm-close-days": Readonly<Record<string, never>>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
@@ -240,6 +249,7 @@ declare global {
     "hm-move-point": CustomEvent<PanelEvents["hm-move-point"]>;
     "hm-add-point": CustomEvent<PanelEvents["hm-add-point"]>;
     "hm-delete-point": CustomEvent<PanelEvents["hm-delete-point"]>;
+    "hm-edit-starts": CustomEvent<PanelEvents["hm-edit-starts"]>;
     "hm-close-days": CustomEvent<PanelEvents["hm-close-days"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;
