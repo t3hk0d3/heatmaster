@@ -2048,7 +2048,7 @@ describe("api", () => {
       it("calls houseModeCommand with away", async () => {
         const { app, stub: runtime } = await rig();
         await post(app, "/api/house/mode", { mode: "away" });
-        expect(runtime.houseModeCommand.mock.calls).toEqual([["away"]]);
+        expect(runtime.houseModeCommand.mock.calls).toEqual([["away", undefined]]);
       });
       it("answers 204", async () => {
         const { app } = await rig();
@@ -2061,12 +2061,44 @@ describe("api", () => {
       it("calls houseModeCommand with vacation", async () => {
         const { app, stub: runtime } = await rig();
         await post(app, "/api/house/mode", { mode: "vacation" });
-        expect(runtime.houseModeCommand.mock.calls).toEqual([["vacation"]]);
+        expect(runtime.houseModeCommand.mock.calls).toEqual([["vacation", undefined]]);
       });
       it("answers 204", async () => {
         const { app } = await rig();
         const response = await post(app, "/api/house/mode", { mode: "vacation" });
         expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe('With { mode: "home" } and until change or cleared', () => {
+      it("calls houseModeCommand with home and that rule", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const until of ["change", "cleared"]) {
+          const response = await post(app, "/api/house/mode", { mode: "home", until });
+          expect(response.statusCode).toBe(204);
+        }
+        expect(runtime.houseModeCommand.mock.calls).toEqual([
+          ["home", "change"],
+          ["home", "cleared"],
+        ]);
+      });
+    });
+
+    describe('With { mode: "auto" } and an until, or an until it does not know', () => {
+      it("answers 400", async () => {
+        const { app, stub: runtime } = await rig();
+        const bodies = [
+          { mode: "auto", until: "change" },
+          { mode: "auto", until: "cleared" },
+          { mode: "home", until: "tomorrow" },
+          { mode: "home", until: null },
+        ];
+        for (const body of bodies) {
+          const response = await post(app, "/api/house/mode", body);
+          expect(response.statusCode).toBe(400);
+          expect(errorOf(response).code).toBe("body_invalid");
+        }
+        expect(runtime.calls()).toEqual([]);
       });
     });
 

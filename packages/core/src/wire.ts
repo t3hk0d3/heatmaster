@@ -7,7 +7,7 @@ import type { HeatHeldOff, HeatRequestReason } from "./heat-demand.ts";
 import type { HeatNetworkSource } from "./heat-network.ts";
 import type { HeatOutputReading, HeatOutputReason } from "./heat-output.ts";
 import type { UnplacedReason } from "./house.ts";
-import type { HouseReason } from "./house-mode.ts";
+import type { HouseChoice, HouseReason } from "./house-mode.ts";
 import type { PendingReason } from "./join.ts";
 import type { Language } from "./model.ts";
 import type { ConfigState, HaChangeKind, Membership } from "./ledger.ts";
@@ -521,6 +521,13 @@ export type RoomChoiceRequest =
   | Exclude<RoomChoice, Readonly<{ kind: "child_lock" | "window_limit" }>>
   | Readonly<{ kind: "window_limit"; limitMs?: number }>
   | Readonly<{ kind: "child_lock"; policy: ChildLockPolicy | "default" }>;
+
+/**
+ * Body of `POST /api/house/mode`. `until` is how long the mode lasts: until the next presence change,
+ * or until it is cleared. Left out, `settings.house_modes.forced_until` decides. It is refused with
+ * the mode `auto`, which forces nothing (H24).
+ */
+export type HouseModeRequest = Readonly<{ mode: HouseChoice; until?: ForcedUntil }>;
 
 /** Body of `POST /api/house/child-lock`. */
 export type HouseChildLockRequest = Readonly<{ policy: ChildLockPolicy }>;

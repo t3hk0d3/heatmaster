@@ -20,7 +20,7 @@ import type {
   EntitiesView,
   EventMessage,
   HouseChildLockRequest,
-  HouseChoice,
+  HouseModeRequest,
   IgnoreEventRequest,
   MeView,
   NotifyServicesView,
@@ -353,11 +353,16 @@ const SCHEMAS = {
     required: ["season"],
     properties: { season: { enum: ["auto", "winter", "autumn_spring", "summer"] } },
   },
+  /** `until` belongs to a mode that is forced, so not to `auto`. */
   houseMode: {
     type: "object",
     additionalProperties: false,
     required: ["mode"],
-    properties: { mode: { enum: ["auto", "home", "away", "vacation"] } },
+    properties: {
+      mode: { enum: ["auto", "home", "away", "vacation"] },
+      until: { enum: ["change", "cleared"] },
+    },
+    dependencies: { until: { properties: { mode: { enum: ["home", "away", "vacation"] } } } },
   },
   vacation: {
     type: "object",
@@ -906,11 +911,12 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       },
     );
 
-    routes.post<{ Body: { mode: HouseChoice } }>(
+    routes.post<{ Body: HouseModeRequest }>(
       "/api/house/mode",
       { config: FOR_FAMILY, schema: { body: SCHEMAS.houseMode } },
       async (request, reply) => {
-        await runtime.houseModeCommand(request.body.mode);
+        const { mode, until } = request.body;
+        await runtime.houseModeCommand(mode, until);
         return noContent(reply);
       },
     );

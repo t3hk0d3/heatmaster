@@ -16,4 +16,14 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       );
     });
   });
+
+  describe("house.cleared", () => {
+    describe("At every moment", () => {
+      propertyTest(
+        "a mode forced until it is cleared, a Home over a vacation too, never ends by itself",
+        ["house.cleared"],
+        { subset: "house" },
+      );
+    });
+  });
 });

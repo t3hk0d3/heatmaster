@@ -670,6 +670,7 @@ export type {
   HeatRequestView,
   HouseChildLockRequest,
   HouseHoldView,
+  HouseModeRequest,
   HouseView,
   IgnoreEventRequest,
   JoiningView,

@@ -48,6 +48,7 @@ import type {
   Effect,
   Event,
   ForcedSeason,
+  ForcedUntil,
   HouseChoice,
   HeatOutputReading,
   HouseState,
@@ -258,10 +259,11 @@ export type SimDriver = Readonly<{
    */
   force: (choice: SeasonChoice) => boolean;
   /**
-   * A house mode forced, or `auto`, from Home Assistant or the API (`houseModeCommand`): its effects
-   * run as the runtime runs them; false when it is refused.
+   * A house mode forced, or `auto`, from Home Assistant or the API (`houseModeCommand`), with how
+   * long it lasts when the API says so: its effects run as the runtime runs them; false when it is
+   * refused.
    */
-  house: (choice: HouseChoice) => boolean;
+  house: (choice: HouseChoice, until?: ForcedUntil) => boolean;
   /**
    * A planned vacation set, or cleared with undefined (`vacationCommand`): its effects run as the
    * runtime runs them; false when it is refused.
@@ -841,10 +843,10 @@ export function createSimDriver(setup: SimSetup): SimDriver {
         return false;
       }
     },
-    house(choice) {
+    house(choice, until) {
       deliver();
       try {
-        executeAll(houseModeCommand(buildWorld(), choice));
+        executeAll(houseModeCommand(buildWorld(), choice, until));
         return true;
       } catch (error) {
         if (!(error instanceof ChangeRefused)) throw error;

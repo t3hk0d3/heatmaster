@@ -334,6 +334,17 @@ type EventStep = Readonly<{
   endedAt: number | undefined;
 }>;
 
+/** The memo with no event taken. */
+function withoutEvent(calendar: CalendarMemo): CalendarMemo {
+  return {
+    ...calendar,
+    event: undefined,
+    startedAt: undefined,
+    missedAt: undefined,
+    next: undefined,
+  };
+}
+
 /**
  * What becomes of the Vacation of the calendar's event (H11), from the memo before (`before`) and
  * the one `calendarStep` gave. It has ended when the event it runs by is gone. A tracker that
@@ -359,13 +370,7 @@ function eventStep(
     return { calendar: without, runs: false, endedAt: nowMs };
   }
   const { event } = calendar;
-  const gone = {
-    ...calendar,
-    event: undefined,
-    startedAt: undefined,
-    missedAt: undefined,
-    next: undefined,
-  };
+  const gone = withoutEvent(calendar);
   const over = nowMs >= event.until;
   if (startedAt === undefined) {
     return { calendar: over ? gone : calendar, runs: false, endedAt: undefined };
@@ -418,10 +423,11 @@ function homeBySettingOnly(verdict: PresenceVerdict, memo: PresenceMemo | undefi
 }
 
 /**
- * The force after this step (H7): one by `change` ends when the occupied value differs from the one
- * saved with it, not while a forced Home suspends a planned Vacation that `runs`, and not when
- * trackers count as home by the setting only. A forced Home that suspends one ends once the Vacation
- * does past its end date (H10), at `overAt`; not while the other one still runs.
+ * The force after this step (H7): one that lasts until it is cleared stays, whatever ends (H24). One
+ * by `change` ends when the occupied value differs from the one saved with it, not while a forced
+ * Home suspends a planned Vacation that `runs`, and not when trackers count as home by the setting
+ * only. A forced Home by `change` that suspends one ends once the Vacation does past its end date
+ * (H10), at `overAt`; not while the other one still runs.
  */
 function forceStep(
   forced: ForcedMode | undefined,
@@ -430,9 +436,8 @@ function forceStep(
   runs: boolean,
   overAt: number | undefined,
 ): ForcedMode | undefined {
-  if (forced === undefined) return undefined;
+  if (forced === undefined || forced.rule === "cleared") return forced;
   if (
-    forced.rule === "change" &&
     KNOWN.includes(verdict.reason) &&
     verdict.occupied !== forced.occupied &&
     !homeBySettingOnly(verdict, memo) &&
@@ -440,8 +445,12 @@ function forceStep(
   ) {
     return undefined;
   }
-  const over = !runs && overAt !== undefined && forced.at < overAt;
-  return forced.mode === "home" && over ? undefined : forced;
+  return !runs && suspendedOne(forced, overAt) ? undefined : forced;
+}
+
+/** Whether a forced Home suspended a planned Vacation that was over at `overAt`: it was made before. */
+function suspendedOne(forced: ForcedMode | undefined, overAt: number | undefined): boolean {
+  return forced?.mode === "home" && overAt !== undefined && forced.at < overAt;
 }
 
 /**
@@ -563,7 +572,8 @@ function automaticMode(
  * - the planned range is kept or dropped (`rangeStep`), and so is the event of `given`, the memo
  *   that `calendarStep` gave (`eventStep`); once one is over, the Away delay counts from its end;
  * - then the event's Vacation starts if the house has been empty for long enough (`eventStarts`);
- * - the force is kept or dropped (`forceStep`);
+ * - the force is kept or dropped (`forceStep`); a Home that outlasts the Vacation it suspends drops
+ *   that at once (H24);
  * - the mode is the force's, or Away while an arrival waits, or the automatic one, all of them from
  *   the mode a pause interrupted; a pause that lasts makes it Home (H2), also through a lost link;
  * - `since` changes only with the mode;
@@ -606,7 +616,7 @@ export function houseStep(
   const saved = state.planned;
   const range = rangeStep(saved, state.returnedAt, verdict, arrivedAfterMs, settings, nowMs);
   const { returnedAt } = range;
-  const planned = range.range;
+  let planned = range.range;
   const event = eventStep(state.calendar, given, verdict, settings.vacation.end, now);
   const running = range.runs || event.runs;
   // Of the Vacations that ended in this step or just before, those past their end date.
@@ -633,6 +643,14 @@ export function houseStep(
   }
 
   let { calendar } = event;
+  // H24: the two minutes that a Vacation past its end stays for the valves are for one they hold.
+  // They hold none that a Home suspended, and a Home cleared in that time must not bring it back.
+  if (!running && suspendedOne(forced, overAt)) {
+    if (nowMs >= (planned?.until ?? Infinity)) planned = undefined;
+    if (calendar?.event !== undefined && nowMs >= calendar.event.until) {
+      calendar = withoutEvent(calendar);
+    }
+  }
   const starts = eventStarts(calendar, verdict, emptySince, settings, nowMs);
   if (starts && calendar !== undefined) calendar = { ...calendar, startedAt: nowMs };
   const runs = running || starts;

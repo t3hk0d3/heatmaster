@@ -29,6 +29,7 @@ import type {
   ChildLockPolicy,
   Config,
   EndRule,
+  ForcedUntil,
   ManualChange,
   PresetName,
   Room,
@@ -436,13 +437,18 @@ export function seasonCommand(world: World, choice: SeasonChoice): readonly Effe
 
 /**
  * Forces a house mode or, with `auto`, lets presence and the planned range decide (H7). A mode
- * saves `{ mode, at: nowMs, rule: forcedUntil, occupied }` in place of any force, `occupied` from
- * the presence step at now over the saved memo; `auto` saves the house without its force. Either
+ * saves `{ mode, at: nowMs, rule, occupied }` in place of any force: `rule` is `until`, or the
+ * setting `forcedUntil` when none is given (H24), and `occupied` comes from the presence step at now
+ * over the saved memo; `auto` saves the house without its force. Either
  * ends a pause (H2). The mode itself changes at the next tick. Returns
  * `[{ kind: "saveThermostats", state }]`, or `[]` for `auto` with no force. Refuses with
  * `config_unreadable`, then `state_unreadable`.
  */
-export function houseModeCommand(world: World, choice: HouseChoice): readonly Effect[] {
+export function houseModeCommand(
+  world: World,
+  choice: HouseChoice,
+  until?: ForcedUntil,
+): readonly Effect[] {
   const config = world.configState === "ok" ? world.stored?.config : undefined;
   if (config === undefined) throw new ChangeRefused("config_unreadable");
   const state = world.thermostats;
@@ -455,7 +461,8 @@ export function houseModeCommand(world: World, choice: HouseChoice): readonly Ef
     const nowMs = world.now.epochMilliseconds;
     const settings = config.settings.houseModes;
     const { verdict } = presenceStep(settings.presence, world.presence, house.presence, nowMs);
-    forced = { mode: choice, at: nowMs, rule: settings.forcedUntil, occupied: verdict.occupied };
+    const rule = until ?? settings.forcedUntil;
+    forced = { mode: choice, at: nowMs, rule, occupied: verdict.occupied };
   }
   return [
     {

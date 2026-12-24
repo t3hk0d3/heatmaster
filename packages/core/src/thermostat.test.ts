@@ -1128,6 +1128,32 @@ describe("thermostat", () => {
         ]);
       });
     });
+    describe("With a rule of its own", () => {
+      /** The force that the only effect saves. */
+      const savedForce = (effects: readonly Effect[]): HouseState["forced"] => {
+        const [effect] = effects;
+        if (effects.length !== 1 || effect?.kind !== "saveThermostats") {
+          throw new Error("expected one saveThermostats");
+        }
+        return effect.state.house.forced;
+      };
+      it("saves that rule in place of the setting's", () => {
+        expect(savedForce(houseModeCommand(houseWorld(), "home", "cleared"))).toEqual({
+          mode: "home",
+          at: NOW_MS,
+          rule: "cleared",
+          occupied: true,
+        });
+      });
+      it("replaces the rule of the same mode forced before", () => {
+        const house = makeHouseState({ forced: FORCED_AWAY });
+        expect(savedForce(houseModeCommand(houseWorld(house), "away", "cleared"))).toEqual({
+          ...FORCED_AWAY,
+          at: NOW_MS,
+          rule: "cleared",
+        });
+      });
+    });
     describe("With auto and a force", () => {
       it("clears the force", () => {
         const house = makeHouseState({ forced: FORCED_AWAY });

@@ -91,6 +91,7 @@ import type {
   Effect,
   Event,
   EventKey,
+  ForcedUntil,
   Group,
   HaChange,
   HaEdit,
@@ -407,10 +408,11 @@ export type HeatmasterRuntime = Readonly<{
   seasonCommand(choice: SeasonChoice): Promise<void>;
   /**
    * Forces a house mode or, with `auto`, lets presence and the planned range decide
-   * (`houseModeCommand`), and saves it; then a tick. `ChangeRefused` propagates; a failed save
-   * rejects and leaves the mode as it was (R20).
+   * (`houseModeCommand`), and saves it; then a tick. `until` is how long the mode lasts, by the
+   * setting when left out. `ChangeRefused` propagates; a failed save rejects and leaves the mode as
+   * it was (R20).
    */
-  houseModeCommand(choice: HouseChoice): Promise<void>;
+  houseModeCommand(choice: HouseChoice, until?: ForcedUntil): Promise<void>;
   /**
    * Sets or, with undefined, clears the planned vacation range (`vacationCommand`), and saves it;
    * then a tick. `ChangeRefused` propagates (`vacation_range_invalid`); a failed save rejects and
@@ -2920,11 +2922,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       });
     },
 
-    houseModeCommand(choice) {
+    houseModeCommand(choice, until) {
       if (!started || stopping) return Promise.reject(notStarted());
       return withLock(async () => {
         requireStarted();
-        const effects = coreHouseModeCommand(buildWorld(clock.nowMs()), choice);
+        const effects = coreHouseModeCommand(buildWorld(clock.nowMs()), choice, until);
         await carryOut(effects, false);
       });
     },

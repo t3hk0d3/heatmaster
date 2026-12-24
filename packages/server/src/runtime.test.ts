@@ -8778,7 +8778,13 @@ describe("runtime", () => {
         const rig = await boot({ seed: managedSeed([A]) });
         const at = rig.clock.nowMs();
         await rig.rt.houseModeCommand("away");
-        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", at });
+        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", at, rule: "change" });
+      });
+
+      it("saves the rule given with it", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await rig.rt.houseModeCommand("away", "cleared");
+        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", rule: "cleared" });
       });
 
       it("ticks", async () => {

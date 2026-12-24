@@ -553,6 +553,22 @@ describe("main (runtime)", () => {
         );
       });
 
+      it("POST /api/house/mode reaches the runtime with its until", async () => {
+        const port = await freePort();
+        const running = await start(optionsFor(port), createManualClock(T), false);
+        live.push(() => running.stop());
+        const response = await fetch(`http://127.0.0.1:${String(port)}/api/house/mode`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-heatmaster-listener": "password" },
+          body: JSON.stringify({ mode: "home", until: "cleared" }),
+        });
+        expect(response.status).toBe(204);
+        expect(running.runtime.snapshot().houseMode?.forced).toMatchObject({
+          mode: "home",
+          rule: "cleared",
+        });
+      });
+
       it("POST /api/valves/:id/accept-originals reaches the runtime", async () => {
         const broker = await startRawBroker();
         live.push(() => broker.stop());
