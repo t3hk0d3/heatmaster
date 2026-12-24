@@ -1480,7 +1480,9 @@ export const lockReportOf = memoized(runLocks);
 
 export const SEED = fc.readConfigureGlobal().seed ?? Math.floor(Math.random() * 2 ** 31);
 
-/** The plans are long (hours of simulated time each), so a dev run takes fewer than the global count. */
+/**
+ * The plans are long (hours of simulated time each), so a dev run takes fewer than the global count.
+ */
 export const NUM_RUNS = Math.min(fc.readConfigureGlobal().numRuns ?? 100, 100);
 
 export function holds<K extends string>(
@@ -1499,13 +1501,14 @@ export function holds<K extends string>(
 
 /**
  * Per-test timeouts. The first property over each kind of plan runs the plans; the others read the
- * memo. Measured under `FC_PROFILE=ci` (50 runs): those first properties take up to 89 s (plan 3d),
- * the child lock's 64 s with its policies and 71 s with none (plan 3e), the fixed plans (`fixed-plans.test.ts`) up to
- * 4 s. The dev profile's 100 capped runs take about twice as long and may exceed the budget on a
- * slow machine.
+ * memo. Measured in whole core runs under `FC_PROFILE=ci` (50 runs, 5 workers): those first
+ * properties take 80 to 131 s, the child lock's among them. The longest fixed plan
+ * (`fixed-plans.test.ts`) takes 8 s with its file run alone, 11 to 12 s in a whole run and 24 s on a
+ * busy machine. The dev profile's 100 capped runs take about twice as long as the 50 and may exceed
+ * the budget on a slow machine.
  */
 export const SLOW_MS = 240 * 1000;
-export const PLAN_MS = 20 * 1000;
+export const PLAN_MS = 60 * 1000;
 
 export function propertyTest(
   name: string,
