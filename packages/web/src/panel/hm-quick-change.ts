@@ -19,8 +19,8 @@ import {
 import type { EndPick, ResolvedEnd } from "./end-choice.ts";
 import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
-import { waitingNote } from "./room-line.ts";
-import { sendingBlock } from "./sending.ts";
+import { savesNothing, waitingNote } from "./room-line.ts";
+import { savesChanges, sendingBlock } from "./sending.ts";
 import { base } from "./theme.ts";
 import { degreesText } from "./week.ts";
 
@@ -371,12 +371,25 @@ export class HmQuickChange extends LitElement {
     });
   }
 
-  /** What Save does: the target or preset and its resolved end (an off's end is not cut). */
-  private summary(pick: EndPick, end: ResolvedEnd, t: Translate): string {
+  /**
+   * What Save does: the target or preset and its resolved end (an off's end is not cut). A preset
+   * that runs already, sent without an end, keeps the one it has.
+   */
+  private summary(room: RoomView, pick: EndPick, end: ResolvedEnd, t: Translate): string {
     const what =
       this.preset === undefined
         ? formatTemperature(this.target, this.language)
         : t(`panel.preset.${this.preset}`);
+    const runsUntil = room.thermostat?.endsAt;
+    const request = this.request(pick);
+    if (
+      runsUntil !== undefined &&
+      request.end === undefined &&
+      savesNothing(request, room, this.now)
+    ) {
+      const until = formatSinceIn(runsUntil, this.now, this.timeZone, this.language);
+      return t("panel.quick.summary_runs", { what, end: until });
+    }
     if (end.kind === "at") {
       const at = formatSinceIn(end.at, this.now, this.timeZone, this.language);
       return t("panel.quick.summary", { what, end: at });
@@ -434,7 +447,7 @@ export class HmQuickChange extends LitElement {
         ${t("panel.quick.too_late", { hours: this.hoursText(end.limitMs / HOUR_MS) })}
       </p>`;
     }
-    return html`<p class="summary">${this.summary(pick, end, t)}</p>`;
+    return html`<p class="summary">${this.summary(room, pick, end, t)}</p>`;
   }
 
   /** What keeps a saved change from heating now: a hold on the room, or nothing being sent. */
@@ -452,7 +465,9 @@ export class HmQuickChange extends LitElement {
     ${
       unsent === undefined
         ? nothing
-        : html`<p class="caution unsent">${t(`panel.unsent.${unsent}`)}</p>`
+        : html`<p class="caution unsent">
+            ${t(savesChanges(state) ? `panel.unsent.${unsent}` : `panel.unsent.${unsent}.fault`)}
+          </p>`
     }`;
   }
 

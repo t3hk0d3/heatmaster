@@ -74,7 +74,7 @@ export class HmHouseMode extends LitElement {
     errors: { attribute: false },
     picked: { state: true },
     typed: { state: true },
-    rangeInvalid: { state: true },
+    rangeError: { state: true },
   };
 
   static override styles = [
@@ -172,8 +172,8 @@ export class HmHouseMode extends LitElement {
   declare picked: HouseChoice | undefined;
   /** The range fields as typed and not saved; undefined: they show the range there is. */
   declare typed: RangeFields | undefined;
-  /** The range typed last could not be sent: a field is not a time, or it ends before it starts. */
-  declare rangeInvalid: boolean;
+  /** Why the range typed last could not be sent: a field is not a time, or it ends too early. */
+  declare rangeError: "incomplete" | "invalid" | undefined;
 
   private sent: Sent | undefined = undefined;
   /** What the server accepted, until the next state message, which shows it. */
@@ -201,13 +201,14 @@ export class HmHouseMode extends LitElement {
     this.errors = new Map();
     this.picked = undefined;
     this.typed = undefined;
-    this.rangeInvalid = false;
+    this.rangeError = undefined;
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (!this.hasUpdated) return;
     const active = deepActive(this.ownerDocument);
     if (active !== undefined && this.renderRoot.contains(active)) this.focused = active;
+    this.keepHalfTyped();
     // The state first: one that came with an answer may still be from before the call.
     if (changed.has("state")) this.takeState(changed.get("state"));
     if (changed.has("saved") && this.saved !== undefined) this.takeSaved(this.saved);
@@ -244,6 +245,12 @@ export class HmHouseMode extends LitElement {
 
   /** A state message. A draft that has just become what is in force is none any more. */
   private takeState(before: StateView | undefined): void {
+    const shown = this.savedRange ?? plannedFields(before, this.nowMs);
+    const half = this.halfTyped("from") || this.halfTyped("until");
+    // A date typed only in part and then emptied again leaves nothing that is typed.
+    if (!half && !this.sending("range") && this.typed && sameFields(this.typed, shown)) {
+      this.typed = undefined;
+    }
     this.savedMode = undefined;
     this.savedRange = undefined;
     const mode = choiceInForce(this.state);
@@ -286,7 +293,7 @@ export class HmHouseMode extends LitElement {
                 until: toLocalField(Date.parse(saved.until), zone),
               }
             : NO_RANGE;
-        this.rangeInvalid = false;
+        this.rangeError = undefined;
         break;
       }
       case "event_ignored": {
@@ -324,10 +331,22 @@ export class HmHouseMode extends LitElement {
     return this.savedRange ?? plannedFields(this.state, this.nowMs);
   }
 
+  private input(name: keyof RangeFields): HTMLInputElement | null {
+    return this.renderRoot.querySelector(`input.vacation-${name}`);
+  }
+
   /** Whether a date is typed only in part: the field then has no value, and sends no `input`. */
   private halfTyped(name: keyof RangeFields): boolean {
-    const input = this.renderRoot.querySelector<HTMLInputElement>(`input.vacation-${name}`);
-    return input?.validity.badInput === true;
+    return this.input(name)?.validity.badInput === true;
+  }
+
+  /**
+   * A date typed only in part is a draft of the whole range, and no `input` told of it: both fields
+   * stay as they are, whatever is planned meanwhile.
+   */
+  private keepHalfTyped(): void {
+    if (this.typed !== undefined || !(this.halfTyped("from") || this.halfTyped("until"))) return;
+    this.typed = { from: this.input("from")?.value ?? "", until: this.input("until")?.value ?? "" };
   }
 
   /** What the fields show: the draft, else the range there is; one typed only in part is empty. */
@@ -377,14 +396,28 @@ export class HmHouseMode extends LitElement {
     if (this.busy) return;
     const { fields } = this;
     const range = this.instants(fields);
-    this.rangeInvalid = range === undefined;
-    if (range === undefined) return;
+    if (range === undefined) {
+      const zone = this.state?.timeZone ?? "UTC";
+      const times = [fields.from, fields.until].map((field) => fromLocalField(field, zone));
+      this.rangeError = times.includes(undefined) ? "incomplete" : "invalid";
+      return;
+    }
+    this.rangeError = undefined;
     this.sent = { kind: "range", fields };
     emit(this, "hm-set-vacation", range);
   };
 
   private readonly clearVacation = (): void => {
     if (this.busy) return;
+    const half = (["from", "until"] as const).filter((name) => this.halfTyped(name));
+    if (half.length > 0) {
+      this.typed = this.fields;
+      // The part is only in the field itself, where the empty value it has already is no change.
+      for (const name of half) {
+        const input = this.input(name);
+        if (input !== null) input.value = "";
+      }
+    }
     this.sent = { kind: "range", fields: this.fields };
     emit(this, "hm-clear-vacation", {});
   };
@@ -500,7 +533,8 @@ export class HmHouseMode extends LitElement {
         : !sameFields(this.savedRange, NO_RANGE);
     const refusal = this.errors.get("vacation");
     let error = refusal === undefined ? undefined : errorText(refusal, t);
-    if (this.rangeInvalid) error = t("error.vacation_range_invalid");
+    if (this.rangeError === "incomplete") error = t("panel.house.range_incomplete");
+    if (this.rangeError === "invalid") error = t("error.vacation_range_invalid");
     const { fields } = this;
     const field = (name: "from" | "until"): TemplateResult => html`
       <label>

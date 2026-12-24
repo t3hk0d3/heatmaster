@@ -16,7 +16,7 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit, formatTemperature } from "../render.ts";
 import { plannedEnd } from "../vacation.ts";
-import { TARGET_STEP } from "./end-choice.ts";
+import { NEXT_CHANGE_LEAD_MS, TARGET_STEP } from "./end-choice.ts";
 
 /** What a room's card and tile mark it with (see `roomLine`). */
 export type RoomBadge =
@@ -366,7 +366,12 @@ function windowStands(window: WindowView, room: RoomView, nowMs: number): boolea
  * Whether the end asked for is the one the override in force has. An end that counts from the save
  * (a length, or the room's longest override) is a new one each time.
  */
-function sameEnd(end: EndRequest, thermostat: ThermostatView, room: RoomView): boolean {
+function sameEnd(
+  end: EndRequest,
+  thermostat: ThermostatView,
+  room: RoomView,
+  nowMs: number,
+): boolean {
   if (end.rule !== thermostat.rule) return false;
   const { endsAt, since } = thermostat;
   const cap = room.overrideMaxMs;
@@ -378,6 +383,9 @@ function sameEnd(end: EndRequest, thermostat: ThermostatView, room: RoomView): b
     case "next_change": {
       // Without a next change the core takes the room's duration instead.
       if (endsAt === undefined || room.nextChangeAt === undefined) return false;
+      // A nearer one is passed over, also when the state is from before it came so near.
+      if (endsAt <= nowMs + NEXT_CHANGE_LEAD_MS) return false;
+      // The longest override cut it: a new one is cut later, though the state may still name this end.
       const cut = cap !== undefined && since !== undefined && endsAt >= since + cap;
       return !cut && endsAt === room.nextChangeEndAt;
     }
@@ -389,7 +397,7 @@ function sameEnd(end: EndRequest, thermostat: ThermostatView, room: RoomView): b
  * temperature, preset and end rule and, when the request names its end, the same end. It then stays
  * as it is, with its old start.
  */
-function savesNothing(request: OverrideRequest, room: RoomView): boolean {
+export function savesNothing(request: OverrideRequest, room: RoomView, nowMs: number): boolean {
   const { thermostat } = room;
   if (thermostat?.kind !== "override" || thermostat.target === undefined) return false;
   const { preset, end } = request;
@@ -397,7 +405,7 @@ function savesNothing(request: OverrideRequest, room: RoomView): boolean {
   const asked = preset === undefined ? request.target : room.presetTargets?.[preset];
   // A limit may lie between two steps; the core rounds after it holds the target to the limits.
   if (asked === undefined || roundToStep(asked) !== thermostat.target) return false;
-  if (end !== undefined) return sameEnd(end, thermostat, room);
+  if (end !== undefined) return sameEnd(end, thermostat, room, nowMs);
   return thermostat.rule === (preset === "boost" ? "timer" : room.overrideEnd);
 }
 
@@ -488,7 +496,7 @@ export function waitingNote(
 ): string | undefined {
   const t = translator(language);
   const f: Formats = { t, language, state, nowMs };
-  const kept = request !== undefined && savesNothing(request, room);
+  const kept = request !== undefined && savesNothing(request, room, nowMs);
   const layer = waitsUnder(room, nowMs, kept ? room.thermostat?.since : undefined);
   if (layer === undefined) return undefined;
   const words = layerWords(layer, room, f);

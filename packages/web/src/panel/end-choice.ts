@@ -21,6 +21,12 @@ export const HOUR_MS = 3_600_000;
 export const BOOST_MS = 30 * 60_000;
 
 /**
+ * A change "until the next change" ends at the first one later than this after it is made: the core's
+ * `NEXT_CHANGE_LEAD_MS` (repeated for the same reason as `BOOST_MS`).
+ */
+export const NEXT_CHANGE_LEAD_MS = 10 * 60_000;
+
+/**
  * How far ahead an `until` may be when the room has no longest override: the core's
  * `OVERRIDE_UNTIL_MAX_MS` (repeated for the same reason as `BOOST_MS`).
  */

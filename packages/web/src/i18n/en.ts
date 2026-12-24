@@ -298,6 +298,8 @@ export const en = {
   "panel.house.near_vacation":
     "Someone is near home, so the rooms are heated as usual until {at}. Then the planned vacation begins.",
   "panel.house.near_open": "Someone is near home, so the rooms are heated as usual.",
+  "panel.house.range_incomplete":
+    "A date is not complete. Enter the day, month, year and time of both.",
   "panel.house.range_date":
     "A vacation set here lasts until its end. Coming home earlier does not end it: clear it then.",
   "panel.house.range_either":
@@ -315,6 +317,8 @@ export const en = {
   "panel.house.range_over_unseen":
     "The end of the vacation has passed, and no tracker reports now. The vacation ends soon, unless a tracker reports that nobody is home. Clear it to end it now.",
   "panel.house.hold_forced": "This vacation has begun, but it is on hold: a mode is set by hand.",
+  "panel.house.stays_forced":
+    "The house stays in Vacation because it was set by hand, until that ends.",
   "panel.house.hold_keep_home":
     "This vacation has begun, but it is on hold: something keeps the house at Home.",
   "panel.house.hold_near": "This vacation has begun, but it is on hold: someone is near home.",
@@ -322,17 +326,21 @@ export const en = {
   "panel.house.event_dates": "Vacation dates: {from} – {until}",
   "panel.house.event_starts":
     "This vacation starts once the event has begun and nobody has been home for a while.",
+  "panel.house.event_waits_keep_home":
+    "The event has begun, but something keeps the house at Home, so its vacation waits.",
   "panel.house.event_starts_unseen":
     "No tracker reports now, so the house cannot see whether anyone is home. This vacation does not start until one does.",
   "panel.house.event_started": "This vacation has begun.",
-  "panel.house.event_ends": "It ends when someone comes home, at the latest on its last date.",
-  "panel.house.event_ends_arrival": "It lasts until someone comes home, also past its last date.",
+  "panel.house.event_ends":
+    "It ends when someone comes home, at the latest at the end shown above.",
+  "panel.house.event_ends_arrival":
+    "It lasts until someone comes home, also past the end shown above.",
   "panel.house.event_unseen":
-    "No tracker reports now, so the house cannot see anyone come home. While that lasts, this vacation goes on until its last date: ignore the event if someone is back.",
+    "No tracker reports now, so the house cannot see anyone come home. While that lasts, this vacation goes on until the end shown above: ignore the event if someone is back.",
   "panel.house.event_first_day":
     "If someone comes home on the first day, it starts again once the house is empty.",
   "panel.house.event_untracked":
-    "No trackers are set, so this vacation lasts from its first date to its last.",
+    "No trackers are set, so this vacation lasts from the start to the end shown above.",
   "panel.house.event_over": "The dates are over. This vacation lasts until someone comes home.",
   "panel.house.event_over_unseen":
     "The dates are over, and no tracker reports now. This vacation ends soon, unless a tracker reports that nobody is home. Ignore the event to end it now.",
@@ -405,6 +413,8 @@ export const en = {
   "panel.quick.summary": "Save sets {what} until {end}",
   "panel.quick.summary_next": "Save sets {what} until the next change",
   "panel.quick.summary_open": "Save sets {what} until you cancel",
+  "panel.quick.summary_runs":
+    "{what} is set already, until {end}. Save does not change that end: to move it, choose an end.",
   "panel.quick.waits.window": "An open window holds this room now.",
   "panel.quick.waits.season": "{prefix}: heating is off in this room now.",
   "panel.quick.waits.house": "House mode {mode} holds this room at {celsius} now.",
@@ -421,6 +431,8 @@ export const en = {
   "panel.quick.waits.meanwhile_low": "its heating is turned down",
   "panel.unsent.held":
     "Writing is stopped: the change is saved, but not sent to the valves until an admin starts it again.",
+  "panel.unsent.held.fault": "Writing is stopped, and only an admin can start it again.",
+  "panel.unsent.link_down.fault": "The valves cannot be reached now.",
   "panel.unsent.link_down":
     "The valves cannot be reached now: the change is saved and sent once they can.",
   "panel.quick.off": "Turn off",
@@ -1391,6 +1403,8 @@ export const en = {
     "The presence entity {name} does not exist in Home Assistant, so it does not count",
   "problem.zone_missing":
     "The home zone {name} does not exist in Home Assistant, so it does not count",
+  "problem.zone_missing.near_home":
+    "The near-home zone {name} does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
   "problem.vacation_calendar_missing":
     "The vacation calendar {name} does not exist in Home Assistant, so it plans no vacation",
   "problem.frost_floor": "{name} is below the frost floor, so it calls for heat",

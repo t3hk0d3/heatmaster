@@ -43,13 +43,19 @@ export function modeNote(
   return t("panel.house.near", { at: at(pausedUntil) });
 }
 
+/** A Vacation set by hand as the mode: the house stays in it, whatever a planned one does. */
+function forcedVacation(house: HouseView): boolean {
+  return house.reason === "forced" && house.mode === "vacation";
+}
+
 /**
- * Why a Vacation that has begun does not decide the mode now; undefined when it does, and for the
- * moment before the house has taken it.
+ * Why a Vacation that has begun does not decide the mode now; undefined when it does, when the mode
+ * is a Vacation set by hand, and for the moment before the house has taken it.
  */
 function onHold(house: HouseView, t: Translate): string | undefined {
   switch (house.reason) {
     case "forced":
+      if (forcedVacation(house)) return undefined;
       return t("panel.house.hold_forced");
     case "keep_home":
       return t("panel.house.hold_keep_home");
@@ -83,14 +89,32 @@ function rangeEnd(house: HouseView, nowMs: number, t: Translate): string {
 /** What the person has to know of a Vacation planned by hand: the one there is, or one to come. */
 export function rangeRule(house: HouseView, nowMs: number, t: Translate): string {
   const range = rangeByHand(house, nowMs);
-  const hold = range !== undefined && range.from <= nowMs ? onHold(house, t) : undefined;
-  const end = rangeEnd(house, nowMs, t);
-  return hold === undefined ? end : `${hold} ${end}`;
+  const begun = range !== undefined && range.from <= nowMs;
+  const parts = [rangeEnd(house, nowMs, t)];
+  const hold = begun ? onHold(house, t) : undefined;
+  if (hold !== undefined) parts.unshift(hold);
+  if (begun && forcedVacation(house)) parts.push(t("panel.house.stays_forced"));
+  return parts.join(" ");
+}
+
+type EventInView = CalendarEventView & Readonly<{ over: boolean }>;
+
+/** What the person has to know of the Vacation of the calendar's event. */
+export function eventRule(
+  event: EventInView,
+  state: StateView,
+  house: HouseView,
+  nowMs: number,
+  t: Translate,
+): string {
+  const rule = eventCourse(event, state, house, nowMs, t);
+  const stays = event.startedAt !== undefined && forcedVacation(house);
+  return stays ? `${rule} ${t("panel.house.stays_forced")}` : rule;
 }
 
 /** When the Vacation of the calendar's event starts and ends. */
-export function eventRule(
-  event: CalendarEventView & Readonly<{ over: boolean }>,
+function eventCourse(
+  event: EventInView,
   state: StateView,
   house: HouseView,
   nowMs: number,
@@ -99,15 +123,20 @@ export function eventRule(
   const started = event.startedAt !== undefined;
   const hold = started ? onHold(house, t) : undefined;
   const parts = hold === undefined ? [] : [hold];
+  // It starts by the trackers alone, and a keep-home entity decides before them.
+  const waits = !started && event.from <= nowMs && house.reason === "keep_home";
+  if (waits) parts.push(t("panel.house.event_waits_keep_home"));
   const seen = seesArrivals(house);
   if (event.over) {
     parts.push(t(seen ? "panel.house.event_over" : "panel.house.event_over_unseen"));
     return parts.join(" ");
   }
   if (!house.tracked) return [...parts, t("panel.house.event_untracked")].join(" ");
-  if (!started && !seesEmptyHouse(house)) return t("panel.house.event_starts_unseen");
-  if (!started) parts.push(t("panel.house.event_starts"));
-  else if (hold === undefined) parts.push(t("panel.house.event_started"));
+  if (!started && !seesEmptyHouse(house)) {
+    return [...parts, t("panel.house.event_starts_unseen")].join(" ");
+  }
+  if (!started && !waits) parts.push(t("panel.house.event_starts"));
+  if (started && hold === undefined) parts.push(t("panel.house.event_started"));
   if (started && !seen) return [...parts, t("panel.house.event_unseen")].join(" ");
   const arrival = house.vacationEnd === "arrival";
   parts.push(t(arrival ? "panel.house.event_ends_arrival" : "panel.house.event_ends"));

@@ -31,6 +31,7 @@ import {
   renderProblems,
   renderRooms,
   renderUnused,
+  problemText,
   valveActions,
 } from "./render.ts";
 import {
@@ -2200,6 +2201,23 @@ describe("render", () => {
     describe("With a counted room not calling", () => {
       it("shows no heat line", () => {
         expect(lineOf(heatRequestView())).toBeUndefined();
+      });
+    });
+  });
+
+  describe("problemText", () => {
+    describe("With a zone missing in Home Assistant", () => {
+      const missing = (data: Readonly<Record<string, string>>): string =>
+        problemText(problemView({ kind: "zone_missing", name: "Office", data }), stateView(), t);
+      it("says of a home zone that it does not count", () => {
+        expect(missing({})).toBe(
+          DICTIONARIES.en["problem.zone_missing"].replace("{name}", "Office"),
+        );
+      });
+      it("says of a near-home zone that none of them works", () => {
+        expect(missing({ zone: "near_home" })).toBe(
+          DICTIONARIES.en["problem.zone_missing.near_home"].replace("{name}", "Office"),
+        );
       });
     });
   });

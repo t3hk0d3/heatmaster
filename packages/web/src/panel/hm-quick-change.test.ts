@@ -193,6 +193,61 @@ describe("hm-quick-change", () => {
         const down = await openSheet({ state: house(living(), { links: { z2m: false } }) });
         expect(deepText(down.sheet(".unsent"))).toBe(en["panel.unsent.link_down"]);
       });
+      it("states only the fault when the saved valve records cannot be read", async () => {
+        const records = { ledgerReadable: false } as const;
+        const held = await openSheet({ state: house(living(), { ...records, held: true }) });
+        expect(deepText(held.sheet(".unsent"))).toBe(en["panel.unsent.held.fault"]);
+        unmountPanels();
+        const links = { z2m: false };
+        const down = await openSheet({ state: house(living(), { ...records, links }) });
+        expect(deepText(down.sheet(".unsent"))).toBe(en["panel.unsent.link_down.fault"]);
+      });
+    });
+
+    describe("With the preset in force chosen again", () => {
+      const presetTargets = { comfort: 21, eco: 17, frost: 7, boost: 24 };
+      const running = { kind: "override", since: local(12, 50) } as const;
+      const boost = living({
+        presetTargets,
+        thermostat: {
+          ...running,
+          preset: "boost",
+          target: 24,
+          rule: "timer",
+          endsAt: local(13, 20),
+        },
+      });
+      const already = (what: string, end: string): string =>
+        en["panel.quick.summary_runs"].replace("{what}", what).replace("{end}", end);
+      it("says that it runs already and that Save leaves its end", async () => {
+        const { press, sheet } = await openSheet({ state: house(boost) });
+        await press('button[data-preset="boost"]');
+        expect(deepText(sheet(".summary"))).toBe(already("Boost", "13:20"));
+        const thermostat = {
+          ...running,
+          preset: "comfort",
+          target: 21,
+          rule: "timer",
+          endsAt: local(14, 50),
+        } as const;
+        const comfort = living({ presetTargets, thermostat, overrideEnd: "timer" });
+        unmountPanels();
+        const other = await openSheet({ state: house(comfort) });
+        await other.press('button[data-preset="comfort"]');
+        expect(deepText(other.sheet(".summary"))).toBe(already("Comfort", "14:50"));
+      });
+      it("says the new end once one is picked", async () => {
+        const { press, sheet } = await openSheet({ state: house(boost) });
+        await press('button[data-preset="boost"]');
+        await press('button[data-end="hours"]');
+        expect(deepText(sheet(".summary"))).toBe(summary("Boost", "13:30"));
+      });
+      it("says the new end for a preset whose temperature has changed since", async () => {
+        const changed = { ...boost, presetTargets: { ...presetTargets, boost: 25 } };
+        const { press, sheet } = await openSheet({ state: house(changed) });
+        await press('button[data-preset="boost"]');
+        expect(deepText(sheet(".summary"))).toBe(summary("Boost", "13:30"));
+      });
     });
   });
 

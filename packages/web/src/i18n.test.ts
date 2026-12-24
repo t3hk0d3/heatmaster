@@ -121,6 +121,7 @@ describe("i18n", () => {
             "outdoor_source_missing",
             "tracker_missing",
             "zone_missing",
+            "zone_missing.near_home",
             "vacation_calendar_missing",
             "frost_floor",
             "heat_fail_safe",

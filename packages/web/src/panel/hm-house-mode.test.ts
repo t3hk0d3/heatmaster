@@ -122,18 +122,19 @@ async function mount(
     fields: () => [field("from").value, field("until").value],
     /**
      * The person has typed only a part of the date: as Chromium shows it, the field has no value, says
-     * so in its validity, and tells nobody by an `input` event. Returns what is written to it.
+     * so in its validity, and tells nobody by an `input` event. Whatever is written to it, also
+     * nothing, takes the place of that part. Returns what is written to it.
      */
     halfTyped: (name: "from" | "until") => {
       const input = field(name);
       const written: string[] = [];
       Object.defineProperty(input, "validity", {
         configurable: true,
-        value: { badInput: true, valid: false },
+        get: () => ({ badInput: written.length === 0, valid: written.length > 0 }),
       });
       Object.defineProperty(input, "value", {
         configurable: true,
-        get: () => "",
+        get: () => written.at(-1) ?? "",
         set: (value: string) => written.push(value),
       });
       return written;
@@ -348,6 +349,29 @@ describe("hm-house-mode", () => {
       it("says done", async () => {
         const { done } = await run();
         expect(done).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe("With Clear pressed and a date typed only in part", () => {
+      it("empties that field too, and says done", async () => {
+        for (const name of ["from", "until"] as const) {
+          const { accepted, done, fields, halfTyped, press } = await mount({ planned: RANGE });
+          halfTyped(name);
+          await press("button.vacation-clear");
+          expect(fields()[name === "from" ? 0 : 1]).toBe("");
+          await accepted(cleared);
+          expect(fields()).toEqual(EMPTY);
+          expect(done).toHaveBeenCalledOnce();
+        }
+      });
+      it("keeps one that is typed in part after that, and does not say done", async () => {
+        const { accepted, done, halfTyped, press } = await mount({ planned: RANGE });
+        halfTyped("from");
+        await press("button.vacation-clear");
+        const written = halfTyped("from");
+        await accepted(cleared);
+        expect(written).toEqual([]);
+        expect(done).not.toHaveBeenCalled();
       });
     });
 
@@ -661,10 +685,50 @@ describe("hm-house-mode", () => {
           expect(over.text(".range-rule")).toBe(`${t(key)} ${t("panel.house.range_over")}`);
         }
       });
+      it("says of an event that has begun that its Vacation waits", async () => {
+        const [house] = holds[1];
+        const calendar = { ...EVENT, from: NOW - HOUR, until: NOW + 4 * DAY };
+        const waits = t("panel.house.event_waits_keep_home");
+        const { text } = await mount({ ...house, calendar });
+        expect(text(".event-rule")).toBe(
+          [waits, t("panel.house.event_ends"), t("panel.house.event_first_day")].join(" "),
+        );
+        const nobodySeen = await mount({ ...house, ...unseen, calendar });
+        expect(nobodySeen.text(".event-rule")).toBe(
+          `${waits} ${t("panel.house.event_starts_unseen")}`,
+        );
+        const noTrackers = await mount({ ...untracked, ...house, calendar });
+        expect(noTrackers.text(".event-rule")).toBe(`${waits} ${t("panel.house.event_untracked")}`);
+      });
+      it("does not say of an event to come that its Vacation waits", async () => {
+        const { text } = await mount({ ...holds[1][0], calendar: EVENT });
+        expect(text(".event-rule")).toContain(t("panel.house.event_starts"));
+      });
       it("says nothing of it before the Vacation begins", async () => {
         const [house] = holds[0];
         const { text } = await mount({ ...house, vacationEnd: "either", planned: RANGE });
         expect(text(".range-rule")).toBe(t("panel.house.range_either"));
+      });
+    });
+
+    describe("With a Vacation set by hand as the mode", () => {
+      const forced = { mode: "vacation", reason: "forced", forced: true } as const;
+      const stays = t("panel.house.stays_forced");
+      it("says of one that has begun that the house stays in Vacation, not that it is on hold", async () => {
+        const event = await mount({ ...forced, calendar: STARTED });
+        expect(event.text(".event-rule")).toBe(
+          `${t("panel.house.event_started")} ${t("panel.house.event_ends")} ${stays}`,
+        );
+        const range = await mount({ ...forced, vacationEnd: "either", planned: RUNNING });
+        expect(range.text(".range-rule")).toBe(`${t("panel.house.range_either")} ${stays}`);
+      });
+      it("says it of one past its end too", async () => {
+        const vacationEnd = "arrival";
+        const calendar = { ...STARTED, until: NOW - HOUR };
+        const event = await mount({ ...forced, vacationEnd, calendar });
+        expect(event.text(".event-rule")).toBe(`${t("panel.house.event_over")} ${stays}`);
+        const range = await mount({ ...forced, vacationEnd, planned: OVER });
+        expect(range.text(".range-rule")).toBe(`${t("panel.house.range_over")} ${stays}`);
       });
     });
 
@@ -679,20 +743,34 @@ describe("hm-house-mode", () => {
         expect(done).not.toHaveBeenCalled();
         expect(written).toEqual([]);
       });
-      it("is not written over by a range planned elsewhere, while the other field is", async () => {
-        const { arrive, fields, halfTyped } = await mount();
-        const written = halfTyped("from");
-        await arrive({ planned: RANGE });
-        expect(written).toEqual([]);
-        expect(fields()[1]).toBe(RANGE_FIELDS[1]);
+      it("is not written over by a range planned elsewhere, and neither is the other field", async () => {
+        const none = await mount();
+        const from = none.halfTyped("from");
+        await none.arrive({ planned: RANGE });
+        expect(from).toEqual([]);
+        expect(none.fields()[1]).toBe("");
+        const planned = await mount({ planned: RANGE });
+        const until = planned.halfTyped("until");
+        await planned.arrive({ planned: RUNNING });
+        await planned.arrive();
+        expect(until).toEqual([]);
+        expect(planned.fields()[0]).toBe(RANGE_FIELDS[0]);
       });
-      it("cannot be sent as the range planned elsewhere", async () => {
+      it("is no draft any more once the field is emptied: a range planned elsewhere is shown", async () => {
+        const { arrive, element, fields, halfTyped } = await mount();
+        halfTyped("from");
+        await arrive();
+        (find(element, "input.vacation-from") as HTMLInputElement).value = "";
+        await arrive({ planned: RANGE });
+        expect(fields()).toEqual(RANGE_FIELDS);
+      });
+      it("cannot be sent, and says that the date is not complete", async () => {
         const { arrive, halfTyped, press, sent, text } = await mount();
         halfTyped("from");
         await arrive({ planned: RANGE });
         await press("button.vacation-set");
         expect(sent).toEqual([]);
-        expect(text(".vacation-error")).toBe(t("error.vacation_range_invalid"));
+        expect(text(".vacation-error")).toBe(t("panel.house.range_incomplete"));
       });
     });
 

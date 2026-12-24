@@ -708,17 +708,35 @@ describe("room-line", () => {
         expect(note(heating({ rule: "timer" }), untilRequest(CHANGE))).toBeUndefined();
         expect(note(manual, untilCancel)).toBeUndefined();
       });
-      it("says that it waits where it does, for a mode under an open window", () => {
-        const room = heating(
-          {},
-          {
-            house: houseHoldView({ state: "ignored", holdsValves: false, since: MADE - 1 }),
-            window: underWindow.window,
-            windowSettings: windowSettingsView({ manualChange: "resume_heating" }),
-          },
-        );
+    });
+    describe("With a mode it waits for under an open window", () => {
+      const room = heating(
+        {},
+        {
+          house: houseHoldView({ state: "ignored", holdsValves: false, since: MADE - 1 }),
+          window: underWindow.window,
+          windowSettings: windowSettingsView({ manualChange: "resume_heating" }),
+        },
+      );
+      it("says that the same change waits, not that Save replaces it", () => {
         expect(note(room, nextChange)).toContain("A temperature you save waits until Away ends");
+      });
+      it("says of another temperature that Save replaces it", () => {
         expect(note(room, { ...nextChange, target: 21 })).toContain(REPLACES);
+      });
+    });
+    describe("With the next change less than 10 minutes away", () => {
+      // The core then ends a new one at the change after it; the state can be from before that.
+      const minutes = (n: number): RoomView => {
+        const at = NOW + n * 60 * 1000;
+        return heating({ endsAt: at }, { nextChangeAt: at, nextChangeEndAt: at });
+      };
+      it("says that Save replaces it: the end moves on", () => {
+        expect(note(minutes(9), nextChange)).toContain(REPLACES);
+        expect(note(minutes(10), nextChange)).toContain(REPLACES);
+      });
+      it("does not say so up to then", () => {
+        expect(note(minutes(11), nextChange)).toBeUndefined();
       });
     });
     describe("With a limit of the room between two steps", () => {

@@ -897,7 +897,8 @@ const PROBLEM_REASON_PREFIX: Readonly<Record<string, string>> = {
 
 /** A problem as one sentence, its codes and room id put in words. */
 export function problemText(problem: ProblemView, state: StateView, t: Translate): string {
-  const key = `problem.${problem.kind}`;
+  const nearZone = problem.kind === "zone_missing" && problem.data.zone === "near_home";
+  const key = nearZone ? "problem.zone_missing.near_home" : `problem.${problem.kind}`;
   const params: Record<string, string> = { name: problem.name };
   if (problem.kind === "link_down") params.name = codeText(t, "link", problem.subject.id);
   for (const [name, value] of Object.entries(problem.data)) {
