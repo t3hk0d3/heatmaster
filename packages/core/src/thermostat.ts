@@ -1351,8 +1351,12 @@ function calendarFromRaw(value: unknown): CalendarMemo {
   };
 }
 
-/** A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at`, `paused` and `calendar`. */
-function houseFromRaw(value: unknown): HouseState {
+/**
+ * A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at`, `paused` and `calendar`. A
+ * `calendar` that does not read is left out whole and listed in `dropped`: Home Assistant gives its
+ * events again, and without it no Vacation runs by an event.
+ */
+function houseFromRaw(value: unknown): Readonly<{ house: HouseState; dropped: string[] }> {
   const obj = objectOf(
     value,
     ["mode", "since", "reason"],
@@ -1369,7 +1373,8 @@ function houseFromRaw(value: unknown): HouseState {
       "calendar",
     ],
   );
-  return {
+  const calendar = readOrUndefined(() => maybe(obj.calendar, calendarFromRaw));
+  const house: HouseState = {
     mode: oneOf(obj.mode, HOUSE_MODES),
     since: instant(obj.since),
     reason: oneOf(obj.reason, HOUSE_REASONS),
@@ -1382,8 +1387,10 @@ function houseFromRaw(value: unknown): HouseState {
     arrivedAt: maybe(obj.arrived_at, instant),
     returnedAt: maybe(obj.returned_at, instant),
     paused: maybe(obj.paused, pausedFromRaw),
-    calendar: maybe(obj.calendar, calendarFromRaw),
+    calendar,
   };
+  const bad = obj.calendar !== undefined && calendar === undefined;
+  return { house, dropped: bad ? ["house.calendar"] : [] };
 }
 
 function heatOutputFromRaw(value: unknown): HeatOutputState {
@@ -1451,7 +1458,10 @@ const STATE_KEYS = [
   "notices",
 ];
 
-/** The state `readThermostatState` read, and the paths of what it dropped (`notices.<id>`). */
+/**
+ * The state `readThermostatState` read, and the paths of what it dropped: `house.calendar`, `notices`
+ * and `notices.<id>`.
+ */
 export type ThermostatStateRead = Readonly<{ state: ThermostatState; dropped: readonly string[] }>;
 
 /**
@@ -1464,12 +1474,14 @@ export type ThermostatStateRead = Readonly<{ state: ThermostatState; dropped: re
  * `notices` is read entry by entry: an entry that does not read (a missing `severity` or `since`,
  * an unknown severity, an unknown key, or an instant `since`, `shown_at`, `pushed_at` or
  * `tried_at` that is not finite or is negative) is dropped and listed as `notices.<problem id>`;
- * a `notices` that is not an object is dropped whole, listed as `notices`. `dropped` is empty when
- * nothing was.
+ * a `notices` that is not an object is dropped whole, listed as `notices`. A `calendar` of the house
+ * that does not read (a missing `ref` or `match`, an event that does not end after it starts, an
+ * unknown key, an instant that is not finite or is negative) is dropped whole, listed as
+ * `house.calendar`. `dropped` is empty when nothing was.
  *
  * Undefined for anything else not well formed: a heat output missing `on`, `since` or `pulse`, an
- * unknown season, gate state, house mode, reason or force rule, a planned vacation or an event of
- * the calendar that does not end after it starts, an unknown key, or an instant of an opening, the
+ * unknown season, gate state, house mode, reason or force rule, a planned vacation that does
+ * not end after it starts, an unknown key, or an instant of an opening, the
  * season, a hold, the house or a heat output that is not finite or is negative.
  */
 export function readThermostatState(raw: unknown): ThermostatStateRead | undefined {
@@ -1481,20 +1493,23 @@ export function readThermostatState(raw: unknown): ThermostatStateRead | undefin
     const season =
       doc.season === undefined ? EMPTY_THERMOSTAT_STATE.season : seasonFromRaw(doc.season);
     const holds = mapFromRaw(doc.holds, holdFromRaw);
-    const house = doc.house === undefined ? INITIAL_HOUSE_STATE : houseFromRaw(doc.house);
+    const { house, dropped: ofHouse } =
+      doc.house === undefined
+        ? { house: INITIAL_HOUSE_STATE, dropped: [] }
+        : houseFromRaw(doc.house);
     const houseHolds = mapFromRaw(doc.house_holds, holdFromRaw);
     const heatOutputs = mapFromRaw(doc.heat_outputs, heatOutputFromRaw);
-    const { notices, dropped } = noticesFromRaw(doc.notices);
+    const { notices, dropped: ofNotices } = noticesFromRaw(doc.notices);
     return {
       state: { rooms, valves, windows, season, holds, house, houseHolds, heatOutputs, notices },
-      dropped,
+      dropped: [...ofHouse, ...ofNotices],
     };
   });
 }
 
 /**
- * The state `readThermostatState` reads, without what it dropped: a malformed notice entry is left
- * out, any other malformed section gives undefined.
+ * The state `readThermostatState` reads, without what it dropped: a malformed notice entry or
+ * calendar part is left out, anything else malformed gives undefined.
  */
 export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefined {
   return readThermostatState(raw)?.state;

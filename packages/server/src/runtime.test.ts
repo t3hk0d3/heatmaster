@@ -2148,6 +2148,38 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a state.json holding a malformed calendar part", () => {
+      const TITLE = "Vacation Rome";
+      const event = { title: TITLE, from: T - HOUR, until: T - 2 * HOUR };
+      const calendar = { ref: "ha:calendar.family", match: "Vacation", event };
+      const damaged = async (): Promise<Rig> => {
+        const raw = thermostatStateToRaw(EMPTY_THERMOSTAT_STATE) as { house: object };
+        const stateFile = JSON.stringify({ ...raw, house: { ...raw.house, calendar } });
+        return boot({ seed: { ...managedSeed([A]), stateFile } });
+      };
+
+      it('logs "state.json calendar dropped" at warn once, without the title', async () => {
+        const rig = await damaged();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.logged.filter((line) => line.message.startsWith("state.json"))).toEqual([
+          {
+            level: "warn",
+            message: "state.json calendar dropped",
+            data: { paths: ["house.calendar"] },
+          },
+        ]);
+        expect(JSON.stringify(rig.logged)).not.toContain(TITLE);
+      });
+
+      it("raises no state_unreadable, and a mode is saved without the calendar part", async () => {
+        const rig = await damaged();
+        expect(problemKinds(rig.rt.snapshot())).not.toContain("state_unreadable");
+        await rig.rt.houseModeCommand("away");
+        expect(savedHouse(rig).mode).toBe("away");
+        expect(savedHouse(rig)).not.toHaveProperty("calendar");
+      });
+    });
+
     describe("With a state.json holding a malformed notice entry", () => {
       const GOOD_ID = "valve_silent:valve:gone";
       const BAD_ID = "sensor_stale:sensor:ha:sensor.gone";

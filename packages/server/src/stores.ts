@@ -81,14 +81,15 @@ export type PacingStore = Readonly<{
 /**
  * The room states and valve expectations of `state.json` (plan 3a, R10). `load` never rejects: no
  * file is an empty state, a file that cannot be read is `unreadable`, and the store then refuses
- * to `save` until `reset` has set the file aside and saved an empty state. A notice entry that
- * does not read is left out of the state, which the next `save` then writes without it.
+ * to `save` until `reset` has set the file aside and saved an empty state. A notice entry or a
+ * calendar part of the house that does not read is left out of the state, which the next `save` then
+ * writes without it.
  */
 export type ThermostatStore = Readonly<{
   /**
    * `reason` says why a file is unreadable (its JSON or its content), for the log. `dropped` lists
-   * the paths of the notice entries left out (`notices`, `notices.<problem id>`); it is empty when
-   * none was or the file is unreadable.
+   * the paths of what was left out (`house.calendar`, `notices`, `notices.<problem id>`); it is empty
+   * when nothing was or the file is unreadable.
    */
   load(): Promise<
     Readonly<{

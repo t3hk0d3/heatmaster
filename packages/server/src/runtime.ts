@@ -2698,10 +2698,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           reason: state.reason,
         });
       }
-      if (state.dropped.length > 0) {
-        // The next state save writes the file without them.
-        log.warn("state.json notices dropped", { paths: state.dropped });
-      }
+      // The next state save writes the file without what was dropped.
+      const ofHouse = state.dropped.filter((path) => path === "house.calendar");
+      const ofNotices = state.dropped.filter((path) => path !== "house.calendar");
+      if (ofHouse.length > 0) log.warn("state.json calendar dropped", { paths: ofHouse });
+      if (ofNotices.length > 0) log.warn("state.json notices dropped", { paths: ofNotices });
       started = true;
       stopping = false;
       // The first tick below sees every event that arrives before it begins: none needs a debounce.

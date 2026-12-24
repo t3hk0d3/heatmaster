@@ -2652,7 +2652,7 @@ describe("thermostat", () => {
       });
     });
     describe("With an instant of -1, an event that does not end after it starts, or no ref", () => {
-      it("is unreadable", () => {
+      it("drops the calendar alone, listed as house.calendar, and keeps the rest", () => {
         const base = { ref: "ha:calendar.family", match: "Vacation" };
         const over = { ...event, until: event.from };
         for (const broken of [
@@ -2667,13 +2667,28 @@ describe("thermostat", () => {
           { ...base, dismissed: event },
           { match: "Vacation" },
           { ref: "ha:calendar.family" },
+          { ...base, place: "Rome" },
+          [base],
+          null,
         ]) {
-          const house = { ...RAW_HOUSE, calendar: broken };
-          expect(
-            thermostatStateFromRaw({ ...RAW_EMPTY, house }),
-            JSON.stringify(broken),
-          ).toBeUndefined();
+          const planned = { from: NOW_MS, until: NOW_MS + MINUTE_MS };
+          const house = { ...RAW_HOUSE, planned, calendar: broken };
+          expect(readThermostatState({ ...RAW_EMPTY, house }), JSON.stringify(broken)).toEqual({
+            state: { ...EMPTY_THERMOSTAT_STATE, house: makeHouseState({ planned }) },
+            dropped: ["house.calendar"],
+          });
         }
+      });
+      it("is listed beside a notice that does not read", () => {
+        const house = { ...RAW_HOUSE, calendar: {} };
+        const raw = { ...RAW_EMPTY, house, notices: { bad: {} } };
+        expect(readThermostatState(raw)?.dropped).toEqual(["house.calendar", "notices.bad"]);
+      });
+      it("leaves the state unreadable for any other bad part of the house", () => {
+        const calendar = { ref: "ha:calendar.family", match: "Vacation" };
+        const paused = { at: -1, mode: "away", reason: "presence" };
+        const house = { ...RAW_HOUSE, calendar, paused };
+        expect(readThermostatState({ ...RAW_EMPTY, house })).toBeUndefined();
       });
       it("is not written, and the error does not hold the title", () => {
         const over = { ...event, until: event.from };

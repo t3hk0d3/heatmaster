@@ -187,10 +187,12 @@ function commanded(
   return effect.state.house;
 }
 
-/** The house as `state.json` gives it back. */
-function restarted(house: HouseState): HouseState {
+/** The house as `state.json` gives it back, with `calendar` in place of its calendar part if given. */
+function restarted(house: HouseState, calendar?: unknown): HouseState {
   const raw = thermostatStateToRaw({ ...EMPTY_THERMOSTAT_STATE, house });
-  const read = thermostatStateFromRaw(JSON.parse(JSON.stringify(raw)));
+  const file = JSON.parse(JSON.stringify(raw)) as { house: object };
+  if (calendar !== undefined) file.house = { ...file.house, calendar };
+  const read = thermostatStateFromRaw(file);
   if (read === undefined) throw new Error("the state is unreadable");
   return read.house;
 }
@@ -325,11 +327,12 @@ function household(options: HouseholdOptions = {}) {
     },
     /**
      * Passes to a time, where Heatmaster is started again, with `haToo` Home Assistant as well; the
-     * link is up a minute later, and nothing is read of the calendar yet.
+     * link is up a minute later, and nothing is read of the calendar yet. `calendar`: what
+     * `state.json` holds then in place of its calendar part.
      */
-    restart(text: string, haToo = false): HouseState {
+    restart(text: string, haToo = false, calendar?: unknown): HouseState {
       pass(text, false);
-      state = restarted(state);
+      state = restarted(state, calendar);
       reading = undefined;
       link.change({ link: "starting", haToo }, now.epochMilliseconds);
       tick();
@@ -3221,21 +3224,120 @@ describe("house-mode", () => {
           expect(house.modes).toEqual([BEGUN, "26T09:00 home forced"]);
         });
       });
-      it("ignored by a person, or replaced by a range by hand, it ends, and the other one waits for an Away delay", () => {
-        const ignored = inLong();
-        ignored.ignore("26T10:00");
-        ignored.at("26T12:00");
-        const replaced = inLong();
-        replaced.plan("26T10:00", "29T00:00", "29T12:00");
-        replaced.at("26T12:00");
-        for (const house of [ignored, replaced]) {
+      it("ignored by a person it ends, and the other one waits for an Away delay", () => {
+        const house = inLong();
+        house.ignore("26T10:00");
+        house.at("26T12:00");
+        expect(house.modes).toEqual([BEGUN, "26T10:00 home presence", "26T10:30 vacation planned"]);
+        expect(house.state().calendar).toMatchObject({ event: MIDDLE, dismissed: [LONG] });
+      });
+    });
+
+    describe("With a range by hand that overlaps the event that runs, and not another that has begun", () => {
+      const LONG = december("24T00:00", "30T00:00", "Vacation Yulia");
+      const SHORT = december("25T00:00", "28T00:00", "Vacation Igor");
+      const BEGUN = "24T08:30 vacation planned";
+      const inLong = (options: HouseholdOptions = {}) => {
+        const house = withEvents([LONG, SHORT], options);
+        house.at("24T08:00", { igor: "not_home" });
+        return house;
+      };
+      it("goes on by that one without a break, on the valves too", () => {
+        eachEnd((end) => {
+          const house = inLong({ vacation: { end } });
+          const state = house.plan("26T10:00", "29T00:00", "29T12:00");
+          expect(state.calendar).toEqual(
+            makeCalendarMemo({
+              event: SHORT,
+              startedAt: ms("2026-12-24T08:30"),
+              dismissed: [LONG],
+            }),
+          );
+          for (const at of ["26T10:00", "26T10:01", "26T10:30"]) {
+            house.at(at);
+            expect(weekNow(house).sat).toEqual(points("00:00/7"));
+          }
+          house.at("28T00:00");
+          expect(house.modes).toEqual(
+            end === "arrival" ? [BEGUN] : [BEGUN, "28T00:00 home presence"],
+          );
+        });
+      });
+      it("also without trackers, and without an Away delay", () => {
+        eachEnd((end) => {
+          for (const options of [{ presence: { trackers: [] } }, { away: { delayMs: 0 } }]) {
+            const house = inLong({ ...options, vacation: { end } });
+            house.at("26T09:59");
+            const before = [...house.modes];
+            house.plan("26T10:00", "29T00:00", "29T12:00");
+            house.at("27T23:59");
+            expect(house.modes).toEqual(before);
+            expect(house.state().mode).toBe("vacation");
+          }
+        });
+      });
+      it("Home forced meanwhile stays, and once cleared the Vacation goes on by that one", () => {
+        eachEnd((end) => {
+          for (const until of ["change", "cleared"] as const) {
+            const house = inLong({ vacation: { end } });
+            house.choose("26T09:00", "home", until);
+            house.plan("26T10:00", "29T00:00", "29T12:00");
+            house.at("27T09:59");
+            expect(house.modes).toEqual([BEGUN, "26T09:00 home forced"]);
+            house.choose("27T10:00", "auto");
+            expect(house.modes.at(-1)).toBe("27T10:00 vacation planned");
+            expect(house.state().calendar?.event).toEqual(SHORT);
+          }
+        });
+      });
+      it("ends when a person ignored that one, or the range overlaps it too", () => {
+        eachEnd((end) => {
+          const ignored = withEvents([SHORT], { vacation: { end } });
+          ignored.at("25T08:00", { igor: "not_home" });
+          ignored.ignore("25T10:00");
+          ignored.calendar("25T12:00", [LONG, SHORT]);
+          ignored.plan("26T10:00", "29T00:00", "29T12:00");
+          const both = inLong({ vacation: { end } });
+          both.plan("26T10:00", "27T00:00", "29T12:00");
+          for (const house of [ignored, both]) {
+            house.at("26T12:00");
+            expect(house.state().calendar?.event).toBeUndefined();
+            expect(house.modes.slice(-2)).toEqual([
+              "26T10:00 home presence",
+              "26T10:30 away presence",
+            ]);
+          }
+        });
+      });
+    });
+
+    describe("With the calendar part of `state.json` damaged at a restart while the event runs", () => {
+      const DAMAGED = { ref: BUILDER_CALENDAR, match: "Vacation", event: EVENT, started_at: -1 };
+      it("no Vacation until the calendar is read, then it goes on", () => {
+        eachEnd((end) => {
+          const house = onVacation({ vacation: { end } });
+          house.restart("25T12:00", false, DAMAGED);
+          expect(house.at("25T12:04").calendar?.event).toBeUndefined();
+          expect(weekNow(house)).toEqual(NORMAL_WEEK);
+          house.calendar("25T12:05", [EVENT]);
+          house.at("25T14:00");
           expect(house.modes).toEqual([
-            BEGUN,
-            "26T10:00 home presence",
-            "26T10:30 vacation planned",
+            STARTED,
+            "25T12:00 away presence",
+            "25T12:05 vacation planned",
           ]);
-          expect(house.state().calendar).toMatchObject({ event: MIDDLE, dismissed: [LONG] });
-        }
+        });
+      });
+      it("without trackers the same", () => {
+        const house = withEvents([EVENT], { presence: { trackers: [] } });
+        house.at("25T11:59");
+        house.restart("25T12:00", false, DAMAGED);
+        house.calendar("25T12:05", [EVENT]);
+        expect(house.modes.slice(-3)).toEqual([
+          "25T00:00 vacation planned",
+          "25T12:00 home untracked",
+          "25T12:05 vacation planned",
+        ]);
       });
     });
 

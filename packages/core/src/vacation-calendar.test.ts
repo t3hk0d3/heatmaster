@@ -378,6 +378,27 @@ describe("vacation-calendar", () => {
       });
     });
 
+    describe("With a range by hand that overlaps the event while its Vacation runs", () => {
+      const planned = { from: NOW_MS + 4 * DAY_MS, until: NOW_MS + 9 * DAY_MS };
+      const memo = taken(event(-2, 5), RAN);
+      it("takes another that has begun in the same step, of several the one that ends last", () => {
+        const others = [event(-1, 2, "Vacation Igor"), event(-1, 3, "Vacation Yulia")];
+        expect(step(memo, read([event(-2, 5), ...others]), { planned })).toEqual(
+          taken(event(-1, 3, "Vacation Yulia"), { ...RAN, dismissed: [event(-2, 5)] }),
+        );
+      });
+      it("takes none that has not begun, had begun before the last arrival, or is dismissed", () => {
+        const igor = event(-1, 3, "Vacation Igor");
+        const none = (options: Partial<CalendarMemo>, other: CalendarEvent): void => {
+          const next = step({ ...memo, ...options }, read([event(-2, 5), other]), { planned });
+          expect(next?.event).toBeUndefined();
+        };
+        none({}, event(1, 3, "Vacation Igor"));
+        none({ arrivedAt: NOW_MS - HOUR_MS / 2 }, event(-3, 3, "Vacation Igor"));
+        none({ dismissed: [igor] }, igor);
+      });
+    });
+
     describe("With a range by hand that overlaps an event more than 14 days ahead", () => {
       it("dismisses it as soon as a reading shows it, so it is not taken once the range is over", () => {
         // From 25 December to 20 January, and the family back on the 27th.

@@ -213,8 +213,8 @@ function nextStep(
  * - Until its Vacation begins, the event taken gives way to one that starts earlier. While it runs,
  *   only its own changes count, and past its end no reading does (H15). At its end the `next` one
  *   takes its place, if another has begun by then, and the Vacation goes on (H12). When readings that
- *   lack it drop it before, one of theirs that has begun does so, the one that ends last (H15); not
- *   when a person or a range by hand dismissed it.
+ *   lack it drop it before (H15), or a range by hand replaces it (H13), one of theirs that has begun
+ *   does so in the same step, the one that ends last; not when a person ignored it.
  * - A reading that lacks the event is forgotten once the calendar shows no value (H15).
  *
  * `startedAt` is left as it is, also without the event it belongs to: the house step ends that
@@ -285,7 +285,9 @@ export function calendarStep(
   if (event !== undefined && readAt !== undefined && !(runs && event.until <= nowMs)) {
     const changed = runs ? open : candidates;
     ({ event, missedAt } = readStep(event, missedAt, matching, changed, readAt, nowMs));
-    if (runs && event === undefined) event = lastOf(candidates.filter(({ from }) => from <= nowMs));
+  }
+  if (runs && taken !== undefined && event === undefined) {
+    event = lastOf(candidates.filter(({ from }) => from <= nowMs));
   }
   if (runs && event !== undefined && event.until <= nowMs) {
     const follower = after(event);
