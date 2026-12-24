@@ -69,7 +69,7 @@ import type {
   ThermostatState,
   ValveExpectation,
 } from "../thermostat.ts";
-import { calendarStep, vacationUntil } from "../vacation-calendar.ts";
+import { calendarRead, calendarStep, vacationUntil } from "../vacation-calendar.ts";
 import { vacationWeek } from "../vacation.ts";
 import {
   pruneOpenings,
@@ -313,6 +313,7 @@ export function stepHouseMode(
               startedAt: taken.startedAt,
               until: vacationUntil(taken.event, taken),
             },
+      calendarRead: calendarRead(settings.vacation, world.calendar),
     },
     notice,
   };

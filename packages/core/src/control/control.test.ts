@@ -7131,6 +7131,11 @@ describe("control", () => {
       it("the status has none", () => {
         expect(tick(calendarWorld({})).house).toMatchObject({ calendar: undefined });
       });
+      it("the status says whether it was read", () => {
+        expect(tick(calendarWorld({})).house?.calendarRead).toBe("read");
+        expect(tick(calendarWorld({ readAt: undefined })).house?.calendarRead).toBe("unread");
+        expect(tick(houseWorld()).house?.calendarRead).toBeUndefined();
+      });
     });
   });
 

@@ -49,6 +49,7 @@ import type {
   WindowNote,
 } from "./status.ts";
 import type { RoomChoice } from "./thermostat.ts";
+import type { CalendarRead } from "./vacation-calendar.ts";
 
 /** `message` is English, for logs and `curl`. The web page shows its own text for the `code`. */
 export type ApiError = Readonly<{
@@ -159,6 +160,8 @@ export type HouseHoldView = Readonly<{
  * `calendar`: the event of the calendar that plans a Vacation, beside `planned`; `startedAt` is when
  * its Vacation began, left out while it waits for an empty house. `until` is the end of the last event
  * known that goes on from it, as they are one Vacation. The title goes nowhere else (H16).
+ * `calendarRead`: whether the calendar set was read, left out when none is set. The event may be from
+ * an earlier reading than the last, which counts on while the calendar is `unread` or `unavailable`.
  */
 export type HouseView = Readonly<{
   mode: HouseMode;
@@ -177,6 +180,7 @@ export type HouseView = Readonly<{
   pausedUntil?: number;
   vacationEnd: VacationEnd;
   calendar?: Readonly<{ title: string; from: number; until: number; startedAt?: number }>;
+  calendarRead?: CalendarRead;
 }>;
 
 /** A room's merged season-off settings as JSON. */

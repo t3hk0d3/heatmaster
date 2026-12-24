@@ -1321,6 +1321,15 @@ describe("discovery", () => {
         const all = JSON.stringify([...stateMessages(state), ...configMessages(state, OPTIONS)]);
         expect(all).not.toMatch(/Rome|Yulia/);
       });
+      it("whether the calendar was read is in no message", () => {
+        const messagesOf = (over: Partial<HouseView>) => {
+          const state = view({ houseMode: { ...AWAY, ...over }, rooms: [room("a")] });
+          return [...stateMessages(state), ...configMessages(state, OPTIONS)];
+        };
+        for (const calendarRead of ["read", "unread", "unavailable"] as const) {
+          expect(messagesOf({ calendarRead })).toEqual(messagesOf({}));
+        }
+      });
     });
     describe("With the initial house (home since 0, untracked)", () => {
       it("publishes since null, not 1970", () => {

@@ -147,6 +147,7 @@ function houseView(status: HouseStatus): HouseView {
             until: calendar.until,
             startedAt: calendar.startedAt,
           }),
+    calendarRead: status.calendarRead,
   });
 }
 

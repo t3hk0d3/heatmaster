@@ -5084,7 +5084,7 @@ describe("runtime", () => {
           ha: createStubHaLink(),
         });
         const { houseMode } = rig.rt.diagnostics();
-        expect(houseMode).toMatchObject({ calendar: "<redacted>" });
+        expect(houseMode).toMatchObject({ calendar: "<redacted>", calendarRead: "unread" });
         expect(JSON.stringify(houseMode)).not.toContain(event.title);
       });
     });
@@ -7405,6 +7405,31 @@ describe("runtime", () => {
           event: SKI,
           startedAt: undefined,
           until: SKI.until,
+        });
+      });
+    });
+
+    describe("With a calendar saved, read, and unavailable after that", () => {
+      it("says so in the house mode, with the event taken kept", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: houseSeed(), ha });
+        const read = (): unknown => rig.rt.snapshot().houseMode?.calendarRead;
+        const show = async (reading: CalendarReading): Promise<void> => {
+          ha.setCalendar(reading);
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+        };
+        expect(read()).toBeUndefined();
+        ha.setCalendar(calendarOf([], undefined));
+        await rig.rt.apply(seed.config, APPLY);
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        expect(read()).toBe("unread");
+        await show(calendarOf([SKI], T));
+        expect(read()).toBe("read");
+        await show(calendarOf([SKI], undefined, "unavailable"));
+        expect(rig.rt.snapshot().houseMode).toMatchObject({
+          calendarRead: "unavailable",
+          calendar: { event: SKI },
         });
       });
     });

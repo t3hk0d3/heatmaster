@@ -253,6 +253,7 @@ const PLANNED_VACATION: HouseStatus = {
   pausedUntil: undefined,
   vacationEnd: "date",
   calendar: undefined,
+  calendarRead: undefined,
 };
 
 function viewOf(over: Partial<Snapshot>) {
@@ -1731,6 +1732,22 @@ describe("views", () => {
         const began = houseOf({ calendar: { ...waiting, startedAt }, vacationEnd: "arrival" });
         expect(began?.calendar).toStrictEqual({ ...event, startedAt });
         expect(began?.vacationEnd).toBe("arrival");
+      });
+    });
+
+    describe("With a calendar set", () => {
+      it("says whether it was read, beside the event taken", () => {
+        const calendar = { event, startedAt: undefined, until: event.until };
+        for (const calendarRead of ["read", "unread", "unavailable"] as const) {
+          expect(houseOf({ calendarRead })).toMatchObject({ calendarRead });
+          expect(houseOf({ calendarRead, calendar })?.calendar).toStrictEqual(event);
+        }
+      });
+    });
+
+    describe("With no calendar set", () => {
+      it("leaves out whether one was read", () => {
+        expect(Object.hasOwn(houseOf({}) ?? {}, "calendarRead")).toBe(false);
       });
     });
 

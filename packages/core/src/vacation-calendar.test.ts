@@ -4,7 +4,7 @@ import type { PlannedVacation } from "./house-mode.ts";
 import { DEFAULT_HOUSE_MODES } from "./model.ts";
 import type { VacationSettings } from "./model.ts";
 import { problemVacationCalendarMissing } from "./status.ts";
-import { calendarProblems, calendarStep } from "./vacation-calendar.ts";
+import { calendarProblems, calendarRead, calendarStep } from "./vacation-calendar.ts";
 import type { CalendarEvent, CalendarMemo, CalendarReading } from "./vacation-calendar.ts";
 
 const MINUTE_MS = 60 * 1000;
@@ -465,6 +465,39 @@ describe("vacation-calendar", () => {
         const planned = { from: NOW_MS + 5 * DAY_MS, until: NOW_MS + 9 * DAY_MS };
         const memo = taken(event(-1, 5), RAN);
         expect(step(memo, read([event(-1, 5)]), { planned })).toBe(memo);
+      });
+    });
+  });
+
+  describe("calendarRead", () => {
+    const of = (reading: CalendarReading | undefined, settings = SETTINGS) =>
+      calendarRead(settings, reading);
+    describe("With no calendar set", () => {
+      it("is undefined", () => {
+        expect(of(read([]), { ...SETTINGS, calendar: undefined })).toBeUndefined();
+      });
+    });
+    describe("With the calendar set read, with events or none", () => {
+      it("is `read`", () => {
+        expect([of(read([])), of(read([event(1, 2)]))]).toEqual(["read", "read"]);
+      });
+    });
+    describe("With it not read yet, one of another calendar, or the link down", () => {
+      it("is `unread`", () => {
+        expect([
+          of(undefined),
+          of(makeCalendarReading({ readAt: undefined })),
+          of({ ...read([]), ref: "ha:calendar.work" }),
+          of(makeCalendarReading({ state: "unknown", readAt: undefined })),
+        ]).toEqual(["unread", "unread", "unread", "unread"]);
+      });
+    });
+    describe("With one that shows no value, or that Home Assistant does not have", () => {
+      it("is `unavailable`, also with events of an earlier reading", () => {
+        for (const state of ["unavailable", "missing"] as const) {
+          const reading = makeCalendarReading({ state, readAt: undefined, events: [event(1, 2)] });
+          expect(of(reading)).toBe("unavailable");
+        }
       });
     });
   });

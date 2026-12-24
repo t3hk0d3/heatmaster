@@ -27,7 +27,7 @@ import type { Group, LockState, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
 import { overrideEndsAt } from "./thermostat-rules.ts";
 import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
-import type { CalendarEvent } from "./vacation-calendar.ts";
+import type { CalendarEvent, CalendarRead } from "./vacation-calendar.ts";
 
 /**
  * `area` is a Home Assistant area by its id; `label` is a Home Assistant label by its id;
@@ -257,7 +257,8 @@ export type SeasonStatus = Readonly<{
  * the Vacation it pauses is over before. `vacationEnd`: the setting `vacation.end` of this tick.
  * `calendar`: the event taken from the calendar, beside the range by hand (H13), since when its
  * Vacation runs (H11), and until when it lasts by the calendar: to the end of the event that takes
- * over from it, if any (H12). Each is undefined when none.
+ * over from it, if any (H12). `calendarRead`: whether the calendar set was read (H15), so that no
+ * event in it can be told from nobody having looked. Each is undefined when none.
  */
 export type HouseStatus = Readonly<{
   mode: HouseMode;
@@ -272,6 +273,7 @@ export type HouseStatus = Readonly<{
   vacationEnd: VacationEnd;
   calendar:
     Readonly<{ event: CalendarEvent; startedAt: number | undefined; until: number }> | undefined;
+  calendarRead: CalendarRead | undefined;
 }>;
 
 /** The subject id of system problems, except `transport_unusable` and `link_down`. */

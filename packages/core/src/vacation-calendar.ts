@@ -29,6 +29,12 @@ export type CalendarReading = Readonly<{
 }>;
 
 /**
+ * Whether the calendar set was read (H15): `unread` also after it came back, until its next reading,
+ * and while the link is down; `unavailable` while it shows no value or Home Assistant lacks it.
+ */
+export type CalendarRead = "read" | "unread" | "unavailable";
+
+/**
  * What is saved of the calendar `ref` (in `HouseState.calendar`). `event`: the one taken, whose
  * title contains `match`. `startedAt`: when its Vacation began (H11). `missedAt`: the first reading
  * that lacks it (H15). `next`: the event that takes its place at its end, as both are one Vacation
@@ -303,6 +309,17 @@ export function calendarStep(
     dismissed,
   };
   return memo !== undefined && sameMemo(memo, stepped) ? memo : stepped;
+}
+
+/** Whether the calendar set was read, by what the link has of it; undefined with none set. */
+export function calendarRead(
+  settings: VacationSettings,
+  reading: CalendarReading | undefined,
+): CalendarRead | undefined {
+  if (settings.calendar === undefined) return undefined;
+  if (reading?.ref !== settings.calendar) return "unread";
+  if (reading.state === "unavailable" || reading.state === "missing") return "unavailable";
+  return reading.state === "available" && reading.readAt !== undefined ? "read" : "unread";
 }
 
 /**

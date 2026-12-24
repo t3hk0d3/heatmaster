@@ -185,6 +185,7 @@ export {
 export type {
   CalendarEvent,
   CalendarMemo,
+  CalendarRead,
   CalendarReading,
   EventKey,
 } from "./vacation-calendar.ts";
