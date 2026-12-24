@@ -36,23 +36,25 @@ export type PresenceReason =
   "untracked" | "keep_home" | "trackers" | "held" | "link_lost" | "no_report";
 
 /**
- * A tracker that does not report (`unavailable` or `unknown`): since when that counts, and whether
- * its last reported value was home (undefined: it never reported). `since` is the first step with
- * the link up that saw it so, and `SINCE_LINK_BACK` from a lost link until the link is back.
+ * What is saved of a tracker while `unreporting` is not `ignore` (H3). `home`: whether its last
+ * reported value was home; undefined while it never reported. `silentSince`: the first step with
+ * the link up that saw it `unavailable` or `unknown`; undefined while it reports, and
+ * `SINCE_LINK_BACK` from a lost link that a silence of less than `PRESENCE_HOLD_MS` began before,
+ * until the link is back.
  */
-export type SilentTracker = Readonly<{ since: number; home: boolean | undefined }>;
+export type TrackerMemo = Readonly<{ home: boolean | undefined; silentSince: number | undefined }>;
 
 /**
  * Saved between steps (in `HouseState.presence`). `far`: the trackers whose last reported place was
- * neither home nor near home, in config order; empty without near zones. `silent`: the trackers
- * that do not report, by ref; empty while `unreporting` is `ignore`.
+ * neither home nor near home, in config order; empty without near zones. `trackers`: what is kept
+ * of each tracker, by ref; empty while `unreporting` is `ignore`.
  */
 export type PresenceMemo = Readonly<{
   occupied: boolean;
   unknownSince: number | undefined;
   lostAt: number | undefined;
   far: readonly string[];
-  silent: ReadonlyMap<string, SilentTracker>;
+  trackers: ReadonlyMap<string, TrackerMemo>;
 }>;
 
 /**
@@ -63,10 +65,12 @@ export type TrackerStatus = "home" | "near" | "away" | "not_reporting" | "missin
 
 /**
  * `home` lists the refs counted home (trackers, then keep-home entities, in config order),
- * `reporting` counts the trackers that report, `latestChangeAt` is the latest instant a reporting
- * tracker's home value changed. `trackers` holds every tracker in config order and what it counts
- * as (`countsHome` undefined: it is left out). `entered`: in this step a tracker came from far into
- * a near zone (H1). `homeReported`: a tracker that reports is home (H5), whatever the reason.
+ * `reporting` counts the trackers that report. `latestChangeAt` is the latest instant at which the
+ * home value changed of a tracker that reports, or of a silent one that counts as its last reported
+ * value; undefined while no tracker counts. `trackers` holds every tracker in config order and what
+ * it counts as (`countsHome` undefined: it is left out). `entered`: in this step a tracker came from
+ * far into a near zone (H1). `homeReported`: a tracker that reports now is home (H5), whatever the
+ * reason; false while the link is not up, and for a silent tracker that counts as home.
  */
 export type PresenceVerdict = Readonly<{
   tracked: boolean;
@@ -84,7 +88,7 @@ export type PresenceVerdict = Readonly<{
   homeReported: boolean;
 }>;
 
-/** `SilentTracker.since` once the link was lost: the time counts from the first step with it back. */
+/** `TrackerMemo.silentSince` once the link was lost: the time counts from the first step with it back. */
 const SINCE_LINK_BACK = 0;
 
 const NOT_REPORTING: readonly (string | undefined)[] = ["unavailable", "unknown", undefined];
@@ -138,46 +142,100 @@ export function sameMemo(a: PresenceMemo | undefined, b: PresenceMemo | undefine
     a.lostAt === b.lostAt &&
     a.far.length === b.far.length &&
     a.far.every((ref, i) => ref === b.far[i]) &&
-    a.silent.size === b.silent.size &&
-    [...a.silent].every(([ref, entry]) => {
-      const other = b.silent.get(ref);
-      return entry.since === other?.since && entry.home === other.home;
+    a.trackers.size === b.trackers.size &&
+    [...a.trackers].every(([ref, kept]) => {
+      const other = b.trackers.get(ref);
+      return (
+        other !== undefined && kept.home === other.home && kept.silentSince === other.silentSince
+      );
     })
   );
 }
 
 /**
- * The silent trackers after this step (H3), from those of the memo. While the link is not up they
- * are kept; a lost link starts their time again.
+ * What to keep of the trackers after this step (H3), from what the memo kept. While the link is
+ * not up it is kept as it is, except that a lost link starts the time of a silence again that had
+ * not run out when the link was lost.
  */
-function silentStep(
+function trackersStep(
   settings: PresenceSettings,
   statuses: ReadonlyMap<string, TrackerStatus>,
   input: PresenceInput | undefined,
   zoneNames: ReadonlyMap<string, string | undefined>,
-  before: ReadonlyMap<string, SilentTracker>,
+  before: ReadonlyMap<string, TrackerMemo>,
   nowMs: number,
-): ReadonlyMap<string, SilentTracker> {
-  const silent = new Map<string, SilentTracker>();
-  if (settings.unreporting === "ignore") return silent;
+): ReadonlyMap<string, TrackerMemo> {
+  const next = new Map<string, TrackerMemo>();
+  if (settings.unreporting === "ignore") return next;
   for (const [ref, status] of statuses) {
-    if (status !== "not_reporting") continue;
     const kept = before.get(ref);
     if (input?.up !== true) {
       if (kept === undefined) continue;
-      silent.set(ref, input?.lostAt === undefined ? kept : { ...kept, since: SINCE_LINK_BACK });
-      continue;
+      const lostAt = input?.lostAt;
+      const { silentSince } = kept;
+      const restarts =
+        lostAt !== undefined &&
+        silentSince !== undefined &&
+        lostAt - silentSince < PRESENCE_HOLD_MS;
+      next.set(ref, restarts ? { ...kept, silentSince: SINCE_LINK_BACK } : kept);
+    } else if (status === "missing") {
+      if (kept !== undefined) next.set(ref, kept);
+    } else if (status === "not_reporting") {
+      // The link keeps the last reported state, but not over a restart of the server.
+      const reading = input.readings.get(ref);
+      const last =
+        reading === undefined
+          ? undefined
+          : trackerHome(ref, { ...reading, state: reading.lastState }, zoneNames);
+      const since = kept?.silentSince;
+      // Another value than the one kept: it reported in between, so this is a new silence.
+      const goesOn =
+        since !== undefined &&
+        since !== SINCE_LINK_BACK &&
+        (last === undefined || last === kept?.home);
+      next.set(ref, { home: last ?? kept?.home, silentSince: goesOn ? since : nowMs });
+    } else {
+      next.set(ref, { home: status === "home", silentSince: undefined });
     }
-    // The link keeps the last reported value, but not over a restart of the server.
-    const reading = input.readings.get(ref);
-    const last =
-      reading === undefined
-        ? undefined
-        : trackerHome(ref, { ...reading, state: reading.lastState }, zoneNames);
-    const since = kept === undefined || kept.since === SINCE_LINK_BACK ? nowMs : kept.since;
-    silent.set(ref, { since, home: last ?? kept?.home });
   }
-  return silent;
+  return next;
+}
+
+/**
+ * Who is far after this step, and whether a tracker entered a near zone in it (H1). A tracker that
+ * says nothing now stays far unless its last reported place says otherwise. Nobody becomes far
+ * while a near zone has no name, as a tracker in it cannot be told from one elsewhere. A tracker
+ * near home whose home value changed since the link was lost was home meanwhile: it is leaving.
+ */
+function farStep(
+  settings: PresenceSettings,
+  input: PresenceInput | undefined,
+  memo: PresenceMemo | undefined,
+  placeOf: (ref: string, reading: TrackerReading | undefined) => TrackerStatus,
+): Readonly<{ far: readonly string[]; entered: boolean }> {
+  if (settings.nearZones.length === 0) return { far: [], entered: false };
+  const named = settings.nearZones.every((ref) => input?.zoneNames.get(ref) !== undefined);
+  let entered = false;
+  const far = settings.trackers.filter((ref) => {
+    const wasFar = memo?.far.includes(ref) === true;
+    if (input?.up !== true) return wasFar;
+    const reading = input.readings.get(ref);
+    const now = placeOf(ref, reading);
+    const silent = now === "not_reporting" || now === "missing";
+    const place =
+      silent && reading !== undefined
+        ? placeOf(ref, { ...reading, state: reading.lastState })
+        : now;
+    if (place === "home") return false;
+    if (place === "away") return wasFar || named;
+    if (place !== "near") return wasFar;
+    const leaving =
+      memo?.lostAt !== undefined && reading?.lastAt !== undefined && reading.lastAt >= memo.lostAt;
+    if (!wasFar || leaving) return false;
+    if (!silent) entered = true;
+    return silent;
+  });
+  return { far, entered };
 }
 
 /**
@@ -206,46 +264,48 @@ export function presenceStep(
       .map((ref) => input?.zoneNames.get(ref))
       .filter((name): name is string => name !== undefined),
   );
+  const placeOf = (ref: string, reading: TrackerReading | undefined): TrackerStatus =>
+    trackerStatus(ref, reading, zoneNames, nearNames);
   const statuses = new Map<string, TrackerStatus>(
-    settings.trackers.map((ref) => [
-      ref,
-      up ? trackerStatus(ref, readings.get(ref), zoneNames, nearNames) : "not_reporting",
-    ]),
+    settings.trackers.map((ref) => [ref, up ? placeOf(ref, readings.get(ref)) : "not_reporting"]),
   );
-
-  // Who is far, kept for a tracker that says nothing now (H1).
-  const wasFar = memo?.far ?? [];
-  const far = settings.trackers.filter((ref) => {
-    if (settings.nearZones.length === 0) return false;
-    const status = statuses.get(ref);
-    return status === "away" || (status !== "home" && status !== "near" && wasFar.includes(ref));
-  });
-  const entered = wasFar.some((ref) => statuses.get(ref) === "near");
-  const silent = silentStep(settings, statuses, input, zoneNames, memo?.silent ?? new Map(), nowMs);
+  const { far, entered } = farStep(settings, input, memo, placeOf);
+  const kept = trackersStep(
+    settings,
+    statuses,
+    input,
+    zoneNames,
+    memo?.trackers ?? new Map<string, TrackerMemo>(),
+    nowMs,
+  );
 
   /** What a tracker counts as; undefined: it is left out (H3). */
   const countsHome = (ref: string, status: TrackerStatus): boolean | undefined => {
     if (status === "home") return true;
     if (status === "near" || status === "away") return false;
-    const entry = silent.get(ref);
-    if (entry === undefined) return undefined;
-    return nowMs - entry.since < PRESENCE_HOLD_MS ? entry.home : settings.unreporting === "home";
+    const { home, silentSince } = kept.get(ref) ?? {};
+    if (status === "missing" || silentSince === undefined) return undefined;
+    return nowMs - silentSince < PRESENCE_HOLD_MS ? home : settings.unreporting === "home";
   };
   const counts = new Map(
     [...statuses].map(([ref, status]) => [ref, up ? countsHome(ref, status) : undefined]),
   );
-  let reporting = 0;
-  let latestChangeAt: number | undefined;
-  for (const [ref, status] of statuses) {
-    if (status === "not_reporting" || status === "missing") continue;
-    reporting += 1;
-    const lastAt = readings.get(ref)?.lastAt;
-    if (lastAt !== undefined) latestChangeAt = Math.max(latestChangeAt ?? lastAt, lastAt);
-  }
+  const reporting = [...statuses.values()].filter(
+    (status) => status !== "not_reporting" && status !== "missing",
+  ).length;
   // With `away`, trackers that are all silent count for nothing (H4).
   const decided =
     reporting > 0 ||
     (settings.unreporting === "home" && [...counts.values()].some((home) => home !== undefined));
+  let latestChangeAt: number | undefined;
+  for (const [ref, status] of statuses) {
+    const counted = counts.get(ref);
+    if (!decided || counted === undefined) continue;
+    // A silent tracker that counts as set, and not as it last reported, says nothing here.
+    if (status === "not_reporting" && counted !== kept.get(ref)?.home) continue;
+    const lastAt = readings.get(ref)?.lastAt;
+    if (lastAt !== undefined) latestChangeAt = Math.max(latestChangeAt ?? lastAt, lastAt);
+  }
   const trackers = [...statuses].map(([ref, status]) => ({
     ref,
     status,
@@ -269,7 +329,7 @@ export function presenceStep(
   });
   /** The memo with these fields and the trackers' parts; `memo` itself when it holds the same. */
   const memoOf = (fields: Pick<PresenceMemo, "occupied" | "unknownSince" | "lostAt">) => {
-    const next: PresenceMemo = { ...fields, far, silent };
+    const next: PresenceMemo = { ...fields, far, trackers: kept };
     return sameMemo(memo, next) ? memo : next;
   };
 

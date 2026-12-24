@@ -508,7 +508,7 @@ function clampHolds(
 
 /**
  * The house state with its `since`, `emptySince`, `notifiedAt`, the force's `at` and the presence
- * memo's `unknownSince`, `lostAt` and silent trackers' `since` not after `nowMs`; itself if so. The
+ * memo's `unknownSince`, `lostAt` and trackers' `silentSince` not after `nowMs`; itself if so. The
  * planned range is ahead by design and is kept.
  */
 function clampHouse(house: HouseState, nowMs: number): HouseState {
@@ -521,7 +521,7 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
     forced?.at,
     presence?.unknownSince,
     presence?.lostAt,
-    ...[...(presence?.silent.values() ?? [])].map((entry) => entry.since),
+    ...[...(presence?.trackers.values() ?? [])].map((tracker) => tracker.silentSince),
   ];
   if (!instants.some(late)) return house;
   const notAfter = (at: number | undefined): number | undefined =>
@@ -539,10 +539,10 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
             ...presence,
             unknownSince: notAfter(presence.unknownSince),
             lostAt: notAfter(presence.lostAt),
-            silent: new Map(
-              [...presence.silent].map(([ref, entry]) => [
+            trackers: new Map(
+              [...presence.trackers].map(([ref, tracker]) => [
                 ref,
-                { ...entry, since: Math.min(entry.since, nowMs) },
+                { ...tracker, silentSince: notAfter(tracker.silentSince) },
               ]),
             ),
           },

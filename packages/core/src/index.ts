@@ -153,7 +153,7 @@ export type {
   PresenceMemo,
   PresenceReason,
   PresenceVerdict,
-  SilentTracker,
+  TrackerMemo,
   TrackerReading,
   TrackerStatus,
 } from "./presence.ts";

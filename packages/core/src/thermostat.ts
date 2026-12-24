@@ -35,7 +35,7 @@ import type {
   WindowPatch,
 } from "./model.ts";
 import { presenceStep } from "./presence.ts";
-import type { PresenceMemo, SilentTracker } from "./presence.ts";
+import type { PresenceMemo, TrackerMemo } from "./presence.ts";
 import { activePoint } from "./schedule.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import { activeForce, forcedUntil } from "./season.ts";
@@ -827,15 +827,18 @@ function holdToRaw(hold: SeasonHold): Record<string, unknown> {
   return { since: hold.since, ...optional("dropped_at", hold.droppedAt) };
 }
 
-/** The silent trackers by ref; undefined for none, so that no key is written. */
-function silentToRaw(
-  silent: ReadonlyMap<string, SilentTracker>,
+/** What is kept of the trackers by ref; undefined for none, so that no key is written. */
+function trackersToRaw(
+  trackers: ReadonlyMap<string, TrackerMemo>,
 ): Record<string, unknown> | undefined {
-  if (silent.size === 0) return undefined;
+  if (trackers.size === 0) return undefined;
   return Object.fromEntries(
-    [...silent].map(([ref, entry]) => {
-      const raw = { since: entry.since, ...optional("home", entry.home) };
-      return [ref, instantsRaw(raw, `the silent tracker ${ref}`, ["since"])];
+    [...trackers].map(([ref, tracker]) => {
+      const raw = {
+        ...optional("home", tracker.home),
+        ...optional("silent_since", tracker.silentSince),
+      };
+      return [ref, instantsRaw(raw, `the presence memo of ${ref}`, ["silent_since"])];
     }),
   );
 }
@@ -848,7 +851,7 @@ function presenceToRaw(presence: PresenceMemo | undefined): Record<string, unkno
       ...optional("unknown_since", presence.unknownSince),
       ...optional("lost_at", presence.lostAt),
       ...optional("far", presence.far.length === 0 ? undefined : [...presence.far]),
-      ...optional("silent", silentToRaw(presence.silent)),
+      ...optional("trackers", trackersToRaw(presence.trackers)),
     },
     "the presence memo",
     ["unknown_since", "lost_at"],
@@ -1152,9 +1155,9 @@ function holdFromRaw(value: unknown): SeasonHold {
   return { since: instant(obj.since), droppedAt: maybe(obj.dropped_at, instant) };
 }
 
-function silentFromRaw(value: unknown): SilentTracker {
-  const obj = objectOf(value, ["since"], ["home"]);
-  return { since: instant(obj.since), home: maybe(obj.home, flag) };
+function trackerMemoFromRaw(value: unknown): TrackerMemo {
+  const obj = objectOf(value, [], ["home", "silent_since"]);
+  return { home: maybe(obj.home, flag), silentSince: maybe(obj.silent_since, instant) };
 }
 
 function textsFromRaw(value: unknown): readonly string[] {
@@ -1162,15 +1165,15 @@ function textsFromRaw(value: unknown): readonly string[] {
   return Array.isArray(value) ? (value as readonly unknown[]).map(text) : malformed();
 }
 
-/** A memo of 0.12.0 has no `far` and no `silent`: no tracker is either. */
+/** A memo of 0.12.0 has no `far` and no `trackers`: nothing is known of any tracker. */
 function presenceFromRaw(value: unknown): PresenceMemo {
-  const obj = objectOf(value, ["occupied"], ["unknown_since", "lost_at", "far", "silent"]);
+  const obj = objectOf(value, ["occupied"], ["unknown_since", "lost_at", "far", "trackers"]);
   return {
     occupied: flag(obj.occupied),
     unknownSince: maybe(obj.unknown_since, instant),
     lostAt: maybe(obj.lost_at, instant),
     far: textsFromRaw(obj.far),
-    silent: mapFromRaw(obj.silent, silentFromRaw),
+    trackers: mapFromRaw(obj.trackers, trackerMemoFromRaw),
   };
 }
 

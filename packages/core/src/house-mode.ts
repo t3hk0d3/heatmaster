@@ -156,15 +156,15 @@ function automaticMode(
  * One step of the house's mode (H5–H7, H14) over the presence verdict and the memo the presence
  * step returned (saved as `presence`):
  * - at the first verdict with the link back, `emptySince` continues through the loss unless a
- *   reporting tracker's home value changed at or after the loss, which moves it to that change if
- *   later (never earlier), and the memo's `lostAt` is cleared;
+ *   tracker's home value changed at or after the loss (`latestChangeAt`), which moves it to that
+ *   change if later (never earlier), and the memo's `lostAt` is cleared;
  * - `emptySince` is set when the house is empty by trackers and cleared by a verdict that says
  *   who is home;
  * - after a planned range's `until` the Away delay counts from `until`; the range is dropped once
  *   `until + SCHEDULE_SKEW_MS ≤ now`;
  * - a force by `change` ends when the occupied value differs from the one saved with it (not
- *   while a forced Home suspends an active range); a forced Home that suspends a range ends at
- *   the range's `until`;
+ *   while a forced Home suspends an active range, and not when only silent trackers count as home,
+ *   which is nobody's arrival); a forced Home that suspends a range ends at the range's `until`;
  * - the mode is the force's, or the automatic one; `since` changes only with the mode;
  * - `notify` when Away starts by presence with `away.notify` on, `dismiss` when Away ends after a
  *   notice.
@@ -211,10 +211,12 @@ export function houseStep(
 
   // The force (H7).
   let forced = state.forced;
+  const silentHome = verdict.reason === "trackers" && verdict.occupied && !verdict.homeReported;
   if (
     forced?.rule === "change" &&
     KNOWN.includes(verdict.reason) &&
     verdict.occupied !== forced.occupied &&
+    !silentHome &&
     !(forced.mode === "home" && plannedActive(planned, nowMs))
   ) {
     forced = undefined;

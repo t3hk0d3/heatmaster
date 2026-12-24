@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { makeHouseState, makePresenceMemo, makeVerdict } from "../test/builders.ts";
+import {
+  makeHouseState,
+  makePresenceInput,
+  makePresenceMemo,
+  makeTrackerReading,
+  makeVerdict,
+} from "../test/builders.ts";
 import { houseStep, vacationSpans } from "./house-mode.ts";
 import type { HouseState } from "./house-mode.ts";
 import { DEFAULT_HOUSE_MODES } from "./model.ts";
 import type { HouseModeSettings } from "./model.ts";
+import { presenceStep } from "./presence.ts";
 import type { PresenceMemo, PresenceVerdict } from "./presence.ts";
 
 const MINUTE_MS = 60 * 1000;
@@ -599,10 +606,176 @@ describe("house-mode", () => {
     });
   });
 
+  describe("houseStep (a force by change and silent trackers)", () => {
+    const noon = wall("2026-11-16T12:00");
+    const forced = {
+      mode: "vacation",
+      at: noon.epochMilliseconds - HOUR_MS,
+      rule: "change",
+      occupied: false,
+    } as const;
+    const state = makeHouseState({
+      mode: "vacation",
+      since: forced.at,
+      reason: "forced",
+      emptySince: forced.at - HOUR_MS,
+      forced,
+    });
+    const SILENT_HOME = makeVerdict({ home: [IGOR], reporting: 1, homeReported: false });
+
+    describe("With a silent tracker that comes to count as home", () => {
+      it("keeps the force", () => {
+        expect(step(state, SILENT_HOME, noon).state).toMatchObject({ mode: "vacation", forced });
+      });
+      it("ends it when a tracker then reports home", () => {
+        const kept = step(state, SILENT_HOME, noon).state;
+        const next = step(kept, OCCUPIED, noon.add({ minutes: 1 })).state;
+        expect([next.mode, next.forced]).toEqual(["home", undefined]);
+      });
+      it("ends it when a keep-home entity is turned on", () => {
+        expect(step(state, KEEP_HOME, noon).state.forced).toBeUndefined();
+      });
+    });
+
+    describe("With the force made while only a silent tracker counted as home, and the house empty now", () => {
+      it("ends the force", () => {
+        const made = { ...state, forced: { ...forced, occupied: true } };
+        expect(step(made, EMPTY, noon).state.forced).toBeUndefined();
+      });
+    });
+  });
+
+  describe("presenceStep, then houseStep", () => {
+    type Shown = Readonly<{ state: string; last?: string; changed?: string }>;
+    /** The link at a wall time: lost since another one, or what it shows of Igor and Yulia. */
+    type LinkStep = Readonly<{ at: string } & ({ lost: string } | { igor: Shown; yulia: Shown })>;
+    const EARLIER = "2026-11-14T12:00";
+    const AWAY = { state: "not_home" };
+
+    /** The house after each step, both steps of the core run on what the step before saved. */
+    function run(
+      unreporting: "ignore" | "home" | "away",
+      from: HouseState,
+      steps: readonly LinkStep[],
+    ): readonly HouseState[] {
+      const presence = { ...SETTINGS.presence, unreporting };
+      let state = from;
+      return steps.map((link) => {
+        const shown = (tracker: Shown) =>
+          makeTrackerReading(tracker.state, ms(tracker.changed ?? EARLIER), {
+            ...(tracker.last === undefined ? {} : { lastState: tracker.last }),
+          });
+        const input =
+          "lost" in link
+            ? makePresenceInput({ up: false, lostAt: ms(link.lost) })
+            : makePresenceInput({
+                readings: new Map([
+                  [IGOR, shown(link.igor)],
+                  [YULIA, shown(link.yulia)],
+                ]),
+              });
+        const now = wall(link.at);
+        const { verdict, memo } = presenceStep(
+          presence,
+          input,
+          state.presence,
+          now.epochMilliseconds,
+        );
+        state = houseStep(state, verdict, memo, { ...SETTINGS, presence }, now).state;
+        return state;
+      });
+    }
+
+    /** Away since 07:30, the house empty since 07:00, on 2026-11-15. */
+    const SINCE_SEVEN = makeHouseState({
+      mode: "away",
+      since: ms("2026-11-15T07:30"),
+      reason: "presence",
+      emptySince: ms("2026-11-15T07:00"),
+      presence: makePresenceMemo(),
+    });
+    const DAY_1 = "2026-11-16T";
+
+    describe("With somebody home until 07:30 during a lost link, and silent when it is back", () => {
+      const lost = `${DAY_1}06:00`;
+      const visitor = { state: "unavailable", last: "not_home", changed: `${DAY_1}07:30` };
+      const yulia = { state: "unavailable", last: "not_home" };
+      const before = [
+        { at: `${DAY_1}05:59`, igor: AWAY, yulia: AWAY },
+        { at: lost, lost },
+        { at: `${DAY_1}06:11`, lost },
+        { at: `${DAY_1}07:41`, lost },
+      ];
+      it("counts the house empty since 07:30 with `home`, no tracker reporting for 2 minutes", () => {
+        const after = run("home", SINCE_SEVEN, [
+          ...before,
+          { at: `${DAY_1}07:42`, igor: visitor, yulia },
+          {
+            at: `${DAY_1}07:44`,
+            igor: { state: "not_home", changed: `${DAY_1}07:30` },
+            yulia: AWAY,
+          },
+        ]).slice(-2);
+        expect(after.map(({ mode, emptySince }) => [mode, emptySince])).toEqual([
+          ["home", ms(`${DAY_1}07:30`)],
+          ["home", ms(`${DAY_1}07:30`)],
+        ]);
+      });
+      it("does so with `away`, the other tracker reporting", () => {
+        const [last] = run("away", SINCE_SEVEN, [
+          ...before,
+          { at: `${DAY_1}07:42`, igor: visitor, yulia: AWAY },
+        ]).slice(-1);
+        expect([last?.mode, last?.emptySince]).toEqual(["home", ms(`${DAY_1}07:30`)]);
+      });
+    });
+
+    describe("With `home` and Home Assistant restarting while the house is Away", () => {
+      it("the mode stays Away, since when it was", () => {
+        const silent = { state: "unavailable", last: "not_home" };
+        const lost = `${DAY_1}03:00`;
+        const states = run("home", SINCE_SEVEN, [
+          { at: `${DAY_1}02:59`, igor: AWAY, yulia: AWAY },
+          { at: lost, lost },
+          { at: `${DAY_1}03:03`, lost },
+          { at: `${DAY_1}03:04`, igor: silent, yulia: silent },
+          { at: `${DAY_1}03:11`, igor: silent, yulia: silent },
+          { at: `${DAY_1}03:13`, igor: silent, yulia: silent },
+          { at: `${DAY_1}03:14`, igor: AWAY, yulia: AWAY },
+        ]);
+        expect(states.map(({ mode, since }) => [mode, since])).toEqual(
+          states.map(() => ["away", SINCE_SEVEN.since]),
+        );
+      });
+    });
+
+    describe("With `away`, Away for 20 hours, a phone dead at home and a 2-minute restart", () => {
+      it("Away goes on, and the house is empty since the same instant", () => {
+        const dead = { state: "unavailable", last: "home" };
+        const lost = `${DAY_1}03:00`;
+        const states = run("away", { ...HOME, since: ms("2026-11-15T06:00") }, [
+          { at: "2026-11-15T06:48", igor: { state: "home" }, yulia: AWAY },
+          { at: "2026-11-15T06:50", igor: dead, yulia: AWAY },
+          { at: "2026-11-15T07:00", igor: dead, yulia: AWAY },
+          { at: "2026-11-15T07:30", igor: dead, yulia: AWAY },
+          { at: `${DAY_1}02:59`, igor: dead, yulia: AWAY },
+          { at: lost, lost },
+          { at: `${DAY_1}03:01`, lost },
+          { at: `${DAY_1}03:02`, igor: dead, yulia: { state: "unavailable", last: "not_home" } },
+          { at: `${DAY_1}03:03`, igor: dead, yulia: AWAY },
+          { at: `${DAY_1}03:20`, igor: dead, yulia: AWAY },
+        ]);
+        expect(states.slice(3).map(({ mode, emptySince }) => [mode, emptySince])).toEqual(
+          states.slice(3).map(() => ["away", ms("2026-11-15T07:00")]),
+        );
+      });
+    });
+  });
+
   describe("houseStep (saved memo)", () => {
     const noon = wall("2026-11-16T12:00");
-    const silent = new Map([[YULIA, { since: noon.epochMilliseconds, home: true }]]);
-    const memo = makePresenceMemo({ far: [IGOR], silent });
+    const trackers = new Map([[YULIA, { home: true, silentSince: noon.epochMilliseconds }]]);
+    const memo = makePresenceMemo({ far: [IGOR], trackers });
     const state = { ...HOME, emptySince: noon.epochMilliseconds, presence: memo };
 
     describe("With only a tracker's last place changed", () => {
@@ -614,23 +787,24 @@ describe("house-mode", () => {
       });
     });
 
-    describe("With only a silent tracker's time or value changed", () => {
+    describe("With only the time a tracker is silent since, or its last value, changed", () => {
       it("gives a new state, so that it is saved", () => {
         const at = noon.epochMilliseconds;
         for (const entry of [
-          { since: at + MINUTE_MS, home: true },
-          { since: at, home: undefined },
+          { home: true, silentSince: at + MINUTE_MS },
+          { home: true, silentSince: undefined },
+          { home: false, silentSince: at },
         ]) {
-          const next = { ...memo, silent: new Map([[YULIA, entry]]) };
+          const next = { ...memo, trackers: new Map([[YULIA, entry]]) };
           const result = step(state, EMPTY, noon, SETTINGS, next).state;
-          expect(result.presence?.silent.get(YULIA)).toEqual(entry);
+          expect(result.presence?.trackers.get(YULIA)).toEqual(entry);
         }
       });
     });
 
     describe("With an equal memo", () => {
       it("returns the same state object", () => {
-        const equal = { ...memo, far: [IGOR], silent: new Map(silent) };
+        const equal = { ...memo, far: [IGOR], trackers: new Map(trackers) };
         expect(step(state, EMPTY, noon, SETTINGS, equal).state).toBe(state);
       });
     });

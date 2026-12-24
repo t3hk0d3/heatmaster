@@ -1359,7 +1359,10 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
       unknownSince: maybe(instant),
       lostAt: maybe(instant),
       far: haRefs(["person", "device_tracker"], 3),
-      silent: mapOf(trackerRef, fc.record({ since: instant, home: maybe(fc.boolean()) })),
+      trackers: mapOf(
+        trackerRef,
+        fc.record({ home: maybe(fc.boolean()), silentSince: maybe(instant) }),
+      ),
     }),
   ),
   forced: maybe(
@@ -1471,8 +1474,12 @@ export function makeHouseState(options: Partial<HouseState> = {}): HouseState {
   return { ...INITIAL_HOUSE_STATE, ...options };
 }
 
-/** An occupied verdict by two reporting trackers, none counted home, with the given fields. */
+/**
+ * An occupied verdict by two reporting trackers, none counted home, with the given fields. A tracker
+ * reports home unless they say otherwise or the verdict is not occupied by trackers.
+ */
 export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVerdict {
+  const { occupied = true, reason = "trackers" } = options;
   return {
     tracked: true,
     occupied: true,
@@ -1482,19 +1489,19 @@ export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVer
     latestChangeAt: undefined,
     trackers: [],
     entered: false,
-    homeReported: false,
+    homeReported: occupied && reason === "trackers",
     ...options,
   };
 }
 
-/** The memo of an empty house, with no tracker far or silent, with the given fields. */
+/** The memo of an empty house, with nothing saved of its trackers, with the given fields. */
 export function makePresenceMemo(options: Partial<PresenceMemo> = {}): PresenceMemo {
   return {
     occupied: false,
     unknownSince: undefined,
     lostAt: undefined,
     far: [],
-    silent: new Map(),
+    trackers: new Map(),
     ...options,
   };
 }

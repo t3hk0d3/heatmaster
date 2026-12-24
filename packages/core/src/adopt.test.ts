@@ -13,7 +13,7 @@ import { adopt, clampThermostatState, withWeek, withWritten } from "./adopt.ts";
 import type { AdoptInput, Adoption, JudgedValve } from "./adopt.ts";
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, DEFAULT_SETTINGS } from "./model.ts";
 import type { Room } from "./model.ts";
-import type { SilentTracker } from "./presence.ts";
+import type { TrackerMemo } from "./presence.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import type { ValveMode } from "./settings.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
@@ -1681,15 +1681,17 @@ describe("adopt", () => {
     });
     describe("With a silent tracker's instant now in the future", () => {
       it("moves it to now", () => {
-        const earlier = { since: nowMs - MINUTE_MS, home: undefined };
+        const earlier = { home: undefined, silentSince: nowMs - MINUTE_MS };
+        const reporting = { home: true, silentSince: undefined };
         const state: ThermostatState = {
           ...EMPTY_THERMOSTAT_STATE,
           house: {
             ...EMPTY_THERMOSTAT_STATE.house,
             presence: makePresenceMemo({
               far: ["ha:person.yulia"],
-              silent: new Map<string, SilentTracker>([
-                ["ha:person.igor", { since: nowMs + DAY_MS, home: true }],
+              trackers: new Map<string, TrackerMemo>([
+                ["ha:person.igor", { home: true, silentSince: nowMs + DAY_MS }],
+                ["ha:person.yulia", reporting],
                 ["ha:person.guest", earlier],
               ]),
             }),
@@ -1698,8 +1700,9 @@ describe("adopt", () => {
         expect(clampThermostatState(state, nowMs).house.presence).toEqual(
           makePresenceMemo({
             far: ["ha:person.yulia"],
-            silent: new Map<string, SilentTracker>([
-              ["ha:person.igor", { since: nowMs, home: true }],
+            trackers: new Map<string, TrackerMemo>([
+              ["ha:person.igor", { home: true, silentSince: nowMs }],
+              ["ha:person.yulia", reporting],
               ["ha:person.guest", earlier],
             ]),
           }),
