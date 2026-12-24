@@ -31,7 +31,7 @@ function textsOf(value: SettingValue): Readonly<Record<string, string>> {
 /** Without the tail of a binary fraction: 13 - 10.1 is 2.9. A finer number stays one to refuse. */
 const exact = (value: number): number => Number(value.toFixed(6));
 
-/** The dates as the document lists them; they are one value, in any order. */
+/** The dates as the document lists them; they are one value. */
 const startsField: SettingField = {
   id: STARTS.join("."),
   kind: "starts",

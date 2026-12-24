@@ -354,13 +354,10 @@ describe("settings-form", () => {
     });
     describe("With the season dates in another order", () => {
       const starts = SETTINGS_SAMPLE.settings.seasons.starts;
-      it("has nothing to save, and nothing to ask", () => {
+      it("counts them as changed", () => {
         const turned = starts.toReversed();
         const base = FIELDS.read(SETTINGS_SAMPLE);
-        expect(FIELDS.changed(base, { ...base, [STARTS]: turned })).toEqual([]);
-        const mine = [...starts, { from: "09-10", season: "autumn_spring" as const }];
-        const config = withValue(SETTINGS_SAMPLE, STARTS, mine.toReversed());
-        expect(merged(SETTINGS_SAMPLE, { [STARTS]: mine }, config).conflict).toEqual([]);
+        expect(FIELDS.changed(base, { ...base, [STARTS]: turned })).toEqual([STARTS]);
       });
       it("writes a changed list in the order it has", () => {
         const mine = [{ from: "11-10", season: "winter" as const }, ...starts.slice(1)];

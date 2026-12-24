@@ -197,10 +197,6 @@ function refsOf(value: unknown): readonly string[] {
   return isList(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
-/** The season dates as they follow in the year; `"MM-DD"` sorts as a text. */
-const byDate = (value: SettingValue): SeasonStarts =>
-  (value as SeasonStarts).toSorted((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
-
 /** A field that writes one key, `path` written with dots; that is its id, too. */
 function oneKey(
   path: string,
@@ -324,13 +320,9 @@ export function settingsFields(table: readonly SettingField[], follows: Follows)
   };
   const written = (form: SettingsForm, field: SettingField): readonly unknown[] =>
     field.write(valueOf(form, field.id), form);
-  /** What is written, to be compared: the order of refs, and of season dates, means nothing. */
-  const compared = (form: SettingsForm, field: SettingField): readonly unknown[] => {
-    const value = valueOf(form, field.id);
-    if (field.kind === "refs") return [refsOf(value).toSorted()];
-    if (field.kind === "starts") return [byDate(value)];
-    return written(form, field);
-  };
+  /** What is written, to be compared: the order of a list of refs means nothing. */
+  const compared = (form: SettingsForm, field: SettingField): readonly unknown[] =>
+    field.kind === "refs" ? [refsOf(valueOf(form, field.id)).toSorted()] : written(form, field);
   const differ = (from: SettingsForm, to: SettingsForm): readonly SettingField[] =>
     table.filter((field) => !sameValue(compared(from, field), compared(to, field)));
 
