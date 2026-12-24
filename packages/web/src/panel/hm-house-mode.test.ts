@@ -5,6 +5,7 @@ import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import { apiError, houseView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { errorText } from "../render.ts";
 import "./hm-house-mode.ts";
 import { deepActive } from "./modal.ts";
 import type { PanelEvents } from "./panel-events.ts";
@@ -771,6 +772,78 @@ describe("hm-house-mode", () => {
         await press("button.vacation-set");
         expect(sent).toEqual([]);
         expect(text(".vacation-error")).toBe(t("panel.house.range_incomplete"));
+      });
+    });
+
+    describe("With a date emptied after another range was planned elsewhere", () => {
+      /** Half typed with nothing planned, then a range arrives, then the part is taken away. */
+      const run = async () => {
+        const house = await mount();
+        house.halfTyped("from");
+        await house.arrive({ planned: RANGE });
+        expect(house.element.holdsUnsaved).toBe(true);
+        // As Chromium does it: no `input` tells of it, as the value was empty all along.
+        (find(house.element, "input.vacation-from") as HTMLInputElement).value = "";
+        return house;
+      };
+      it("shows that range with the next state, and no message about the part", async () => {
+        const { arrive, fields, press, text } = await run();
+        await press("button.vacation-set");
+        expect(text(".vacation-error")).toBe(t("panel.house.range_incomplete"));
+        await arrive({ planned: RANGE });
+        expect(fields()).toEqual(RANGE_FIELDS);
+        expect(text(".vacation-error")).toBeUndefined();
+      });
+      it("is no draft: leaving loses nothing, and a saved mode says done", async () => {
+        const { accepted, done, element, press } = await run();
+        expect(element.holdsUnsaved).toBe(false);
+        await press('button[data-mode="away"]');
+        await press("button.mode-save");
+        expect(element.holdsUnsaved).toBe(false);
+        await accepted(awaySaved);
+        expect(done).toHaveBeenCalledOnce();
+      });
+      it("is a draft again with a whole date in the other field", async () => {
+        const { arrive, element, fields, type } = await run();
+        await type(["", OTHER_FIELDS[1] ?? ""]);
+        await arrive({ planned: RANGE });
+        expect(element.holdsUnsaved).toBe(true);
+        expect(fields()).toEqual(["", OTHER_FIELDS[1]]);
+      });
+    });
+
+    describe("With dates that could not be sent, and then a refused Clear", () => {
+      const REFUSED = apiError("network");
+      it("shows the refusal, not what was wrong with the dates", async () => {
+        const incomplete = await mount({ planned: RANGE });
+        incomplete.halfTyped("from");
+        const order = await mount({ planned: RANGE });
+        await order.type([...RANGE_FIELDS].reverse());
+        for (const [house, message] of [
+          [incomplete, t("panel.house.range_incomplete")],
+          [order, t("error.vacation_range_invalid")],
+        ] as const) {
+          await house.press("button.vacation-set");
+          expect(house.text(".vacation-error")).toBe(message);
+          await house.press("button.vacation-clear");
+          expect(house.text(".vacation-error")).toBeUndefined();
+          await house.refused("vacation", REFUSED);
+          expect(house.text(".vacation-error")).toBe(errorText(REFUSED, t));
+        }
+      });
+    });
+
+    describe("With a date typed after a message about the dates", () => {
+      it("takes the message away, and brings back no refusal from before it", async () => {
+        const { press, refused, text, type } = await mount({ planned: RANGE });
+        await type(OTHER_FIELDS);
+        await press("button.vacation-set");
+        await refused("vacation", apiError("network"));
+        await type([...RANGE_FIELDS].reverse());
+        await press("button.vacation-set");
+        expect(text(".vacation-error")).toBe(t("error.vacation_range_invalid"));
+        await type(OTHER_FIELDS);
+        expect(text(".vacation-error")).toBeUndefined();
       });
     });
 

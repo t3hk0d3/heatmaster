@@ -314,7 +314,7 @@ export const ru: Dictionary = {
   "panel.quick.summary_next": "Сохранить: {what} до следующего изменения",
   "panel.quick.summary_open": "Сохранить: {what} до отмены",
   "panel.quick.summary_runs":
-    "Уже задано: {what} до {end}. Сохранение этого окончания не изменит: чтобы сдвинуть его, выберите окончание.",
+    "Уже задано: {what} до {end}. При сохранении это окончание не изменится: чтобы сдвинуть его, выберите окончание.",
   "panel.quick.waits.window": "Сейчас отопление комнаты снижено из-за открытого окна.",
   "panel.quick.waits.season": "{prefix}: сейчас отопление комнаты выключено.",
   "panel.quick.waits.house": "Сейчас режим дома «{mode}» держит в комнате {celsius}.",
