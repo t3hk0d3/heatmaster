@@ -336,9 +336,9 @@ Open decisions of the owner, from the browser review:
   vacation, so a family that is two hours late comes home to a cold house. For now the panel says so.
 - **Let any single tracker's arrival end a Vacation.** Now one phone left at home hides every other arrival, as the
   house was never empty. For now the panel names the phone.
-- **Let a Home until presence changes end when everyone leaves for a trip.** Set over a planned vacation, it lasts
-  through it and heats the house even when it is empty. For now the panel says so before you save, and on the Rooms
-  tab.
+- **Let a Home until presence changes end when everyone leaves for a trip.** Still in force when a range set by hand
+  begins, it lasts through the range and heats the house even when it is empty. For now the panel says so, and to set
+  Auto before leaving.
 
 House modes and the calendar:
 
@@ -378,6 +378,13 @@ The panel:
   calendar's word as "Vacation".
 - **The latest end of a Home over a vacation** ("… at the latest") is not so when the range is cleared, or the event
   is ignored or deleted: the Home can then stay until the next presence change, and that text does not say it.
+- **Without trackers and with a keep-home entity on** a calendar event does not begin, so a Home set by hand outlasts
+  it. The panel names the event's end.
+- **A Home set within the Away delay after everyone left,** during a range with `either` or `arrival`: the panel says
+  that it can last on after the vacation, but an arrival ends both. The state shows only that the house was still at
+  Home.
+- **The panel knows one calendar event,** as the state holds one. It does not say that a Home lasts on through a
+  second event that begins before a range after the first is over.
 - **Home, End and Page Up on the season strip** scroll the page, as the strip takes only the arrow keys.
 - **From the season strip to the bar with Save** it takes 73 presses of Tab.
 - **At 320 px width** the third tab is cut off.

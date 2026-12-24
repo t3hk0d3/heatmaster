@@ -111,17 +111,21 @@ or "Not home", and the title and dates of the calendar event that plans the vaca
   Vacation and how long it lasts, then press "Save mode"; the panel says before you save what ends the
   mode. "Planned vacation" has its own dates, with "Save vacation" and "Clear vacation", and says what
   ends such a vacation and what follows. It asks before it saves a vacation that starts now or earlier, as
-  the rooms cool down at once, and one that a mode set by hand until Auto would keep from beginning.
-  "Close" asks when something is not saved. "From the calendar" appears when an event plans a vacation:
-  its title, its dates, what starts and ends it, and "Ignore this event". The panel also says when Away is
-  about to end after an arrival, and when someone near home interrupts Away or Vacation. See
+  the rooms cool down at once, and one that a mode set by hand would keep from beginning. A Home until
+  presence changes may end before the vacation begins, so with trackers the panel does not ask because of
+  it. It says that such a Home lasts through the vacation if it is still in force at its start, and how to
+  avoid that. "Close" asks when something is not saved. "From the calendar" appears when an event plans a
+  vacation: its title, its dates, what starts and ends it, and "Ignore this event". The panel also says
+  when Away is about to end after an arrival, and when someone near home interrupts Away or Vacation. See
   [House modes](#house-modes).
 - **A notice above the rooms** says when something concerns the whole house: writes are stopped, a
   link is down, the rooms are frozen or the config cannot be read.
 - **A note about a vacation** appears here a day before one set by hand begins, and while a planned one
-  goes on although someone is home. It also says when a Home set by hand lasts through the vacation, when
-  an Away or Vacation until Auto goes on with people home, and when a mode until Auto keeps a planned
-  vacation from beginning, however far ahead that is.
+  goes on although someone is home. It also says when a Home set by hand heats the house during a
+  vacation, and from a day before that it will if it is still in force at the start; both times it says
+  how to avoid that. It says when an Away or Vacation until Auto goes on with people home, and when a mode
+  until Auto keeps a planned vacation from beginning, however far ahead that is. Without trackers it says
+  at any distance that a Home lasts through a vacation.
 - **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
   its sensors, with those that are "left out"; its contacts; its options, with a link to its schedule; and
   the house child lock.
@@ -1161,11 +1165,13 @@ choice "The mode lasts" is beside the mode; in the API it is `until`, for exampl
 - `change`: the next presence change ends it. Home ends when the last tracker leaves, Away and Vacation
   when someone comes home. The panel names this choice for the mode and for who is home, for example
   "Until everyone with a phone has left" or "Until someone with a phone comes home". In the settings it is
-  "Until someone comes or all leave". Without trackers nobody is seen to come or go, so the mode lasts
-  until `auto`, and a Home at most until a planned vacation ends.
+  "Until someone comes or all leave". Without trackers nobody is seen to come or go, so an Away or a
+  Vacation lasts until `auto`. A Home ends there with the first planned vacation, or with the next one if
+  that has begun by then. So without trackers the panel offers this choice only for a Home, and only when
+  a vacation is planned.
 - `cleared`, "Until it is set back to Auto": nobody who comes or goes ends it. Only `auto` does, or
   another mode, also when an automation sets it. Beside Home the panel adds "(someone stays without a
-  phone)".
+  phone)" if there are trackers.
 
 Without `until`, as from Home Assistant's select or an automation, the same mode sent again keeps how long
 it lasts, and another mode takes the setting `settings.house_modes.forced_until`: `change` (the default)
@@ -1174,7 +1180,16 @@ or `cleared`. `until` together with `auto` is refused (400 `body_invalid`).
 **Home during a vacation.** A forced Home suspends a planned vacation, set by hand or from the calendar,
 and the house is heated even when it is empty. With `cleared` it stays after the end of the vacation too.
 With `change` it ends together with the vacation, whether it was set during the vacation or before it and
-still lasted when the vacation began. There are three exceptions:
+still lasted when the vacation began.
+
+**If you leave late,** set the mode back to Auto before you go. A range set by hand begins at its start,
+also while you are home. A Home with `change` that is still in force then lasts through the whole range,
+so the house is heated even when it is empty. The panel says so, and how to avoid it. If everyone leaves
+before the start, the Home ends then and the vacation begins on time. A trip from the calendar does not
+have this: it waits for an empty house, and a Home that was set with somebody home ends when everyone
+leaves.
+
+A Home with `change` does not end together with the vacation in three cases:
 
 - **On the first day of a calendar event** someone who comes home only pauses the vacation, but ends a
   Home that was set in the empty house. Say a guest without a phone is there and you look in: once you
@@ -1289,8 +1304,9 @@ Known limits of a vacation from a calendar:
   is out for the Away delay, and starts again every time on the first day.
 - **While the calendar cannot be read** only the event taken and the one that follows it without a break are
   known. A later trip is not, until the calendar answers again.
-- **A forced Home with `change` ends with the range it suspends,** also when a calendar event starts at the
-  very minute the range ends. Between two events that touch it stays. One with `cleared` stays in any case.
+- **A forced Home with `change` ends with the range it suspends,** also when a calendar event starts at
+  the very minute the range ends. Between two events that touch it stays, and also when a range begins at
+  the minute an event ends. One with `cleared` stays in any case.
 - **All-day events when the zones differ.** The house's time zone decides when the day begins, but Home
   Assistant picks the events in its own. Leave `timezone` unset, or set the same one in both.
 - **In the hour that is repeated in autumn** a vacation that starts may show the normal temperature on the
