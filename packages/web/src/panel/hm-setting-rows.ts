@@ -14,11 +14,11 @@ import { emit } from "./panel-events.ts";
 import { choiceOf, leftToPage, listOf, noLimitOf, unitOf } from "./setting-controls.ts";
 import type { EntitySource } from "./setting-controls.ts";
 import { presetText, settingText } from "./setting-text.ts";
+import { OTHER, partsOf, takePart } from "./setting-typing.ts";
+import type { Part } from "./setting-typing.ts";
 import {
   NO_LIMIT,
-  brokenLimits,
   housePresets,
-  limitsText,
   presetOf,
   refsOf,
   shownNumber,
@@ -31,76 +31,9 @@ import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
 import { TypedTexts, typedStyles } from "./typed-texts.ts";
 import type { Taken, TypedField } from "./typed-texts.ts";
-import { timeText, typedMinute } from "./week.ts";
 
-/** The typed texts of a row: the one it has, or the two of a pair. */
-type Part = "value" | "below" | "above" | "from" | "to";
 /** A typed text's field: a setting's id, `#` and the part. */
 type TypedId = `${string}#${Part}`;
-
-/** The core's limit on a name (`parseName`), which a title of events has too. */
-const MAX_TEXT = 64;
-const CONTROL_CHARACTER = /\p{Cc}/u;
-
-/** The other text of a pair, which is taken together with this one. */
-const OTHER = { below: "above", above: "below", from: "to", to: "from" } as const;
-
-/** The texts of a row that are on screen while the field has this value. */
-function partsOf({ kind }: SettingField, value: SettingValue | undefined): readonly Part[] {
-  if (value === undefined) return [];
-  switch (kind) {
-    case "number":
-    case "text":
-      return ["value"];
-    case "target":
-      return presetOf(value) === undefined ? ["value"] : [];
-    case "limit":
-      return value === NO_LIMIT ? [] : ["value"];
-    case "thresholds":
-      return ["below", "above"];
-    case "quiet_hours":
-      return textsOf(value).on === "on" ? ["from", "to"] : [];
-    default:
-      return [];
-  }
-}
-
-/** The value for a typed text, or why the core would refuse it. */
-function takeSingle(field: SettingField, text: string, form: SettingsForm): Taken<SettingValue> {
-  if (field.kind === "text") {
-    const value = text.trim();
-    const { length } = Array.from(value);
-    return length === 0 || length > MAX_TEXT || CONTROL_CHARACTER.test(value)
-      ? { refused: (t) => t("issue.name_invalid") }
-      : { value };
-  }
-  const broken = brokenLimits(field, text, form);
-  return broken === undefined
-    ? { value: plainNumber(text) }
-    : { refused: (t) => limitsText(broken, t) };
-}
-
-/** A number as the form has it: `045` is 45, and `0,4` is 0.4. */
-const plainNumber = (text: string): string => String(Number(text.trim().replace(",", ".")));
-
-function takePair(
-  field: SettingField,
-  texts: Readonly<Record<string, string>>,
-  form: SettingsForm,
-): Taken<SettingValue> {
-  if (field.kind === "thresholds") {
-    const broken = brokenLimits(field, texts, form);
-    if (broken !== undefined) return { refused: (t) => limitsText(broken, t) };
-    const { below = "", above = "" } = texts;
-    return { value: { below: plainNumber(below), above: plainNumber(above) } };
-  }
-  const [from, to] = [typedMinute(texts.from ?? ""), typedMinute(texts.to ?? "")];
-  if (from === undefined || to === undefined) {
-    return { refused: (t) => t("panel.slot.not_time") };
-  }
-  if (from === to) return { refused: (t) => t("issue.quiet_hours_invalid") };
-  return { value: { ...texts, from: timeText(from), to: timeText(to) } };
-}
 
 /** What a row's control needs to be tied to: the ids of its texts. */
 type Ties = Readonly<{ describedBy: string | undefined; invalid: boolean }>;
@@ -342,17 +275,9 @@ export class HmSettingRows extends LitElement {
     const field = this.fields.find((one) => one.id === id);
     const value = form[id];
     if (field === undefined || value === undefined) return { value: form };
-    const put = (result: Taken<SettingValue>): Taken<SettingsForm> =>
-      "value" in result ? { value: { ...form, [id]: result.value } } : result;
-    if (part === "value") return put(takeSingle(field, text, form));
-    const texts = { ...textsOf(value), [part]: text };
-    // The two may be valid only together, so what the other field holds goes first.
-    const other = typed(`${id}#${OTHER[part]}`);
-    if (other !== undefined) {
-      const both = takePair(field, { ...texts, [OTHER[part]]: other }, form);
-      if ("value" in both) return put(both);
-    }
-    return put(takePair(field, texts, form));
+    const other = part === "value" ? undefined : typed(`${id}#${OTHER[part]}`);
+    const result = takePart(field, form, part, text, other);
+    return "value" in result ? { value: { ...form, [id]: result.value } } : result;
   }
 
   private pick(entityId: string, name: string): void {

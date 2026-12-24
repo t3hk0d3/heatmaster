@@ -425,6 +425,25 @@ export function brokenLimits(
   return field.limits.find((limits, n) => !takes(limits, written[n]));
 }
 
+/** The presets as the form has them, where it does and the core takes them; else the saved ones. */
+export function presetsIn(
+  table: readonly SettingField[],
+  form: SettingsForm | undefined,
+  saved: Presets,
+): Presets {
+  const typedIn = PRESET_NAMES.flatMap((name) => {
+    const field = table.find(({ id }) => id === `presets.${name}`);
+    const value = field === undefined ? undefined : form?.[field.id];
+    return field === undefined ||
+      form === undefined ||
+      value === undefined ||
+      brokenLimits(field, value, form) !== undefined
+      ? []
+      : [[name, typed(textOf(value))] as const];
+  });
+  return { ...saved, ...Object.fromEntries(typedIn) };
+}
+
 /** The issue in words; undefined for a code without a text. */
 function issueText(code: string, limits: NumberLimits | undefined, t: Translate) {
   if (limits !== undefined && NUMBER_CODES.includes(code)) return limitsText(limits, t);

@@ -2,14 +2,16 @@ import type { ApiError, EntityView, MeView, StateView } from "@heatmaster/core";
 import { html, nothing } from "lit";
 import type { LitElement, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
-import type { Language } from "../i18n.ts";
+import type { Language, TextKey } from "../i18n.ts";
+import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { PlacedRefusal } from "./config-form.ts";
-import { FormWatch } from "./form-parts.ts";
+import { FormWatch, askToDiscard, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
 import "./hm-setting-rows.ts";
 import {
   followedPresets,
   housePresets,
+  presetsIn,
   placeSettingsRefusal,
   settingsFields,
 } from "./settings-form.ts";
@@ -32,6 +34,7 @@ export type SettingsHost = LitElement &
 export type SettingsPage = Readonly<{
   id: string;
   key: ActionKey;
+  title: TextKey;
   table: readonly SettingField[];
   /** Gets the focus that goes with the form's own controls. */
   heading(): HTMLElement | null;
@@ -44,6 +47,12 @@ export type RowsContext = Readonly<{
   /** What a family member sees, who has no form as that reads no config. */
   viewed?: SettingsForm;
 }>;
+
+/**
+ * The controls that the page draws itself (`leftToPage`), by the id of their field. Each gets
+ * `resets`, its property of that name: it goes up when the control is to drop what is typed in it.
+ */
+export type SlotControls = Readonly<Record<string, (resets: number) => TemplateResult>>;
 
 /** What an element with typed fields told last. */
 type Typing = Readonly<{ typing: boolean; reason: string | undefined }>;
@@ -62,13 +71,17 @@ const NO_REASONS: ReadonlyMap<string, readonly string[]> = new Map();
 export class SettingsDraft {
   readonly form: ConfigDraft<SettingsForm, string, string>;
   private readonly host: SettingsHost;
+  private readonly title: TextKey;
   private readonly table: readonly SettingField[];
   private readonly texts = new Map<EventTarget, Typing>();
-  /** Goes up when typed texts are to be dropped. */
+  /** Goes up when all typed texts are to be dropped. */
   private resets = 0;
+  /** How often someone else's value was taken for each field, which drops what is typed for it. */
+  private readonly taken = new Map<string, number>();
 
-  constructor(host: SettingsHost, { id, key, table, heading }: SettingsPage) {
+  constructor(host: SettingsHost, { id, key, title, table, heading }: SettingsPage) {
     this.host = host;
+    this.title = title;
     this.table = table;
     const fields = settingsFields(table, followedPresets);
     this.form = new ConfigDraft<SettingsForm, string, string>(host, {
@@ -91,8 +104,11 @@ export class SettingsDraft {
     });
     host.addEventListener("hm-answer-setting", (event) => {
       const { id: field, answer } = event.detail;
-      if (answer === "theirs") this.form.useTheirs(field);
-      else this.form.keepMine(field);
+      if (answer === "theirs") {
+        // The control gets this with the new value, and drops its text before it takes that in.
+        this.taken.set(field, (this.taken.get(field) ?? 0) + 1);
+        this.form.useTheirs(field);
+      } else this.form.keepMine(field);
     });
     host.addEventListener("hm-typing-text", (event) => {
       this.told(event, { typing: event.detail.typing });
@@ -141,27 +157,81 @@ export class SettingsDraft {
     this.form.discard();
   }
 
-  /** The rows of some of the page's fields; `content`: what the page puts in their slots. */
+  /**
+   * Save and Discard, in view while there are changes. Pages use this one, not `saveBar`: a save
+   * takes what is typed, and Discard drops it.
+   */
+  bar(): TemplateResult | typeof nothing {
+    const { form, host, title, invalid } = this;
+    if (this.locked || !form.unsaved) return nothing;
+    const t = translator(host.language);
+    const refused = this.placed === undefined ? undefined : "panel.settings.refused";
+    return saveBar(
+      {
+        busy: form.busy,
+        canSave: form.canSave,
+        save: () => {
+          this.save();
+        },
+      },
+      {
+        title: t(title),
+        note: invalid ?? waitingNote(form, refused, t),
+        save: t("panel.setup.save"),
+      },
+      () => {
+        askToDiscard(
+          host,
+          form,
+          () => {
+            this.discard();
+          },
+          t,
+        );
+      },
+      t,
+    );
+  }
+
+  /** Why the settings could not be read, and what became of the last save. */
+  notes(): TemplateResult | typeof nothing {
+    if (this.locked) return nothing;
+    const { form } = this;
+    const t = translator(this.host.language);
+    return html`${
+      form.loadError === undefined
+        ? nothing
+        : html`<p class="load-error note bad" role="alert">${errorText(form.loadError, t)}</p>`
+    }
+    ${saveNotes(form, this.placed, t)}`;
+  }
+
+  /** The rows of some of the page's fields, with the page's own controls among them. */
   rows(
     fields: readonly SettingField[],
     { names, viewed }: RowsContext,
-    content: TemplateResult | typeof nothing = nothing,
+    slots: SlotControls = {},
   ): TemplateResult {
     const { host, form, locked } = this;
     const base = form.base?.config;
+    const shown = locked ? viewed : form.form;
+    const saved = base === undefined ? host.state?.presets : housePresets(base);
     return html`<hm-setting-rows
       .fields=${fields}
-      .form=${locked ? viewed : form.form}
+      .form=${shown}
       .locked=${locked}
       .busy=${form.busy}
       .refused=${this.placed?.fields ?? NO_REASONS}
       .conflict=${form.conflict}
       .names=${names}
-      .presets=${base === undefined ? host.state?.presets : housePresets(base)}
+      .presets=${saved === undefined ? undefined : presetsIn(this.table, shown, saved)}
       .entities=${host.entities}
       .language=${host.language}
       .resets=${this.resets}
-      >${content}</hm-setting-rows
+      >${Object.entries(slots).map(
+        ([id, control]) =>
+          html`<div slot=${id}>${control(this.resets + (this.taken.get(id) ?? 0))}</div>`,
+      )}</hm-setting-rows
     >`;
   }
 

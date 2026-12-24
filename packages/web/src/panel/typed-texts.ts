@@ -50,12 +50,19 @@ export type TypedField = Readonly<{
   maxLength?: number;
   /** Refused by the server, so that the page shows why. */
   invalid?: boolean;
-  /** Going from one field to another of the same name leaves neither: they are typed together. */
+  /**
+   * Fields of the same name are typed together: going from one to another leaves neither, and
+   * leaving any of them for elsewhere, or Enter in it, takes what is typed in all.
+   */
   together?: string;
 }>;
 
 /** `refused` once the field was left. */
-type TypedText = Readonly<{ text: string; refused: Refusal | undefined }>;
+type TypedText = Readonly<{
+  text: string;
+  refused: Refusal | undefined;
+  together: string | undefined;
+}>;
 
 export const typedStyles = css`
   /* As specific as the border every input has in \`base\`. */
@@ -194,7 +201,7 @@ export class TypedTexts<Value, Field extends string> implements ReactiveControll
           value = result.value;
           this.texts.delete(field);
           again = true;
-        } else this.texts.set(field, { text: typed.text, refused: result.refused });
+        } else this.texts.set(field, { ...typed, refused: result.refused });
       }
     }
     this.changed();
@@ -229,17 +236,17 @@ export class TypedTexts<Value, Field extends string> implements ReactiveControll
       aria-labelledby=${about.labelledBy ?? nothing}
       aria-describedby=${about.describedBy ?? nothing}
       @input=${({ target }: Event) => {
-        if (target instanceof HTMLInputElement) this.type(field, target.value, shown);
+        if (target instanceof HTMLInputElement) this.type(field, target.value, shown, together);
       }}
       @blur=${({ target, relatedTarget: next }: FocusEvent) => {
         if (together !== undefined && next instanceof HTMLElement) {
           if (next.dataset.together === together) return;
         }
         // The window lost the focus, not the field: the text may be half typed.
-        if (deepActive(this.host.ownerDocument) !== target) this.leave(field);
+        if (deepActive(this.host.ownerDocument) !== target) this.leave(field, together);
       }}
       @keydown=${(event: KeyboardEvent) => {
-        if (event.key === "Enter" && !event.isComposing) this.leave(field);
+        if (event.key === "Enter" && !event.isComposing) this.leave(field, together);
       }}
     />`;
   }
@@ -258,14 +265,17 @@ export class TypedTexts<Value, Field extends string> implements ReactiveControll
     });
   }
 
-  private type(field: Field, text: string, shown: string): void {
+  private type(field: Field, text: string, shown: string, together: string | undefined): void {
     if (text === shown) this.texts.delete(field);
-    else this.texts.set(field, { text, refused: this.texts.get(field)?.refused });
+    else this.texts.set(field, { text, refused: this.texts.get(field)?.refused, together });
     this.changed();
   }
 
-  private leave(field: Field): void {
-    if (this.texts.has(field)) this.take(field);
+  private leave(field: Field, together: string | undefined): void {
+    const inGroup = [...this.texts.values()].some(
+      (typed) => together !== undefined && typed.together === together,
+    );
+    if (inGroup || this.texts.has(field)) this.take(field);
   }
 
   private reason(): string | undefined {

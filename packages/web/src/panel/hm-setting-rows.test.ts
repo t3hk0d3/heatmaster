@@ -442,6 +442,71 @@ describe("hm-setting-rows", () => {
     });
   });
 
+  describe("a pair of texts", () => {
+    const THRESHOLD_TEXTS = {
+      id: THRESHOLDS,
+      first: "below",
+      second: "above",
+      good: "9",
+      taken: { below: "9", above: "12.3" },
+      bad: "26",
+      reason: "“Allow heating below” must be a number from -10 to 25 in steps of 0.1.",
+    };
+    const TIME_TEXTS = {
+      id: QUIET,
+      first: "from",
+      second: "to",
+      good: "2300",
+      taken: { on: "on", from: "23:00", to: "06:15" },
+      bad: "late",
+      reason: en["panel.slot.not_time"],
+    };
+    describe.each([THRESHOLD_TEXTS, TIME_TEXTS])(
+      "With only the first typed ($id)",
+      ({ id, first, second, good, taken, bad, reason }) => {
+        const throughSecond = async (text: string) => {
+          const mounted = await rows([id]);
+          const { element } = mounted;
+          await type(element, input(element, id, first), text);
+          input(element, id, second).focus();
+          await settled(element);
+          return mounted;
+        };
+        const enter = async (element: HTMLElement) => {
+          const init = { key: "Enter", bubbles: true, composed: true };
+          input(element, id, second).dispatchEvent(new KeyboardEvent("keydown", init));
+          await settled(element);
+        };
+        it("takes it when the untouched second is left", async () => {
+          const { element, edits, told } = await throughSecond(good);
+          expect(edits).toEqual([]);
+          await leave(element);
+          expect(edits).toEqual([{ [id]: taken }]);
+          expect(told).toEqual({ typing: false, reason: undefined });
+        });
+        it("refuses it when the untouched second is left", async () => {
+          const { element, edits, told } = await throughSecond(bad);
+          expect(told.reason).toBeUndefined();
+          await leave(element);
+          expect(edits).toEqual([]);
+          expect(told).toEqual({ typing: true, reason });
+          expect(deepText(row(element, id))).toContain(reason);
+        });
+        it("takes it on Enter in the untouched second", async () => {
+          const { element, edits } = await throughSecond(good);
+          await enter(element);
+          expect(edits).toEqual([{ [id]: taken }]);
+        });
+        it("refuses it on Enter in the untouched second", async () => {
+          const { element, edits, told } = await throughSecond(bad);
+          await enter(element);
+          expect(edits).toEqual([]);
+          expect(told.reason).toBe(reason);
+        });
+      },
+    );
+  });
+
   describe("a limit", () => {
     const none = (element: Element) => input(element, AFTER, "none");
     describe("Turned off, and on again", () => {

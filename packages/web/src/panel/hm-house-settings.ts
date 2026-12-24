@@ -56,6 +56,7 @@ export class HmHouseSettings extends LitElement {
     this.settings = new SettingsDraft(this, {
       id: "house",
       key: "house_form",
+      title: "panel.settings.title",
       table: HOUSE_FIELDS,
       heading: () => this.renderRoot.querySelector<HTMLElement>("h2"),
     });

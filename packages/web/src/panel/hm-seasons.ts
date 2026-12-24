@@ -51,6 +51,7 @@ export class HmSeasons extends LitElement {
     this.settings = new SettingsDraft(this, {
       id: "modes",
       key: "modes_form",
+      title: "panel.tabs.seasons",
       table: MODES_FIELDS,
       heading: () => this.renderRoot.querySelector<HTMLElement>("h2"),
     });

@@ -658,6 +658,7 @@ export const en = {
   "panel.settings.admins_only": "Only an admin can open the house settings.",
   "panel.settings.leave_question":
     "Leave this page without saving? Your changes to the settings are lost.",
+  "panel.settings.refused": "Not saved. The page shows why.",
   "panel.unit.seconds": "s",
   "panel.unit.minutes": "min",
   "panel.unit.hours": "h",

@@ -413,9 +413,9 @@ export const ru: Dictionary = {
   "panel.picker.contact_title": "Добавить окно или дверь: {name}",
   "panel.picker.search": "Поиск",
   "panel.picker.loading": "Загрузка…",
-  "panel.picker.empty": "Подходящих сущностей нет.",
+  "panel.picker.empty": "Подходящих объектов нет.",
   "panel.picker.link_down":
-    "Связи с Home Assistant нет, поэтому его сущности не показать. Попробуйте снова, когда она восстановится.",
+    "Связи с Home Assistant нет, поэтому его объекты не показать. Попробуйте снова, когда она восстановится.",
   "panel.picker.close": "Закрыть",
   "panel.add.close": "Закрыть",
   "panel.add.valve": "Клапан · не в комнате",
@@ -558,6 +558,7 @@ export const ru: Dictionary = {
   "panel.settings.admins_only": "Настройки дома может открыть только администратор.",
   "panel.settings.leave_question":
     "Уйти со страницы без сохранения? Несохранённые изменения настроек пропадут.",
+  "panel.settings.refused": "Не сохранено. Причина указана на странице.",
   "panel.unit.seconds": "с",
   "panel.unit.minutes": "мин",
   "panel.unit.hours": "ч",
