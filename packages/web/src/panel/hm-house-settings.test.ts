@@ -176,6 +176,25 @@ describe("hm-house-settings", () => {
         expect(maybe(list, "button.add")).toBeUndefined();
       });
     });
+    describe("With the page just opened, and nothing pressed", () => {
+      it("leaves the focus alone when the services arrive", async () => {
+        let answer: (result: Result<NotifyServices>) => void = () => undefined;
+        const panel = await mountHousePanel({
+          notifyServices: vi.fn<ApiClient["notifyServices"]>(
+            () =>
+              new Promise((resolve) => {
+                answer = resolve;
+              }),
+          ),
+        });
+        const before = deepActive(document);
+        answer(ok({ services: ["notify.phone_two"] }));
+        await settled(panel.app);
+        expect(maybe(panel.page(), "hm-push-list", "button.add")).toBeDefined();
+        expect(before).toBeUndefined();
+        expect(deepActive(document)).toBeUndefined();
+      });
+    });
     describe("With an answer that belongs to an earlier visit", () => {
       it("waits for the answer to this one", async () => {
         const answers: ((result: Result<NotifyServices>) => void)[] = [];
@@ -437,6 +456,30 @@ describe("hm-house-settings", () => {
         );
         await panel.save();
         expect(barNote(panel)).toBe("Not saved. The page shows why beside: Comfort, Frost floor.");
+      });
+      const three = [COMFORT, FLOOR, STALE].map((path) => ({ path, code: "setting_out_of_range" }));
+      const elsewhere = { path: "settings.heat_network", code: "type_invalid" };
+      it("names the first two of more, and says that there are others", async () => {
+        const panel = await mountHousePanel();
+        await panel.type(COMFORT, "21.5");
+        panel.refuse(...three);
+        await panel.save();
+        expect(barNote(panel)).toBe(
+          "Not saved. The page shows why beside: Comfort, Frost floor and others.",
+        );
+      });
+      it.each([
+        [three.slice(0, 1), "Comfort."],
+        [three, "Comfort, Frost floor and others."],
+      ])("says that the bottom of the page has a reason too (%#)", async (issues, named) => {
+        const panel = await mountHousePanel();
+        await panel.type(COMFORT, "21.5");
+        panel.refuse(...issues, elsewhere);
+        await panel.save();
+        expect(deepText(find(panel.page(), ".form-error"))).toContain("settings.heat_network");
+        expect(barNote(panel)).toBe(
+          `Not saved. The page shows why beside: ${named} There is another reason at the bottom of the page.`,
+        );
       });
     });
   });

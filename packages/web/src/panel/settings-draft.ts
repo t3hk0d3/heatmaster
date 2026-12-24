@@ -64,6 +64,9 @@ type Typing = Readonly<{ typing: boolean; reason: string | undefined }>;
 const holdsTexts = (element: EventTarget): element is EventTarget & { takeText(): void } =>
   "takeText" in element;
 
+/** How many of the refused settings the bar names. */
+const NAMED_REFUSALS = 2;
+
 const NO_REASONS: ReadonlyMap<string, readonly string[]> = new Map();
 
 /**
@@ -275,14 +278,20 @@ export class SettingsDraft {
     >`;
   }
 
-  /** That the last save was refused, with the names of the settings that have the reasons. */
+  /**
+   * That the last save was refused, and where the reasons are: the first settings that have one by
+   * name, as the bar has to stay low, and the bottom of the page.
+   */
   private refusedNote(t: Translate): string | undefined {
     const { placed } = this;
     if (placed === undefined) return undefined;
     const names = this.table.filter(({ id }) => placed.fields.has(id)).map(({ label }) => t(label));
-    return names.length === 0
-      ? t("panel.settings.refused")
-      : t("panel.settings.refused_in", { settings: names.join(", ") });
+    if (names.length === 0) return t("panel.settings.refused");
+    const others = names.length > NAMED_REFUSALS ? "_others" : "";
+    const below = placed.general.length > 0 ? "_below" : "";
+    return t(`panel.settings.refused_in${others}${below}`, {
+      settings: names.slice(0, NAMED_REFUSALS).join(", "),
+    });
   }
 
   /**

@@ -660,6 +660,12 @@ export const en = {
     "Leave this page without saving? Your changes to the settings are lost.",
   "panel.settings.refused": "Not saved. The page shows why.",
   "panel.settings.refused_in": "Not saved. The page shows why beside: {settings}.",
+  "panel.settings.refused_in_others":
+    "Not saved. The page shows why beside: {settings} and others.",
+  "panel.settings.refused_in_below":
+    "Not saved. The page shows why beside: {settings}. There is another reason at the bottom of the page.",
+  "panel.settings.refused_in_others_below":
+    "Not saved. The page shows why beside: {settings} and others. There is another reason at the bottom of the page.",
   "panel.settings.group.presets": "Presets",
   "panel.settings.group.changes": "Changes and overrides",
   "panel.settings.group.windows": "Windows (house defaults)",
@@ -672,13 +678,12 @@ export const en = {
     "Only rooms that watch their windows themselves use the values here. The valves' own window detection applies in any case.",
   "panel.settings.windows_off_advanced":
     "Only rooms that watch their windows themselves use the window settings here.",
-  "panel.settings.set_time_rooms": "Only rooms whose changes end after a set time use this.",
+  "panel.settings.set_time_rooms": "Rooms whose changes end after a set time use this.",
   "panel.settings.notified":
     "A critical problem is shown in Home Assistant and pushed. An error is only shown there, a warning only in this panel.",
   "panel.settings.language_names":
     "When you save, names in Home Assistant change to this language. Entity ids stay as they are.",
-  "panel.settings.timezone_missing":
-    "Choose a time zone here: no Home Assistant link is set up to give it.",
+  "panel.settings.timezone_missing": "Choose a time zone here: Home Assistant has not given one.",
   "panel.settings.timezone_now": "The time zone in force is {zone}.",
   "panel.settings.timezone_until_saved": "Until you save, the time zone in force is {zone}.",
   "panel.settings.writes_held": "Writing to the valves is stopped for the whole house.",

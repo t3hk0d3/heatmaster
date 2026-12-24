@@ -6,7 +6,7 @@ import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { PUSH_SERVICES } from "./house-fields.ts";
 import { DELETE_ICON } from "./icons.ts";
-import { takeLostFocus } from "./modal.ts";
+import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
@@ -105,6 +105,8 @@ export class HmPushList extends LitElement {
   private next: number | undefined = undefined;
   /** Asked again after a failure: "Try again" stays, for the focus, but does nothing. */
   private retrying = false;
+  /** "Try again" had the focus before this update, which may take the button away. */
+  private onRetry = false;
 
   constructor() {
     super();
@@ -128,6 +130,7 @@ export class HmPushList extends LitElement {
 
   protected override willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("resets")) this.adding = false;
+    this.onRetry = deepActive(this.ownerDocument)?.matches(".again") === true;
     if (changed.has("offered") && this.offered?.kind !== "loading") this.retrying = false;
   }
 
@@ -140,8 +143,8 @@ export class HmPushList extends LitElement {
       (buttons[this.next] ?? buttons.at(-1) ?? adder)?.focus();
       this.next = undefined;
     }
-    // "Try again" may have gone with the focus.
-    if (changed.get("offered") !== undefined && this.offered?.kind === "loaded") {
+    // Not on a first answer: nothing on the page may have the focus yet.
+    if (this.onRetry) {
       takeLostFocus(adder ?? this.renderRoot.querySelector<HTMLElement>(".remove, .none-left"));
     }
   }

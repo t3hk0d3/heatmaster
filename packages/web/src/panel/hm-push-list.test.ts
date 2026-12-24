@@ -115,6 +115,35 @@ describe("hm-push-list", () => {
         expect(loads()).toBe(1);
       });
     });
+    describe("With the first answer, at once or slow, and the focus nowhere yet", () => {
+      it.each([
+        ["services to add", { kind: "loaded", value: [ONE, TWO, THREE] }],
+        ["no other service", { kind: "loaded", value: [ONE, TWO] }],
+        ["a refusal", { kind: "failed", error: apiError("ha_link_missing") }],
+      ] as const)("leaves the focus alone (%s)", async (_, answer) => {
+        const { element } = await list({ offered: undefined });
+        expect(deepActive(document)).toBeUndefined();
+        element.offered = { kind: "loading" };
+        await settled(element);
+        expect(deepActive(document)).toBeUndefined();
+        element.offered = answer;
+        await settled(element);
+        expect(deepActive(document)).toBeUndefined();
+      });
+    });
+    describe("With an answer to “Try again” after the focus went elsewhere", () => {
+      it("leaves the focus alone", async () => {
+        const offered = { kind: "failed", error: apiError("ha_link_missing") } as const;
+        const { element, press } = await list({ offered });
+        await press(find(element, "button.again"));
+        element.offered = { kind: "loading" };
+        await settled(element);
+        find(element, "button.again").blur();
+        element.offered = { kind: "loaded", value: [THREE] };
+        await settled(element);
+        expect(deepActive(document)).toBeUndefined();
+      });
+    });
     describe("While the answer is on its way", () => {
       it("shows the saved ones, calls none missing and offers none", async () => {
         const { element } = await list({ offered: { kind: "loading" } });

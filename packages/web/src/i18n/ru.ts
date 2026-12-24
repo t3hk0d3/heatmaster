@@ -560,6 +560,12 @@ export const ru: Dictionary = {
     "Уйти со страницы без сохранения? Несохранённые изменения настроек пропадут.",
   "panel.settings.refused": "Не сохранено. Причина указана на странице.",
   "panel.settings.refused_in": "Не сохранено. Причина указана рядом с настройками: {settings}.",
+  "panel.settings.refused_in_others":
+    "Не сохранено. Причина указана рядом с настройками: {settings} и другими.",
+  "panel.settings.refused_in_below":
+    "Не сохранено. Причина указана рядом с настройками: {settings}. Ещё одна причина указана внизу страницы.",
+  "panel.settings.refused_in_others_below":
+    "Не сохранено. Причина указана рядом с настройками: {settings} и другими. Ещё одна причина указана внизу страницы.",
   "panel.settings.group.presets": "Предустановки",
   "panel.settings.group.changes": "Ручные изменения",
   "panel.settings.group.windows": "Окна (по умолчанию для дома)",
@@ -573,13 +579,12 @@ export const ru: Dictionary = {
   "panel.settings.windows_off_advanced":
     "Настройки окон здесь используют только комнаты, которые сами следят за своими окнами.",
   "panel.settings.set_time_rooms":
-    "Это время используют только комнаты, где изменения заканчиваются через заданное время.",
+    "Это время используют комнаты, где изменения заканчиваются через заданное время.",
   "panel.settings.notified":
     "Критическая проблема показывается в Home Assistant и отправляется в выбранные службы. Ошибка показывается только в Home Assistant, предупреждение только в этой панели.",
   "panel.settings.language_names":
     "После сохранения названия в Home Assistant сменят язык. Идентификаторы объектов останутся прежними.",
-  "panel.settings.timezone_missing":
-    "Выберите часовой пояс здесь: связь с Home Assistant не настроена, и он его не сообщит.",
+  "panel.settings.timezone_missing": "Выберите часовой пояс здесь: Home Assistant его не сообщил.",
   "panel.settings.timezone_now": "Сейчас действует часовой пояс {zone}.",
   "panel.settings.timezone_until_saved": "До сохранения действует часовой пояс {zone}.",
   "panel.settings.writes_held": "Запись в клапаны остановлена для всего дома.",
