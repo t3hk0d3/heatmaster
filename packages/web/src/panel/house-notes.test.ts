@@ -228,6 +228,32 @@ describe("house-notes", () => {
           t("panel.house.lasts_event", { until }),
         );
       });
+      it.each([
+        ["from its very end", from(FIRST.until), "17 Dec 23:00", "date"],
+        ["before its end", from(FIRST.until - HOUR), "17 Dec 23:00", "date"],
+        ["after a gap", SECOND, "17 Dec 19:00", "date"],
+        ["from its very end, with `either`", from(FIRST.until), "17 Dec 23:00", "either"],
+      ] as const)(
+        "names the end of what follows a trip in the empty house: a range %s",
+        (_, planned, end, vacationEnd) => {
+          const house = { ...empty, vacationEnd, planned } as const;
+          for (const calendar of [
+            trip(FIRST),
+            { ...trip({ ...FIRST, from: NOW - DAY }), startedAt: NOW - HOUR },
+          ]) {
+            expect(rule("home", "change", { ...house, calendar })).toBe(
+              `${STAYS} ${t("panel.house.lasts_event", { until: end })}`,
+            );
+          }
+        },
+      );
+      it("names the end of a trip that begins before the range that runs has ended", () => {
+        const calendar = trip({ from: RUNNING.until - HOUR, until: NOW + 2 * DAY });
+        const house = { ...empty, vacationEnd: "date", planned: RUNNING, calendar } as const;
+        expect(rule("home", "change", house)).toContain(
+          t("panel.house.lasts_vacation", { until: "19 Dec 13:00" }),
+        );
+      });
       it("says nothing of a trip more than a day away in an empty house", () => {
         expect(rule("home", "change", { ...empty, calendar: trip(LATER) })).toBe(
           rule("home", "change", empty),
@@ -287,6 +313,11 @@ describe("house-notes", () => {
         it("says nothing of a later one", () => {
           expect(rule("away", "change", { ...full, planned: LATER })).toBe(
             t("panel.house.lasts_absence", { mode: AWAY }),
+          );
+        });
+        it("says nothing of it while an entity keeps the house at Home, as that comes first", () => {
+          expect(rule("away", "change", { ...full, ...guests(true), planned: SOON })).toBe(
+            `${t("panel.house.lasts_absence", { mode: AWAY })} ${t("panel.house.lasts_kept", { names: "Guests" })}`,
           );
         });
         it("names the choice for their departure too", () => {
@@ -445,7 +476,7 @@ describe("house-notes", () => {
   });
 
   describe("rangeRule", () => {
-    const text = (house: Partial<HouseView>, typed = false) => {
+    const text = (house: Partial<HouseView>, typed: Parameters<typeof rangeRule>[2] = false) => {
       const view = state(house);
       return rangeRule(view, view.houseMode ?? houseView(), typed, NOW, t);
     };
@@ -483,6 +514,16 @@ describe("house-notes", () => {
       it("says nothing of it of typed dates while an event ends Home first", () => {
         expect(text({ ...home, calendar: trip(FIRST) }, true)).not.toContain(OVER_THIS);
       });
+      it.each(PAIRS)(
+        "compares the typed dates with the event, not those they replace: %s",
+        (_, typed, calendar, __, held) => {
+          for (const planned of [undefined, LATER]) {
+            const house = { ...home, calendar, ...(planned === undefined ? {} : { planned }) };
+            const over = held.some((one) => one === "range");
+            expect(text(house, typed).includes(OVER_THIS)).toBe(over);
+          }
+        },
+      );
     });
     describe("With a Home until presence changes", () => {
       const home = { ...full, ...homeByChange, vacationEnd: "date" } as const;
@@ -542,6 +583,13 @@ describe("house-notes", () => {
       expect(eventRule(event, view, view.houseMode ?? houseView(), NOW, t)).toContain(
         t("panel.house.event_starts"),
       );
+    });
+    it("says of a Home set in an empty house what it does to a trip, and not that the trip starts", () => {
+      const view = state({ ...empty, ...homeByChange, calendar: trip(LATER) });
+      const event = { ...trip(LATER), over: false };
+      const says = eventRule(event, view, view.houseMode ?? houseView(), NOW, t);
+      expect(says.startsWith(`${OVER_IF} ${AUTO_NOW}`)).toBe(true);
+      expect(says).not.toContain(t("panel.house.event_starts"));
     });
   });
 
@@ -748,8 +796,16 @@ describe("house-notes", () => {
         );
         expect(t("panel.house.rooms_over_event")).not.toMatch(/last|until|through/);
       });
-      it("says nothing of a trip that has not begun", () => {
-        expect(note({ ...empty, ...homeByChange, calendar: trip(SOON) })).toBeUndefined();
+      it("says in an empty house from a day before what it does to a trip, and the way out", () => {
+        expect(note({ ...empty, ...homeByChange, calendar: trip(SOON) })).toBe(
+          `${t("panel.house.coming", { at: "14:00" })} ${OVER_IF} ${AUTO_NOW}`,
+        );
+      });
+      it("says nothing of a later trip", () => {
+        expect(note({ ...empty, ...homeByChange, calendar: trip(LATER) })).toBeUndefined();
+      });
+      it("says nothing of a trip with people home, as Home ends before that begins", () => {
+        expect(note({ ...full, ...homeByChange, calendar: trip(SOON) })).toBeUndefined();
       });
     });
     describe("With Home until presence changes and no trackers", () => {

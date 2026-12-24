@@ -24,11 +24,12 @@ import "./hm-schedule-page.ts";
 import "./hm-schedules.ts";
 import "./hm-seasons.ts";
 import "./hm-status-strip.ts";
+import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
-import { savedRange, savedText } from "./saved-text.ts";
+import { savedRange, savedText, savedWarns, showsWarned } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import {
   HOUSE_PANEL_KEYS,
@@ -128,6 +129,7 @@ export class HmApp extends LitElement {
     dropped: { state: true },
     barHeight: { state: true },
     saved: { state: true },
+    kept: { state: true },
   };
 
   static override styles = [
@@ -187,6 +189,39 @@ export class HmApp extends LitElement {
         background: var(--hm-bg-success);
         color: var(--hm-text-success);
         box-shadow: var(--hm-shadow);
+      }
+      .kept-region {
+        outline: none;
+      }
+      /* Always there to be read out; while it is empty it takes no gap between its neighbours. */
+      .kept-region.empty {
+        position: absolute;
+      }
+      .kept {
+        display: flex;
+        scroll-margin: var(--hm-space-2);
+        align-items: flex-start;
+        border-radius: var(--hm-radius);
+        background: var(--hm-bg-warning);
+        color: var(--hm-text-warning);
+      }
+      .kept p {
+        margin: 0;
+        flex: 1;
+        min-width: 0;
+        padding: var(--hm-space-3);
+        overflow-wrap: anywhere;
+      }
+      .kept button {
+        flex: none;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        border: none;
+        background: none;
+        color: inherit;
+        font-size: 20px;
+        line-height: 1;
       }
       .toast {
         pointer-events: auto;
@@ -249,6 +284,11 @@ export class HmApp extends LitElement {
   private address = "";
   /** The saved notice shown now; a new object for each action. */
   declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
+  /**
+   * The saved notice that warns of a planned Vacation. It stays in the page until it is closed, the
+   * page changes or it is true no more. `shown`: the state has shown what it speaks of.
+   */
+  declare kept: Readonly<{ text: string; about: Saved; shown: boolean }> | undefined;
   private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private unsubscribe: readonly (() => void)[] = [];
 
@@ -270,6 +310,7 @@ export class HmApp extends LitElement {
     this.dropped = undefined;
     this.barHeight = undefined;
     this.saved = undefined;
+    this.kept = undefined;
     this.addEventListener("hm-language", (event) => {
       this.panel?.store.setLanguage(event.detail.language);
     });
@@ -591,6 +632,7 @@ export class HmApp extends LitElement {
     for (const { id, name } of snapshot.state?.schedules ?? []) this.names.set(id, name);
     const gone = this.routeGone(snapshot.state);
     this.nameSavedRange(snapshot);
+    this.followKept(snapshot);
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
       this.drafted = false;
@@ -605,6 +647,19 @@ export class HmApp extends LitElement {
     if (saved?.about.kind !== "vacation" || savedRange(saved.about, snapshot) === undefined) return;
     const text = savedText(saved.about, snapshot);
     if (text !== saved.text) this.saved = { ...saved, text };
+  }
+
+  /** The same for the notice that stays, which goes with what it warns of. */
+  private followKept(snapshot: PanelSnapshot): void {
+    const { kept } = this;
+    if (kept === undefined) return;
+    const shows = showsWarned(kept.about, snapshot);
+    if (kept.shown) this.kept = shows ? kept : undefined;
+    else if (shows) {
+      const dates = kept.about.kind === "vacation";
+      const text = dates ? savedText(kept.about, snapshot) : kept.text;
+      this.kept = { ...kept, text, shown: true };
+    }
   }
 
   /** Closes what lies over a page that is left; a call in flight keeps it, to show a refusal. */
@@ -627,6 +682,8 @@ export class HmApp extends LitElement {
   private houseCall(saved: Saved, run: Action): void {
     if (this.houseBusy) return;
     this.houseBusy = true;
+    // The answer says what is so then.
+    this.kept = undefined;
     void this.act(saved, run).then((result) => {
       this.houseBusy = false;
       if (result.ok) this.houseSaved = saved;
@@ -675,16 +732,21 @@ export class HmApp extends LitElement {
     if (same || this.clock() - saved.since >= READ_MS) this.clearSaved();
   }
 
-  /** Shows the saved notice for its full time; it replaces the one before. */
+  /**
+   * Shows the saved notice for its full time; it replaces the one before. One that warns of a planned
+   * Vacation stays, and in the page, as it is long and must not lie over the controls.
+   */
   private announce(saved: Saved): void {
     const snapshot = this.panel?.store.snapshot;
     if (snapshot === undefined || !this.isConnected) return;
-    clearTimeout(this.savedTimer);
-    this.saved = {
-      text: savedText(saved, snapshot, this.holdsChoice),
-      about: saved,
-      since: this.clock(),
-    };
+    this.clearSaved();
+    const text = savedText(saved, snapshot, this.holdsChoice);
+    if (savedWarns(saved, snapshot)) {
+      this.kept = { text, about: saved, shown: false };
+      this.followKept(snapshot);
+      return;
+    }
+    this.saved = { text, about: saved, since: this.clock() };
     this.savedTimer = setTimeout(() => {
       this.saved = undefined;
     }, SAVED_MS);
@@ -751,6 +813,7 @@ export class HmApp extends LitElement {
     }
     if (leaves) {
       this.closeOverlays();
+      this.kept = undefined;
       this.dropped = undefined;
       this.barHeight = undefined;
       // An older refusal is not this visit's, and one read there is not to come up again elsewhere.
@@ -767,6 +830,7 @@ export class HmApp extends LitElement {
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     clearTimeout(this.savedTimer);
+    this.kept = undefined;
     for (const stop of this.unsubscribe) stop();
     this.unsubscribe = [];
     this.barHeight = undefined;
@@ -804,9 +868,51 @@ export class HmApp extends LitElement {
 
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has("barHeight")) this.makeRoom(this.barHeight);
+    // The focus of a page that was left is not this notice's.
+    if (changed.has("kept") && !changed.has("route")) this.showKept(changed.get("kept"));
     if (this.snapshot !== undefined) {
       this.ownerDocument.documentElement.lang = this.snapshot.language;
     }
+  }
+
+  /** Brings a new notice that stays into view; one that was closed leaves the focus at its place. */
+  private showKept(before: HmApp["kept"]): void {
+    if (this.kept === undefined) {
+      takeLostFocus(this.renderRoot.querySelector<HTMLElement>(".kept-region"));
+    } else if (this.kept.about !== before?.about) {
+      this.renderRoot.querySelector(".kept")?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  /** The live region of the notice that stays, always in the page, as that of `savedNotice`. */
+  private keptNotice(t: Translate): TemplateResult {
+    const { kept } = this;
+    return html`<div
+      class="kept-region ${kept === undefined ? "empty" : ""}"
+      slot="kept"
+      role="status"
+      tabindex="-1"
+    >
+      ${
+        kept === undefined
+          ? nothing
+          : keyed(
+              kept.about,
+              html`<div class="kept">
+                <p>${kept.text}</p>
+                <button
+                  type="button"
+                  aria-label=${t("panel.saved.close")}
+                  @click=${() => {
+                    this.kept = undefined;
+                  }}
+                >
+                  ×
+                </button>
+              </div>`,
+            )
+      }
+    </div>`;
   }
 
   private rooms(snapshot: PanelSnapshot, state: StateView): TemplateResult {
@@ -895,7 +1001,8 @@ export class HmApp extends LitElement {
         .seasonSaved=${this.seasonSaved}
         .houseBusy=${this.houseBusy}
         .houseSaved=${this.houseSaved}
-      ></hm-seasons>`;
+        >${this.keptNotice(t)}</hm-seasons
+      >`;
     }
     if (route.tab === "settings") {
       return html`<hm-house-settings
@@ -1065,7 +1172,7 @@ export class HmApp extends LitElement {
                 .language=${snapshot.language}
               ></hm-house-notice>`
         }
-        ${this.page(snapshot, t)}
+        ${this.route.tab === "seasons" ? nothing : this.keptNotice(t)} ${this.page(snapshot, t)}
       </div>
       ${state === undefined ? nothing : this.quickChangeSheet(snapshot, state)}
       ${state === undefined ? nothing : this.dialogs(snapshot, state)}

@@ -236,6 +236,7 @@ export const en = {
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
   "panel.saved.blocked": "Saved, but it will not begin yet · {what}",
+  "panel.saved.close": "Close this message",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
   "panel.saved.off": "turned off",
   "panel.saved.resume": "back to the schedule",

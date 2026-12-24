@@ -647,6 +647,15 @@ describe("hm-seasons", () => {
   });
 
   describe("family", () => {
+    describe("With the setting for how long a mode set by hand lasts", () => {
+      it("says after the setting, in a part of its own, that it is for admins only", async () => {
+        const panel = await mountSeasonsPanel(FAMILY);
+        const part = find(panel.page(), ".part.lasts");
+        expect(part.classList.contains("apart")).toBe(true);
+        expect([...part.children].map((one) => one.localName)).toEqual(["hm-setting-rows", "span"]);
+        expect(deepText(part.lastElementChild ?? part)).toBe(en["panel.admins_only"]);
+      });
+    });
     describe("With any admin control", () => {
       it("is locked with a hint; the season, mode and vacation controls work", async () => {
         const panel = await mountSeasonsPanel(FAMILY);

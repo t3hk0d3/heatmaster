@@ -286,6 +286,33 @@ describe("hm-house-mode", () => {
       });
     });
 
+    describe("With the vacation gone that the Home being saved was to end with", () => {
+      const home: Saved = { kind: "house_mode", mode: "home", until: "change" };
+      const run = async () => {
+        const house = await mount({ ...untracked, planned: RANGE });
+        await house.press('button[data-mode="home"]');
+        await house.press("button.mode-save");
+        expect(house.sent.at(-1)).toEqual(["hm-set-house-mode", { mode: "home", until: "change" }]);
+        await house.arrive(untracked);
+        return house;
+      };
+      it("holds nothing that is not saved while the answer is on its way", async () => {
+        const { element } = await run();
+        expect(element.holdsUnsaved).toBe(false);
+      });
+      it("lets the choice go with the answer", async () => {
+        const { accepted, button } = await run();
+        await accepted(home);
+        expect(button("button.mode-save").disabled).toBe(true);
+      });
+      it("says done, once", async () => {
+        const { accepted, arrive, done } = await run();
+        await accepted(home);
+        await arrive({ ...untracked, mode: "home", forced: true, reason: "forced" });
+        expect(done).toHaveBeenCalledOnce();
+      });
+    });
+
     describe("With the mode changed elsewhere to the one chosen", () => {
       it("has nothing to save", async () => {
         const { arrive, button, press } = await mount();
@@ -1067,6 +1094,21 @@ describe("hm-house-mode", () => {
         expect(done).not.toHaveBeenCalled();
         await arrive();
         expect(done).toHaveBeenCalledOnce();
+      });
+    });
+
+    describe("With Home on for a trip, no trackers, and dates typed", () => {
+      const home = { ...untracked, mode: "home", reason: "forced", forced: true } as const;
+      const over = t("panel.house.over_this");
+      it("says under dates before the trip that Home lasts through them", async () => {
+        const { text, type } = await mount({ ...home, forcedRule: "change", calendar: EVENT });
+        await type(["2026-12-18T10:00", "2026-12-20T10:00"]);
+        expect(text(".range-rule")).toContain(over);
+      });
+      it("says nothing of it under dates after the trip", async () => {
+        const { text, type } = await mount({ ...home, forcedRule: "change", calendar: EVENT });
+        await type(OTHER_FIELDS);
+        expect(text(".range-rule")).not.toContain(over);
       });
     });
 

@@ -48,7 +48,13 @@ function sameFields(a: RangeFields, b: RangeFields): boolean {
 
 /** The call in flight, with what the person had chosen or typed when it was sent. */
 type Sent =
-  | Readonly<{ kind: "mode"; choice: HouseModeRequest }>
+  /** `picked` and `lasting`: what the person chose, of which the state made `choice`. */
+  | Readonly<{
+      kind: "mode";
+      choice: HouseModeRequest;
+      picked: HouseChoice | undefined;
+      lasting: ForcedUntil | undefined;
+    }>
   | Readonly<{ kind: "range"; fields: RangeFields }>
   | Readonly<{ kind: "event" }>;
 
@@ -330,7 +336,7 @@ export class HmHouseMode extends LitElement {
     this.sent = undefined;
     switch (saved.kind) {
       case "house_mode":
-        if (sent?.kind === "mode" && sameChoice(this.choice, sent.choice)) this.dropMode();
+        if (this.isSentMode(sent)) this.dropMode();
         this.savedMode =
           saved.until === undefined
             ? { mode: saved.mode }
@@ -379,6 +385,16 @@ export class HmHouseMode extends LitElement {
   private dropMode(): void {
     this.picked = undefined;
     this.lasting = undefined;
+  }
+
+  /**
+   * Whether the mode shown is the one that was sent. One that nobody touched since still is when a
+   * state message changed what it can be, as a vacation that goes does to how long a Home lasts.
+   */
+  private isSentMode(sent: Sent | undefined): boolean {
+    if (sent?.kind !== "mode") return false;
+    const untouched = this.picked === sent.picked && this.lasting === sent.lasting;
+    return untouched || sameChoice(this.choice, sent.choice);
   }
 
   private sending(kind: Sent["kind"]): boolean {
@@ -469,8 +485,7 @@ export class HmHouseMode extends LitElement {
   /** Whether something in here would be lost with the page: not what is on its way to the server. */
   get holdsUnsaved(): boolean {
     const sent = this.busy ? this.sent : undefined;
-    const sentMode = sent?.kind === "mode" && sameChoice(sent.choice, this.choice);
-    const mode = this.modeChanged && !sentMode;
+    const mode = this.modeChanged && !this.isSentMode(sent);
     const sentRange =
       sent?.kind === "range" && this.typed !== undefined && sameFields(this.typed, sent.fields);
     const half = this.halfTyped("from") || this.halfTyped("until");
@@ -493,7 +508,7 @@ export class HmHouseMode extends LitElement {
   private readonly saveMode = (): void => {
     const { choice } = this;
     if (this.busy || choice === undefined || !this.modeChanged) return;
-    this.sent = { kind: "mode", choice };
+    this.sent = { kind: "mode", choice, picked: this.picked, lasting: this.lasting };
     emit(this, "hm-set-house-mode", choice);
   };
 
@@ -680,6 +695,14 @@ export class HmHouseMode extends LitElement {
       <slot></slot>`;
   }
 
+  /** The dates typed and not saved, once they are complete, as the server takes them. */
+  private get typedRange(): Readonly<{ from: number; until: number }> | undefined {
+    const range = this.rangeChanged ? this.instants(this.fields) : undefined;
+    if (range === undefined) return undefined;
+    // The server raises a start before now to now.
+    return { from: Math.max(Date.parse(range.from), this.nowMs), until: Date.parse(range.until) };
+  }
+
   /**
    * Whether the dates typed overlap the Vacation of the calendar. Once saved they replace the events
    * of it that they overlap: several can make one Vacation, of which the state names the first.
@@ -687,12 +710,9 @@ export class HmHouseMode extends LitElement {
   private get replacesEvent(): boolean {
     const house = this.state?.houseMode;
     const event = house === undefined ? undefined : calendarEvent(house, this.nowMs);
-    if (event === undefined || !this.rangeChanged) return false;
-    const range = this.instants(this.fields);
-    if (range === undefined) return false;
-    // The server raises a start before now to now.
-    const from = Math.max(Date.parse(range.from), this.nowMs);
-    return from < event.until && event.from < Date.parse(range.until);
+    const { typedRange: range } = this;
+    if (event === undefined || range === undefined) return false;
+    return range.from < event.until && event.from < range.until;
   }
 
   /** The range by hand, with its own buttons: one to come changes nothing now. */
@@ -767,7 +787,7 @@ export class HmHouseMode extends LitElement {
           state === undefined || house === undefined
             ? nothing
             : html`<p class="muted range-rule">
-                ${rangeRule(state, house, this.rangeChanged, this.nowMs, t)}
+                ${rangeRule(state, house, this.typedRange ?? this.rangeChanged, this.nowMs, t)}
               </p>`
         }
       </div>

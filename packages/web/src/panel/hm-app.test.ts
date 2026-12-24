@@ -15,7 +15,7 @@ import {
   unassignedView,
 } from "../../test/builders.ts";
 import type { ClientMocks } from "../../test/builders.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
@@ -23,6 +23,7 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
+import { deepActive } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import type { SettingsForm } from "./settings-form.ts";
@@ -444,6 +445,147 @@ describe("hm-app", () => {
         await settled(app);
         expect(shown(app)).toBe("");
       });
+    });
+  });
+
+  describe("a saved notice that warns of a vacation", () => {
+    const LONG = 60 * 60 * 1000;
+    const planned = { from: Date.UTC(2026, 11, 20, 9), until: Date.UTC(2026, 11, 27, 15) };
+    const forced = { mode: "home", reason: "forced", forced: true, forcedRule: "cleared" } as const;
+    const held = (over: Parameters<typeof houseView>[0] = {}) => ({
+      ...living,
+      timeZone: "Europe/Amsterdam",
+      houseMode: houseView({ ...forced, ...over }),
+    });
+    const kept = (app: HTMLElement) => maybe(app, ".kept");
+    /** Dates saved under a Home until Auto. */
+    const warned = async (options: PanelOptions = {}) => {
+      const panel = await setup({ state: held(), ...options });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      emit(panel.app, "hm-set-vacation", {
+        from: "2026-12-20T09:00:00.000Z",
+        until: "2026-12-27T15:00:00.000Z",
+      });
+      await settled(panel.app);
+      return panel;
+    };
+    const send = async <K extends keyof PanelEvents>(
+      app: HTMLElement,
+      name: K,
+      detail: PanelEvents[K],
+    ): Promise<void> => {
+      emit(app, name, detail);
+      await settled(app);
+    };
+
+    it("stays, however long it takes to read", async () => {
+      const { app } = await warned();
+      vi.advanceTimersByTime(LONG);
+      await settled(app);
+      expect(deepText(find(app, ".kept"))).toContain(
+        en["panel.house.blocked"].replace("{mode}", en["house.mode.home"]),
+      );
+    });
+    it("is not among the notices that lie over the page", async () => {
+      const { app } = await warned();
+      expect(find(app, ".kept").closest(".messages")).toBeNull();
+      expect(deepText(find(app, ".saved-region"))).toBe("");
+    });
+    it.each([["#/rooms"], ["#/seasons"]])(
+      "is read out by a region that was there (%s)",
+      async (hash) => {
+        const { app } = await setup({ state: held(), hash });
+        const region = find(app, ".kept-region");
+        expect(region.getAttribute("role")).toBe("status");
+        await send(app, "hm-set-vacation", {
+          from: "2026-12-20T09:00:00.000Z",
+          until: "2026-12-27T15:00:00.000Z",
+        });
+        expect(region.contains(find(app, ".kept"))).toBe(true);
+      },
+    );
+    it("stands on Seasons and modes below the house mode that it is about", async () => {
+      const { app } = await warned({ hash: "#/seasons" });
+      const slot = find(app, "hm-seasons", 'slot[name="kept"]') as HTMLSlotElement;
+      expect(slot.assignedElements()).toEqual([find(app, ".kept-region")]);
+      expect(slot.previousElementSibling?.localName).toBe("hm-house-mode");
+    });
+    it("comes into view, and leaves the focus where it is", async () => {
+      const { app } = await setup({ state: held() });
+      const button = find(app, "hm-rooms", "button.house-mode");
+      button.focus();
+      const scrolled = await scrolledBy(() =>
+        send(app, "hm-set-vacation", {
+          from: "2026-12-20T09:00:00.000Z",
+          until: "2026-12-27T15:00:00.000Z",
+        }),
+      );
+      expect(scrolled).toEqual([[find(app, ".kept"), { block: "nearest" }]]);
+      expect(deepActive(document)).toBe(button);
+    });
+    it("names the dates once the state shows them, and does not scroll to it again", async () => {
+      const { app, push } = await setup({ state: held() });
+      await send(app, "hm-set-vacation", {
+        from: "2026-12-20T09:00:00.000Z",
+        until: "2026-12-27T15:00:00.000Z",
+      });
+      expect(await scrolledBy(() => push(held({ planned })))).toEqual([]);
+      expect(deepText(find(app, ".kept"))).toContain("20 Dec 10:00 – 27 Dec 16:00");
+    });
+    it("goes with its close button, which has a name", async () => {
+      const { app } = await warned();
+      const close = find(app, ".kept button");
+      expect(close.getAttribute("aria-label")).toBe(en["panel.saved.close"]);
+      close.click();
+      await settled(app);
+      expect(kept(app)).toBeUndefined();
+    });
+    it("leaves the focus at its place when it is closed", async () => {
+      const { app } = await warned();
+      const close = find(app, ".kept button");
+      close.focus();
+      close.click();
+      await settled(app);
+      expect(deepActive(document)).toBe(find(app, ".kept-region"));
+    });
+    it("goes when the page changes", async () => {
+      const { app, hash } = await warned();
+      hash.set("#/seasons");
+      await settled(app);
+      expect(kept(app)).toBeUndefined();
+    });
+    it("stays through an edit, another notice and a refusal of something else", async () => {
+      const { app } = await warned({
+        client: { resync: vi.fn(() => Promise.resolve(fail("network"))) },
+      });
+      await send(app, "hm-form-edited", {});
+      await send(app, "hm-resume-room", { roomId: "living" });
+      expect(deepText(find(app, ".saved-region"))).toContain("Living");
+      await send(app, "hm-resync-room", { roomId: "living" });
+      expect(kept(app)).toBeDefined();
+    });
+    it("goes with the next change of the house mode or the dates", async () => {
+      const { app } = await warned();
+      await send(app, "hm-set-house-mode", { mode: "auto" });
+      expect(kept(app)).toBeUndefined();
+      expect(deepText(find(app, ".saved-region"))).toContain(en["panel.house.auto"]);
+    });
+    it.each([
+      ["the mode set by hand is over", { ...held({ planned }), houseMode: houseView({ planned }) }],
+      ["the dates are cleared elsewhere", held()],
+    ] as const)("goes once %s, as it is true no more", async (_, after) => {
+      const { app, push } = await warned();
+      await push(held({ planned }));
+      expect(kept(app)).toBeDefined();
+      await push(after);
+      expect(kept(app)).toBeUndefined();
+    });
+    it("is shown for a Home saved before a vacation too", async () => {
+      const { app } = await setup({
+        state: { ...living, houseMode: houseView({ planned }) },
+      });
+      await send(app, "hm-set-house-mode", { mode: "home", until: "cleared" });
+      expect(deepText(find(app, ".kept"))).toContain(en["panel.house.lasts_blocks_home"]);
     });
   });
 

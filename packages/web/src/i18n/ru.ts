@@ -135,6 +135,7 @@ export const ru: Dictionary = {
   "panel.connection.lost": "Связь потеряна. Значения могут быть устаревшими; переподключение…",
   "panel.saved": "Сохранено · {what}",
   "panel.saved.blocked": "Сохранено, но пока не начнётся · {what}",
+  "panel.saved.close": "Закрыть сообщение",
   "panel.saved.unsent": "В клапаны пока ничего не отправлено",
   "panel.saved.off": "выключено",
   "panel.saved.resume": "снова по расписанию",

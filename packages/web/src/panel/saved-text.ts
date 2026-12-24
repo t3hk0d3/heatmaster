@@ -12,7 +12,7 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import type { EventKey } from "../vacation.ts";
-import { lastsUntil, savedNote } from "./house-notes.ts";
+import { holdsBack, lastsUntil, savedNote } from "./house-notes.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { roomChoices } from "./room-choices.ts";
 import { sendingBlock, transportDown } from "./sending.ts";
@@ -71,6 +71,8 @@ function choiceLabel(
 }
 
 const MINUTE_MS = 60 * 1000;
+
+type SavedNote = ReturnType<typeof savedNote>;
 
 /**
  * The range by hand as the server saved it, which moves a start before now to now, or keeps that of
@@ -170,6 +172,36 @@ function unsent(saved: Saved, state: StateView | undefined): boolean {
   return saved.kind === "release" ? transportDown(state) : sendingBlock(state) !== undefined;
 }
 
+/** What the notice of saved dates adds while a mode set by hand makes a difference to them. */
+function datesNote(saved: Saved, { state, language, nowMs }: PanelSnapshot): SavedNote {
+  if (saved.kind !== "vacation" || state?.houseMode === undefined) return undefined;
+  const range = { from: Date.parse(saved.from), until: Date.parse(saved.until) };
+  return savedNote(range, state.houseMode, nowMs, translator(language));
+}
+
+/**
+ * Whether the notice warns that a planned Vacation does not begin yet, or that the house is heated
+ * over it, which takes longer to read than that something is saved.
+ */
+export function savedWarns(saved: Saved, snapshot: PanelSnapshot): boolean {
+  const house = snapshot.state?.houseMode;
+  if (house === undefined) return false;
+  if (saved.kind !== "house_mode") return datesNote(saved, snapshot) !== undefined;
+  const { mode, until } = saved;
+  return (
+    mode !== "auto" && until !== undefined && holdsBack({ mode, until }, house, snapshot.nowMs)
+  );
+}
+
+/** Whether the state shows both the mode set by hand and the Vacation that a warning is about. */
+export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
+  const house = snapshot.state?.houseMode;
+  if (!house?.forced) return false;
+  if (saved.kind === "vacation") return savedRange(saved, snapshot) !== undefined;
+  const planned = house.planned !== undefined || house.calendar !== undefined;
+  return saved.kind === "house_mode" && house.mode === saved.mode && planned;
+}
+
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
  * reached, that nothing was sent yet. It never says that a valve has the change. `choiceOpen`: a
@@ -177,17 +209,8 @@ function unsent(saved: Saved, state: StateView | undefined): boolean {
  */
 export function savedText(saved: Saved, snapshot: PanelSnapshot, choiceOpen = false): string {
   const t = translator(snapshot.language);
-  const house = snapshot.state?.houseMode;
   // A mode set by hand can matter more to saved dates than that they are saved.
-  const note =
-    saved.kind === "vacation" && house !== undefined
-      ? savedNote(
-          { from: Date.parse(saved.from), until: Date.parse(saved.until) },
-          house,
-          snapshot.nowMs,
-          t,
-        )
-      : undefined;
+  const note = datesNote(saved, snapshot);
   const key = note?.blocked === true ? "panel.saved.blocked" : "panel.saved";
   const parts = [t(key, { what: what(saved, snapshot) })];
   if (note !== undefined) parts.push(note.text);

@@ -152,8 +152,17 @@ export class HmSeasons extends LitElement {
     t: Translate,
     slots: SlotControls = {},
   ): TemplateResult {
-    return html`${this.lockHint(t)}
-    ${this.settings.rows(
+    return html`${this.lockHint(t)} ${this.settingRows(group, state, form, t, slots)}`;
+  }
+
+  private settingRows(
+    group: ModesGroup,
+    state: StateView,
+    form: SettingsForm,
+    t: Translate,
+    slots: SlotControls = {},
+  ): TemplateResult {
+    return this.settings.rows(
       MODES_GROUPS[group],
       {
         names: state.settingNames,
@@ -162,7 +171,17 @@ export class HmSeasons extends LitElement {
         about: modesAbout(state, form, this.settings.locked, t),
       },
       slots,
-    )}`;
+    );
+  }
+
+  /**
+   * How long a mode lasts by default. It stands between a Save and a block that are for everyone, so
+   * its hint comes after it: above, it would seem to speak of that Save.
+   */
+  private lasts(state: StateView, form: SettingsForm, t: Translate): TemplateResult {
+    return html`<div class="part apart lasts">
+      ${this.settingRows("mode", state, form, t)} ${this.lockHint(t)}
+    </div>`;
   }
 
   private dates(state: StateView, form: SettingsForm, t: Translate): TemplateResult {
@@ -265,12 +284,9 @@ export class HmSeasons extends LitElement {
           .errors=${this.errors}
           .headingLevel=${4}
         >
-          ${
-            form === undefined
-              ? nothing
-              : html`<div class="part lasts">${this.rows("mode", state, form, t)}</div>`
-          }
+          ${form === undefined ? nothing : this.lasts(state, form, t)}
         </hm-house-mode>
+        <slot name="kept"></slot>
       </section>
       ${form === undefined ? this.without(t) : this.houseGroups(state, form, t)}`;
   }

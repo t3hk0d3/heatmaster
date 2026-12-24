@@ -2,7 +2,7 @@ import type { StateView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { houseView, scheduleView, stateView } from "../../test/builders.ts";
-import { savedText } from "./saved-text.ts";
+import { savedText, savedWarns } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import type { PanelSnapshot } from "./store.ts";
 
@@ -196,6 +196,55 @@ describe("saved-text", () => {
           expect(text).toContain(en["panel.saved.unsent"]);
         }
       });
+    });
+  });
+
+  describe("savedWarns", () => {
+    const { nowMs } = snapshot();
+    const planned = { from: nowMs + 3_600_000, until: nowMs + 9e7 };
+    const dates: Saved = {
+      kind: "vacation",
+      from: new Date(planned.from).toISOString(),
+      until: new Date(planned.until).toISOString(),
+    };
+    const forced = (mode: "home" | "away", forcedRule: "change" | "cleared") =>
+      ({ mode, reason: "forced", forced: true, forcedRule }) as const;
+    const warns = (done: Saved, house: Parameters<typeof houseView>[0]) =>
+      savedWarns(done, snapshot({ houseMode: houseView(house) }));
+    it.each([
+      ["Home until Auto", forced("home", "cleared")],
+      ["Away until Auto", forced("away", "cleared")],
+      ["Home until presence changes", forced("home", "change")],
+    ] as const)("is so of saved dates under %s", (_, house) => {
+      expect(warns(dates, house)).toBe(true);
+    });
+    it.each([
+      ["no mode set by hand", {}],
+      ["an Away that ends as they leave", forced("away", "change")],
+    ] as const)("is not so of saved dates with %s", (_, house) => {
+      expect(warns(dates, house)).toBe(false);
+    });
+    it.each([
+      ["Home until Auto", "home", "cleared"],
+      ["Away until Auto", "away", "cleared"],
+      ["Home until presence changes", "home", "change"],
+    ] as const)("is so of %s saved before a vacation", (_, mode, until) => {
+      expect(warns({ kind: "house_mode", mode, until }, { planned })).toBe(true);
+    });
+    it.each([
+      ["Away until presence changes", { mode: "away", until: "change" }, { planned }],
+      ["Vacation until Auto", { mode: "vacation", until: "cleared" }, { planned }],
+      ["Auto", { mode: "auto" }, { planned }],
+      ["Home with no vacation planned", { mode: "home", until: "cleared" }, {}],
+    ] as const)("is not so of %s", (_, request, house) => {
+      expect(warns({ kind: "house_mode", ...request }, house)).toBe(false);
+    });
+    it("is so of an Away without trackers, which nothing ends before Auto", () => {
+      const away = { kind: "house_mode", mode: "away", until: "cleared" } as const;
+      expect(warns(away, { tracked: false, trackers: [], planned })).toBe(true);
+    });
+    it("is not so of what has nothing to do with a vacation", () => {
+      expect(warns({ kind: "stop" }, { ...forced("home", "cleared"), planned })).toBe(false);
     });
   });
 });
