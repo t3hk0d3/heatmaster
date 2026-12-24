@@ -659,6 +659,35 @@ export const en = {
   "panel.settings.leave_question":
     "Leave this page without saving? Your changes to the settings are lost.",
   "panel.settings.refused": "Not saved. The page shows why.",
+  "panel.settings.group.presets": "Presets",
+  "panel.settings.group.changes": "Changes and overrides",
+  "panel.settings.group.windows": "Windows (house defaults)",
+  "panel.settings.group.notifications": "Notifications",
+  "panel.settings.group.house": "House",
+  "panel.settings.group.advanced": "Advanced",
+  "panel.settings.presets_follow":
+    "When you save, the schedules and rooms that use a changed preset follow it. Rooms with their own temperature for it do not.",
+  "panel.settings.windows_off":
+    "The other window settings are kept. To change them, turn on “Open windows turn heating down”.",
+  "panel.settings.notified":
+    "A critical problem is shown in Home Assistant and pushed. An error is only shown there, a warning only in this panel.",
+  "panel.settings.language_names":
+    "When you save, names in Home Assistant change to this language. Entity ids stay as they are.",
+  "panel.settings.timezone_now": "The time zone in force is {zone}.",
+  "panel.settings.timezone_until_saved": "Until you save, the time zone in force is {zone}.",
+  "panel.settings.writes_held": "Writing to the valves is stopped for the whole house.",
+  "panel.settings.writes_running": "Writing to the valves is allowed.",
+  "panel.settings.advanced_holds":
+    "This is about silent sensors and contacts, calls for heat, and windows noticed by a falling temperature.",
+  "panel.settings.advanced_waits":
+    "A setting in here was refused or waits for your answer. Open Advanced to see it.",
+  "panel.settings.heat_source": "The heat source's settings are on the Classic page for now.",
+  "panel.push.add": "Add service",
+  "panel.push.again": "Try again",
+  "panel.push.missing": "Home Assistant no longer has this service, so nothing is pushed to it.",
+  "panel.push.none_left": "Home Assistant has no other service to add.",
+  "panel.push.link_down": "The Home Assistant link is down, so no service can be added.",
+  "panel.push.unavailable": "Home Assistant's services cannot be listed, so none can be added.",
   "panel.unit.seconds": "s",
   "panel.unit.minutes": "min",
   "panel.unit.hours": "h",

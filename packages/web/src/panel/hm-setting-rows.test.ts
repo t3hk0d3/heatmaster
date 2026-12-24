@@ -739,6 +739,36 @@ describe("hm-setting-rows", () => {
     });
   });
 
+  describe("With a field that is kept", () => {
+    const kept = new Set([DELAY]);
+    it("shows its value locked, and the other fields as controls", async () => {
+      const { element } = await rows([DELAY, DROP], { kept });
+      expect(controlsIn(row(element, DELAY))).toEqual([]);
+      expect(deepText(within(element, DELAY, ".value"))).toBe("20 min");
+      expect(maybe(row(element, DELAY), ".value svg")).toBeDefined();
+      expect(input(element, DROP).value).toBe("0.6");
+    });
+    it("drops a text that was refused in it", async () => {
+      const { element, told } = await rows([DELAY]);
+      await type(element, input(element, DELAY), "soon");
+      await leave(element);
+      expect(told.reason).toBeDefined();
+      element.kept = kept;
+      await settled(element);
+      expect(told).toEqual({ typing: false, reason: undefined });
+    });
+  });
+
+  describe("With a note about a field", () => {
+    it("shows it in the row, and ties the control to it", async () => {
+      const { element } = await rows([ZONE], { notes: { [ZONE]: "In force: Asia/Tokyo." } });
+      expect(deepText(row(element, ZONE))).toContain("In force: Asia/Tokyo.");
+      expect(named(within(element, ZONE, "select"), "aria-describedby")).toBe(
+        "In force: Asia/Tokyo.",
+      );
+    });
+  });
+
   describe("Without a form", () => {
     it("shows nothing, as the configuration is not read", async () => {
       const { element } = await rows([DELAY], { form: undefined });

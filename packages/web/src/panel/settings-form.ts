@@ -481,5 +481,7 @@ export function placeSettingsRefusal(
   );
   // Two entries of a list may be refused with the same words.
   const once = [...fields].map(([id, lines]) => [id, [...new Set(lines)]] as const);
-  return { fields: new Map(once), general };
+  // The first general line only introduces the others.
+  const placedAll = fields.size > 0 && general.length === 1;
+  return { fields: new Map(once), general: placedAll ? [] : general };
 }

@@ -52,6 +52,8 @@ export class HmSettingRows extends LitElement {
     fields: { attribute: false },
     form: { attribute: false },
     locked: { attribute: false },
+    kept: { attribute: false },
+    notes: { attribute: false },
     busy: { attribute: false },
     refused: { attribute: false },
     conflict: { attribute: false },
@@ -74,6 +76,10 @@ export class HmSettingRows extends LitElement {
         gap: var(--hm-space-4);
         align-items: start;
       }
+      /* No cell of its own, whose gap would stand under the last row. */
+      hm-entity-picker {
+        display: contents;
+      }
       .row {
         min-width: 0;
       }
@@ -84,6 +90,9 @@ export class HmSettingRows extends LitElement {
         display: block;
         margin-bottom: var(--hm-space-1);
         color: var(--hm-text-secondary);
+      }
+      .about {
+        margin-top: var(--hm-space-1);
       }
       .value {
         overflow-wrap: anywhere;
@@ -178,6 +187,10 @@ export class HmSettingRows extends LitElement {
   declare form: SettingsForm | undefined;
   /** Only an admin may change them: the values are text. */
   declare locked: boolean;
+  /** The fields that cannot be changed as the form is now: their values are text, too. */
+  declare kept: ReadonlySet<string>;
+  /** What the page says about a field, by its id; it stands under the control. */
+  declare notes: Readonly<Record<string, string>>;
   /** A save is in flight: the controls stay as they are, and take nothing. */
   declare busy: boolean;
   /** Why the last save was refused, by field. */
@@ -205,7 +218,9 @@ export class HmSettingRows extends LitElement {
   private readonly typed = new TypedTexts<SettingsForm, TypedId>(this, {
     fields: () =>
       this.fields.flatMap((field) =>
-        partsOf(field, this.form?.[field.id]).map((part): TypedId => `${field.id}#${part}`),
+        partsOf(field, this.kept.has(field.id) ? undefined : this.form?.[field.id]).map(
+          (part): TypedId => `${field.id}#${part}`,
+        ),
       ),
     value: () => this.form ?? {},
     taken: (form, name, text, typed) => this.taken(form, name, text, typed),
@@ -223,6 +238,8 @@ export class HmSettingRows extends LitElement {
     this.fields = [];
     this.form = undefined;
     this.locked = true;
+    this.kept = new Set();
+    this.notes = {};
     this.busy = false;
     this.refused = new Map();
     this.conflict = [];
@@ -659,7 +676,7 @@ export class HmSettingRows extends LitElement {
     const slotted = leftToPage(field);
     const label = t(field.label);
     const wide = kind === "refs" || kind === "starts" ? "wide" : "";
-    if (this.locked && !slotted) {
+    if ((this.locked || this.kept.has(id)) && !slotted) {
       return html`<div class="row" data-field=${id}>
         <span class="label">${label}</span>
         <span class="value">${LOCK_ICON}${this.text(field, value)}</span>
@@ -667,9 +684,11 @@ export class HmSettingRows extends LitElement {
     }
     const reasons = this.reasons(field, value);
     const question = this.conflict.find((one) => one.field === id);
+    const note = this.notes[id];
     const ids = [
       ...(reasons.length > 0 ? [`${id}-error`] : []),
       ...(question === undefined ? [] : [`${id}-question`]),
+      ...(note === undefined ? [] : [`${id}-note`]),
     ].join(" ");
     const ties: Ties = {
       describedBy: ids === "" ? undefined : ids,
@@ -707,6 +726,7 @@ export class HmSettingRows extends LitElement {
             </div>`
       }
       ${question === undefined ? nothing : this.question(field, label, question.theirs, t)}
+      ${note === undefined ? nothing : html`<div class="about muted" id="${id}-note">${note}</div>`}
     </div>`;
   }
 

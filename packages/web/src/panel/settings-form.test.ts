@@ -460,7 +460,7 @@ describe("settings-form", () => {
         };
         const placed = placeSettingsRefusal(TABLE, refusal(issue), t);
         expect([...placed.fields]).toEqual([[TRACKERS, [t("issue.tracker_ref_invalid")]]]);
-        expect(placed.general).toEqual([t("error.config_invalid")]);
+        expect(placed.general).toEqual([]);
       });
     });
     describe("With an issue of another part of the document", () => {

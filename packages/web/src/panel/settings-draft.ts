@@ -5,6 +5,7 @@ import { translator } from "../i18n.ts";
 import type { Language, TextKey } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
+import { sameValue } from "./config-form.ts";
 import type { PlacedRefusal } from "./config-form.ts";
 import { FormWatch, askToDiscard, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
 import "./hm-setting-rows.ts";
@@ -15,7 +16,7 @@ import {
   placeSettingsRefusal,
   settingsFields,
 } from "./settings-form.ts";
-import type { SettingField, SettingsForm } from "./settings-form.ts";
+import type { SettingField, SettingValue, SettingsFields, SettingsForm } from "./settings-form.ts";
 import type { ActionKey, Loaded } from "./store.ts";
 
 /** A settings page; these are its properties. */
@@ -36,6 +37,11 @@ export type SettingsPage = Readonly<{
   key: ActionKey;
   title: TextKey;
   table: readonly SettingField[];
+  /**
+   * Whether the field can be changed with the form's other values; every field can when left out. An
+   * edit of one that no longer can is set aside: it is not saved, and is there again with the field.
+   */
+  inUse?(field: SettingField, form: SettingsForm): boolean;
   /** Gets the focus that goes with the form's own controls. */
   heading(): HTMLElement | null;
 }>;
@@ -46,6 +52,8 @@ export type RowsContext = Readonly<{
   names: Readonly<Record<string, string>>;
   /** What a family member sees, who has no form as that reads no config. */
   viewed?: SettingsForm;
+  /** What the page says about a field, by its id. */
+  notes?: Readonly<Record<string, string>>;
 }>;
 
 /**
@@ -73,17 +81,24 @@ export class SettingsDraft {
   private readonly host: SettingsHost;
   private readonly title: TextKey;
   private readonly table: readonly SettingField[];
+  private readonly fields: SettingsFields;
+  private readonly inUse: (field: SettingField, form: SettingsForm) => boolean;
+  /** The edits of fields that are not in use now; `over`: the saved value that each was to replace. */
+  private readonly aside = new Map<string, Readonly<{ value: SettingValue; over: SettingValue }>>();
   private readonly texts = new Map<EventTarget, Typing>();
   /** Goes up when all typed texts are to be dropped. */
   private resets = 0;
   /** How often someone else's value was taken for each field, which drops what is typed for it. */
   private readonly taken = new Map<string, number>();
 
-  constructor(host: SettingsHost, { id, key, title, table, heading }: SettingsPage) {
+  constructor(host: SettingsHost, page: SettingsPage) {
+    const { id, key, title, table, heading } = page;
     this.host = host;
     this.title = title;
     this.table = table;
+    this.inUse = (field, form) => page.inUse?.(field, form) ?? true;
     const fields = settingsFields(table, followedPresets);
+    this.fields = fields;
     this.form = new ConfigDraft<SettingsForm, string, string>(host, {
       ...fields,
       id: () => id,
@@ -138,9 +153,67 @@ export class SettingsDraft {
       : placeSettingsRefusal(this.table, error, translator(language));
   }
 
-  edit(values: SettingsForm): void {
+  /** The fields whose value in the form is not the saved one. */
+  get changed(): ReadonlySet<string> {
+    const { baseline, draft } = this.form;
+    const known = baseline !== undefined && draft !== undefined;
+    return new Set(known ? this.fields.changed(baseline, draft) : []);
+  }
+
+  /** The fields with a refusal of the server or an open question. */
+  get disputed(): ReadonlySet<string> {
+    return new Set([
+      ...(this.placed?.fields.keys() ?? []),
+      ...this.form.conflict.map(({ field }) => field),
+    ]);
+  }
+
+  /**
+   * The fields that cannot be changed now (`inUse`). Not one that has something to show: a change
+   * that a save would write, a refusal or a question.
+   */
+  get unused(): ReadonlySet<string> {
     const { form } = this.form;
-    if (form !== undefined) this.form.edit({ ...form, ...values });
+    if (form === undefined) return new Set();
+    const { changed, disputed } = this;
+    const idle = this.table.filter(
+      (field) => !this.inUse(field, form) && !changed.has(field.id) && !disputed.has(field.id),
+    );
+    return new Set(idle.map(({ id }) => id));
+  }
+
+  /** Whether a text was refused in one of the elements in `part`. */
+  refusesIn(part: Element | null): boolean {
+    return [...this.texts].some(
+      ([element, { reason }]) =>
+        reason !== undefined && element instanceof Node && part?.contains(element) === true,
+    );
+  }
+
+  edit(values: SettingsForm): void {
+    const { form, baseline, busy } = this.form;
+    if (form === undefined || baseline === undefined || busy) return;
+    const edited = { ...form, ...values };
+    this.form.edit({ ...edited, ...this.moved(form, edited, baseline) });
+  }
+
+  /** The values of the fields that the edit takes out of use, or back into it. */
+  private moved(from: SettingsForm, to: SettingsForm, saved: SettingsForm): SettingsForm {
+    const values: Record<string, SettingValue> = {};
+    for (const field of this.table) {
+      const { id } = field;
+      const [value, over, used] = [to[id], saved[id], this.inUse(field, to)];
+      if (value === undefined || over === undefined || used === this.inUse(field, from)) continue;
+      const kept = this.aside.get(id);
+      this.aside.delete(id);
+      if (!used) {
+        if (sameValue(value, over)) continue;
+        this.aside.set(id, { value, over });
+        values[id] = over;
+        // Not over a value that someone else has saved since.
+      } else if (kept !== undefined && sameValue(kept.over, over)) values[id] = kept.value;
+    }
+    return values;
   }
 
   /** Takes what is typed first, as leaving its field does; a text that is refused stops the save. */
@@ -154,6 +227,7 @@ export class SettingsDraft {
   discard(): void {
     this.resets += 1;
     this.texts.clear();
+    this.aside.clear();
     this.form.discard();
   }
 
@@ -209,7 +283,7 @@ export class SettingsDraft {
   /** The rows of some of the page's fields, with the page's own controls among them. */
   rows(
     fields: readonly SettingField[],
-    { names, viewed }: RowsContext,
+    { names, viewed, notes = {} }: RowsContext,
     slots: SlotControls = {},
   ): TemplateResult {
     const { host, form, locked } = this;
@@ -220,6 +294,8 @@ export class SettingsDraft {
       .fields=${fields}
       .form=${shown}
       .locked=${locked}
+      .kept=${this.unused}
+      .notes=${notes}
       .busy=${form.busy}
       .refused=${this.placed?.fields ?? NO_REASONS}
       .conflict=${form.conflict}

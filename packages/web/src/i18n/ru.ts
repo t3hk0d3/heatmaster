@@ -559,6 +559,37 @@ export const ru: Dictionary = {
   "panel.settings.leave_question":
     "Уйти со страницы без сохранения? Несохранённые изменения настроек пропадут.",
   "panel.settings.refused": "Не сохранено. Причина указана на странице.",
+  "panel.settings.group.presets": "Предустановки",
+  "panel.settings.group.changes": "Ручные изменения",
+  "panel.settings.group.windows": "Окна (по умолчанию для дома)",
+  "panel.settings.group.notifications": "Уведомления",
+  "panel.settings.group.house": "Дом",
+  "panel.settings.group.advanced": "Дополнительно",
+  "panel.settings.presets_follow":
+    "После сохранения расписания и комнаты с изменённой предустановкой перейдут на новую температуру. Комнаты, где для неё задана своя температура, не изменятся.",
+  "panel.settings.windows_off":
+    "Остальные настройки окон сохраняются. Чтобы изменить их, включите «Открытое окно снижает отопление».",
+  "panel.settings.notified":
+    "Критическая проблема показывается в Home Assistant и отправляется в выбранные службы. Ошибка показывается только в Home Assistant, предупреждение только в этой панели.",
+  "panel.settings.language_names":
+    "После сохранения названия в Home Assistant сменят язык. Идентификаторы объектов останутся прежними.",
+  "panel.settings.timezone_now": "Сейчас действует часовой пояс {zone}.",
+  "panel.settings.timezone_until_saved": "До сохранения действует часовой пояс {zone}.",
+  "panel.settings.writes_held": "Запись в клапаны остановлена для всего дома.",
+  "panel.settings.writes_running": "Запись в клапаны разрешена.",
+  "panel.settings.advanced_holds":
+    "Здесь настройки молчащих датчиков, запроса тепла и окон, замеченных по падению температуры.",
+  "panel.settings.advanced_waits":
+    "Одна из этих настроек не принята или ждёт вашего ответа. Откройте «Дополнительно», чтобы увидеть её.",
+  "panel.settings.heat_source": "Настройки источника тепла пока на классической странице.",
+  "panel.push.add": "Добавить службу",
+  "panel.push.again": "Попробовать снова",
+  "panel.push.missing":
+    "В Home Assistant больше нет этой службы, поэтому туда ничего не отправляется.",
+  "panel.push.none_left": "В Home Assistant нет других служб, которые можно добавить.",
+  "panel.push.link_down": "Связи с Home Assistant нет, поэтому службу не добавить.",
+  "panel.push.unavailable":
+    "Службы Home Assistant не удаётся получить, поэтому добавить их нельзя.",
   "panel.unit.seconds": "с",
   "panel.unit.minutes": "мин",
   "panel.unit.hours": "ч",

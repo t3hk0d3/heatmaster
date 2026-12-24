@@ -2,16 +2,37 @@ import type { ApiError, EntityView, MeView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
-import type { Language } from "../i18n.ts";
-import { HOUSE_FIELDS } from "./house-fields.ts";
+import type { Language, Translate } from "../i18n.ts";
+import { formStyles } from "./form-parts.ts";
+import {
+  HOUSE_FIELDS,
+  HOUSE_GROUPS,
+  LANGUAGE,
+  PUSH_SERVICES,
+  SET_TIME,
+  TIME_ZONE,
+  houseFieldInUse,
+  windowsOn,
+} from "./house-fields.ts";
+import type { HouseGroup } from "./house-fields.ts";
+import "./hm-push-list.ts";
+import { emit } from "./panel-events.ts";
 import { SettingsDraft } from "./settings-draft.ts";
+import { refsOf } from "./settings-form.ts";
+import type { SettingsForm } from "./settings-form.ts";
 import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
 
+const ADVANCED_IDS: ReadonlySet<string> = new Set(HOUSE_GROUPS.advanced.map(({ id }) => id));
+const PRESET_IDS: readonly string[] = HOUSE_GROUPS.presets.map(({ id }) => id);
+
 /**
- * House settings, for admins: `HOUSE_FIELDS` as one form. A family member who comes by its address
- * reads that only admins can open it, and no config is read. So far it is the frame: the heading, and
- * the form that `hm-app` asks about before the page is left.
+ * House settings, for admins: `HOUSE_FIELDS` as one form, in the groups of `HOUSE_GROUPS`. A family
+ * member who comes by its address reads that only admins can open it, and no config is read.
+ *
+ * "Advanced" is closed at first. A refusal of one of its settings opens it, and so does a question
+ * about one; while something in it keeps the changes from being saved, a closed one says so. Whether
+ * writes are held is no field of the form: its button asks and acts at once, as the header's does.
  */
 export class HmHouseSettings extends LitElement {
   static override properties = {
@@ -19,11 +40,14 @@ export class HmHouseSettings extends LitElement {
     me: { attribute: false },
     error: { attribute: false },
     entities: { attribute: false },
+    notifyServices: { attribute: false },
     language: { attribute: false },
+    advancedOpen: { state: true },
   };
 
   static override styles = [
     base,
+    formStyles,
     css`
       :host {
         display: flex;
@@ -31,9 +55,63 @@ export class HmHouseSettings extends LitElement {
         gap: var(--hm-space-3);
       }
       h2 {
-        font-size: var(--hm-font-size-title);
+        font-size: var(--hm-font-size);
         font-weight: 500;
         margin: 0;
+      }
+      h2[data-page-title] {
+        font-size: var(--hm-font-size-title);
+      }
+      p {
+        margin: 0;
+      }
+      section {
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-3);
+        padding: var(--hm-space-3) var(--hm-space-4);
+        background: var(--hm-surface-2);
+        border: 1px solid var(--hm-border);
+        border-radius: var(--hm-radius-large);
+      }
+      /* It stays there for a screen reader, without the gap above it. */
+      .follow:empty {
+        margin-top: calc(-1 * var(--hm-space-3));
+      }
+      .writes,
+      .heat-source {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--hm-space-2) var(--hm-space-3);
+      }
+      .writes {
+        border-top: 1px solid var(--hm-border);
+        padding-top: var(--hm-space-3);
+      }
+      .advanced {
+        display: flex;
+        align-items: center;
+        gap: var(--hm-space-2);
+        font-weight: 500;
+      }
+      .advanced svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+      }
+      .advanced[aria-expanded="true"] svg {
+        transform: rotate(90deg);
+      }
+      .advanced-rows:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-3);
+      }
+      .waits {
+        color: var(--hm-text-danger);
       }
     `,
   ];
@@ -43,8 +121,16 @@ export class HmHouseSettings extends LitElement {
   /** The last refusal of this page's save (`house_form`), until one succeeds. */
   declare error: ApiError | undefined;
   declare entities: ReadonlyMap<string, Loaded<readonly EntityView[]>>;
+  /** The store's list of Home Assistant's services for a push. */
+  declare notifyServices: Loaded<readonly string[]> | undefined;
   declare language: Language;
+  declare advancedOpen: boolean;
   readonly settings: SettingsDraft;
+  /** The refused save and the questions that "Advanced" was opened for last. */
+  private openedFor: Readonly<{ refused: unknown; asked: string }> = {
+    refused: undefined,
+    asked: "",
+  };
 
   constructor() {
     super();
@@ -52,24 +138,174 @@ export class HmHouseSettings extends LitElement {
     this.me = { role: "family" };
     this.error = undefined;
     this.entities = new Map();
+    this.notifyServices = undefined;
     this.language = "en";
+    this.advancedOpen = false;
     this.settings = new SettingsDraft(this, {
       id: "house",
       key: "house_form",
       title: "panel.settings.title",
       table: HOUSE_FIELDS,
-      heading: () => this.renderRoot.querySelector<HTMLElement>("h2"),
+      inUse: houseFieldInUse,
+      heading: () => this.renderRoot.querySelector<HTMLElement>("[data-page-title]"),
     });
+  }
+
+  protected override willUpdate(): void {
+    const { form, placed } = this.settings;
+    const refused = [...(placed?.fields.keys() ?? [])].some((id) => ADVANCED_IDS.has(id));
+    const asked = form.conflict.map(({ field }) => field).filter((id) => ADVANCED_IDS.has(id));
+    const now = { refused: refused ? form.refusedConfig : undefined, asked: asked.join() };
+    const { openedFor: before } = this;
+    // Once for each: who closes it then has seen what is in it.
+    const news =
+      (now.refused !== undefined && now.refused !== before.refused) ||
+      (now.asked !== "" && now.asked !== before.asked);
+    if (news) this.advancedOpen = true;
+    this.openedFor = now;
+  }
+
+  /** What stands under some fields. */
+  private notes(form: SettingsForm, t: Translate): Readonly<Record<string, string>> {
+    const { changed } = this.settings;
+    const zone = this.state?.timeZone;
+    return {
+      ...(changed.has(LANGUAGE) ? { [LANGUAGE]: t("panel.settings.language_names") } : {}),
+      ...(form[TIME_ZONE] === "" && zone !== undefined
+        ? {
+            [TIME_ZONE]: t(
+              changed.has(TIME_ZONE)
+                ? "panel.settings.timezone_until_saved"
+                : "panel.settings.timezone_now",
+              { zone },
+            ),
+          }
+        : {}),
+    };
+  }
+
+  private rows(group: HouseGroup, form: SettingsForm, t: Translate): TemplateResult {
+    const { unused } = this.settings;
+    const fields = HOUSE_GROUPS[group].filter(({ id }) => id !== SET_TIME || !unused.has(id));
+    const push = (): TemplateResult =>
+      html`<hm-push-list
+        .services=${refsOf(form[PUSH_SERVICES])}
+        .offered=${this.notifyServices}
+        .linked=${this.state?.links.ha === true}
+        .language=${this.language}
+      ></hm-push-list>`;
+    return this.settings.rows(
+      fields,
+      // No setting of this page names an entity.
+      { names: {}, notes: this.notes(form, t) },
+      group === "notifications" ? { [PUSH_SERVICES]: push } : {},
+    );
+  }
+
+  /** Whether writes are held, with the button for the other. */
+  private writes(t: Translate): TemplateResult | typeof nothing {
+    if (this.state === undefined) return nothing;
+    const { held } = this.state;
+    return html`<div class="writes">
+      <span>${t(held ? "panel.settings.writes_held" : "panel.settings.writes_running")}</span>
+      <button
+        type="button"
+        @click=${() => {
+          emit(this, held ? "hm-release-writes" : "hm-stop-writing", {});
+        }}
+      >
+        ${t(held ? "panel.admin.release" : "panel.header.stop")}
+      </button>
+    </div>`;
+  }
+
+  private advanced(form: SettingsForm, windowNote: unknown, t: Translate): TemplateResult {
+    const open = this.advancedOpen;
+    const part = this.renderRoot.querySelector(".advanced-rows");
+    const waits =
+      this.settings.refusesIn(part) ||
+      [...this.settings.disputed].some((id) => ADVANCED_IDS.has(id));
+    return html`<section>
+      <h2>
+        <button
+          type="button"
+          class="advanced"
+          aria-expanded=${open ? "true" : "false"}
+          aria-controls="advanced-rows"
+          @click=${() => {
+            this.advancedOpen = !open;
+          }}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
+          ${t("panel.settings.group.advanced")}
+        </button>
+      </h2>
+      ${open ? nothing : html`<p class="muted">${t("panel.settings.advanced_holds")}</p>`}
+      ${
+        waits && !open
+          ? html`<p class="waits" role="status">${t("panel.settings.advanced_waits")}</p>`
+          : nothing
+      }
+      <div class="advanced-rows" id="advanced-rows" ?hidden=${!open}>
+        ${windowNote} ${this.rows("advanced", form, t)}
+      </div>
+    </section>`;
+  }
+
+  private groups(form: SettingsForm, t: Translate): TemplateResult {
+    const { changed } = this.settings;
+    const windowNote = windowsOn(form)
+      ? nothing
+      : html`<p class="muted">${t("panel.settings.windows_off")}</p>`;
+    const follow = PRESET_IDS.some((id) => changed.has(id))
+      ? t("panel.settings.presets_follow")
+      : "";
+    return html`<section class="presets">
+        <h2>${t("panel.settings.group.presets")}</h2>
+        ${this.rows("presets", form, t)}
+        <p class="follow muted" role="status">${follow}</p>
+      </section>
+      <section class="changes">
+        <h2>${t("panel.settings.group.changes")}</h2>
+        ${this.rows("changes", form, t)}
+      </section>
+      <section class="windows">
+        <h2>${t("panel.settings.group.windows")}</h2>
+        ${windowNote} ${this.rows("windows", form, t)}
+      </section>
+      <section class="notifications">
+        <h2>${t("panel.settings.group.notifications")}</h2>
+        ${this.rows("notifications", form, t)}
+        <p class="muted">${t("panel.settings.notified")}</p>
+      </section>
+      <section class="house">
+        <h2>${t("panel.settings.group.house")}</h2>
+        ${this.rows("house", form, t)} ${this.writes(t)}
+      </section>
+      ${this.advanced(form, windowNote, t)}
+      <p class="heat-source muted">
+        <span>${t("panel.settings.heat_source")}</span>
+        <a class="classic tap" href="classic.html">${t("panel.admin.classic")}</a>
+      </p>`;
   }
 
   override render(): TemplateResult {
     const t = translator(this.language);
-    return html`<h2 tabindex="-1" data-page-title>${t("panel.settings.title")}</h2>
-      ${
-        this.settings.locked
-          ? html`<p class="admins-only note">${t("panel.settings.admins_only")}</p>`
+    const title = html`<h2 tabindex="-1" data-page-title>${t("panel.settings.title")}</h2>`;
+    if (this.settings.locked) {
+      return html`${title}
+        <p class="admins-only note">${t("panel.settings.admins_only")}</p>`;
+    }
+    const { form, loadError } = this.settings.form;
+    return html`${title}
+    ${
+      form !== undefined
+        ? this.groups(form, t)
+        : loadError === undefined
+          ? html`<p class="loading muted" role="status">${t("panel.picker.loading")}</p>`
           : nothing
-      }`;
+    }
+    ${this.settings.notes()} ${this.settings.bar()}`;
   }
 }
 

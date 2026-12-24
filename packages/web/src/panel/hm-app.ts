@@ -825,6 +825,7 @@ export class HmApp extends LitElement {
         .me=${snapshot.me}
         .error=${snapshot.errors.get("house_form")}
         .entities=${snapshot.entities}
+        .notifyServices=${snapshot.notifyServices}
         .language=${snapshot.language}
       ></hm-house-settings>`;
     }
