@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { SETTINGS_SAMPLE } from "../../test/settings-sample.ts";
-import { isRecord } from "./config-form.ts";
+import { isRecord, valueAt } from "./config-form.ts";
+import type { RawDocument } from "./config-form.ts";
 import { HOUSE_FIELDS } from "./house-fields.ts";
 import { MODES_FIELDS } from "./modes-fields.ts";
+import { followedPresets, settingsFields } from "./settings-form.ts";
 
 /** Set elsewhere: H21 (writes on hold) and H22 (the Heat source tab). */
 const ELSEWHERE = ["settings.hold_writes", "settings.heat_network", "settings.heat_output"];
@@ -34,6 +36,48 @@ describe("modes-fields / house-fields", () => {
       it("no table has a key that the sample does not have", () => {
         const known = (path: string) => LEAVES.some((leaf) => holds(path, leaf));
         expect(PATHS.filter((path) => !known(path))).toEqual([]);
+      });
+    });
+    describe("With a field that holds a whole object of the document", () => {
+      const fields = settingsFields(TABLES, followedPresets);
+      const form = fields.read(SETTINGS_SAMPLE);
+      const wholes = TABLES.flatMap(({ id, paths }) =>
+        paths.flatMap((path) => {
+          const value = valueAt(SETTINGS_SAMPLE, path);
+          return isRecord(value) ? [{ id, path, keys: Object.keys(value).sort() }] : [];
+        }),
+      );
+      /** The keys that the document has at the path once the field is changed so. */
+      const keysAfter = (
+        config: RawDocument,
+        { id, path }: (typeof wholes)[number],
+        change: Readonly<Record<string, string>>,
+      ) => {
+        const from = fields.read(config);
+        const texts = from[id] as Readonly<Record<string, string>>;
+        const after = fields.edit("", from, { ...from, [id]: { ...texts, ...change } });
+        const saved = after.change(config);
+        const value = valueAt(saved, path);
+        return { saved, keys: isRecord(value) ? Object.keys(value).sort() : undefined };
+      };
+      it("the quiet hours are such a field", () => {
+        expect(wholes.map(({ id }) => id)).toEqual(["settings.house_modes.away.quiet_hours"]);
+      });
+      it("an edit of one of its texts keeps every key", () => {
+        for (const whole of wholes) {
+          const texts = Object.keys(form[whole.id] ?? {}).filter((key) => key !== "on");
+          expect(texts.length).toBeGreaterThan(0);
+          for (const key of texts) {
+            expect(keysAfter(SETTINGS_SAMPLE, whole, { [key]: "12:34" }).keys).toEqual(whole.keys);
+          }
+        }
+      });
+      it("turning it off and on again gives every key", () => {
+        for (const whole of wholes) {
+          const off = keysAfter(SETTINGS_SAMPLE, whole, { on: "off" });
+          expect(off.keys).toBeUndefined();
+          expect(keysAfter(off.saved, whole, { on: "on" }).keys).toEqual(whole.keys);
+        }
       });
     });
     describe("Between the fields", () => {

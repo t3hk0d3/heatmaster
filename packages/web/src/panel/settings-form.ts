@@ -35,8 +35,10 @@ export type SettingsForm = Readonly<Record<string, SettingValue>>;
 export type SettingKind =
   /** A typed number. */
   | "number"
-  /** A word, a ref or a name, taken as it is; empty: none, where the setting may have none. */
+  /** A word or a ref, taken as it is; empty: none, where the setting may have none. */
   | "choice"
+  /** A typed text, saved without the spaces around it. */
+  | "text"
   /** A boolean. */
   | "toggle"
   /** The name of a preset, or typed degrees. */
@@ -75,8 +77,8 @@ export const NO_LIMIT = "none";
 // ---- the core's defaults ------------------------------------------------------------------------
 
 /** The type's keys at every depth, none of them optional; `undefined` says that a key has none. */
-type EveryKey<T> = T extends readonly unknown[]
-  ? T
+type EveryKey<T> = T extends readonly (infer Item)[]
+  ? readonly EveryKey<Item>[]
   : T extends object
     ? { readonly [K in keyof T]-?: EveryKey<T[K]> | undefined }
     : T;
@@ -195,6 +197,10 @@ function refsOf(value: unknown): readonly string[] {
   return isList(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
+/** The season dates as they follow in the year; `"MM-DD"` sorts as a text. */
+const byDate = (value: SettingValue): SeasonStarts =>
+  (value as SeasonStarts).toSorted((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
+
 /** A field that writes one key, `path` written with dots; that is its id, too. */
 function oneKey(
   path: string,
@@ -230,6 +236,9 @@ export function choiceField(path: string, label: TextKey): SettingField {
     mayBeNone && value === "" ? undefined : textOf(value),
   );
 }
+
+export const textField = (path: string, label: TextKey): SettingField =>
+  oneKey(path, label, "text", undefined, text, (value) => textOf(value).trim());
 
 export const toggleField = (path: string, label: TextKey): SettingField =>
   oneKey(
@@ -315,9 +324,13 @@ export function settingsFields(table: readonly SettingField[], follows: Follows)
   };
   const written = (form: SettingsForm, field: SettingField): readonly unknown[] =>
     field.write(valueOf(form, field.id), form);
-  /** What is written, to be compared: the order of a list of refs means nothing. */
-  const compared = (form: SettingsForm, field: SettingField): readonly unknown[] =>
-    field.kind === "refs" ? [refsOf(valueOf(form, field.id)).toSorted()] : written(form, field);
+  /** What is written, to be compared: the order of refs, and of season dates, means nothing. */
+  const compared = (form: SettingsForm, field: SettingField): readonly unknown[] => {
+    const value = valueOf(form, field.id);
+    if (field.kind === "refs") return [refsOf(value).toSorted()];
+    if (field.kind === "starts") return [byDate(value)];
+    return written(form, field);
+  };
   const differ = (from: SettingsForm, to: SettingsForm): readonly SettingField[] =>
     table.filter((field) => !sameValue(compared(from, field), compared(to, field)));
 

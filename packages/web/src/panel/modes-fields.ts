@@ -8,6 +8,7 @@ import {
   refsField,
   settingAt,
   targetField,
+  textField,
   toggleField,
 } from "./settings-form.ts";
 import type { SettingField, SettingValue } from "./settings-form.ts";
@@ -30,7 +31,7 @@ function textsOf(value: SettingValue): Readonly<Record<string, string>> {
 /** Without the tail of a binary fraction: 13 - 10.1 is 2.9. A finer number stays one to refuse. */
 const exact = (value: number): number => Number(value.toFixed(6));
 
-/** The dates as the document lists them; they are one value. */
+/** The dates as the document lists them; they are one value, in any order. */
 const startsField: SettingField = {
   id: STARTS.join("."),
   kind: "starts",
@@ -120,7 +121,7 @@ export const MODES_FIELDS: readonly SettingField[] = [
   targetField("settings.house_modes.vacation.target", "panel.setting.vacation.target"),
   choiceField("settings.house_modes.vacation.end", "panel.setting.vacation.end"),
   choiceField("settings.house_modes.vacation.calendar", "panel.setting.vacation.calendar"),
-  choiceField(
+  textField(
     "settings.house_modes.vacation.calendar_match",
     "panel.setting.vacation.calendar_match",
   ),

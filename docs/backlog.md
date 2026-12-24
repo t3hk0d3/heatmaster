@@ -308,6 +308,9 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **A room that is gone** is still named by its id in the panel's note (`panel.room_not_found`).
 - **Yes or no questions use the browser's `confirm`.** Where a frame or an app blocks it, Discard and leaving do
   nothing; then the panel should draw the question itself.
+- **The panel repeats the core's defaults** (`DEFAULTS` in `packages/web/src/panel/settings-form.ts`), as it may
+  import only types from the core. A default changed in the core is not noticed there; it only matters for a config
+  without the key, and the server writes every default.
 
 ## Docs
 

@@ -545,7 +545,7 @@ export const ru: Dictionary = {
   "panel.setting.notifications.enabled": "Уведомлять о проблемах",
   "panel.setting.notifications.delay": "Уведомлять, когда проблема длится",
   "panel.setting.notifications.push": "Куда отправлять критические проблемы",
-  "panel.setting.frost_floor": "Порог замерзания",
+  "panel.setting.frost_floor": "Порог защиты от замерзания",
   "panel.setting.language": "Язык названий и уведомлений в Home Assistant",
   "panel.setting.timezone": "Часовой пояс",
   "panel.setting.external_write_interval":

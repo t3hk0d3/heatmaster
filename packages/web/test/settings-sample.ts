@@ -1,9 +1,9 @@
 import type { RawPresets, RawSettings } from "@heatmaster/core";
 import type { RawDocument } from "../src/panel/config-form.ts";
 
-/** A document's type with no key optional, at every depth. */
-type EveryKey<T> = T extends readonly unknown[]
-  ? T
+/** A document's type with no key optional, at every depth, in the items of a list too. */
+type EveryKey<T> = T extends readonly (infer Item)[]
+  ? readonly EveryKey<Item>[]
   : T extends object
     ? { readonly [K in keyof T]-?: EveryKey<T[K]> }
     : T;
