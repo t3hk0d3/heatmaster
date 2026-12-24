@@ -190,6 +190,13 @@ export function dateText(day: number, language: Language, length: Length = "long
   return dateFormat(language, length).format(instantOf(day)).replace(/\.$/, "");
 }
 
+/** A date `"MM-DD"` in words, also 29 February, which has no day of its own here. */
+export function rawDateText(date: string, language: Language): string {
+  const [month = 1, day = 1] = date.split("-").map(Number);
+  // A leap year.
+  return dateFormat(language, "long").format(Date.UTC(2000, month - 1, day));
+}
+
 /** The names of the months as they stand in a date, which in Russian is another form. */
 export function monthNames(language: Language, length: Length): readonly string[] {
   const format = dateFormat(language, length);

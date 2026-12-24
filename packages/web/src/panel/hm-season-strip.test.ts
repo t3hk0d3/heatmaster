@@ -30,8 +30,8 @@ afterEach(() => {
 
 type Element = HTMLElementTagNameMap["hm-season-strip"];
 
-/** The strip under a parent that takes its edits. */
-async function mount(over: Partial<Element> = {}) {
+/** The strip under a page that takes its edits, or `ignores` them, as while a save is in flight. */
+async function mount(over: Partial<Element> = {}, page = { ignores: false }) {
   const element = document.createElement("hm-season-strip");
   Object.assign(element, { starts: STARTS, today: "12-24", locked: false, language: "en" }, over);
   const edits: SeasonStarts[] = [];
@@ -39,7 +39,7 @@ async function mount(over: Partial<Element> = {}) {
   const invalid: (string | undefined)[] = [];
   element.addEventListener("hm-edit-starts", ({ detail }) => {
     edits.push(detail.starts);
-    element.starts = detail.starts;
+    if (!page.ignores) element.starts = detail.starts;
   });
   element.addEventListener("hm-typing-text", ({ detail }) => typing.push(detail.typing));
   element.addEventListener("hm-invalid-text", ({ detail }) => invalid.push(detail.reason));
@@ -135,7 +135,7 @@ async function mount(over: Partial<Element> = {}) {
     },
     says: (index: number) => handle(index).getAttribute("aria-valuetext"),
     shown: (index: number) => [input(index).value, select(index, "month").value],
-    errors: () => findAll(element, ".field-error").map(deepText),
+    errors: () => findAll(element, ".field-error .reason").map(deepText),
   };
 }
 
@@ -155,6 +155,7 @@ describe("hm-season-strip", () => {
         "Start of Summer, after Autumn/Spring",
         "Start of Autumn/Spring, after Summer",
       ]);
+      expect(handle(MARCH).getAttribute("role")).toBe("slider");
       expect([DECEMBER, MARCH, JUNE, SEPTEMBER].map(says)).toEqual([
         "1 December",
         "1 March",
@@ -176,13 +177,14 @@ describe("hm-season-strip", () => {
       expect([value("min"), value("now"), value("max")]).toEqual([-30, 59, 150]);
     });
 
-    it("shows today, also 29 February", async () => {
+    it("shows today, with 29 February marked on the 28th", async () => {
       const { element } = await mount();
       expect(deepText(find(element, ".today-text"))).toBe("Today: 24 December");
       expect(find(element, ".today").style.left).toBe(`${String((357.5 / 365) * 100)}%`);
       element.today = "02-29";
       await settled(element);
-      expect(deepText(find(element, ".today-text"))).toBe("Today: 28 February");
+      expect(deepText(find(element, ".today-text"))).toBe("Today: 29 February");
+      expect(find(element, ".today").style.left).toBe(`${String((58.5 / 365) * 100)}%`);
       element.today = undefined;
       await settled(element);
       expect(maybe(element, ".today")).toBeUndefined();
@@ -245,11 +247,11 @@ describe("hm-season-strip", () => {
         });
         const x = xOf("03-01");
         await press(MARCH, x);
-        await move(x + 10 * PX + 0.6);
-        expect(says(MARCH)).toBe("11 March");
-        expect(deepText(find(element, ".place"))).toBe("11 Mar");
+        await move(x + 10.6 * PX);
+        expect(says(MARCH)).toBe("12 March");
+        expect(deepText(find(element, ".place"))).toBe("12 Mar");
         expect([edits, typing]).toEqual([[], [true]]);
-        await release(x + 10 * PX + 0.6);
+        await release(x + 10.4 * PX);
         expect(edits).toEqual([moved(MARCH, "03-11")]);
         expect(typing).toEqual([true, false]);
         expect(element.chosen).toBe(MARCH);
@@ -388,6 +390,32 @@ describe("hm-season-strip", () => {
       });
     });
 
+    describe("With the strip locked during it", () => {
+      it("puts the edge back", async () => {
+        const { element, edits, typing, says, press, move, release } = await mount();
+        await press(MARCH, xOf("03-01"));
+        await move(xOf("03-11"));
+        element.locked = true;
+        await settled(element);
+        expect(typing).toEqual([true, false]);
+        element.locked = false;
+        await settled(element);
+        expect(says(MARCH)).toBe("1 March");
+        await move(xOf("03-15"));
+        await release(xOf("03-15"));
+        expect(edits).toEqual([]);
+      });
+    });
+
+    describe("With the mouse event after a press", () => {
+      it("keeps the browser from moving the focus", async () => {
+        const { handle } = await mount();
+        const event = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        handle(MARCH).dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+      });
+    });
+
     describe("With two edges under the pointer", () => {
       it("takes the nearer one", async () => {
         const { element, press } = await mount({
@@ -400,12 +428,14 @@ describe("hm-season-strip", () => {
 
     describe("With a second finger", () => {
       it("follows the first one", async () => {
-        const { edits, handle, pointer, press, move, release } = await mount();
+        const { edits, says, handle, pointer, press, move, release } = await mount();
         await press(MARCH, xOf("03-01"));
         await move(xOf("03-11"));
         await pointer("pointerdown", xOf("06-01"), handle(JUNE), 20, 2);
-        await pointer("pointermove", xOf("06-20"), undefined, 20, 2);
-        await pointer("pointerup", xOf("06-20"), undefined, 20, 2);
+        for (const type of ["pointermove", "pointercancel", "pointerup"]) {
+          await pointer(type, xOf("03-20"), undefined, 20, 2);
+          expect(says(MARCH), type).toBe("11 March");
+        }
         await release(xOf("03-11"));
         expect(edits).toEqual([moved(MARCH, "03-11")]);
       });
@@ -466,6 +496,21 @@ describe("hm-season-strip", () => {
         expect(element.chosen).toBe(MARCH);
         expect(row(MARCH).getAttribute("aria-current")).toBe("true");
         expect(row(JUNE).hasAttribute("aria-current")).toBe(false);
+      });
+    });
+
+    describe("With a start added elsewhere before the edge with the focus", () => {
+      it("stays on that edge", async () => {
+        const { element, edits, handle, key } = await mount();
+        handle(JUNE).focus();
+        await settled(element);
+        const edge = handle(JUNE);
+        element.starts = [...STARTS, start("04-16", "summer")];
+        await settled(element);
+        expect(handle(JUNE)).toBe(edge);
+        expect(deepActive(document)).toBe(edge);
+        await key(JUNE, "ArrowRight");
+        expect(edits.at(-1)?.[JUNE]?.from).toBe("06-02");
       });
     });
 
@@ -588,6 +633,155 @@ describe("hm-season-strip", () => {
       });
     });
 
+    describe("With the window left while a day is half typed", () => {
+      it("does not take it", async () => {
+        const { element, edits, field, type, shown } = await mount();
+        await type(MARCH, "2");
+        // The window lost the focus, not the field.
+        field(MARCH, "day").dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        await settled(element);
+        expect(edits).toEqual([]);
+        expect(shown(MARCH)).toEqual(["2", "3"]);
+      });
+    });
+
+    describe("With a day half typed for a date that goes elsewhere", () => {
+      it("lets the text go", async () => {
+        const { element, edits, typing, shown, type } = await mount();
+        await type(MARCH, "2");
+        element.starts = moved(MARCH, "04-05");
+        await settled(element);
+        expect([edits, typing]).toEqual([[], [true, false]]);
+        expect(shown(MARCH)).toEqual(["5", "4"]);
+      });
+    });
+
+    describe("With the strip locked while a text is not taken", () => {
+      it("lets the text go, and tells the page", async () => {
+        const { element, edits, typing, invalid, errors, pick, shown } = await mount();
+        await pick(MARCH, "month", "7");
+        expect([typing.at(-1), invalid.at(-1)]).toEqual([true, expect.any(String)]);
+        element.locked = true;
+        await settled(element);
+        expect([typing.at(-1), invalid.at(-1)]).toEqual([false, undefined]);
+        element.locked = false;
+        await settled(element);
+        // The selects are new ones; see `mount`.
+        element.requestUpdate();
+        await settled(element);
+        expect(shown(MARCH)).toEqual(["1", "3"]);
+        expect([edits, errors()]).toEqual([[], []]);
+      });
+    });
+
+    describe("With another language while a date is refused", () => {
+      it("tells the reason in it", async () => {
+        const { element, invalid, errors, pick } = await mount();
+        await pick(MARCH, "month", "7");
+        element.language = "ru";
+        await settled(element);
+        const reason = "Выберите дату от 2 декабря до 31 мая, чтобы сезоны шли по порядку.";
+        expect(errors()).toEqual([reason]);
+        expect(invalid.at(-1)).toBe(reason);
+      });
+    });
+
+    describe("With a refused date and room made for it", () => {
+      const july = moved(MARCH, "07-01");
+
+      it("takes it once the edge in its way is dragged on", async () => {
+        const { edits, typing, invalid, errors, pick, press, move, release } = await mount();
+        await pick(MARCH, "month", "7");
+        await press(JUNE, xOf("06-01"));
+        await move(xOf("08-01"));
+        await release(xOf("08-01"));
+        expect(edits).toEqual([
+          july.map((item, n) => (n === JUNE ? { ...item, from: "08-01" } : item)),
+        ]);
+        expect(errors()).toEqual([]);
+        expect([typing.at(-1), invalid.at(-1)]).toEqual([false, undefined]);
+      });
+
+      it("takes it once that edge is moved by an arrow key", async () => {
+        const { edits, typing, errors, pick, key } = await mount();
+        await pick(MARCH, "month", "6");
+        await key(JUNE, "ArrowRight");
+        expect(edits).toEqual([
+          moved(MARCH, "06-01").map((item, n) => (n === JUNE ? { ...item, from: "06-02" } : item)),
+        ]);
+        expect([errors(), typing.at(-1)]).toEqual([[], false]);
+      });
+
+      it("takes it once the date in its way is removed", async () => {
+        const { edits, typing, invalid, errors, field, pick, click } = await mount();
+        await pick(MARCH, "month", "7");
+        await click(field(JUNE, "remove"));
+        expect(edits).toEqual([july.filter((_, n) => n !== JUNE)]);
+        expect(errors()).toEqual([]);
+        expect([typing.at(-1), invalid.at(-1)]).toEqual([false, undefined]);
+      });
+
+      it("takes it once the dates change elsewhere", async () => {
+        const { element, edits, typing, pick, shown } = await mount();
+        await pick(MARCH, "month", "7");
+        const others = STARTS.filter((_, n) => n !== JUNE);
+        element.starts = others;
+        await settled(element);
+        expect(edits).toEqual([july.filter((_, n) => n !== JUNE)]);
+        expect([shown(MARCH), typing.at(-1)]).toEqual([["1", "7"], false]);
+      });
+    });
+
+    describe("With a refused date and its neighbour moved, but not enough", () => {
+      it("says which dates it can have now", async () => {
+        const { edits, invalid, errors, pick, key } = await mount();
+        await pick(MARCH, "month", "7");
+        await key(JUNE, "ArrowLeft");
+        const reason =
+          "Choose a date from 2 December to 30 May, so that the seasons stay in order.";
+        expect(errors()).toEqual([reason]);
+        expect(invalid.at(-1)).toBe(reason);
+        expect(edits).toEqual([moved(JUNE, "05-31")]);
+      });
+    });
+
+    describe("With a refused date that is typed anew as the dates change elsewhere", () => {
+      it("does not take the half typed text", async () => {
+        const { element, edits, type, pick, shown } = await mount();
+        await type(MARCH, "30");
+        await pick(MARCH, "month", "2");
+        await type(MARCH, "2");
+        element.starts = moved(JUNE, "06-10");
+        await settled(element);
+        expect(edits).toEqual([]);
+        expect(shown(MARCH)).toEqual(["2", "2"]);
+      });
+    });
+
+    describe("With a refused date discarded as other dates come", () => {
+      it("does not take it", async () => {
+        const { element, edits, pick, shown } = await mount();
+        await pick(MARCH, "month", "7");
+        element.resets += 1;
+        element.starts = moved(JUNE, "08-01");
+        await settled(element);
+        expect(edits).toEqual([]);
+        expect(shown(MARCH)).toEqual(["1", "3"]);
+      });
+    });
+
+    describe("With two dates refused", () => {
+      it("names the date of each reason", async () => {
+        const { element, pick } = await mount();
+        await pick(MARCH, "month", "7");
+        await pick(SEPTEMBER, "month", "2");
+        expect(findAll(element, ".field-error .about").map(deepText)).toEqual([
+          "Autumn/Spring from 1 March",
+          "Autumn/Spring from 1 September",
+        ]);
+      });
+    });
+
     describe("With a text that is not taken when a save asks for it", () => {
       it("takes it, and a refused one that fits by now", async () => {
         const { element, edits, type, pick, leave } = await mount();
@@ -703,6 +897,48 @@ describe("hm-season-strip", () => {
         expect(edits).toEqual([STARTS.filter((_, n) => n !== JUNE)]);
         expect(element.chosen).toBeUndefined();
         expect(deepActive(document)).toBe(find(element, ".add"));
+      });
+    });
+
+    describe("With an Add or a Remove that the page ignores", () => {
+      it("keeps the edge that is chosen", async () => {
+        const { element, edits, field, click } = await mount({ chosen: MARCH }, { ignores: true });
+        await click(find(element, ".add"));
+        expect(element.chosen).toBe(MARCH);
+        await click(field(JUNE, "remove"));
+        expect(edits).toHaveLength(2);
+        expect(element.chosen).toBe(JUNE);
+      });
+
+      it.each([
+        ["a key", "key"],
+        ["a press", "press"],
+        ["the focus elsewhere", "focus"],
+      ])("does not move the focus once %s followed", async (_name, how) => {
+        const page = { ignores: true };
+        const { element, edits, handle, pointer, click } = await mount({}, page);
+        const add = find(element, ".add");
+        await click(add);
+        if (how === "key") {
+          add.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Shift", bubbles: true, composed: true }),
+          );
+        } else if (how === "press") await pointer("pointerdown", xOf("04-01"));
+        else handle(JUNE).focus();
+        element.starts = edits[0] ?? [];
+        await settled(element);
+        expect(handle(4)).toBeDefined();
+        expect(deepActive(document)).toBe(how === "focus" ? handle(JUNE) : add);
+      });
+
+      it("does not move the focus with a later arrow key", async () => {
+        const page = { ignores: true };
+        const { element, edits, handle, key, click } = await mount({}, page);
+        await click(find(element, ".add"));
+        page.ignores = false;
+        await key(JUNE, "ArrowRight");
+        expect(edits.at(-1)).toEqual(moved(JUNE, "06-02"));
+        expect(deepActive(document)).toBe(handle(JUNE));
       });
     });
 

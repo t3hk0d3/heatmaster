@@ -11,6 +11,7 @@ import {
   moveStart,
   nextStart,
   rawDate,
+  rawDateText,
   removeStart,
   segments,
   setDate,
@@ -279,7 +280,7 @@ describe("season-dates", () => {
     });
   });
 
-  describe("dateText / monthNames", () => {
+  describe("dateText / rawDateText / monthNames", () => {
     it("names a date in the language, also in short", () => {
       const day = dayOf("12-01");
       expect(dateText(day, "en")).toBe("1 December");
@@ -287,6 +288,12 @@ describe("season-dates", () => {
       expect([dateText(day, "en", "short"), dateText(day, "ru", "short")]).toEqual([
         "1 Dec",
         "1 дек",
+      ]);
+    });
+    it("names a date of the config or the calendar, 29 February too", () => {
+      expect([rawDateText("02-29", "en"), rawDateText("03-01", "ru")]).toEqual([
+        "29 February",
+        "1 марта",
       ]);
     });
     it("names the months as they stand in a date", () => {

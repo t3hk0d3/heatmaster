@@ -2,6 +2,7 @@ import type { RawSeasonStart } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
+import { repeat } from "lit/directives/repeat.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { DELETE_ICON } from "./icons.ts";
@@ -19,6 +20,7 @@ import {
   monthDay,
   monthNames,
   moveStart,
+  rawDateText,
   removeStart,
   sameStarts,
   segments,
@@ -52,8 +54,16 @@ type Drag = Readonly<{
   width: number;
 }>;
 
-/** A date typed or picked beside the strip and not taken yet; `refused` once it could not be. */
-type TypedDate = Readonly<{ day: string; month: number; refused: DateRefusal | undefined }>;
+/**
+ * A date typed or picked beside the strip and not taken yet: `refused` once it could not be, `typing`
+ * from a key on until its fields are left.
+ */
+type TypedDate = Readonly<{
+  day: string;
+  month: number;
+  refused: DateRefusal | undefined;
+  typing: boolean;
+}>;
 
 const ARROWS: Readonly<Partial<Record<string, number>>> = {
   ArrowLeft: -1,
@@ -100,8 +110,10 @@ function unnamed(pieces: readonly SeasonSegment[]): SeasonSegment | undefined {
  * scrolls the page, as the browser reads the `touch-action` of the edge where the finger lands.
  *
  * A typed date is taken when its fields are left, on Enter, with another month and by `takeText`.
- * One that cannot be taken stays with its reason. `hm-typing-text` and `hm-invalid-text` tell the
- * page of such a text, the first also of an edge being dragged. A change of `resets` lets go of both.
+ * One that cannot be taken stays with its reason, and is tried again whenever the dates change, so
+ * it is taken once there is room for it. `hm-typing-text` and `hm-invalid-text` tell the page of
+ * such a text, the first also of an edge being dragged. A change of `resets`, and `locked`, let go
+ * of both.
  */
 export class HmSeasonStrip extends LitElement {
   static override properties = {
@@ -319,6 +331,12 @@ export class HmSeasonStrip extends LitElement {
         align-items: center;
         gap: var(--hm-space-2) var(--hm-space-3);
       }
+      .field-error span {
+        display: block;
+      }
+      .about {
+        font-weight: 500;
+      }
       .dates {
         list-style: none;
         margin: 0;
@@ -360,7 +378,7 @@ export class HmSeasonStrip extends LitElement {
 
   /** In any order; an index means its start until the page gives other ones. */
   declare starts: SeasonStarts;
-  /** The date in the house's zone, `"MM-DD"`; undefined while it is not known. */
+  /** The date in the house's zone, `"MM-DD"`, 29 February too; undefined while it is not known. */
   declare today: string | undefined;
   declare locked: boolean;
   declare language: Language;
@@ -377,7 +395,9 @@ export class HmSeasonStrip extends LitElement {
   private order: readonly number[] = [];
   /** The starts of the last edit, which are no news when they come back. */
   private sent: SeasonStarts | undefined = undefined;
-  /** Moves the focus once a start more or less is shown. */
+  /** An Add or Remove the page has not answered; nothing any more once the person went on. */
+  private awaited: "add" | "remove" | undefined = undefined;
+  /** What gets the focus once the starts are shown. */
   private focusNext: (() => HTMLElement | null) | undefined = undefined;
   /** What had the focus when the window lost it, and gets it back without the person going there. */
   private given: EventTarget | undefined = undefined;
@@ -394,6 +414,8 @@ export class HmSeasonStrip extends LitElement {
     this.resets = 0;
     this.drag = undefined;
     this.typed = new Map();
+    this.addEventListener("keydown", this.goOn);
+    this.addEventListener("pointerdown", this.goOn);
   }
 
   override connectedCallback(): void {
@@ -413,15 +435,17 @@ export class HmSeasonStrip extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
+    // First, as new starts would take a refused date that is let go here.
+    if (changed.has("resets") || this.locked) {
+      this.putBack();
+      if (this.typed.size > 0) this.keepTyped(() => false);
+    }
     if (changed.has("starts")) this.follow(changed.get("starts") ?? [], changed.has("chosen"));
-    if (changed.has("resets") || this.locked) this.putBack();
-    if (changed.has("resets") && this.typed.size > 0) this.keepTyped(() => false);
   }
 
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has("language") && this.reason() !== undefined) this.report();
-    if (this.focusNext === undefined || !changed.has("starts")) return;
-    this.focusNext()?.focus();
+    this.focusNext?.()?.focus();
     this.focusNext = undefined;
   }
 
@@ -434,13 +458,35 @@ export class HmSeasonStrip extends LitElement {
     if (!own) {
       this.putBack();
       if (!chose) this.chosen = undefined;
-    }
+    } else if (starts.length !== before.length) this.settle(starts.length - before.length);
+    this.awaited = undefined;
     if (!own || starts.length !== before.length) this.order = yearOrder(starts);
     const dates = new Set(starts.map(({ from }) => from));
     if ([...this.typed.keys()].some((from) => !dates.has(from))) {
       this.keepTyped((from) => dates.has(from));
     }
+    // Someone else's change may have made room too; one of its own did that before it went out.
+    if (!own) this.edit(this.retry(starts));
   }
+
+  /** The page took an Add or a Remove, `by` one: chooses and focuses what follows from it. */
+  private settle(by: number): void {
+    const { awaited } = this;
+    if (by < 0) this.chosen = undefined;
+    if (awaited === "remove") {
+      // Not to the next Remove, which a second Enter would press.
+      this.focusNext = () => this.renderRoot.querySelector(".add");
+    } else if (awaited === "add") {
+      const start = this.starts.length - 1;
+      this.chosen = start;
+      this.focusNext = () => this.handle(start);
+    }
+  }
+
+  /** The person went on: an answer that still comes does not move the focus. */
+  private readonly goOn = (): void => {
+    this.awaited = undefined;
+  };
 
   /**
    * Takes what is typed, as leaving its fields does; the page asks for it before it saves. An edge
@@ -448,7 +494,7 @@ export class HmSeasonStrip extends LitElement {
    */
   takeText(): void {
     this.putBack();
-    this.take();
+    if (!this.locked) this.take();
   }
 
   /** Ends a press, and a drag as if it had not been. */
@@ -464,31 +510,48 @@ export class HmSeasonStrip extends LitElement {
     this.report();
   }
 
+  /** Takes every typed date. */
+  private take(): void {
+    this.edit(this.allTaken());
+  }
+
+  /** The starts with every typed date that can be taken. */
+  private allTaken(): SeasonStarts {
+    return this.withTyped(this.starts, () => true);
+  }
+
+  /** The starts with each refused date that fits by now; the others get their reason anew. */
+  private retry(starts: SeasonStarts): SeasonStarts {
+    return this.withTyped(starts, ({ refused, typing }) => refused !== undefined && !typing);
+  }
+
   /**
-   * Takes every typed date, and gives the starts with them. Each that is taken may make room for
-   * another, so the ones left are tried again.
+   * The starts with the typed dates that `tries` names and that can be taken. Each that is taken may
+   * make room for another, so the ones left are tried again.
    */
-  private take(): SeasonStarts {
-    if (this.typed.size === 0) return this.starts;
-    let { starts } = this;
-    // Nothing can be changed now.
-    const left = new Map(this.locked ? [] : this.typed);
+  private withTyped(starts: SeasonStarts, tries: (typed: TypedDate) => boolean): SeasonStarts {
+    const tried = new Set(
+      [...this.typed].filter(([, typed]) => tries(typed)).map(([from]) => from),
+    );
+    if (tried.size === 0) return starts;
+    const left = new Map(this.typed);
+    let next = starts;
     for (let again = true; again;) {
       again = false;
       for (const [from, typed] of left) {
-        const index = starts.findIndex((start) => start.from === from);
-        const result = setDate(starts, index, typed.month, typedDay(typed.day));
+        if (!tried.has(from)) continue;
+        const index = next.findIndex((start) => start.from === from);
+        const result = setDate(next, index, typed.month, typedDay(typed.day));
         if ("starts" in result) {
-          starts = result.starts;
+          next = result.starts;
           left.delete(from);
           again = true;
-        } else left.set(from, { ...typed, refused: result });
+        } else left.set(from, { ...typed, refused: result, typing: false });
       }
     }
     this.typed = left;
     this.report();
-    this.edit(starts);
-    return starts;
+    return next;
   }
 
   /** The first refused date's reason. */
@@ -503,8 +566,10 @@ export class HmSeasonStrip extends LitElement {
     emit(from, "hm-invalid-text", { reason: this.reason() });
   }
 
-  private edit(starts: SeasonStarts): void {
-    if (sameStarts(starts, this.starts)) return;
+  /** Reports changed starts, with the refused dates that they make room for. */
+  private edit(changed: SeasonStarts): void {
+    if (sameStarts(changed, this.starts)) return;
+    const starts = this.retry(changed);
     this.sent = starts;
     emit(this, "hm-edit-starts", { starts });
   }
@@ -526,6 +591,7 @@ export class HmSeasonStrip extends LitElement {
   private onFocus(target: EventTarget | null, start: number): void {
     if (target === this.given) return;
     this.given = undefined;
+    this.goOn();
     this.chosen = start;
   }
 
@@ -612,7 +678,7 @@ export class HmSeasonStrip extends LitElement {
   private type(from: string, fields: Partial<Pick<TypedDate, "day" | "month">>): void {
     const own = monthDay(dayOf(from));
     const before = this.typed.get(from) ?? { ...own, day: String(own.day), refused: undefined };
-    const next = { ...before, ...fields };
+    const next = { ...before, ...fields, typing: true };
     const typed = new Map(this.typed);
     if (next.day === String(own.day) && next.month === own.month) typed.delete(from);
     else typed.set(from, next);
@@ -634,23 +700,17 @@ export class HmSeasonStrip extends LitElement {
   };
 
   private readonly onAdd = (): void => {
-    const added = addStart(this.take());
-    if (added === undefined) return;
-    const start = added.length - 1;
-    this.chosen = start;
-    this.focusNext = () => this.handle(start);
-    this.edit(added);
+    const starts = this.allTaken();
+    this.awaited = "add";
+    this.edit(addStart(starts) ?? starts);
   };
 
   private onRemove(start: number): void {
     const date = this.starts[start]?.from;
     if (date !== undefined && this.typed.has(date)) this.keepTyped((from) => from !== date);
-    const left = removeStart(this.take(), start);
-    if (left === undefined) return;
-    this.chosen = undefined;
-    // Not to the next Remove, which a second Enter would press.
-    this.focusNext = () => this.renderRoot.querySelector(".add");
-    this.edit(left);
+    const starts = this.allTaken();
+    this.awaited = "remove";
+    this.edit(removeStart(starts, start) ?? starts);
   }
 
   private startText({ from, season }: RawSeasonStart, t: Translate): string {
@@ -696,8 +756,9 @@ export class HmSeasonStrip extends LitElement {
     });
   }
 
-  private handles(starts: SeasonStarts, t: Translate): readonly TemplateResult[] {
-    return this.order.map((start, n) => {
+  /** By start, as the rows are: one that comes in between leaves the focus where it is. */
+  private handles(starts: SeasonStarts, t: Translate): unknown {
+    const handle = (start: number, n: number): TemplateResult => {
       const item = starts[start];
       const before = starts[this.order.at(n - 1) ?? start];
       const day = dayOf(item?.from ?? "");
@@ -731,7 +792,8 @@ export class HmSeasonStrip extends LitElement {
           this.onKey(event, start);
         }}
       ></div>`;
-    });
+    };
+    return repeat(this.order, (start) => start, handle);
   }
 
   /** The chosen edge's date above it, kept inside the strip. */
@@ -755,7 +817,7 @@ export class HmSeasonStrip extends LitElement {
 
   private todayText(t: Translate): TemplateResult | typeof nothing {
     if (this.today === undefined) return nothing;
-    const date = dateText(dayOf(this.today), this.language);
+    const date = rawDateText(this.today, this.language);
     return html`<p class="today-text muted">${t("panel.seasons.today", { date })}</p>`;
   }
 
@@ -789,7 +851,9 @@ export class HmSeasonStrip extends LitElement {
         @change=${({ target }: Event) => {
           if (!(target instanceof HTMLSelectElement)) return;
           const picked = SEASONS.find((name) => name === target.value);
-          if (picked !== undefined) this.edit(setSeason(this.take(), start, picked));
+          if (picked !== undefined) {
+            this.edit(setSeason(this.allTaken(), start, picked));
+          }
         }}
       >
         ${SEASONS.map(
@@ -848,14 +912,21 @@ export class HmSeasonStrip extends LitElement {
     </div>`;
   }
 
-  /** Below every button: a reason that comes up as a field is left moves none from the pointer. */
-  private errors(): readonly TemplateResult[] {
+  /**
+   * Below every button: a reason that comes up as a field is left moves none from the pointer. So
+   * each names its date, on a line of its own.
+   */
+  private errors(t: Translate): readonly TemplateResult[] {
     return this.order.flatMap((start) => {
-      const refused = this.typed.get(this.starts[start]?.from ?? "")?.refused;
-      if (refused === undefined) return [];
+      const item = this.starts[start];
+      const refused = this.typed.get(item?.from ?? "")?.refused;
+      if (item === undefined || refused === undefined) return [];
       return [
-        html`<p class="field-error" id="date-error-${start}" role="alert">
-          ${refusalText(refused, this.language)}
+        html`<p class="field-error" role="alert">
+          <span class="about">${this.startText(item, t)}</span>
+          <span class="reason" id="date-error-${start}">
+            ${refusalText(refused, this.language)}
+          </span>
         </p>`,
       ];
     });
@@ -877,7 +948,11 @@ export class HmSeasonStrip extends LitElement {
           <span>${t("panel.seasons.day")}</span>
           <span>${t("panel.seasons.month")}</span>
         </div>
-        ${this.order.map((start) => this.row(start, months, t))}
+        ${repeat(
+          this.order,
+          (start) => start,
+          (start) => this.row(start, months, t),
+        )}
       </div>
       <div class="adding">
         <button
@@ -891,7 +966,7 @@ export class HmSeasonStrip extends LitElement {
         </button>
         ${limit === undefined ? nothing : html`<span class="muted" id="limit">${limit}</span>`}
       </div>
-      ${this.errors()}`;
+      ${this.errors(t)}`;
   }
 
   /** The strip and the dates for who may only read them. */
