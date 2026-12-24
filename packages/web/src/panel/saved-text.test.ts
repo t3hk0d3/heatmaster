@@ -82,6 +82,15 @@ describe("saved-text", () => {
           `Saved · House mode: Home. ${en["panel.house.lasts_cleared_home"]}`,
         );
       });
+      it("says of Home saved shortly before a vacation that it can last through that", () => {
+        const planned = { from: snapshot().nowMs + 3_600_000, until: snapshot().nowMs + 9e7 };
+        expect(
+          savedText(
+            { kind: "house_mode", mode: "home", until: "change" },
+            snapshot({ houseMode: houseView({ planned }) }),
+          ),
+        ).toBe(`Saved · House mode: Home. ${en["panel.house.lasts_home_soon"]}`);
+      });
       it("names no end of Auto", () => {
         expect(text({ kind: "house_mode", mode: "auto" })).toBe("Saved · House mode: Auto");
       });
@@ -117,6 +126,22 @@ describe("saved-text", () => {
         expect(text({ from: nowMs, until: Date.UTC(2027, 0, 9) })).toBe("Saved · Planned vacation");
         const later = { ...typed, from: "2027-01-12T09:00:00.000Z" };
         expect(text(earlier, later)).toBe("Saved · Planned vacation");
+      });
+      it("says under Home until Auto that it will not begin, and does not read as if all were well", () => {
+        const forced = {
+          mode: "home",
+          reason: "forced",
+          forced: true,
+          forcedRule: "cleared",
+        } as const;
+        const planned = { from: nowMs + 2000, until: Date.UTC(2027, 0, 20, 17) };
+        const saved = savedText(typed, {
+          ...snapshot({ houseMode: houseView({ ...forced, planned }) }),
+          nowMs,
+        });
+        expect(saved).toBe(
+          `${en["panel.saved.blocked"].replace("{what}", "Planned vacation: 17 Dec 2026 13:00 – 20 Jan 2027 18:00")}. ${en["panel.house.blocked"].replace("{mode}", "Home")}`,
+        );
       });
       it("keeps the start of one that runs, which the server keeps", () => {
         const from = Date.UTC(2026, 11, 15, 9);

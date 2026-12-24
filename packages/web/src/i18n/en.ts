@@ -126,7 +126,6 @@ export const en = {
   "panel.editor.discard_question": "Discard your changes to the text? They have not been applied.",
   "panel.editor.close": "Close",
   "panel.editor.revision": "Revision {revision}",
-  "panel.strip.title": "The house at a glance",
   "panel.strip.season": "Season",
   "panel.strip.auto": "auto",
   "panel.strip.forced": "set by hand",
@@ -136,6 +135,8 @@ export const en = {
   "panel.strip.forced_rule.change": "Set by hand, until someone comes or everyone has left",
   "panel.strip.forced_rule.cleared": "Set by hand, until it is set back to Auto",
   "panel.strip.forced_rule.vacation": "Set by hand, until the planned vacation ends",
+  "panel.strip.forced_rule.vacation_home": "Set by hand, at least until the planned vacation ends",
+  "panel.strip.forced_rule.event": "Set by hand, until someone comes or the planned vacation ends",
   "panel.strip.near_home": "Someone is near home",
   "panel.strip.demand": "Heat demand",
   "panel.strip.networks_on": "On: {names}",
@@ -234,6 +235,7 @@ export const en = {
     "It is not known whether your last save went through. What was not saved is lost.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
+  "panel.saved.blocked": "Saved, but it will not begin yet · {what}",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
   "panel.saved.off": "turned off",
   "panel.saved.resume": "back to the schedule",
@@ -294,32 +296,53 @@ export const en = {
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
   "panel.house.lasts": "The mode lasts",
+  "panel.house.until.home": "Until everyone with a phone has left",
+  "panel.house.until.empty": "Until someone with a phone comes home",
+  "panel.house.until.absence": "Until everyone has left and someone is back",
+  "panel.house.until.vacation": "Until the planned vacation ends",
+  "panel.house.until.cleared_home": "Until it is set back to Auto (someone stays without a phone)",
   "panel.house.lasts_home": "Home ends when everyone with a phone has left.",
+  "panel.house.lasts_home_soon":
+    "Home ends when everyone with a phone has left; if the planned vacation has begun by then, Home lasts until that ends, and the house is heated even when it is empty.",
   "panel.house.lasts_empty": "{mode} ends when someone with a phone comes home.",
+  "panel.house.lasts_empty_or":
+    "{mode} ends when someone with a phone comes home or when this is switched on: {names}.",
+  "panel.house.lasts_empty_soon":
+    "Home ends when someone with a phone comes home; if the planned vacation has begun by then, Home lasts until that ends, and the house is heated even when it is empty.",
   "panel.house.lasts_absence":
     "{mode} ends once everyone with a phone has left and then someone comes back.",
   "panel.house.lasts_vacation":
-    "Home ends together with the planned vacation, {until} at the latest, whoever comes or goes.",
-  "panel.house.lasts_vacation_arrival":
-    "Home ends together with the planned vacation: when someone comes home, or {until} if someone is home then.",
+    "Home lasts until the planned vacation ends, {until} at the latest, and the house is heated until then, even when it is empty.",
   "panel.house.lasts_vacation_over":
-    "Home ends together with the planned vacation, when someone comes home.",
-  "panel.house.lasts_into_vacation":
-    "If Home still lasts when the planned vacation begins, it goes on until that vacation ends.",
-  "panel.house.lasts_then": "After that the mode depends on who is home.",
+    "Home lasts until someone comes home and the planned vacation ends with that, and the house is heated until then, even when it is empty.",
+  "panel.house.lasts_vacation_home":
+    "Home lasts through the planned vacation, which ends {until} at the latest, and after that until everyone with a phone has left; the house is heated all that time, even when it is empty.",
+  "panel.house.lasts_vacation_home_open":
+    "Home lasts through the planned vacation, and after that until everyone with a phone has left; the house is heated all that time, even when it is empty.",
+  "panel.house.lasts_event":
+    "Home ends when someone with a phone comes home, {until} at the latest; the house is heated until then, even when it is empty.",
+  "panel.house.lasts_event_open":
+    "Home ends when someone with a phone comes home; the house is heated until then, even when it is empty.",
   "panel.house.lasts_untracked":
     "No trackers are set, so the house cannot see anyone come or go: {mode} lasts until it is set back to Auto.",
   "panel.house.lasts_cleared_home":
     "Home stays until it is set back to Auto, also when everyone with a phone has left.",
   "panel.house.lasts_cleared":
     "{mode} stays until it is set back to Auto, also when someone comes home.",
+  "panel.house.lasts_blocks_home":
+    "Until then the planned vacation has no effect, and the house is heated even when it is empty.",
+  "panel.house.lasts_blocks": "Until then the planned vacation has no effect.",
+  "panel.house.then_vacation":
+    "After that the planned vacation goes on until {until}, even with people at home.",
+  "panel.house.then_vacation_from":
+    "After that the planned vacation applies from {from} to {until}, even with people at home.",
   "panel.house.lasts_unseen":
-    "No tracker reports now. While that lasts, {mode} does not end by itself.",
+    "No tracker reports now, and while that lasts, {mode} does not end by itself.",
   "panel.house.lasts_kept": "The house counts as occupied while this is on: {names}.",
   "panel.house.lasts_stays":
-    "If somebody stays without a phone, make the other choice, or the rooms cool down then.",
+    "If somebody stays without a phone, make the other choice; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
   "panel.house.lasts_stays_or":
-    "If somebody stays without a phone, make the other choice or switch this on: {names}. Otherwise the rooms cool down then.",
+    "If somebody stays without a phone, make the other choice or switch this on: {names}; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
   "panel.house.vacation_hint":
     "A vacation planned here begins at its start, even with people at home. Only a mode set by hand, or something that keeps the house at Home, comes before it.",
   "panel.house.vacation_hint_calendar": "A trip from the calendar waits until the house is empty.",
@@ -369,13 +392,30 @@ export const en = {
   "panel.house.now_question": "Save it?",
   "panel.house.coming": "A vacation is planned from {at}.",
   "panel.house.coming_home": "It begins even with people at home.",
+  "panel.house.coming_unless": "It will not begin while {mode}, set by hand, still lasts.",
+  "panel.house.coming_kept": "It will not begin while this is on: {names}.",
+  "panel.house.rooms_over":
+    "Home is set by hand and lasts through the planned vacation, so the house is heated even when it is empty.",
+  "panel.house.rooms_held":
+    "Home now: {names}. {mode} is set by hand and lasts until the mode is set back to Auto: press “Set house mode”, choose “Auto” and save.",
   "panel.house.rooms_home":
     "Home now: {names}. The planned vacation still goes on. To end it, clear it under “Set house mode”.",
+  "panel.house.blocked":
+    "{mode} is set by hand, so the planned vacation will not begin until the mode is set back to Auto.",
+  "panel.house.blocked_held":
+    "{mode} is set by hand, so the planned vacation is on hold until the mode is set back to Auto.",
+  "panel.house.heated": "Until then the house is heated, even when it is empty.",
+  "panel.house.ask_blocked":
+    "{mode} is set by hand, so this vacation will not begin until the mode is set back to Auto.",
+  "panel.house.ask_anyway": "Save it anyway?",
+  "panel.house.range_blocked": "This vacation will not begin until the mode is set back to Auto.",
   "panel.house.range_over":
     "The end of the vacation has passed. It lasts until someone comes home, or until you clear it.",
   "panel.house.range_over_unseen":
     "The end of the vacation has passed, and no tracker reports now. The vacation ends soon, unless a tracker reports that nobody is home. Clear it to end it now.",
   "panel.house.hold_forced": "This vacation has begun, but it is on hold: a mode is set by hand.",
+  "panel.house.hold_blocked":
+    "This vacation has begun, but it is on hold until the mode is set back to Auto.",
   "panel.house.stays_forced":
     "The house stays in Vacation because it was set by hand, until that ends.",
   "panel.house.hold_keep_home":
@@ -537,7 +577,7 @@ export const en = {
   "panel.choice.schedule": "Schedule",
   "panel.choice.schedule.open": "Open “{name}”",
   "panel.choice.override_end": "A change ends",
-  "panel.choice.override_end.next_change": "At the next change of the schedule",
+  "panel.choice.override_end.next_change": "At the next change",
   "panel.choice.override_end.timer": "After a set time",
   "panel.choice.override_end.manual": "When cancelled",
   "panel.choice.child_lock": "Child lock",
@@ -990,7 +1030,7 @@ export const en = {
   "panel.option.vacation.end.either": "By date, or when someone arrives",
   "panel.option.vacation.after_away.none": "Never by itself",
   "panel.option.vacation.calendar.none": "No calendar",
-  "panel.option.forced_until.change": "Until someone comes or everyone has left",
+  "panel.option.forced_until.change": "Until someone comes or all leave",
   "panel.option.forced_until.cleared": "Until it is set back to Auto",
   "panel.option.window.after_limit.heat": "Heat again",
   "panel.option.window.after_limit.stay": "Stay down until it is closed",

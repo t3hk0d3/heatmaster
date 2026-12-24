@@ -1346,6 +1346,41 @@ describe("hm-app", () => {
     });
   });
 
+  describe("dates that begin now by the clock, not yet by the last state", () => {
+    it.each([
+      ["#/rooms", ["hm-rooms"]],
+      ["#/seasons", ["hm-seasons"]],
+    ] as const)("are asked about on %s", async (hash, page) => {
+      const confirm = vi.fn(() => false);
+      let nowMs = Date.UTC(2026, 11, 17, 12);
+      const { app } = await setup({
+        state: { ...living, timeZone: "UTC", houseMode: houseView() },
+        hash,
+        confirm,
+        clock: () => nowMs,
+      });
+      if (hash === "#/rooms") {
+        find(app, "hm-rooms", "button.house-mode").click();
+        await settled(app);
+      }
+      for (const [name, value] of [
+        ["from", "2026-12-17T12:10"],
+        ["until", "2026-12-20T12:00"],
+      ] as const) {
+        const field = find(app, ...page, "hm-house-mode", `input.vacation-${name}`);
+        (field as HTMLInputElement).value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      }
+      await settled(app);
+      nowMs += 11 * 60_000;
+      find(app, ...page, "hm-house-mode", "button.vacation-set").click();
+      await settled(app);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(en["panel.house.now_starts"]),
+      );
+    });
+  });
+
   describe("after a settings page's save", () => {
     it.each([
       ["modes_form", "panel.tabs.seasons"],

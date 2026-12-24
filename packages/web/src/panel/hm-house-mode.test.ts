@@ -106,6 +106,7 @@ async function mount(
   element.state = state(house);
   element.language = options.language ?? "en";
   element.nowMs = NOW;
+  element.clock = () => NOW;
   const done = vi.fn();
   const questions: string[] = [];
   const sent: [string, unknown][] = [];
@@ -385,12 +386,27 @@ describe("hm-house-mode", () => {
         await press("button.mode-save");
         expect(sent).toEqual([["hm-set-house-mode", { mode: "home", until: "cleared" }]]);
       });
-      it("keeps the choice when another mode is picked after it", async () => {
+      it("starts on the setting again when another mode is picked after it", async () => {
         const { element, press } = await mount({}, settings("change"));
         await press('button[data-mode="home"]');
         await press(cleared);
-        await press('button[data-mode="away"]');
+        await press('button[data-mode="vacation"]');
+        expect(lasting(element)).toEqual(["change"]);
+      });
+      it("keeps the choice when the same mode is tapped again", async () => {
+        const { element, press } = await mount({}, settings("change"));
+        await press('button[data-mode="home"]');
+        await press(cleared);
+        await press('button[data-mode="home"]');
         expect(lasting(element)).toEqual(["cleared"]);
+      });
+      it("names the choices of Home by who is there", async () => {
+        const { element, press } = await mount({ trackers: [tracker("home")] });
+        await press('button[data-mode="home"]');
+        expect(findAll(element, LASTS).map(deepText)).toEqual([
+          t("panel.house.until.home"),
+          t("panel.house.until.cleared_home"),
+        ]);
       });
     });
     describe("With a mode set by hand", () => {
@@ -403,6 +419,16 @@ describe("hm-house-mode", () => {
         expect(lasting(element)).toEqual(["cleared"]);
         expect(text(".lasts-rule")).toBe(t("panel.house.lasts_cleared_home"));
         expect(button("button.mode-save").disabled).toBe(true);
+      });
+      it("has nothing to save when it is tapped again, whatever the setting says", async () => {
+        const { button, element, press } = await mount(
+          { ...forced, forcedRule: "cleared" },
+          settings("change"),
+        );
+        await press('button[data-mode="home"]');
+        expect(lasting(element)).toEqual(["cleared"]);
+        expect(button("button.mode-save").disabled).toBe(true);
+        expect(element.holdsUnsaved).toBe(false);
       });
       it("can be given another end alone, which counts as not saved", async () => {
         const { element, press, sent } = await mount({ ...forced, forcedRule: "change" });
@@ -1140,44 +1166,101 @@ describe("hm-house-mode", () => {
           ],
         ]);
       });
-      it("says that it starts now, also with people at home, and until when", async () => {
-        const ask = async (vacationEnd: HouseView["vacationEnd"]) =>
-          (await save({ vacationEnd })).questions[0];
-        const [starts, question] = [t("panel.house.now_starts"), t("panel.house.now_question")];
-        expect(starts).toMatch(/now, even with people at home/);
-        expect(await ask("date")).toBe(
-          `${starts} ${t("panel.house.now_date", { until })} ${question}`,
-        );
-        expect(await ask("either")).toBe(
-          `${starts} ${t("panel.house.now_either", { until })} ${question}`,
-        );
-        expect(await ask("arrival")).toBe(
-          `${starts} ${t("panel.house.now_arrival", { until })} ${question}`,
-        );
+      it.each([
+        ["date", "panel.house.now_date"],
+        ["either", "panel.house.now_either"],
+        ["arrival", "panel.house.now_arrival"],
+      ] as const)(
+        "says that it starts now, also with people at home, and until when (%s)",
+        async (vacationEnd, key) => {
+          const { questions } = await save({ vacationEnd });
+          expect(questions[0]).toBe(
+            [t("panel.house.now_starts"), t(key, { until }), t("panel.house.now_question")].join(
+              " ",
+            ),
+          );
+        },
+      );
+      it("says that a mode set by hand comes first while it holds", async () => {
+        const { questions } = await save({
+          mode: "home",
+          reason: "forced",
+          forced: true,
+          forcedRule: "change",
+        });
+        expect(questions[0]).toContain(t("panel.house.now_forced"));
       });
-      it("says that a mode set by hand or a keep-home entity comes first while it holds", async () => {
-        const forced = await save({ mode: "home", reason: "forced", forced: true });
-        expect(forced.questions[0]).toContain(t("panel.house.now_forced"));
+      it("says that a keep-home entity comes first while it is on", async () => {
         const guests = { ref: "ha:input_boolean.guests", on: true };
-        const kept = await save({ reason: "keep_home", keepHome: [guests] }, true, NAMES);
-        expect(kept.questions[0]).toContain(t("panel.house.now_kept", { names: "Guests" }));
+        const { questions } = await save({ reason: "keep_home", keepHome: [guests] }, true, NAMES);
+        expect(questions[0]).toContain(t("panel.house.now_kept", { names: "Guests" }));
       });
-      it("does not ask for a start to come, nor for a new end of one that has begun", async () => {
-        const planned = await mount();
-        await planned.type(RANGE_FIELDS);
-        await planned.press("button.vacation-set");
-        expect(planned.questions).toEqual([]);
-        const running = await mount({ planned: RUNNING });
-        await running.type([toLocalField(RUNNING.from, ZONE), "2026-12-24T10:00"]);
-        await running.press("button.vacation-set");
-        expect(running.questions).toEqual([]);
-        expect(running.sent).toHaveLength(1);
+      it("does not ask for a start to come", async () => {
+        const { press, questions, type } = await mount();
+        await type(RANGE_FIELDS);
+        await press("button.vacation-set");
+        expect(questions).toEqual([]);
+      });
+      it("sends a new end of one that has begun without asking", async () => {
+        const { press, questions, sent, type } = await mount({ planned: RUNNING });
+        await type([toLocalField(RUNNING.from, ZONE), "2026-12-24T10:00"]);
+        await press("button.vacation-set");
+        expect(questions).toEqual([]);
+        expect(sent).toHaveLength(1);
+      });
+      it("takes the time of the press, not that of the last state", async () => {
+        const { element, press, questions, type } = await mount();
+        await type(["2026-12-17T13:10", "2026-12-20T10:00"]);
+        element.clock = () => NOW + 11 * 60 * 1000;
+        await press("button.vacation-set");
+        expect(questions[0]).toContain(t("panel.house.now_starts"));
       });
       it("does not ask for an end that is over, which the server refuses", async () => {
         const { press, questions, type } = await mount();
         await type(["2026-01-10T10:00", "2026-01-20T18:00"]);
         await press("button.vacation-set");
         expect(questions).toEqual([]);
+      });
+    });
+
+    describe("With Home until Auto in force", () => {
+      const forced = {
+        mode: "home",
+        reason: "forced",
+        forced: true,
+        forcedRule: "cleared",
+      } as const;
+      it("asks before saving dates to come, and sends nothing without a yes", async () => {
+        const { press, questions, sent, type } = await mount(forced, { yes: false });
+        await type(RANGE_FIELDS);
+        await press("button.vacation-set");
+        expect(questions).toHaveLength(1);
+        expect(questions[0]).toContain(t("panel.house.ask_blocked", { mode: "Home" }));
+        expect(sent).toEqual([]);
+      });
+      it("says under the modes that the vacation has no effect until Auto", async () => {
+        const { text } = await mount({ ...forced, planned: RANGE });
+        expect(text(".lasts-rule")).toContain(t("panel.house.lasts_blocks_home"));
+      });
+      it("says of a trip from the calendar that it will not begin", async () => {
+        const { text } = await mount({ ...forced, calendar: EVENT });
+        expect(text(".event-rule")).toBe(
+          [
+            t("panel.house.range_blocked"),
+            t("panel.house.event_ends"),
+            t("panel.house.event_first_day"),
+          ].join(" "),
+        );
+      });
+      it("says of one that has begun that it is on hold until Auto", async () => {
+        const { text } = await mount({ ...forced, calendar: STARTED });
+        expect(text(".event-rule")).toContain(t("panel.house.hold_blocked"));
+      });
+      it("says it without trackers too", async () => {
+        const { text } = await mount({ ...untracked, ...forced, calendar: EVENT });
+        expect(text(".event-rule")).toBe(
+          `${t("panel.house.range_blocked")} ${t("panel.house.event_untracked")}`,
+        );
       });
     });
 

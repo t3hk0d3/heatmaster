@@ -12,7 +12,7 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import type { EventKey } from "../vacation.ts";
-import { lastsUntil } from "./house-notes.ts";
+import { lastsUntil, savedBlocked } from "./house-notes.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { roomChoices } from "./room-choices.ts";
 import { sendingBlock, transportDown } from "./sending.ts";
@@ -177,7 +177,13 @@ function unsent(saved: Saved, state: StateView | undefined): boolean {
  */
 export function savedText(saved: Saved, snapshot: PanelSnapshot, choiceOpen = false): string {
   const t = translator(snapshot.language);
-  const parts = [t("panel.saved", { what: what(saved, snapshot) })];
+  const house = snapshot.state?.houseMode;
+  // Dates that a mode set by hand keeps from beginning are saved, but that is not all there is to say.
+  const blocked =
+    saved.kind === "vacation" && house !== undefined ? savedBlocked(house, t) : undefined;
+  const key = blocked === undefined ? "panel.saved" : "panel.saved.blocked";
+  const parts = [t(key, { what: what(saved, snapshot) })];
+  if (blocked !== undefined) parts.push(blocked);
   if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
   if (unsent(saved, snapshot.state)) parts.push(t("panel.saved.unsent"));
   return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);

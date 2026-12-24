@@ -15,7 +15,14 @@ import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { calendarEvent, eventKey, rangeByHand, sameEvent, shortTitle } from "../vacation.ts";
 import type { CalendarEventView, EventKey } from "../vacation.ts";
-import { eventRule, lastsRule, modeNote, rangeRule, startsNow } from "./house-notes.ts";
+import {
+  eventRule,
+  lastsRule,
+  lengthLabel,
+  modeNote,
+  rangeQuestion,
+  rangeRule,
+} from "./house-notes.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { houseChoiceText } from "./saved-text.ts";
@@ -88,6 +95,7 @@ export class HmHouseMode extends LitElement {
     me: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
+    clock: { attribute: false },
     busy: { attribute: false },
     saved: { attribute: false },
     errors: { attribute: false },
@@ -188,6 +196,8 @@ export class HmHouseMode extends LitElement {
   declare me: MeView;
   declare language: Language;
   declare nowMs: number;
+  /** The panel's clock, for what has to be true at a press: `nowMs` is that of the last state. */
+  declare clock: () => number;
   /** Whether a call of this element is in flight: no other is sent meanwhile. */
   declare busy: boolean;
   /** The call accepted last, a new object for each; one from before this element is passed over. */
@@ -230,6 +240,7 @@ export class HmHouseMode extends LitElement {
     this.me = { role: "family" };
     this.language = "en";
     this.nowMs = 0;
+    this.clock = () => Date.now();
     this.busy = false;
     this.saved = undefined;
     this.errors = new Map();
@@ -498,7 +509,13 @@ export class HmHouseMode extends LitElement {
     const question =
       state?.houseMode === undefined
         ? undefined
-        : startsNow(instants, state, state.houseMode, this, translator(this.language));
+        : rangeQuestion(
+            instants,
+            state,
+            state.houseMode,
+            { language: this.language, nowMs: this.clock() },
+            translator(this.language),
+          );
     if (question === undefined) send();
     else emit(this, "hm-confirm", { question, confirmed: send });
   };
@@ -559,7 +576,8 @@ export class HmHouseMode extends LitElement {
       data-mode=${mode}
       aria-pressed=${mode === chosen ? "true" : "false"}
       @click=${() => {
-        this.choose(mode, this.lasting);
+        // How long another mode lasts starts on the setting again.
+        this.choose(mode, mode === this.picked ? this.lasting : undefined);
       }}
     >
       ${houseChoiceText(mode, t)}
@@ -591,7 +609,7 @@ export class HmHouseMode extends LitElement {
                       this.choose(mode, one);
                     }}
                   >
-                    ${t(`panel.option.forced_until.${one}`)}
+                    ${lengthLabel({ mode, until: one }, state?.houseMode, this.nowMs, t)}
                   </button>`,
               )}
             </div>`

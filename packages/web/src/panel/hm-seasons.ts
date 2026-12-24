@@ -41,6 +41,7 @@ export class HmSeasons extends LitElement {
     entities: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
+    clock: { attribute: false },
     seasonBusy: { attribute: false },
     seasonSaved: { attribute: false },
     houseBusy: { attribute: false },
@@ -93,6 +94,7 @@ export class HmSeasons extends LitElement {
   declare entities: ReadonlyMap<string, Loaded<readonly EntityView[]>>;
   declare language: Language;
   declare nowMs: number;
+  declare clock: () => number;
   /** Whether a call for the season is in flight, and the one accepted last. */
   declare seasonBusy: boolean;
   declare seasonSaved: Saved | undefined;
@@ -111,6 +113,7 @@ export class HmSeasons extends LitElement {
     this.entities = new Map();
     this.language = "en";
     this.nowMs = 0;
+    this.clock = () => Date.now();
     this.seasonBusy = false;
     this.seasonSaved = undefined;
     this.houseBusy = false;
@@ -256,6 +259,7 @@ export class HmSeasons extends LitElement {
           .me=${this.me}
           .language=${this.language}
           .nowMs=${this.nowMs}
+          .clock=${this.clock}
           .busy=${this.houseBusy}
           .saved=${this.houseSaved}
           .errors=${this.errors}

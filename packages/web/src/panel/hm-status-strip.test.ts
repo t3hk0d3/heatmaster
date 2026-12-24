@@ -85,6 +85,17 @@ describe("hm-status-strip", () => {
           en["panel.strip.forced_rule.change"],
         );
       });
+      it("says of one that a return can end that Home lasts at least that long", async () => {
+        expect((await detail({ planned, vacationEnd: "either" })).house).toContain(
+          en["panel.strip.forced_rule.vacation_home"],
+        );
+      });
+      it("says over a trip from the calendar that an arrival ends Home too", async () => {
+        const calendar = { title: "Trip", ...planned, startedAt: planned.from };
+        expect((await detail({ calendar, occupied: false })).house).toContain(
+          en["panel.strip.forced_rule.event"],
+        );
+      });
       it("claims no change of presence without trackers", async () => {
         const { house } = await detail({ tracked: false, forcedRule: "change" });
         expect(house).toContain(en["panel.strip.forced_rule.cleared"]);

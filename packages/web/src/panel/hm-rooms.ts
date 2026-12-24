@@ -43,6 +43,7 @@ export class HmRooms extends LitElement {
     me: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
+    clock: { attribute: false },
     view: { attribute: false },
     houseOpen: { attribute: false },
     houseBusy: { attribute: false },
@@ -103,6 +104,7 @@ export class HmRooms extends LitElement {
   declare me: MeView;
   declare language: Language;
   declare nowMs: number;
+  declare clock: () => number;
   declare view: RoomsView;
   /** Whether the house mode panel is open, kept by `hm-app`. */
   declare houseOpen: boolean;
@@ -119,6 +121,7 @@ export class HmRooms extends LitElement {
     this.me = { role: "family" };
     this.language = "en";
     this.nowMs = 0;
+    this.clock = () => Date.now();
     this.view = "cards";
     this.houseOpen = false;
     this.houseBusy = false;
@@ -170,6 +173,7 @@ export class HmRooms extends LitElement {
         .me=${this.me}
         .language=${this.language}
         .nowMs=${this.nowMs}
+        .clock=${this.clock}
         .busy=${this.houseBusy}
         .saved=${this.houseSaved}
         .errors=${this.errors}

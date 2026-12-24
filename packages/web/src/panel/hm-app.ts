@@ -815,6 +815,7 @@ export class HmApp extends LitElement {
       .me=${snapshot.me}
       .language=${snapshot.language}
       .nowMs=${snapshot.nowMs}
+      .clock=${this.clock}
       .view=${snapshot.roomsView}
       .houseOpen=${this.houseOpen}
       .houseBusy=${this.houseBusy}
@@ -889,6 +890,7 @@ export class HmApp extends LitElement {
         .entities=${snapshot.entities}
         .language=${snapshot.language}
         .nowMs=${snapshot.nowMs}
+        .clock=${this.clock}
         .seasonBusy=${this.seasonBusy}
         .seasonSaved=${this.seasonSaved}
         .houseBusy=${this.houseBusy}

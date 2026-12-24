@@ -3,7 +3,7 @@ import { LitElement, css, html } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { begunEnd } from "../vacation.ts";
+import { homeThrough } from "./house-notes.ts";
 import { routeHash } from "./router.ts";
 import { base } from "./theme.ts";
 
@@ -33,8 +33,10 @@ function houseDetail(house: HouseView, nowMs: number, t: Translate): string {
   if (!house.forced || house.forcedRule === undefined) return t(`house.reason.${house.reason}`);
   const byPresence = house.forcedRule === "change";
   // As `lastsUntil` says it in full.
-  if (byPresence && house.mode === "home" && begunEnd(house, nowMs) !== undefined) {
-    return t("panel.strip.forced_rule.vacation");
+  const through = byPresence && house.mode === "home" ? homeThrough(house, nowMs) : undefined;
+  if (through !== undefined) {
+    const { kind } = through;
+    return t(`panel.strip.forced_rule.${kind === "after" ? "vacation_home" : kind}`);
   }
   // Without trackers nobody is seen to come or go.
   return t(`panel.strip.forced_rule.${byPresence && house.tracked ? "change" : "cleared"}`);

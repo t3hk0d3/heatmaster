@@ -190,13 +190,16 @@ describe("hm-rooms", () => {
         const { notes } = await show({ planned: planned(NOW + 24 * HOUR + 60_000) });
         expect(notes()).toEqual([]);
       });
-      it("does not say that it begins while a mode is set by hand", async () => {
+      it("says that it does not begin while a mode set by hand lasts", async () => {
         const { notes } = await show({
           planned: planned(NOW + HOUR),
           reason: "forced",
           forced: true,
+          forcedRule: "change",
         });
-        expect(notes()).toEqual([en["panel.house.coming"].replace("{at}", "14:00")]);
+        expect(notes()).toEqual([
+          `${en["panel.house.coming"].replace("{at}", "14:00")} ${en["panel.house.coming_unless"].replace("{mode}", en["house.mode.home"])}`,
+        ]);
       });
       it("says it of an event only without trackers, as it waits for an empty house with them", async () => {
         const calendar = { title: "Trip", ...planned(NOW + HOUR) };
