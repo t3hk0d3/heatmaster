@@ -477,7 +477,7 @@ function minuteUp(ms: number): number {
  * the end only does not move the start), and a clear or a later `from` ends the running range now:
  * `emptySince` is raised to now, so the Away delay counts from the range's end (spec). A range runs
  * as `rangeRuns` says: with `arrival` also past its end while it waits for somebody. A range saved
- * or cleared ends a pause (H2).
+ * or cleared ends a pause (H2). Only an edit of the end keeps a return after a short absence (H7).
  * Returns `[{ kind: "saveThermostats", state }]`, or `[]` when there is no range to clear. Refuses
  * with `config_unreadable`, then `state_unreadable`, then `vacation_range_invalid` when `until` is
  * not after `from` or not after now, or an instant is not finite.
@@ -505,7 +505,13 @@ export function vacationCommand(
       : house.emptySince;
   if (range === undefined) {
     if (saved === undefined) return [];
-    const cleared = { ...house, planned: undefined, emptySince, paused: undefined };
+    const cleared = {
+      ...house,
+      planned: undefined,
+      emptySince,
+      returnedAt: undefined,
+      paused: undefined,
+    };
     return [{ kind: "saveThermostats", state: { ...state, house: cleared } }];
   }
   const from = continues ? running.from : Math.max(minuteUp(range.from), nowMs);
@@ -514,7 +520,8 @@ export function vacationCommand(
     throw new ChangeRefused("vacation_range_invalid");
   }
   const planned: PlannedVacation = { from, until };
-  const changed = { ...house, planned, emptySince, paused: undefined };
+  const returnedAt = continues ? house.returnedAt : undefined;
+  const changed = { ...house, planned, emptySince, returnedAt, paused: undefined };
   return [{ kind: "saveThermostats", state: { ...state, house: changed } }];
 }
 
@@ -908,10 +915,11 @@ function houseToRaw(house: HouseState): Record<string, unknown> {
       ...optional("notified_at", house.notifiedAt),
       ...optional("gone_since", house.goneSince),
       ...optional("arrived_at", house.arrivedAt),
+      ...optional("returned_at", house.returnedAt),
       ...optional("paused", pausedToRaw(house.paused)),
     },
     "the house",
-    ["since", "empty_since", "notified_at", "gone_since", "arrived_at"],
+    ["since", "empty_since", "notified_at", "gone_since", "arrived_at", "returned_at"],
   );
 }
 
@@ -1229,7 +1237,7 @@ function pausedFromRaw(value: unknown): HousePause {
   };
 }
 
-/** A house of 0.12.0 has no `gone_since`, no `arrived_at` and no `paused`: none is known. */
+/** A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at` and `paused`. */
 function houseFromRaw(value: unknown): HouseState {
   const obj = objectOf(
     value,
@@ -1242,6 +1250,7 @@ function houseFromRaw(value: unknown): HouseState {
       "notified_at",
       "gone_since",
       "arrived_at",
+      "returned_at",
       "paused",
     ],
   );
@@ -1256,6 +1265,7 @@ function houseFromRaw(value: unknown): HouseState {
     notifiedAt: maybe(obj.notified_at, instant),
     goneSince: maybe(obj.gone_since, instant),
     arrivedAt: maybe(obj.arrived_at, instant),
+    returnedAt: maybe(obj.returned_at, instant),
     paused: maybe(obj.paused, pausedFromRaw),
   };
 }

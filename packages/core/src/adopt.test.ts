@@ -1642,6 +1642,7 @@ describe("adopt", () => {
           notifiedAt: nowMs + DAY_MS,
           goneSince: undefined,
           arrivedAt: undefined,
+          returnedAt: undefined,
           paused: undefined,
         },
         houseHolds: new Map([
@@ -1712,7 +1713,7 @@ describe("adopt", () => {
         );
       });
     });
-    describe("With an arrival, a pause or `goneSince` now in the future", () => {
+    describe("With an arrival, a return, a pause or `goneSince` now in the future", () => {
       it("moves it to now", () => {
         const late = nowMs + DAY_MS;
         const early = nowMs - MINUTE_MS;
@@ -1725,10 +1726,16 @@ describe("adopt", () => {
         };
         const paused = { at: late, mode: "away", reason: "presence" } as const;
         expect(clamped(early, { arrivedAt: late }).arrivedAt).toBe(nowMs);
+        expect(clamped(early, { returnedAt: late }).returnedAt).toBe(nowMs);
         expect(clamped(early, { goneSince: late }).goneSince).toBe(nowMs);
         expect(clamped(early, { paused }).paused).toEqual({ ...paused, at: nowMs });
         // One of them earlier than now is kept beside one that is not.
-        const kept = { arrivedAt: early, goneSince: early, paused: { ...paused, at: early } };
+        const kept = {
+          arrivedAt: early,
+          returnedAt: early,
+          goneSince: early,
+          paused: { ...paused, at: early },
+        };
         expect(clamped(late, kept)).toMatchObject({ since: nowMs, ...kept });
       });
     });

@@ -1384,6 +1384,7 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
   notifiedAt: maybe(instant),
   goneSince: maybe(instant),
   arrivedAt: maybe(instant),
+  returnedAt: maybe(instant),
   paused: maybe(
     fc.record({
       at: instant,

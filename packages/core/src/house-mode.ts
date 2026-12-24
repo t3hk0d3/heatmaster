@@ -49,7 +49,9 @@ export type HousePause = Readonly<{ at: number; mode: HouseMode; reason: HouseRe
  *
  * `goneSince`: since when no reporting tracker is home (H5); undefined while one is, and while no
  * setting needs it. `arrivedAt`: the arrival that the end delay of Away counts from (H6); undefined
- * when none waits. `paused`: the pause that lasts; undefined when none does.
+ * when none waits. `returnedAt`: when somebody came back after a short absence while a range runs
+ * that an arrival ends (H7); undefined when nobody did. `paused`: the pause that lasts; undefined
+ * when none does.
  */
 export type HouseState = Readonly<{
   mode: HouseMode;
@@ -62,6 +64,7 @@ export type HouseState = Readonly<{
   notifiedAt: number | undefined;
   goneSince: number | undefined;
   arrivedAt: number | undefined;
+  returnedAt: number | undefined;
   paused: HousePause | undefined;
 }>;
 
@@ -77,6 +80,7 @@ export const INITIAL_HOUSE_STATE: HouseState = {
   notifiedAt: undefined,
   goneSince: undefined,
   arrivedAt: undefined,
+  returnedAt: undefined,
   paused: undefined,
 };
 
@@ -104,6 +108,9 @@ const KNOWN: readonly PresenceVerdict["reason"][] = ["trackers", "keep_home"];
 
 /** The shortest pause after a near-home entry, for a short Away delay (H2). */
 const MIN_PAUSE_MS = 10 * 60 * 1000;
+
+/** How long somebody who came back after a short absence is home before a range ends (H7). */
+const RETURN_STAY_MS = 30 * 60 * 1000;
 
 /** The mode and its reason, as a step finds them. */
 type ModeFound = Readonly<{ mode: HouseMode; reason: HouseReason }>;
@@ -165,27 +172,55 @@ function goneStep(
   return { goneSince, arrivedAfterMs: undefined };
 }
 
-/** A range after a step: undefined once dropped, whether it runs, and since when it is over. */
+/**
+ * A range after a step: undefined once dropped, whether it runs, since when it is over, and the
+ * return that may end it.
+ */
 type RangeStep = Readonly<{
   range: PlannedVacation | undefined;
   runs: boolean;
   endedAt: number | undefined;
+  returnedAt: number | undefined;
 }>;
 
 /**
+ * `returnedAt` after a step in which a range runs that an arrival ends (H7): an arrival after a
+ * short absence is kept until the trackers say that nobody is home. A lost link says nothing, and
+ * neither does a silent tracker that last reported home.
+ */
+function returnStep(
+  returnedAt: number | undefined,
+  verdict: PresenceVerdict,
+  memo: PresenceMemo | undefined,
+  arrived: boolean,
+  nowMs: number,
+): number | undefined {
+  if (verdict.homeReported) return returnedAt ?? (arrived ? nowMs : undefined);
+  const silentAtHome = verdict.trackers.some(
+    ({ ref, status }) => status === "not_reporting" && memo?.trackers.get(ref)?.home === true,
+  );
+  return verdict.reporting > 0 && !silentAtHome ? undefined : returnedAt;
+}
+
+/**
  * What becomes of a range by hand (H7, H8). With `arrival` or `either` somebody who arrives after
- * nobody was home for the Away delay ends it, also while a keep-home entity suspends it. With
- * `arrival` it is dropped in the step past `until` that it does not run in, so that it cannot start
- * again; else once `until + SCHEDULE_SKEW_MS ≤ now`.
+ * nobody was home for the Away delay ends it, also while a keep-home entity suspends it. After a
+ * shorter absence it ends once somebody has been home for `RETURN_STAY_MS`, in a step that knows
+ * somebody home: the absence may only look short, as after a restart. With `arrival` it is dropped
+ * in the step past `until` that it does not run in, so that it cannot start again; else once
+ * `until + SCHEDULE_SKEW_MS ≤ now`.
  */
 function rangeStep(
   saved: PlannedVacation | undefined,
+  savedReturnedAt: number | undefined,
   verdict: PresenceVerdict,
+  memo: PresenceMemo | undefined,
   arrivedAfterMs: number | undefined,
   settings: HouseModeSettings,
   nowMs: number,
 ): RangeStep {
-  if (saved === undefined) return { range: undefined, runs: false, endedAt: undefined };
+  const gone = { range: undefined, runs: false, returnedAt: undefined };
+  if (saved === undefined) return { ...gone, endedAt: undefined };
   const { end } = settings.vacation;
   const over = nowMs >= saved.until;
   const cameBack =
@@ -194,17 +229,22 @@ function rangeStep(
     arrivedAfterMs !== undefined &&
     arrivedAfterMs >= settings.away.delayMs;
   if (cameBack) {
-    return {
-      range: undefined,
-      runs: false,
-      endedAt: end === "either" && over ? saved.until : nowMs,
-    };
+    return { ...gone, endedAt: end === "either" && over ? saved.until : nowMs };
   }
   const runs = rangeRuns(saved, end, verdict, nowMs);
-  if (runs || !over) return { range: saved, runs, endedAt: undefined };
-  if (end === "arrival") return { range: undefined, runs, endedAt: nowMs };
+  if (runs) {
+    const returnedAt =
+      end === "date"
+        ? undefined
+        : returnStep(savedReturnedAt, verdict, memo, arrivedAfterMs !== undefined, nowMs);
+    const stayed = returnedAt !== undefined && nowMs - returnedAt >= RETURN_STAY_MS;
+    if (stayed && verdict.homeReported) return { ...gone, endedAt: nowMs };
+    return { range: saved, runs, endedAt: undefined, returnedAt };
+  }
+  if (!over) return { ...gone, range: saved, endedAt: undefined };
+  if (end === "arrival") return { ...gone, endedAt: nowMs };
   const dropped = saved.until + SCHEDULE_SKEW_MS <= nowMs;
-  return { range: dropped ? undefined : saved, runs, endedAt: saved.until };
+  return { ...gone, range: dropped ? undefined : saved, endedAt: saved.until };
 }
 
 /**
@@ -270,16 +310,26 @@ function waitStep(
 
 /**
  * Whether a near-home entry may pause this mode in an empty house (H2): not Home, nor a mode forced
- * until it is cleared, nor a planned range with `date`.
+ * until it is cleared, nor any mode while a range with `date` runs, whose week stays on the valves.
  */
 function mayPause(
-  { mode, reason }: ModeFound,
+  { mode }: ModeFound,
   forced: ForcedMode | undefined,
+  runs: boolean,
   end: VacationEnd,
 ): boolean {
-  if (mode === "home") return false;
-  if (forced !== undefined) return forced.rule === "change" && !forced.occupied;
-  return reason !== "planned" || end !== "date";
+  if (mode === "home" || (runs && end === "date")) return false;
+  return forced === undefined || (forced.rule === "change" && !forced.occupied);
+}
+
+/**
+ * Whether this verdict ends a pause (H2): somebody came home, a keep-home entity is on, or there
+ * are no trackers any more. A lost link does not, nor do silent trackers, also when they count as
+ * home by the setting.
+ */
+function endsPause(verdict: PresenceVerdict, memo: PresenceMemo | undefined): boolean {
+  if (UNKNOWN.includes(verdict.reason)) return false;
+  return verdict.occupied && !homeBySettingOnly(verdict, memo);
 }
 
 /** Whether `now` is inside the quiet hours; `from > to` wraps midnight. */
@@ -355,7 +405,7 @@ function automaticMode(
  *   its end;
  * - the force is kept or dropped (`forceStep`);
  * - the mode is the force's, or Away while an arrival waits, or the automatic one, all of them from
- *   the mode a pause interrupted; a pause that lasts makes it Home (H2);
+ *   the mode a pause interrupted; a pause that lasts makes it Home (H2), also through a lost link;
  * - `since` changes only with the mode;
  * - `notify` when Away starts by presence with `away.notify` on, `dismiss` when Away ends after a
  *   notice; a pause does neither.
@@ -393,7 +443,8 @@ export function houseStep(
 
   const { goneSince, arrivedAfterMs } = goneStep(state, verdict, settings, nowMs);
   const saved = state.planned;
-  const range = rangeStep(saved, verdict, arrivedAfterMs, settings, nowMs);
+  const range = rangeStep(saved, state.returnedAt, verdict, memo, arrivedAfterMs, settings, nowMs);
+  const { returnedAt } = range;
   const planned = range.range;
   const forced = forceStep(state.forced, verdict, memo, saved, range, nowMs);
   const arrived = arrivedAfterMs !== undefined;
@@ -421,10 +472,18 @@ export function houseStep(
   else found = automaticMode(previous, verdict, emptySince, range.runs, settings, now);
 
   // H2: the pause after an entry.
-  let paused: HousePause | undefined = verdict.entered ? { at: nowMs, ...found } : state.paused;
+  let paused: HousePause | undefined =
+    verdict.entered && empty ? { at: nowMs, ...found } : state.paused;
   const pauseEndsAt = pauseEnd(paused, settings);
-  const pauseLasts = pauseEndsAt !== undefined && nowMs < pauseEndsAt && empty;
-  if (!pauseLasts || !mayPause(found, forced, settings.vacation.end)) paused = undefined;
+  if (pauseEndsAt === undefined || nowMs >= pauseEndsAt || endsPause(verdict, memo)) {
+    paused = undefined;
+  }
+  // The mode under the pause. Home for a lost link is no news: the one it interrupted may be back.
+  let under = found;
+  if (paused !== undefined && UNKNOWN.includes(verdict.reason) && found.mode === "home") {
+    under = { mode: paused.mode, reason: paused.reason };
+  }
+  if (!mayPause(under, forced, range.runs, settings.vacation.end)) paused = undefined;
   const { mode, reason }: ModeFound =
     paused === undefined ? found : { mode: "home", reason: "near_home" };
   const since = mode === state.mode ? state.since : nowMs;
@@ -432,6 +491,7 @@ export function houseStep(
   // H14: the Away notice; it stands for the Away that a pause interrupts.
   let notifiedAt = state.notifiedAt;
   let notice: "notify" | "dismiss" | undefined;
+  const awayMode = (paused === undefined ? found : under).mode;
   const awayStarts = found.mode === "away" && previous.mode !== "away";
   if (
     awayStarts &&
@@ -441,7 +501,7 @@ export function houseStep(
   ) {
     notice = "notify";
     notifiedAt = nowMs;
-  } else if (found.mode !== "away" && notifiedAt !== undefined) {
+  } else if (awayMode !== "away" && notifiedAt !== undefined) {
     notice = "dismiss";
     notifiedAt = undefined;
   }
@@ -457,6 +517,7 @@ export function houseStep(
     notifiedAt === state.notifiedAt &&
     goneSince === state.goneSince &&
     arrivedAt === state.arrivedAt &&
+    returnedAt === state.returnedAt &&
     paused === state.paused;
   if (unchanged) return { state, notice };
   return {
@@ -471,6 +532,7 @@ export function houseStep(
       notifiedAt,
       goneSince,
       arrivedAt,
+      returnedAt,
       paused,
     },
     notice,

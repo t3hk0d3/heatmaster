@@ -36,6 +36,7 @@ import type {
   StoredConfig,
   ThermostatCommand,
   ThermostatState,
+  VacationEnd,
   ValveRecord,
   World,
 } from "@heatmaster/core";
@@ -1061,6 +1062,7 @@ function houseSeed(
     keepHome?: boolean;
     nearZones?: readonly string[];
     away?: Readonly<Record<string, number>>;
+    vacation?: Readonly<{ end: VacationEnd }>;
   }> = {},
 ): Seed {
   const config = raw();
@@ -1076,6 +1078,7 @@ function houseSeed(
           ...(options.nearZones === undefined ? {} : { near_zones: options.nearZones }),
         },
         away: { notify: options.notify ?? false, ...options.away },
+        ...(options.vacation === undefined ? {} : { vacation: options.vacation }),
       },
     },
   } as RawConfig;
@@ -4954,6 +4957,25 @@ describe("runtime", () => {
           planned: "<redacted>",
           verdict: { occupied: true, home: ["ha:person.<redacted>"] },
         });
+      });
+    });
+
+    describe("With somebody back after a short absence while a range runs", () => {
+      it("does not tell when", async () => {
+        const ha = createStubHaLink();
+        const show = (igor: string, at: number): void => {
+          ha.setPresence(presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at));
+        };
+        show("not_home", T);
+        const rig = await boot({ seed: houseSeed({ vacation: { end: "either" } }), ha });
+        await rig.rt.vacationCommand({ from: T, until: T + 7 * 24 * HOUR });
+        await rig.advance(5 * MINUTE);
+        show("home", rig.clock.nowMs());
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        const { returned_at } = savedHouse(rig);
+        expect(returned_at).toBeGreaterThanOrEqual(T + 5 * MINUTE);
+        expect(JSON.stringify(rig.rt.diagnostics().houseMode)).not.toContain(String(returned_at));
       });
     });
 

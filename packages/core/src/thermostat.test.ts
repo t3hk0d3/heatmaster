@@ -1362,6 +1362,22 @@ describe("thermostat", () => {
         ]);
       });
     });
+
+    describe("With a return remembered in the running range", () => {
+      const running = { from: NOW_MS - DAY_MS, until: NOW_MS + DAY_MS };
+      const returnedAt = NOW_MS - 10 * MINUTE_MS;
+      const until = NOW_MS + 2 * DAY_MS;
+      const returned = world(makeHouseState({ mode: "vacation", planned: running, returnedAt }));
+      it("keeps it when only the end changes", () => {
+        const house = savedHouse(vacationCommand(returned, { from: running.from, until }));
+        expect(house).toMatchObject({ planned: { from: running.from, until }, returnedAt });
+      });
+      it("forgets it when the range is cleared or a later one replaces it", () => {
+        for (const range of [undefined, { from: NOW_MS + DAY_MS, until }]) {
+          expect(savedHouse(vacationCommand(returned, range)).returnedAt).toBeUndefined();
+        }
+      });
+    });
   });
 
   describe("houseModeCommand and vacationCommand (a pause)", () => {
@@ -2349,13 +2365,14 @@ describe("thermostat", () => {
   });
 
   describe("thermostatStateFromRaw / thermostatStateToRaw (an arrival, a pause)", () => {
-    describe("With an arrival waiting, a pause and `goneSince`", () => {
+    describe("With an arrival waiting, a return, a pause and `goneSince`", () => {
       const house = makeHouseState({
         mode: "home",
         since: NOW_MS - 5 * MINUTE_MS,
         reason: "near_home",
         goneSince: NOW_MS - 90 * MINUTE_MS,
         arrivedAt: NOW_MS - 2 * MINUTE_MS,
+        returnedAt: NOW_MS - 3 * MINUTE_MS,
         paused: { at: NOW_MS - 5 * MINUTE_MS, mode: "vacation", reason: "after_away" },
       });
       const raw: unknown = JSON.parse(
@@ -2366,6 +2383,7 @@ describe("thermostat", () => {
           house: {
             gone_since: NOW_MS - 90 * MINUTE_MS,
             arrived_at: NOW_MS - 2 * MINUTE_MS,
+            returned_at: NOW_MS - 3 * MINUTE_MS,
             paused: { at: NOW_MS - 5 * MINUTE_MS, mode: "vacation", reason: "after_away" },
           },
         });
@@ -2373,7 +2391,7 @@ describe("thermostat", () => {
         const old = thermostatStateFromRaw({ ...RAW_EMPTY, house: RAW_HOUSE })?.house;
         expect(old).toStrictEqual(INITIAL_HOUSE_STATE);
         expect(Object.keys(old ?? {})).toEqual(
-          expect.arrayContaining(["goneSince", "arrivedAt", "paused"]),
+          expect.arrayContaining(["goneSince", "arrivedAt", "returnedAt", "paused"]),
         );
         expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).house).toStrictEqual(RAW_HOUSE);
       });
@@ -2382,6 +2400,7 @@ describe("thermostat", () => {
         for (const broken of [
           { gone_since: -1 },
           { arrived_at: -1 },
+          { returned_at: -1 },
           { paused: { ...paused, at: -1 } },
           { paused: { ...paused, reason: "party" } },
         ]) {
