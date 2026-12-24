@@ -94,3 +94,13 @@ export function plannedEnd(house: HouseView, nowMs: number): number | "arrival" 
   if (running.some((one) => one.over)) return "arrival";
   return running.length === 0 ? undefined : Math.max(...running.map((one) => one.until));
 }
+
+/** The most characters of an event's title in a sentence. */
+const TITLE_LENGTH = 60;
+
+/** An event's title in a sentence, which is plain text: on one line, and cut when it is long. */
+export function shortTitle(title: string): string {
+  const letters = Array.from(title.replace(/\s+/g, " ").trim());
+  if (letters.length <= TITLE_LENGTH) return letters.join("");
+  return `${letters.slice(0, TITLE_LENGTH - 1).join("")}…`;
+}

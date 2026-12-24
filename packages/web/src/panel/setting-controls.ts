@@ -216,7 +216,8 @@ const LISTS: Readonly<Record<ListPath, EntityList | "page">> = {
   },
   "settings.house_modes.presence.near_zones": {
     add: "panel.rows.add.near_zone",
-    source: { filter: { domain: "zone" } },
+    // Home Assistant's own Home zone is home, whether it is listed or not.
+    source: { filter: { domain: "zone" }, fits: ({ entityId }) => entityId !== "zone.home" },
     apart: "settings.house_modes.presence.home_zones",
   },
   "settings.house_modes.presence.keep_home": {

@@ -32,6 +32,7 @@ import { savedText } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import {
   HOUSE_PANEL_KEYS,
+  SEASONS_PAGE_KEYS,
   createStore,
   lastError,
   savedScheduleId,
@@ -121,6 +122,8 @@ export class HmApp extends LitElement {
     houseOpen: { state: true },
     houseBusy: { state: true },
     houseSaved: { state: true },
+    seasonBusy: { state: true },
+    seasonSaved: { state: true },
     drafted: { state: true },
     dropped: { state: true },
     barHeight: { state: true },
@@ -220,6 +223,10 @@ export class HmApp extends LitElement {
   declare houseBusy: boolean;
   /** The house mode panel's call accepted last; the panel then closes or keeps its other draft. */
   declare houseSaved: Saved | undefined;
+  /** Whether a call for the season is in flight; another is not sent meanwhile. */
+  declare seasonBusy: boolean;
+  /** The season's call accepted last. */
+  declare seasonSaved: Saved | undefined;
   /** Whether the open page's form holds changes not saved; leaving then asks first. */
   declare drafted: boolean;
   /** The open room or schedule went elsewhere while it held changes, which went with it. */
@@ -257,6 +264,8 @@ export class HmApp extends LitElement {
     this.houseOpen = false;
     this.houseBusy = false;
     this.houseSaved = undefined;
+    this.seasonBusy = false;
+    this.seasonSaved = undefined;
     this.drafted = false;
     this.dropped = undefined;
     this.barHeight = undefined;
@@ -321,7 +330,7 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-set-season", (event) => {
       const { season } = event.detail;
-      void this.act({ kind: "season", season }, (store) => store.season(season));
+      this.seasonCall({ kind: "season", season }, (store) => store.season(season));
     });
     this.addEventListener("hm-set-vacation", (event) => {
       const { from, until } = event.detail;
@@ -615,6 +624,16 @@ export class HmApp extends LitElement {
     });
   }
 
+  /** Makes one call for the season at a time; its element hears of an accepted one. */
+  private seasonCall(saved: Saved, run: Action): void {
+    if (this.seasonBusy) return;
+    this.seasonBusy = true;
+    void this.act(saved, run).then((result) => {
+      this.seasonBusy = false;
+      if (result.ok) this.seasonSaved = saved;
+    });
+  }
+
   /**
    * Runs an action that changes the house. When the server accepts it, the notice says so; a
    * refusal takes an earlier notice away, so that "Saved" does not stand beside it.
@@ -707,6 +726,10 @@ export class HmApp extends LitElement {
       this.closeOverlays();
       this.dropped = undefined;
       this.barHeight = undefined;
+      // An older refusal is not this visit's, and one read there is not to come up again elsewhere.
+      if (route.tab === "seasons" || this.route.tab === "seasons") {
+        for (const key of SEASONS_PAGE_KEYS) panel.store.dismissError(key);
+      }
     }
     this.address = address;
     this.route = route;
@@ -835,8 +858,14 @@ export class HmApp extends LitElement {
         .state=${state}
         .me=${snapshot.me}
         .error=${snapshot.errors.get("modes_form")}
+        .errors=${snapshot.errors}
         .entities=${snapshot.entities}
         .language=${snapshot.language}
+        .nowMs=${snapshot.nowMs}
+        .seasonBusy=${this.seasonBusy}
+        .seasonSaved=${this.seasonSaved}
+        .houseBusy=${this.houseBusy}
+        .houseSaved=${this.houseSaved}
       ></hm-seasons>`;
     }
     if (route.tab === "settings") {
@@ -923,8 +952,14 @@ export class HmApp extends LitElement {
     </div>`;
   }
 
+  /** The errors that something open now shows beside its controls. */
+  private get shownElsewhere(): ReadonlySet<ActionKey> | undefined {
+    if (this.route.tab === "seasons") return SEASONS_PAGE_KEYS;
+    return this.houseOpen ? HOUSE_PANEL_KEYS : undefined;
+  }
+
   private toast(snapshot: PanelSnapshot, t: Translate): TemplateResult | typeof nothing {
-    const last = lastError(snapshot.errors, this.houseOpen ? HOUSE_PANEL_KEYS : undefined);
+    const last = lastError(snapshot.errors, this.shownElsewhere);
     if (last === undefined) return nothing;
     return html`<div class="toast" role="alert">
       <p>${errorText(last.error, t)}</p>

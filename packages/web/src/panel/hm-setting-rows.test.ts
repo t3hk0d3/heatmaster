@@ -536,6 +536,28 @@ describe("hm-setting-rows", () => {
     });
   });
 
+  describe("about", () => {
+    const about = { [TRACKERS]: { "ha:person.two": "Not home." } };
+    describe("With something to say about an entity of a list", () => {
+      it("says it under its name", async () => {
+        const { element } = await rows([TRACKERS], { about });
+        const items = findAll(element, "li").map(deepText);
+        expect(items).toEqual(["Ada person.one", "person.two Not home."]);
+      });
+      it("gives a family member a line for each", async () => {
+        const { element } = await rows([TRACKERS], { about, locked: true });
+        expect(findAll(element, "li").map(deepText)).toEqual(["Ada", "person.two Not home."]);
+        expect(controlsIn(row(element, TRACKERS))).toEqual([]);
+      });
+    });
+    describe("With a note about a field", () => {
+      it("shows it to a family member too", async () => {
+        const { element } = await rows([DELAY], { notes: { [DELAY]: "A note." }, locked: true });
+        expect(deepText(row(element, DELAY))).toContain("A note.");
+      });
+    });
+  });
+
   describe("a target", () => {
     const select = (element: Element, id: string) => within(element, id, "select");
     describe("With the presets to choose from", () => {

@@ -514,6 +514,79 @@ describe("hm-season-strip", () => {
       });
     });
 
+    describe("With a start removed elsewhere before the edge with the focus", () => {
+      it("stays on that edge", async () => {
+        const { element, edits, handle, key } = await mount();
+        handle(JUNE).focus();
+        await settled(element);
+        const edge = handle(JUNE);
+        element.starts = STARTS.filter((_, n) => n !== MARCH);
+        await settled(element);
+        const now = JUNE - 1;
+        expect(handle(now)).toBe(edge);
+        expect(deepActive(document)).toBe(edge);
+        await key(now, "ArrowRight");
+        expect(edits.at(-1)?.[now]).toEqual(start("06-02", "summer"));
+      });
+    });
+
+    describe("With the edge that has the focus removed elsewhere", () => {
+      it("gives the focus to the strip, not to another edge", async () => {
+        const { element, handle } = await mount();
+        handle(JUNE).focus();
+        await settled(element);
+        element.starts = STARTS.filter((_, n) => n !== JUNE);
+        await settled(element);
+        expect(deepActive(document)).toBe(find(element, ".strip"));
+        expect(element.chosen).toBeUndefined();
+      });
+      it("does so for a control of its date too", async () => {
+        const { element, edits, type } = await mount();
+        await type(JUNE, "7");
+        element.starts = STARTS.filter((_, n) => n !== JUNE);
+        await settled(element);
+        expect(deepActive(document)).toBe(find(element, ".strip"));
+        expect(edits).toEqual([]);
+      });
+    });
+
+    describe("With the dates in another order from elsewhere", () => {
+      // The year begins with another start, so that its edge goes past the others.
+      const REORDERED = [
+        start("06-01", "summer"),
+        start("09-01", "autumn_spring"),
+        start("12-15", "winter"),
+        start("03-01", "autumn_spring"),
+        start("01-01", "winter"),
+      ];
+      it("focuses the same start again, and chooses none", async () => {
+        for (const [index, now] of [
+          [MARCH, 3],
+          [JUNE, 0],
+          [SEPTEMBER, 1],
+        ] as const) {
+          const { element, handle } = await mount();
+          handle(index).focus();
+          await settled(element);
+          element.starts = REORDERED;
+          await settled(element);
+          expect(deepActive(document)).toBe(handle(now));
+          expect(element.chosen).toBeUndefined();
+          element.remove();
+        }
+      });
+      it("keeps what is half typed for it, and takes nothing", async () => {
+        const { element, edits, type, field, shown } = await mount();
+        await type(MARCH, "1");
+        await type(MARCH, "12");
+        element.starts = REORDERED;
+        await settled(element);
+        expect(deepActive(document)).toBe(field(3, "day"));
+        expect(shown(3)[0]).toBe("12");
+        expect(edits).toEqual([]);
+      });
+    });
+
     describe("With the focus back as the window returns, after other dates came", () => {
       it("chooses none", async () => {
         const { element, handle } = await mount();
@@ -650,6 +723,9 @@ describe("hm-season-strip", () => {
         const { element, edits, typing, shown, type } = await mount();
         await type(MARCH, "2");
         element.starts = moved(MARCH, "04-05");
+        await settled(element);
+        // The selects are new ones; see `mount`.
+        element.requestUpdate();
         await settled(element);
         expect([edits, typing]).toEqual([[], [true, false]]);
         expect(shown(MARCH)).toEqual(["5", "4"]);
@@ -803,6 +879,17 @@ describe("hm-season-strip", () => {
         ]);
         await leave(JUNE, "day");
         expect(edits).toHaveLength(1);
+      });
+    });
+
+    describe("With a text that a save asks for as the strip is locked", () => {
+      it("does not take it", async () => {
+        const { element, edits, type } = await mount();
+        await type(MARCH, "10");
+        element.locked = true;
+        element.takeText();
+        await settled(element);
+        expect(edits).toEqual([]);
       });
     });
 

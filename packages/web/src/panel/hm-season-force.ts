@@ -1,0 +1,249 @@
+import type { ApiError, SeasonChoice, StateView } from "@heatmaster/core";
+import { LitElement, css, html, nothing } from "lit";
+import type { PropertyValues, TemplateResult } from "lit";
+import { toLocalField } from "../house-time.ts";
+import { translator } from "../i18n.ts";
+import type { Language, Translate } from "../i18n.ts";
+import { errorText } from "../render.ts";
+import { deepActive, takeLostFocus } from "./modal.ts";
+import { emit } from "./panel-events.ts";
+import type { Saved } from "./saved-text.ts";
+import { SEASONS } from "./schedule-form.ts";
+import { nextStart, rawDateText } from "./season-dates.ts";
+import { base } from "./theme.ts";
+
+const CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
+
+/** The choice that is in force; undefined while the state has no season. */
+function choiceInForce(state: StateView | undefined): SeasonChoice | undefined {
+  const season = state?.season;
+  if (season === undefined) return undefined;
+  return season.forced ? season.season : "auto";
+}
+
+/** The date of an instant in the house's zone, `"MM-DD"`. */
+const dateIn = (at: number, zone: string): string => toLocalField(at, zone).slice(5, 10);
+
+/**
+ * The season, for everyone: which it is now and until when, and the choice between Auto (its dates)
+ * and one set by hand, sent by its Save, as it changes the whole house at once. The end of a season
+ * set by hand is named before: the next date of those that are saved.
+ *
+ * The choice is a draft of its own, as in `hm-house-mode`: state messages leave it, a call that the
+ * server accepts drops it, unless it was changed after it was sent.
+ */
+export class HmSeasonForce extends LitElement {
+  static override properties = {
+    state: { attribute: false },
+    language: { attribute: false },
+    nowMs: { attribute: false },
+    busy: { attribute: false },
+    saved: { attribute: false },
+    error: { attribute: false },
+    picked: { state: true },
+  };
+
+  static override styles = [
+    base,
+    css`
+      :host {
+        display: flex;
+        flex-direction: column;
+        gap: var(--hm-space-2);
+      }
+      p {
+        margin: 0;
+      }
+      .choices,
+      .save-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--hm-space-2);
+      }
+      .choices button[aria-pressed="true"],
+      .save {
+        background: var(--hm-bg-accent);
+        color: var(--hm-text-accent);
+        border-color: var(--hm-text-accent);
+      }
+      .hint {
+        flex: 1 1 200px;
+      }
+      .refused {
+        color: var(--hm-text-danger);
+      }
+    `,
+  ];
+
+  declare state: StateView | undefined;
+  declare language: Language;
+  declare nowMs: number;
+  /** Whether a call of this element is in flight: no other is sent meanwhile. */
+  declare busy: boolean;
+  /** The call accepted last, a new object for each; one from before this element is passed over. */
+  declare saved: Saved | undefined;
+  /** Why the last call was refused. */
+  declare error: ApiError | undefined;
+  /** The season the person chose and did not save; undefined: none, so the one in force is shown. */
+  declare picked: SeasonChoice | undefined;
+
+  /** The choice whose call is in flight. */
+  private sent: SeasonChoice | undefined = undefined;
+  /** What the server accepted, until the next state message, which shows it. */
+  private accepted: SeasonChoice | undefined = undefined;
+  /** The control in here that had the focus before this update, or when its call was sent. */
+  private focused: HTMLElement | undefined = undefined;
+
+  constructor() {
+    super();
+    this.state = undefined;
+    this.language = "en";
+    this.nowMs = 0;
+    this.busy = false;
+    this.saved = undefined;
+    this.error = undefined;
+    this.picked = undefined;
+  }
+
+  protected override willUpdate(changed: PropertyValues<this>): void {
+    if (!this.hasUpdated) return;
+    const active = deepActive(this.ownerDocument);
+    if (active !== undefined && this.renderRoot.contains(active)) this.focused = active;
+    // The state first: one that came with an answer may still be from before the call.
+    if (changed.has("state")) {
+      this.accepted = undefined;
+      const inForce = choiceInForce(this.state);
+      const news = choiceInForce(changed.get("state")) !== inForce;
+      if (!this.sending && news && this.picked === inForce) this.picked = undefined;
+    }
+    if (changed.has("saved") && this.saved?.kind === "season") {
+      if (this.picked === this.sent) this.picked = undefined;
+      this.accepted = this.saved.season;
+      this.sent = undefined;
+    }
+    if (changed.has("busy") && !this.busy) {
+      this.sent = undefined;
+      // Chosen back to what is in force while a call ran that was refused.
+      if (this.picked === this.base) this.picked = undefined;
+    }
+  }
+
+  protected override updated(): void {
+    const { focused } = this;
+    // Save is disabled while its call runs: the focus waits for the answer.
+    if (focused === undefined || this.busy) return;
+    this.focused = undefined;
+    const usable = focused.isConnected && !focused.matches(":disabled");
+    const chosen = '.choices button[aria-pressed="true"]';
+    takeLostFocus(usable ? focused : this.renderRoot.querySelector<HTMLElement>(chosen));
+  }
+
+  private get sending(): boolean {
+    return this.busy && this.sent !== undefined;
+  }
+
+  /** What a choice is compared with: the one just accepted, else the one in force. */
+  private get base(): SeasonChoice | undefined {
+    return this.accepted ?? choiceInForce(this.state);
+  }
+
+  /** While one is being sent any choice counts, as what will be in force is not known. */
+  private get changedChoice(): boolean {
+    return this.picked !== undefined && (this.sending || this.picked !== this.base);
+  }
+
+  private choose(season: SeasonChoice): void {
+    this.picked = this.sending || season !== this.base ? season : undefined;
+  }
+
+  private readonly save = (): void => {
+    const season = this.picked;
+    if (this.busy || season === undefined || !this.changedChoice) return;
+    this.sent = season;
+    emit(this, "hm-set-season", { season });
+  };
+
+  /** Which season it is now, why, and what comes next. */
+  private nowText(t: Translate): string {
+    const { state, language } = this;
+    const season = state?.season;
+    if (state === undefined || season === undefined) return t("panel.force.unknown");
+    const name = t(`season.${season.season}`);
+    const date = (at: number): string => rawDateText(dateIn(at, state.timeZone), language);
+    if (season.forced) {
+      return season.forcedUntil === undefined
+        ? t("panel.force.now_forced_open", { season: name })
+        : t("panel.force.now_forced", { season: name, date: date(season.forcedUntil) });
+    }
+    const { nextChange: next } = season;
+    return next === undefined
+      ? t("panel.force.now_always", { season: name })
+      : t("panel.force.now_dates", {
+          season: name,
+          next: t(`season.${next.season}`),
+          date: date(next.at),
+        });
+  }
+
+  /** What Save does, with the end of a season set by hand: the next date that is saved. */
+  private hint(t: Translate): string {
+    const { state, picked, language, nowMs } = this;
+    if (picked === undefined || !this.changedChoice) return t("panel.force.hint");
+    if (picked === "auto") return t("panel.force.hint_auto");
+    const season = t(`season.${picked}`);
+    const starts = state?.seasonsAndModes?.seasons.starts;
+    if (state === undefined || starts === undefined) {
+      return t("panel.force.hint_season_open", { season });
+    }
+    const end = nextStart(starts, dateIn(nowMs, state.timeZone));
+    return t("panel.force.hint_season", { season, date: rawDateText(end.from, language) });
+  }
+
+  override render(): TemplateResult {
+    const t = translator(this.language);
+    const inForce = choiceInForce(this.state);
+    const chosen = this.picked ?? this.base;
+    return html`<p class="now-season">${this.nowText(t)}</p>
+      <div class="choices" role="group" aria-label=${t("panel.strip.season")}>
+        ${CHOICES.map(
+          (season) =>
+            html`<button
+              type="button"
+              data-season=${season}
+              aria-pressed=${season === chosen ? "true" : "false"}
+              @click=${() => {
+                this.choose(season);
+              }}
+            >
+              ${t(season === "auto" ? "panel.house.auto" : `season.${season}`)}
+              ${season === inForce ? html`<span>· ${t("panel.house.now")}</span>` : nothing}
+            </button>`,
+        )}
+      </div>
+      <div class="save-row">
+        <p class="hint muted" aria-live="polite">${this.hint(t)}</p>
+        <button
+          type="button"
+          class="save"
+          ?disabled=${this.busy || !this.changedChoice}
+          @click=${this.save}
+        >
+          ${t("panel.force.save")}
+        </button>
+      </div>
+      ${
+        this.error === undefined
+          ? nothing
+          : html`<p class="refused" role="alert">${errorText(this.error, t)}</p>`
+      }`;
+  }
+}
+
+customElements.define("hm-season-force", HmSeasonForce);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "hm-season-force": HmSeasonForce;
+  }
+}

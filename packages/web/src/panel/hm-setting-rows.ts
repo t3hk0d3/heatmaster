@@ -42,6 +42,7 @@ type Ties = Readonly<{ describedBy: string | undefined; invalid: boolean }>;
  * refused, and the question about it when someone else changed it too. For a family member (`locked`)
  * the values are text. A change goes to the page as `hm-edit-settings`; the page gives the new `form`
  * back (`SettingsDraft`). A typed text that the core would refuse stays in its field (`TypedTexts`).
+ * `notes` stand under a control or a value, `about` under an entity of a list.
  *
  * A field that needs more than a row (`leftToPage`: the season dates, the services for a push) has
  * its label, reason and question here; the page puts its control in the slot named after its id.
@@ -52,6 +53,7 @@ export class HmSettingRows extends LitElement {
     form: { attribute: false },
     locked: { attribute: false },
     notes: { attribute: false },
+    about: { attribute: false },
     busy: { attribute: false },
     refused: { attribute: false },
     conflict: { attribute: false },
@@ -187,6 +189,8 @@ export class HmSettingRows extends LitElement {
   declare locked: boolean;
   /** What the page says about a field, by its id; it stands under the control. */
   declare notes: Readonly<Record<string, string>>;
+  /** What the page says about an entity of a list, by the field's id and the entity's ref. */
+  declare about: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** A save is in flight: the controls stay as they are, and take nothing. */
   declare busy: boolean;
   /** Why the last save was refused, by field. */
@@ -233,6 +237,7 @@ export class HmSettingRows extends LitElement {
     this.form = undefined;
     this.locked = true;
     this.notes = {};
+    this.about = {};
     this.busy = false;
     this.refused = new Map();
     this.conflict = [];
@@ -529,12 +534,36 @@ export class HmSettingRows extends LitElement {
     }`;
   }
 
-  private entityName(ref: string): TemplateResult {
+  private entityName(field: SettingField, ref: string): TemplateResult {
     const [name, id] = [this.nameOf(ref), ref.replace(/^ha:/, "")];
     return html`<span class="entity"
       ><span class="name">${name}</span>
-      ${name === id ? nothing : html`<br /><span class="id muted">${id}</span>`}</span
+      ${name === id ? nothing : html`<br /><span class="id muted">${id}</span>`}
+      ${this.said(field, ref)}</span
     >`;
+  }
+
+  private said({ id }: SettingField, ref: string): TemplateResult | typeof nothing {
+    const said = this.about[id]?.[ref];
+    return said === undefined ? nothing : html`<br /><span class="said muted">${said}</span>`;
+  }
+
+  /** A value as text; a list with something to say about its entities has a line for each. */
+  private lockedValue(field: SettingField, value: SettingValue): TemplateResult {
+    const refs = field.kind === "refs" ? refsOf(value) : [];
+    if (!refs.some((ref) => this.about[field.id]?.[ref] !== undefined)) {
+      return html`<span class="value">${LOCK_ICON}${this.text(field, value)}</span>`;
+    }
+    return html`<ul>
+      ${refs.map(
+        (ref) =>
+          html`<li class="value">
+            <span class="entity">
+              ${LOCK_ICON}<span class="name">${this.nameOf(ref)}</span> ${this.said(field, ref)}
+            </span>
+          </li>`,
+      )}
+    </ul>`;
   }
 
   private removeButton(field: SettingField, ref: string, ties: Ties, t: Translate) {
@@ -570,7 +599,7 @@ export class HmSettingRows extends LitElement {
         ${
           ref === ""
             ? html`<span class="entity muted">${t(none)}</span>`
-            : html`${this.entityName(ref)} ${this.removeButton(field, ref, ties, t)}`
+            : html`${this.entityName(field, ref)} ${this.removeButton(field, ref, ties, t)}`
         }
       </div>
       ${this.pickButton(field, "choose", "panel.rows.choose", ties, t)}`;
@@ -585,7 +614,9 @@ export class HmSettingRows extends LitElement {
         : html`<ul>
             ${refs.map(
               (ref) =>
-                html`<li>${this.entityName(ref)} ${this.removeButton(field, ref, ties, t)}</li>`,
+                html`<li>
+                  ${this.entityName(field, ref)} ${this.removeButton(field, ref, ties, t)}
+                </li>`,
             )}
           </ul>`
     }
@@ -661,15 +692,17 @@ export class HmSettingRows extends LitElement {
     const slotted = leftToPage(field);
     const label = t(field.label);
     const wide = kind === "refs" || kind === "starts" ? "wide" : "";
+    const note = this.notes[id];
+    const noteText =
+      note === undefined ? nothing : html`<div class="about muted" id="${id}-note">${note}</div>`;
     if (this.locked && !slotted) {
-      return html`<div class="row" data-field=${id}>
+      return html`<div class="row ${wide}" data-field=${id}>
         <span class="label">${label}</span>
-        <span class="value">${LOCK_ICON}${this.text(field, value)}</span>
+        ${this.lockedValue(field, value)} ${noteText}
       </div>`;
     }
     const reasons = this.reasons(field, value);
     const question = this.conflict.find((one) => one.field === id);
-    const note = this.notes[id];
     const ids = [
       ...(reasons.length > 0 ? [`${id}-error`] : []),
       ...(question === undefined ? [] : [`${id}-question`]),
@@ -711,7 +744,7 @@ export class HmSettingRows extends LitElement {
             </div>`
       }
       ${question === undefined ? nothing : this.question(field, label, question.theirs, t)}
-      ${note === undefined ? nothing : html`<div class="about muted" id="${id}-note">${note}</div>`}
+      ${noteText}
     </div>`;
   }
 

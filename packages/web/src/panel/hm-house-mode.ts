@@ -6,7 +6,7 @@ import { formatDateTimeIn, fromLocalField, toLocalField } from "../house-time.ts
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
-import { calendarEvent, eventKey, rangeByHand, sameEvent } from "../vacation.ts";
+import { calendarEvent, eventKey, rangeByHand, sameEvent, shortTitle } from "../vacation.ts";
 import type { CalendarEventView, EventKey } from "../vacation.ts";
 import { eventRule, modeNote, rangeRule } from "./house-notes.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
@@ -22,16 +22,6 @@ const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation
 type RangeFields = Readonly<{ from: string; until: string }>;
 
 const NO_RANGE: RangeFields = { from: "", until: "" };
-
-/** The most characters of an event's title in a question. */
-const TITLE_LENGTH = 60;
-
-/** An event's title for a question, which is plain text: on one line, and cut when it is long. */
-function shortTitle(title: string): string {
-  const letters = Array.from(title.replace(/\s+/g, " ").trim());
-  if (letters.length <= TITLE_LENGTH) return letters.join("");
-  return `${letters.slice(0, TITLE_LENGTH - 1).join("")}…`;
-}
 
 function sameFields(a: RangeFields, b: RangeFields): boolean {
   return a.from === b.from && a.until === b.until;

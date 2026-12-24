@@ -567,6 +567,109 @@ export const ru: Dictionary = {
   "panel.seasons.remove.last": "Единственную дату удалить нельзя.",
   "panel.seasons.add": "Добавить дату смены сезона",
   "panel.seasons.add.full": "Дат смены сезона может быть не больше {n}.",
+  "panel.seasons.group.rule": "Правило для осени и весны",
+  "panel.seasons.group.presence": "Кто считается дома",
+  "panel.seasons.group.zones": "Зоны и молчащие трекеры",
+  "panel.seasons.advanced_holds":
+    "Здесь указано, что делают комнаты вне сезона, когда отопление не разрешено.",
+  "panel.seasons.unread":
+    "Настройки этой страницы сейчас не удаётся прочитать, поэтому они не показаны.",
+  "panel.force.now_dates":
+    "Сейчас сезон «{season}», он определён по датам. Следующий сезон: «{next}», начало {date}.",
+  "panel.force.now_always":
+    "Сейчас сезон «{season}», он определён по датам. Дат других сезонов нет.",
+  "panel.force.now_forced":
+    "Сезон «{season}» задан вручную до {date}. С этого дня сезон снова определяют даты. Чтобы закончить раньше, выберите «Авто».",
+  "panel.force.now_forced_open":
+    "Сезон «{season}» задан вручную. Чтобы закончить его, выберите «Авто».",
+  "panel.force.unknown": "Сезон сейчас неизвестен.",
+  "panel.force.hint": "Выберите сезон для всего дома и сохраните его.",
+  "panel.force.hint_season":
+    "После сохранения во всём доме сразу начнётся сезон «{season}». Он продлится до {date}, с этого дня сезон снова определят даты.",
+  "panel.force.hint_season_open":
+    "После сохранения во всём доме сразу начнётся сезон «{season}». Он продлится до следующей даты смены сезона, с этого дня сезон снова определят даты.",
+  "panel.force.hint_auto": "После сохранения сезон сразу снова определят даты.",
+  "panel.force.save": "Сохранить сезон",
+  "panel.outdoor.now": "Сейчас",
+  "panel.outdoor.average":
+    "Это средняя уличная температура за период {window}. Самая низкая: {lowest}. Измерений: {n}.",
+  "panel.outdoor.min": "Это самая низкая уличная температура за период {window}. Измерений: {n}.",
+  "panel.outdoor.unknown": "Что сейчас решает правило, неизвестно.",
+  "panel.outdoor.winter":
+    "Сейчас сезон «Зима», поэтому отопление разрешено с {since}. Уличная температура учитывается только в сезон «Осень/весна».",
+  "panel.outdoor.summer":
+    "Сейчас сезон «Лето», поэтому отопление выключено с {since}, кроме расписаний, которые отапливают летом. Уличная температура учитывается только в сезон «Осень/весна».",
+  "panel.outdoor.cold": "Отопление разрешено с {since}: на улице достаточно холодно.",
+  "panel.outdoor.warm": "Отопление выключено с {since}: на улице тепло.",
+  "panel.outdoor.allowed": "Отопление разрешено с {since}.",
+  "panel.outdoor.off": "Отопление выключено с {since}.",
+  "panel.outdoor.no_source":
+    "Источник уличной температуры не выбран, поэтому отопление зависит только от сезона.",
+  "panel.outdoor.untracked":
+    "Сохранённое состояние правила не удаётся прочитать, поэтому отопление зависит только от сезона.",
+  "panel.outdoor.source": "Источник: {name}.",
+  "panel.outdoor.missing": "В Home Assistant нет такого объекта, или у него нет температуры.",
+  "panel.outdoor.unavailable": "Сейчас он не сообщает значений.",
+  "panel.outdoor.link_down": "Связи с Home Assistant нет, поэтому новых значений нет.",
+  "panel.outdoor.nothing": "За период {window} он не сообщил ни одного значения.",
+  "panel.outdoor.still_counts": "Уже полученные значения учитываются.",
+  "panel.outdoor.rule_wait":
+    "Пока источник не пробыл под наблюдением {window}, действует последнее решение.",
+  "panel.outdoor.rule_on": "После этого отопление разрешается.",
+  "panel.outdoor.rule_off": "После этого отопление выключается.",
+  "panel.outdoor.rule_keep": "Пока данных с улицы нет, действует последнее решение.",
+  "panel.outdoor.between": "Между этими температурами отопление остаётся как было.",
+  "panel.presence.status.home": "Дома.",
+  "panel.presence.status.near": "Рядом с домом.",
+  "panel.presence.status.away": "Не дома.",
+  "panel.presence.status.not_reporting": "Не сообщает.",
+  "panel.presence.status.missing": "Нет в Home Assistant.",
+  "panel.presence.counts.home": "Сейчас считается, что он дома.",
+  "panel.presence.counts.away": "Сейчас считается, что его нет дома.",
+  "panel.presence.counts.nothing": "Сейчас не учитывается.",
+  "panel.presence.unsaved": "Не учитывается, пока вы не сохраните.",
+  "panel.presence.no_trackers":
+    "Без трекеров дом всегда считается занятым, поэтому режим «Нет дома» не начинается сам.",
+  "panel.presence.none_counts":
+    "Сейчас ни один трекер не учитывается. Ещё 10 минут действует то, что дом знал последним; потом он считается занятым.",
+  "panel.presence.link_down":
+    "Связи с Home Assistant нет, поэтому трекеры не учитываются. Ещё 10 минут действует то, что дом знал последним; потом он считается занятым.",
+  "panel.presence.keep_home":
+    "Пока хотя бы один из них включён, дом считается занятым, даже если никого нет дома.",
+  "panel.presence.keep_home.on": "Сейчас включён: из-за него дом считается занятым.",
+  "panel.presence.keep_home.off": "Сейчас выключен.",
+  "panel.presence.keep_home.unknown": "Сейчас неизвестно.",
+  "panel.presence.zones_untracked": "Трекеры не заданы, поэтому эти настройки ни на что не влияют.",
+  "panel.presence.home_zones":
+    "Кто находится в одной из этих зон, считается дома. Основная зона «Дом» из Home Assistant учитывается всегда.",
+  "panel.presence.missing": "Нет в Home Assistant, поэтому не учитывается.",
+  "panel.presence.near_zone_missing":
+    "Нет в Home Assistant. Пока эта зона не удалена здесь, не работает ни одна зона рядом с домом.",
+  "panel.presence.entry":
+    "Когда дома никого нет и кто-то приезжает издалека в одну из этих зон, комнаты какое-то время отапливаются как обычно.",
+  "panel.presence.entry_date":
+    "Это прерывает режим «Нет дома» и отпуск, который начался сам, но не отпуск, запланированный вручную.",
+  "panel.presence.entry_any": "Это прерывает режим «Нет дома» и любой отпуск.",
+  "panel.presence.entry_forced": "Режим, заданный вручную, это не прерывает.",
+  "panel.presence.silent_ignore": "Он сразу перестаёт учитываться, и решают остальные трекеры.",
+  "panel.presence.silent_kept": "Ещё 10 минут учитывается то, что он сообщил последним.",
+  "panel.presence.silent_all":
+    "Если не сообщает ни один трекер, через 10 минут дом считается занятым.",
+  "panel.vacation.no_trackers":
+    "Трекеры не заданы, поэтому дом не узнает о возвращении: запланированный отпуск заканчивается в день окончания.",
+  "panel.vacation.calendar_arrival":
+    "Отпуск из календаря прекращается, когда кто-то возвращается домой, что бы здесь ни было выбрано.",
+  "panel.vacation.calendar_missing": "Нет в Home Assistant, поэтому отпуск по нему не планируется.",
+  "panel.vacation.calendar_link_down":
+    "Связи с Home Assistant нет, поэтому календарь сейчас не прочитать.",
+  "panel.vacation.calendar_unsaved":
+    "Календарь будет прочитан с этими настройками после сохранения.",
+  "panel.vacation.calendar_found": "Найдено: «{title}», {from} – {until}.",
+  "panel.vacation.calendar_none":
+    "Среди учитываемых событий ближайших 14 дней нет ни одного, в названии которого есть «{match}».",
+  "panel.vacation.calendar_reads": "Календарь читается каждые 30 минут.",
+  "panel.vacation.opt_out":
+    "Каждое расписание определяет, что делают его комнаты в режимах «Нет дома» и «Отпуск»; комнату можно исключить на её странице.",
   "panel.decimal_point": ",",
   "panel.setting.season_dates": "Даты сезонов",
   "panel.setting.outdoor.source": "Источник уличной температуры",

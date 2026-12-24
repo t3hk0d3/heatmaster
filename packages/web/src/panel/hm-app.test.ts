@@ -1081,6 +1081,75 @@ describe("hm-app", () => {
         expect(client.config).not.toHaveBeenCalled();
       });
     });
+    describe("With a refusal that the tab shows beside its control", () => {
+      const refused = () => Promise.resolve(fail("network"));
+      const calls = [
+        ["hm-set-season", { season: "summer" }, "hm-season-force"],
+        ["hm-set-house-mode", { mode: "away" }, "hm-house-mode"],
+        ["hm-clear-vacation", {}, "hm-house-mode"],
+      ] as const;
+      const open = (hash: string) =>
+        setup({
+          state: living,
+          hash,
+          client: {
+            season: vi.fn(refused),
+            houseMode: vi.fn(refused),
+            clearVacation: vi.fn(refused),
+          },
+        });
+      it.each(calls)("leaves it out of the toast (%s)", async (name, detail, element) => {
+        const { app } = await open("#/seasons");
+        emit(app, name, detail);
+        await settled(app);
+        expect(deepText(find(app, "hm-seasons", element, "[role=alert]"))).toBe(
+          en["error.network"],
+        );
+        expect(maybe(app, ".toast")).toBeUndefined();
+      });
+      it.each(calls)("shows it in the toast on another tab (%s)", async (name, detail) => {
+        const { app } = await open("#/schedules");
+        emit(app, name, detail);
+        await settled(app);
+        expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+      });
+      it("takes it neither to another tab nor back", async () => {
+        const { app, hash } = await open("#/seasons");
+        emit(app, "hm-set-season", { season: "summer" });
+        await settled(app);
+        hash.set("#/schedules");
+        await settled(app);
+        expect(maybe(app, ".toast")).toBeUndefined();
+        emit(app, "hm-set-season", { season: "summer" });
+        await settled(app);
+        hash.set("#/seasons");
+        await settled(app);
+        expect(maybe(app, "hm-seasons", "hm-season-force", "[role=alert]")).toBeUndefined();
+      });
+    });
+    describe("With a second season while the first call is out", () => {
+      it("sends it only after the answer", async () => {
+        const answers: (() => void)[] = [];
+        const season = vi.fn<ApiClient["season"]>(
+          () =>
+            new Promise((resolve) => {
+              answers.push(() => {
+                resolve(ok(undefined));
+              });
+            }),
+        );
+        const { app } = await setup({ state: living, hash: "#/seasons", client: { season } });
+        emit(app, "hm-set-season", { season: "summer" });
+        emit(app, "hm-set-season", { season: "winter" });
+        await settled(app);
+        expect(season.mock.calls).toEqual([["summer"]]);
+        answers[0]?.();
+        await settled(app);
+        emit(app, "hm-set-season", { season: "winter" });
+        await settled(app);
+        expect(season.mock.calls).toEqual([["summer"], ["winter"]]);
+      });
+    });
   });
 
   describe("leaving", () => {

@@ -49,6 +49,8 @@ export type RowsContext = Readonly<{
   viewed?: SettingsForm;
   /** What the page says about a field, by its id. */
   notes?: Readonly<Record<string, string>>;
+  /** What the page says about an entity of a list, by the field's id and the entity's ref. */
+  about?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }>;
 
 /**
@@ -251,7 +253,7 @@ export class SettingsDraft {
   /** The rows of some of the page's fields, with the page's own controls among them. */
   rows(
     fields: readonly SettingField[],
-    { names, viewed, notes = {} }: RowsContext,
+    { names, viewed, notes = {}, about = {} }: RowsContext,
     slots: SlotControls = {},
   ): TemplateResult {
     const { host, form, locked } = this;
@@ -263,6 +265,7 @@ export class SettingsDraft {
       .form=${shown}
       .locked=${locked}
       .notes=${notes}
+      .about=${about}
       .busy=${form.busy}
       .refused=${this.placed?.fields ?? NO_REASONS}
       .conflict=${form.conflict}

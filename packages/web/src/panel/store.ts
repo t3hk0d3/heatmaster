@@ -237,6 +237,12 @@ export const HOUSE_PANEL_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
   "vacation_event",
 ]);
 
+/** The keys the Seasons and modes tab shows beside their controls: the house mode's and the season. */
+export const SEASONS_PAGE_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
+  ...HOUSE_PANEL_KEYS,
+  "season",
+]);
+
 /**
  * The error the toast shows: the one set last, of the keys not shown in place. `elsewhere` holds
  * more keys that something open now shows itself.

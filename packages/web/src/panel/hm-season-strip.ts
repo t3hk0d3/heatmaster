@@ -6,7 +6,7 @@ import { repeat } from "lit/directives/repeat.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { DELETE_ICON } from "./icons.ts";
-import { deepActive } from "./modal.ts";
+import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { STILL_PX, TAP_PX, isWithin, scrolls, travelled } from "./pointer.ts";
 import { SEASONS } from "./schedule-form.ts";
@@ -103,7 +103,8 @@ function unnamed(pieces: readonly SeasonSegment[]): SeasonSegment | undefined {
  * It holds no dates: each change goes out as `hm-edit-starts` with all of them, and the page gives
  * them back as `starts`, in the order it got them. Starts of the same dates, as a state message
  * brings them, change nothing here. Other ones put a dragged edge back, choose none and drop what is
- * typed for a date that is gone.
+ * typed for a date that is gone. The focus stays with its start, wherever that is now; when it is
+ * gone the strip has the focus, not another edge.
  *
  * `chosen` is the index of the edge the person went to, by a tap, the focus or its controls. The
  * strip sets it itself, and the page may too. A finger drags only that one; a swipe from any other
@@ -393,12 +394,20 @@ export class HmSeasonStrip extends LitElement {
    * over New Year keeps its place, and so its focus.
    */
   private order: readonly number[] = [];
-  /** The starts of the last edit, which are no news when they come back. */
-  private sent: SeasonStarts | undefined = undefined;
+  /**
+   * Who each start is, by its index: its controls are kept by it. An edit carries them along; after
+   * a change from elsewhere the same date is the same start.
+   */
+  private ids: readonly number[] = [];
+  private lastId = 0;
+  /** The starts of the last edit and who they are, which are no news when they come back. */
+  private sent: Readonly<{ starts: SeasonStarts; ids: readonly number[] }> | undefined = undefined;
   /** An Add or Remove the page has not answered; nothing any more once the person went on. */
   private awaited: "add" | "remove" | undefined = undefined;
-  /** What gets the focus once the starts are shown. */
-  private focusNext: (() => HTMLElement | null) | undefined = undefined;
+  /** Gives the focus on, once the starts are shown. */
+  private focusNext: (() => void) | undefined = undefined;
+  /** While the controls are put in their places, one that loses the focus was not left. */
+  private placing = false;
   /** What had the focus when the window lost it, and gets it back without the person going there. */
   private given: EventTarget | undefined = undefined;
   /** The element the strip is in: once out of the page, the strip's own events reach nobody. */
@@ -443,9 +452,15 @@ export class HmSeasonStrip extends LitElement {
     if (changed.has("starts")) this.follow(changed.get("starts") ?? [], changed.has("chosen"));
   }
 
+  protected override update(changed: PropertyValues<this>): void {
+    this.placing = true;
+    super.update(changed);
+    this.placing = false;
+  }
+
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has("language") && this.reason() !== undefined) this.report();
-    this.focusNext?.()?.focus();
+    this.focusNext?.();
     this.focusNext = undefined;
   }
 
@@ -453,12 +468,18 @@ export class HmSeasonStrip extends LitElement {
   private follow(before: SeasonStarts, chose: boolean): void {
     const { starts } = this;
     if (this.hasUpdated && sameStarts(starts, before)) return;
-    const own = this.sent !== undefined && sameStarts(starts, this.sent);
+    const { sent } = this;
+    const own = sent !== undefined && sameStarts(starts, sent.starts);
     this.sent = undefined;
-    if (!own) {
+    if (own) this.ids = sent.ids;
+    else {
       this.putBack();
       if (!chose) this.chosen = undefined;
-    } else if (starts.length !== before.length) this.settle(starts.length - before.length);
+      this.keepFocus();
+      const known = new Map(before.map(({ from }, n) => [from, this.ids[n]]));
+      this.ids = starts.map(({ from }) => known.get(from) ?? this.newId());
+    }
+    if (own && starts.length !== before.length) this.settle(starts.length - before.length);
     this.awaited = undefined;
     if (!own || starts.length !== before.length) this.order = yearOrder(starts);
     const dates = new Set(starts.map(({ from }) => from));
@@ -469,17 +490,40 @@ export class HmSeasonStrip extends LitElement {
     if (!own) this.edit(this.retry(starts));
   }
 
+  private newId(): number {
+    this.lastId += 1;
+    return this.lastId;
+  }
+
+  /** The control that has the focus keeps it as the starts change places; see the class. */
+  private keepFocus(): void {
+    const control = deepActive(this.ownerDocument);
+    if (control === undefined || !this.renderRoot.contains(control)) return;
+    this.focusNext = () => {
+      if (!control.isConnected) takeLostFocus(this.renderRoot.querySelector(".strip"));
+      else if (deepActive(this.ownerDocument) !== control) {
+        // The person did not go there: it chooses no edge.
+        this.given = control;
+        control.focus({ preventScroll: true });
+      }
+    };
+  }
+
   /** The page took an Add or a Remove, `by` one: chooses and focuses what follows from it. */
   private settle(by: number): void {
     const { awaited } = this;
     if (by < 0) this.chosen = undefined;
     if (awaited === "remove") {
       // Not to the next Remove, which a second Enter would press.
-      this.focusNext = () => this.renderRoot.querySelector(".add");
+      this.focusNext = () => {
+        this.renderRoot.querySelector<HTMLElement>(".add")?.focus();
+      };
     } else if (awaited === "add") {
       const start = this.starts.length - 1;
       this.chosen = start;
-      this.focusNext = () => this.handle(start);
+      this.focusNext = () => {
+        this.handle(start)?.focus();
+      };
     }
   }
 
@@ -566,11 +610,11 @@ export class HmSeasonStrip extends LitElement {
     emit(from, "hm-invalid-text", { reason: this.reason() });
   }
 
-  /** Reports changed starts, with the refused dates that they make room for. */
-  private edit(changed: SeasonStarts): void {
+  /** Reports changed starts, with the refused dates that they make room for; `ids`: who they are. */
+  private edit(changed: SeasonStarts, ids = this.ids): void {
     if (sameStarts(changed, this.starts)) return;
     const starts = this.retry(changed);
-    this.sent = starts;
+    this.sent = { starts, ids };
     emit(this, "hm-edit-starts", { starts });
   }
 
@@ -596,6 +640,7 @@ export class HmSeasonStrip extends LitElement {
   }
 
   private readonly onBlur = ({ target }: Event): void => {
+    if (this.placing) return;
     // With the window the focus stays where it is; else the person went away from it.
     if (deepActive(this.ownerDocument) === target) this.given = target;
     else if (target === this.given) this.given = undefined;
@@ -694,6 +739,7 @@ export class HmSeasonStrip extends LitElement {
       isDate(relatedTarget) &&
       currentTarget instanceof Element &&
       currentTarget.contains(relatedTarget as Element);
+    if (this.placing) return;
     // The window lost the focus, not the field: the text may be half typed.
     if (!isDate(target) || stays || deepActive(this.ownerDocument) === target) return;
     this.take();
@@ -702,7 +748,9 @@ export class HmSeasonStrip extends LitElement {
   private readonly onAdd = (): void => {
     const starts = this.allTaken();
     this.awaited = "add";
-    this.edit(addStart(starts) ?? starts);
+    const more = addStart(starts);
+    if (more === undefined) this.edit(starts);
+    else this.edit(more, [...this.ids, this.newId()]);
   };
 
   private onRemove(start: number): void {
@@ -710,7 +758,13 @@ export class HmSeasonStrip extends LitElement {
     if (date !== undefined && this.typed.has(date)) this.keepTyped((from) => from !== date);
     const starts = this.allTaken();
     this.awaited = "remove";
-    this.edit(removeStart(starts, start) ?? starts);
+    const fewer = removeStart(starts, start);
+    if (fewer === undefined) this.edit(starts);
+    else
+      this.edit(
+        fewer,
+        this.ids.filter((_, n) => n !== start),
+      );
   }
 
   private startText({ from, season }: RawSeasonStart, t: Translate): string {
@@ -793,7 +847,7 @@ export class HmSeasonStrip extends LitElement {
         }}
       ></div>`;
     };
-    return repeat(this.order, (start) => start, handle);
+    return repeat(this.order, (start) => this.ids[start], handle);
   }
 
   /** The chosen edge's date above it, kept inside the strip. */
@@ -950,7 +1004,7 @@ export class HmSeasonStrip extends LitElement {
         </div>
         ${repeat(
           this.order,
-          (start) => start,
+          (start) => this.ids[start],
           (start) => this.row(start, months, t),
         )}
       </div>
@@ -999,6 +1053,7 @@ export class HmSeasonStrip extends LitElement {
         <div
           class="strip"
           role="group"
+          tabindex="-1"
           aria-label=${t("panel.seasons.strip")}
           aria-describedby="hint"
           @pointerdown=${this.onPress}

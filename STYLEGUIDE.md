@@ -270,8 +270,10 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   drawn by `hm-setting-rows`, never by hand: a new setting gets a field in a table, and its unit,
   options or source of entities in `setting-controls.ts`, where a missing one fails the types or a
   test. What needs more than a row is a control that the page gives to `SettingsDraft.rows` by the
-  field's id; it takes `resets` and then drops what is typed in it. The page shows
-  `SettingsDraft.bar` and `notes`, so that Save takes what is typed and Discard drops it.
+  field's id; it takes `resets` and then drops what is typed in it. What the page says about a field
+  or about an entity of a list goes with the rows as `notes` and `about`. The page shows
+  `SettingsDraft.bar` and `notes`, so that Save takes what is typed and Discard drops it. Its rare
+  settings are an `AdvancedPart`, which a refusal or a question about one of them opens.
 - What only an admin may change, a family member reads as text on those pages, not in a disabled
   control. While a save runs the controls stay and are `inert`.
 - Where a choice in a form follows a value from somewhere else and the form shows that value (the

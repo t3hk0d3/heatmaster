@@ -3,6 +3,7 @@ import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
+import { AdvancedPart, advancedStyles } from "./advanced-part.ts";
 import { formStyles } from "./form-parts.ts";
 import {
   HOUSE_FIELDS,
@@ -20,19 +21,17 @@ import { emit } from "./panel-events.ts";
 import { SettingsDraft } from "./settings-draft.ts";
 import { TIME_ZONE, refsOf } from "./settings-form.ts";
 import type { SettingsForm } from "./settings-form.ts";
+import { settingsPageStyles } from "./settings-styles.ts";
 import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
 
-const ADVANCED_IDS: ReadonlySet<string> = new Set(HOUSE_GROUPS.advanced.map(({ id }) => id));
 const PRESET_IDS: readonly string[] = HOUSE_GROUPS.presets.map(({ id }) => id);
 
 /**
  * House settings, for admins: `HOUSE_FIELDS` as one form, in the groups of `HOUSE_GROUPS`. A family
  * member who comes by its address reads that only admins can open it, and no config is read.
  *
- * "Advanced" is closed at first. A refusal of one of its settings opens it, and so does a question
- * about one; while something in it keeps the changes from being saved, a closed one says so. Whether
- * writes are held is no field of the form: its button asks and acts at once, as the header's does.
+ * "Advanced" is an `AdvancedPart`. Whether writes are held is no field of the form: its button asks and acts at once, as the header's does.
  */
 export class HmHouseSettings extends LitElement {
   static override properties = {
@@ -42,41 +41,14 @@ export class HmHouseSettings extends LitElement {
     entities: { attribute: false },
     notifyServices: { attribute: false },
     language: { attribute: false },
-    advancedOpen: { state: true },
   };
 
   static override styles = [
     base,
     formStyles,
+    settingsPageStyles,
+    advancedStyles,
     css`
-      :host {
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-3);
-      }
-      h2,
-      h3 {
-        font-weight: 500;
-        margin: 0;
-      }
-      h2 {
-        font-size: var(--hm-font-size-title);
-      }
-      h3 {
-        font-size: var(--hm-font-size);
-      }
-      p {
-        margin: 0;
-      }
-      section {
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-3);
-        padding: var(--hm-space-3) var(--hm-space-4);
-        background: var(--hm-surface-2);
-        border: 1px solid var(--hm-border);
-        border-radius: var(--hm-radius-large);
-      }
       /* It stays there for a screen reader, without the gap above it. */
       .follow:empty {
         margin-top: calc(-1 * var(--hm-space-3));
@@ -92,30 +64,6 @@ export class HmHouseSettings extends LitElement {
         border-top: 1px solid var(--hm-border);
         padding-top: var(--hm-space-3);
       }
-      .advanced {
-        display: flex;
-        align-items: center;
-        gap: var(--hm-space-2);
-        font-weight: 500;
-      }
-      .advanced svg {
-        width: 14px;
-        height: 14px;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.8;
-      }
-      .advanced[aria-expanded="true"] svg {
-        transform: rotate(90deg);
-      }
-      .advanced-rows:not([hidden]) {
-        display: flex;
-        flex-direction: column;
-        gap: var(--hm-space-3);
-      }
-      .waits {
-        color: var(--hm-text-danger);
-      }
     `,
   ];
 
@@ -127,13 +75,8 @@ export class HmHouseSettings extends LitElement {
   /** The store's list of Home Assistant's services for a push. */
   declare notifyServices: Loaded<readonly string[]> | undefined;
   declare language: Language;
-  declare advancedOpen: boolean;
   readonly settings: SettingsDraft;
-  /** The refused save and the questions that "Advanced" was opened for last. */
-  private openedFor: Readonly<{ refused: unknown; asked: string }> = {
-    refused: undefined,
-    asked: "",
-  };
+  private readonly advanced: AdvancedPart;
 
   constructor() {
     super();
@@ -143,7 +86,6 @@ export class HmHouseSettings extends LitElement {
     this.entities = new Map();
     this.notifyServices = undefined;
     this.language = "en";
-    this.advancedOpen = false;
     this.settings = new SettingsDraft(this, {
       id: "house",
       key: "house_form",
@@ -151,24 +93,7 @@ export class HmHouseSettings extends LitElement {
       table: HOUSE_FIELDS,
       heading: () => this.renderRoot.querySelector<HTMLElement>("[data-page-title]"),
     });
-  }
-
-  protected override willUpdate(): void {
-    const { form, placed } = this.settings;
-    const refused = [...(placed?.fields.keys() ?? [])].some((id) => ADVANCED_IDS.has(id));
-    const asked = form.conflict.map(({ field }) => field);
-    const now = {
-      refused: refused ? form.refusedConfig : undefined,
-      // All of them: an answer elsewhere leads the focus to the one in here.
-      asked: asked.some((id) => ADVANCED_IDS.has(id)) ? asked.join() : "",
-    };
-    const { openedFor: before } = this;
-    // Once for each: who closes it then has seen what is in it.
-    const news =
-      (now.refused !== undefined && now.refused !== before.refused) ||
-      (now.asked !== "" && now.asked !== before.asked);
-    if (news) this.advancedOpen = true;
-    this.openedFor = now;
+    this.advanced = new AdvancedPart(this, this.settings, HOUSE_GROUPS.advanced);
   }
 
   /** What stands under some fields. */
@@ -226,42 +151,6 @@ export class HmHouseSettings extends LitElement {
     </div>`;
   }
 
-  private advanced(form: SettingsForm, t: Translate): TemplateResult {
-    const open = this.advancedOpen;
-    const part = this.renderRoot.querySelector(".advanced-rows");
-    const waits =
-      this.settings.refusesIn(part) ||
-      [...this.settings.disputed].some((id) => ADVANCED_IDS.has(id));
-    const windowNote: TemplateResult | typeof nothing = windowsOn(form)
-      ? nothing
-      : html`<p class="muted">${t("panel.settings.windows_off_advanced")}</p>`;
-    return html`<section>
-      <h3>
-        <button
-          type="button"
-          class="advanced"
-          aria-expanded=${open ? "true" : "false"}
-          aria-controls="advanced-rows"
-          @click=${() => {
-            this.advancedOpen = !open;
-          }}
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
-          ${t("panel.settings.group.advanced")}
-        </button>
-      </h3>
-      ${open ? nothing : html`<p class="muted">${t("panel.settings.advanced_holds")}</p>`}
-      ${
-        waits && !open
-          ? html`<p class="waits" role="status">${t("panel.settings.advanced_waits")}</p>`
-          : nothing
-      }
-      <div class="advanced-rows" id="advanced-rows" ?hidden=${!open}>
-        ${windowNote} ${this.rows("advanced", form, t)}
-      </div>
-    </section>`;
-  }
-
   private groups(form: SettingsForm, t: Translate): TemplateResult {
     const { changed } = this.settings;
     const follow = PRESET_IDS.some((id) => changed.has(id))
@@ -289,7 +178,16 @@ export class HmHouseSettings extends LitElement {
         <h3>${t("panel.settings.group.house")}</h3>
         ${this.rows("house", form, t)} ${this.writes(t)}
       </section>
-      ${this.advanced(form, t)}
+      ${this.advanced.render(
+        t("panel.settings.advanced_holds"),
+        html`${
+          windowsOn(form)
+            ? nothing
+            : html`<p class="muted">${t("panel.settings.windows_off_advanced")}</p>`
+        }
+        ${this.rows("advanced", form, t)}`,
+        t,
+      )}
       <p class="heat-source muted">
         <span>${t("panel.settings.heat_source")}</span>
         <a class="classic tap" href="classic.html">${t("panel.admin.classic")}</a>

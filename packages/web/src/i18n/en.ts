@@ -666,6 +666,103 @@ export const en = {
   "panel.seasons.remove.last": "The only date cannot be removed.",
   "panel.seasons.add": "Add a change date",
   "panel.seasons.add.full": "Season dates: {n} at most.",
+  "panel.seasons.group.rule": "Autumn and spring rule",
+  "panel.seasons.group.presence": "Who counts as home",
+  "panel.seasons.group.zones": "Zones and silent trackers",
+  "panel.seasons.advanced_holds":
+    "Here is what rooms do out of season, when no heating is allowed.",
+  "panel.seasons.unread": "The settings of this page cannot be read now, so they are not shown.",
+  "panel.force.now_dates": "It is {season} now, by its dates. Next comes {next} on {date}.",
+  "panel.force.now_always": "It is {season} now, by its dates. No other season has a date.",
+  "panel.force.now_forced":
+    "{season} is set by hand until {date}. From that day the dates decide again. Choose Auto to end it sooner.",
+  "panel.force.now_forced_open": "{season} is set by hand. Choose Auto to end it.",
+  "panel.force.unknown": "The season is not known now.",
+  "panel.force.hint": "Choose a season for the whole house, then save it.",
+  "panel.force.hint_season":
+    "Save sets {season} for the whole house now. It lasts until {date}; from that day the dates decide again.",
+  "panel.force.hint_season_open":
+    "Save sets {season} for the whole house now. It lasts until the next season date; from that day the dates decide again.",
+  "panel.force.hint_auto": "Save lets the dates decide the season again now.",
+  "panel.force.save": "Save season",
+  "panel.outdoor.now": "Right now",
+  "panel.outdoor.average":
+    "This is the average outdoors over the last {window}. The lowest was {lowest}. Samples: {n}.",
+  "panel.outdoor.min": "This is the lowest outdoors over the last {window}. Samples: {n}.",
+  "panel.outdoor.unknown": "What the rule says now is not known.",
+  "panel.outdoor.winter":
+    "It is Winter, so heating has been allowed since {since}. The outdoor temperature counts only in Autumn/Spring.",
+  "panel.outdoor.summer":
+    "It is Summer, so heating has been off since {since}, except on schedules that heat in Summer. The outdoor temperature counts only in Autumn/Spring.",
+  "panel.outdoor.cold": "Heating has been allowed since {since}, as it is cold enough outside.",
+  "panel.outdoor.warm": "Heating has been off since {since}, as it is warm outside.",
+  "panel.outdoor.allowed": "Heating has been allowed since {since}.",
+  "panel.outdoor.off": "Heating has been off since {since}.",
+  "panel.outdoor.no_source": "No outdoor source is chosen, so heating follows the season alone.",
+  "panel.outdoor.untracked":
+    "The saved state of the rule cannot be read, so heating follows the season alone.",
+  "panel.outdoor.source": "Source: {name}.",
+  "panel.outdoor.missing": "Home Assistant has no such entity, or it has no temperature.",
+  "panel.outdoor.unavailable": "It gives no value now.",
+  "panel.outdoor.link_down": "The Home Assistant link is down, so no new value comes.",
+  "panel.outdoor.nothing": "It has given no value over the last {window}.",
+  "panel.outdoor.still_counts": "The values already received still count.",
+  "panel.outdoor.rule_wait":
+    "Until the source has been watched for {window}, the last verdict stays.",
+  "panel.outdoor.rule_on": "After that, heating is allowed.",
+  "panel.outdoor.rule_off": "After that, heating is off.",
+  "panel.outdoor.rule_keep": "While there is no outdoor data, the last verdict stays.",
+  "panel.outdoor.between": "Between the two temperatures heating stays as it was.",
+  "panel.presence.status.home": "At home.",
+  "panel.presence.status.near": "Near home.",
+  "panel.presence.status.away": "Not home.",
+  "panel.presence.status.not_reporting": "Does not report.",
+  "panel.presence.status.missing": "Not in Home Assistant.",
+  "panel.presence.counts.home": "Counts as home now.",
+  "panel.presence.counts.away": "Counts as away now.",
+  "panel.presence.counts.nothing": "Does not count now.",
+  "panel.presence.unsaved": "Not counted until you save.",
+  "panel.presence.no_trackers":
+    "Without a tracker the house always counts as occupied, so Away never starts by itself.",
+  "panel.presence.none_counts":
+    "No tracker counts now. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
+  "panel.presence.link_down":
+    "The Home Assistant link is down, so no tracker counts. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
+  "panel.presence.keep_home":
+    "While one of these is on, the house counts as occupied, even if nobody is home.",
+  "panel.presence.keep_home.on": "On now: it keeps the house occupied.",
+  "panel.presence.keep_home.off": "Off now.",
+  "panel.presence.keep_home.unknown": "Not known now.",
+  "panel.presence.zones_untracked": "No tracker is set, so nothing here has an effect.",
+  "panel.presence.home_zones":
+    "Being in one of these zones counts as home. Home Assistant's own Home zone always does.",
+  "panel.presence.missing": "Not in Home Assistant, so it does not count.",
+  "panel.presence.near_zone_missing":
+    "Not in Home Assistant. No near-home zone works until this one is removed here.",
+  "panel.presence.entry":
+    "When nobody is home and someone comes into one of these zones from farther away, the rooms are heated as usual for a while.",
+  "panel.presence.entry_date":
+    "This interrupts Away and a vacation that began by itself, but not a vacation planned by hand.",
+  "panel.presence.entry_any": "This interrupts Away and any vacation.",
+  "panel.presence.entry_forced": "It does not interrupt a mode set by hand.",
+  "panel.presence.silent_ignore": "It is left out at once, and the other trackers decide.",
+  "panel.presence.silent_kept": "What it last reported counts for 10 more minutes.",
+  "panel.presence.silent_all":
+    "When no tracker reports at all, the house counts as occupied after 10 minutes.",
+  "panel.vacation.no_trackers":
+    "No tracker is set, so nobody's arrival can be seen: a planned vacation ends at its date.",
+  "panel.vacation.calendar_arrival":
+    "A vacation from the calendar stops when someone comes home, whatever is chosen here.",
+  "panel.vacation.calendar_missing": "Not in Home Assistant, so it plans no vacation.",
+  "panel.vacation.calendar_link_down":
+    "The Home Assistant link is down, so the calendar cannot be read now.",
+  "panel.vacation.calendar_unsaved": "The calendar is read with these settings once you save.",
+  "panel.vacation.calendar_found": "Found: “{title}”, {from} – {until}.",
+  "panel.vacation.calendar_none":
+    "No event of the next 14 days that counts has “{match}” in its title.",
+  "panel.vacation.calendar_reads": "The calendar is read every 30 minutes.",
+  "panel.vacation.opt_out":
+    "Each schedule says what its rooms do in Away and Vacation; a room can opt out on its page.",
   "panel.decimal_point": ".",
   "panel.setting.season_dates": "Season dates",
   "panel.setting.outdoor.source": "Outdoor source",

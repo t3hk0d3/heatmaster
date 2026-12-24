@@ -24,7 +24,10 @@ const OFFERED_HOURS = { from: "23:00", to: "06:00" };
 /** Without the tail of a binary fraction: 13 - 10.1 is 2.9. A finer number stays one to refuse. */
 const exact = (value: number): number => Number(value.toFixed(6));
 
-/** The dates as the document lists them; they are one value. */
+/**
+ * The dates as the document lists them; they are one value, and their order counts, as the strip
+ * goes by their index.
+ */
 const startsField: SettingField = {
   id: STARTS.join("."),
   kind: "starts",
@@ -80,43 +83,72 @@ const quietHoursField: SettingField = {
   },
 };
 
+export const SEASON_STARTS = startsField.id;
+export const OUTDOOR_THRESHOLDS = thresholdsField.id;
+export const OUTDOOR_FALLBACK = "settings.seasons.outdoor.fallback";
+export const TRACKERS = "settings.house_modes.presence.trackers";
+export const KEEP_HOME = "settings.house_modes.presence.keep_home";
+export const HOME_ZONES = "settings.house_modes.presence.home_zones";
+export const NEAR_ZONES = "settings.house_modes.presence.near_zones";
+export const UNREPORTING = "settings.house_modes.presence.unreporting";
+/** When a vacation planned by hand ends. */
+export const VACATION_END = "settings.house_modes.vacation.end";
+export const CALENDAR = "settings.house_modes.vacation.calendar";
+export const CALENDAR_MATCH = "settings.house_modes.vacation.calendar_match";
+/** Until when a mode set by hand lasts. */
+export const FORCED_UNTIL = "settings.house_modes.forced_until";
+
+/** The groups of the Seasons and modes tab, in its order; `advanced` is closed at first. */
+export const MODES_GROUPS = {
+  dates: [startsField],
+  outdoor: [
+    choiceField("settings.seasons.outdoor.source", "panel.setting.outdoor.source"),
+    thresholdsField,
+    numberField("settings.seasons.outdoor.window_h", "panel.setting.outdoor.window", range(1, 72)),
+    choiceField("settings.seasons.outdoor.method", "panel.setting.outdoor.method"),
+    choiceField(OUTDOOR_FALLBACK, "panel.setting.outdoor.fallback"),
+  ],
+  advanced: [
+    choiceField("settings.season_off.action", "panel.choice.season_off_action"),
+    targetField("settings.season_off.target", "panel.setting.season_off.target"),
+    choiceField("settings.season_off.manual_change", "panel.choice.season_manual_change"),
+  ],
+  mode: [choiceField(FORCED_UNTIL, "panel.setting.forced_until")],
+  presence: [
+    refsField(TRACKERS, "panel.setting.presence.trackers"),
+    refsField(KEEP_HOME, "panel.setting.presence.keep_home"),
+  ],
+  zones: [
+    refsField(HOME_ZONES, "panel.setting.presence.home_zones"),
+    refsField(NEAR_ZONES, "panel.setting.presence.near_zones"),
+    choiceField(UNREPORTING, "panel.setting.presence.unreporting"),
+  ],
+  away: [
+    numberField("settings.house_modes.away.delay_min", "panel.setting.away.delay", range(0, 240)),
+    quietHoursField,
+    targetField("settings.house_modes.away.target", "panel.setting.away.target"),
+    toggleField("settings.house_modes.away.notify", "panel.setting.away.notify"),
+    numberField(
+      "settings.house_modes.away.end_delay_min",
+      "panel.setting.away.end_delay",
+      range(0, 30),
+    ),
+  ],
+  vacation: [
+    limitField(
+      "settings.house_modes.vacation.after_away_h",
+      "panel.setting.vacation.after_away",
+      "off",
+      range(1, 336),
+    ),
+    targetField("settings.house_modes.vacation.target", "panel.setting.vacation.target"),
+    choiceField(VACATION_END, "panel.setting.vacation.end"),
+    choiceField(CALENDAR, "panel.setting.vacation.calendar"),
+    textField(CALENDAR_MATCH, "panel.setting.vacation.calendar_match"),
+  ],
+} as const satisfies Readonly<Record<string, readonly SettingField[]>>;
+
+export type ModesGroup = keyof typeof MODES_GROUPS;
+
 /** The settings of the Seasons and modes tab. */
-export const MODES_FIELDS: readonly SettingField[] = [
-  startsField,
-  choiceField("settings.seasons.outdoor.source", "panel.setting.outdoor.source"),
-  thresholdsField,
-  numberField("settings.seasons.outdoor.window_h", "panel.setting.outdoor.window", range(1, 72)),
-  choiceField("settings.seasons.outdoor.method", "panel.setting.outdoor.method"),
-  choiceField("settings.seasons.outdoor.fallback", "panel.setting.outdoor.fallback"),
-  choiceField("settings.season_off.action", "panel.choice.season_off_action"),
-  targetField("settings.season_off.target", "panel.setting.season_off.target"),
-  choiceField("settings.season_off.manual_change", "panel.choice.season_manual_change"),
-  refsField("settings.house_modes.presence.trackers", "panel.setting.presence.trackers"),
-  refsField("settings.house_modes.presence.home_zones", "panel.setting.presence.home_zones"),
-  refsField("settings.house_modes.presence.near_zones", "panel.setting.presence.near_zones"),
-  refsField("settings.house_modes.presence.keep_home", "panel.setting.presence.keep_home"),
-  choiceField("settings.house_modes.presence.unreporting", "panel.setting.presence.unreporting"),
-  numberField("settings.house_modes.away.delay_min", "panel.setting.away.delay", range(0, 240)),
-  quietHoursField,
-  targetField("settings.house_modes.away.target", "panel.setting.away.target"),
-  toggleField("settings.house_modes.away.notify", "panel.setting.away.notify"),
-  numberField(
-    "settings.house_modes.away.end_delay_min",
-    "panel.setting.away.end_delay",
-    range(0, 30),
-  ),
-  limitField(
-    "settings.house_modes.vacation.after_away_h",
-    "panel.setting.vacation.after_away",
-    "off",
-    range(1, 336),
-  ),
-  targetField("settings.house_modes.vacation.target", "panel.setting.vacation.target"),
-  choiceField("settings.house_modes.vacation.end", "panel.setting.vacation.end"),
-  choiceField("settings.house_modes.vacation.calendar", "panel.setting.vacation.calendar"),
-  textField(
-    "settings.house_modes.vacation.calendar_match",
-    "panel.setting.vacation.calendar_match",
-  ),
-  choiceField("settings.house_modes.forced_until", "panel.setting.forced_until"),
-];
+export const MODES_FIELDS: readonly SettingField[] = Object.values(MODES_GROUPS).flat();
