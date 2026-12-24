@@ -160,6 +160,31 @@ describe("hm-quick-change", () => {
       });
     });
 
+    describe("With the same temperature and end as the override in force", () => {
+      it("does not say that Save replaces it, until one of them is changed", async () => {
+        const room = living({
+          thermostat: {
+            kind: "override",
+            target: 21,
+            rule: "next_change",
+            endsAt: local(17),
+            since: local(11),
+          },
+          house: houseHoldView({ state: "resumed", holdsValves: false, since: local(12) }),
+          houseModeChange: "ignore",
+        });
+        const { app, sheet, press } = await openSheet({ state: house(room) });
+        const replaces = "replaces the earlier change";
+        expect(maybe(app, "hm-quick-change", ".waits")).toBeUndefined();
+        await press("button.raise");
+        expect(deepText(sheet(".waits"))).toContain(replaces);
+        await press("button.lower");
+        expect(maybe(app, "hm-quick-change", ".waits")).toBeUndefined();
+        await press('button[data-end="cancel"]');
+        expect(deepText(sheet(".waits"))).toContain(replaces);
+      });
+    });
+
     describe("Writes held or broker down", () => {
       it("says the change is saved but not sent yet", async () => {
         const held = await openSheet({ state: house(living(), { held: true }) });

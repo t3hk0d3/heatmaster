@@ -307,19 +307,23 @@ export class HmQuickChange extends LitElement {
   };
 
   /**
-   * A target always names its end, so the end shown is the one saved. A preset names it only when
-   * the person picked one, so Boost keeps its own duration and the others the room's default.
+   * What Save sends. A target always names its end, so the end shown is the one saved. A preset
+   * names it only when the person picked one, so Boost keeps its own duration and the others the
+   * room's default.
    */
+  private request(pick: EndPick): OverrideRequest {
+    if (this.preset === undefined) return { target: this.target, end: endRequest(pick) };
+    return this.endChanged
+      ? { preset: this.preset, end: endRequest(pick) }
+      : { preset: this.preset };
+  }
+
   private save(room: RoomView): void {
     if (this.busy) return;
     this.now = this.clock();
     const pick = this.pick(this.now);
     if (pick === undefined || resolvedEnd(pick, room, this.now).kind === "too_late") return;
-    let request: OverrideRequest;
-    if (this.preset === undefined) request = { target: this.target, end: endRequest(pick) };
-    else if (this.endChanged) request = { preset: this.preset, end: endRequest(pick) };
-    else request = { preset: this.preset };
-    emit(this, "hm-override-room", { roomId: room.roomId, request });
+    emit(this, "hm-override-room", { roomId: room.roomId, request: this.request(pick) });
   }
 
   /**
@@ -434,10 +438,15 @@ export class HmQuickChange extends LitElement {
   }
 
   /** What keeps a saved change from heating now: a hold on the room, or nothing being sent. */
-  private notes(room: RoomView, t: Translate): TemplateResult | typeof nothing {
+  private notes(
+    room: RoomView,
+    pick: EndPick | undefined,
+    t: Translate,
+  ): TemplateResult | typeof nothing {
     const state = this.state;
     if (state === undefined) return nothing;
-    const waits = waitingNote(room, state, this.language, this.now);
+    const request = pick === undefined ? undefined : this.request(pick);
+    const waits = waitingNote(room, state, this.language, this.now, request);
     const unsent = sendingBlock(state);
     return html`${waits === undefined ? nothing : html`<p class="caution waits">${waits}</p>`}
     ${
@@ -557,7 +566,7 @@ export class HmQuickChange extends LitElement {
                 </button>`,
             )}
           </div>
-          ${this.endFields(room, t)} ${this.endNote(room, pick, t)} ${this.notes(room, t)}
+          ${this.endFields(room, t)} ${this.endNote(room, pick, t)} ${this.notes(room, pick, t)}
           ${
             this.error === undefined
               ? nothing

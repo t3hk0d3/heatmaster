@@ -20,11 +20,11 @@ function faultText(code: string, t: Translate): string {
 
 /**
  * Whether a line about a link may say that changes are saved, sent later or kept running: not while
- * writes are held or the configuration cannot be read, as those rule it out. Then it only states
- * the fault.
+ * writes are held, or the configuration or the saved valve records cannot be read (then the valves
+ * are left as they are, also once the link is back). Then it only states the fault.
  */
 function promises(state: StateView): boolean {
-  return !state.held && state.configState !== "unreadable";
+  return !state.held && state.configState !== "unreadable" && state.ledgerReadable;
 }
 
 function linkNotice(state: StateView, t: Translate): Notice | undefined {

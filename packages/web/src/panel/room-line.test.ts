@@ -1,4 +1,4 @@
-import type { RoomView } from "@heatmaster/core";
+import type { OverrideRequest, RoomView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
@@ -27,6 +27,19 @@ const knobOverride = {
   origin: { source: "valve", valveId: KNOB },
   since: Date.UTC(2026, 11, 17, 11),
 } as const;
+
+/** An open window with "is put back": a temperature saved now waits for it. */
+const underWindow = roomView({
+  window: {
+    state: "open",
+    triggers: ["contact"],
+    openContacts: ["ha:binary_sensor.living_window"],
+    since: Date.UTC(2026, 11, 17, 11, 50),
+    holdsValves: true,
+    notes: [],
+  },
+  windowSettings: windowSettingsView({ manualChange: "ignore" }),
+});
 
 describe("room-line", () => {
   describe("roomLine", () => {
@@ -441,17 +454,6 @@ describe("room-line", () => {
   });
 
   describe("waitingNote", () => {
-    const underWindow = roomView({
-      window: {
-        state: "open",
-        triggers: ["contact"],
-        openContacts: ["ha:binary_sensor.living_window"],
-        since: Date.UTC(2026, 11, 17, 11, 50),
-        holdsValves: true,
-        notes: [],
-      },
-      windowSettings: windowSettingsView({ manualChange: "ignore" }),
-    });
     const underSeason = roomView({
       season: {
         state: "held",
@@ -469,18 +471,18 @@ describe("room-line", () => {
     describe("The change would wait under the hold in force", () => {
       it("names the hold", () => {
         const room = roomView({ house: houseHoldView(), houseModeChange: "ignore" });
-        const note = waitingNote(room, state, "en", NOW);
+        const note = waitingNote(room, state, "en", NOW, undefined);
         expect(note).toContain(en["house.mode.away"]);
         expect(note).toContain(formatTemperature(16, "en"));
         expect(note).toContain(en["panel.quick.waits.end"]);
       });
       it("names an open window", () => {
-        const note = waitingNote(underWindow, state, "en", NOW);
+        const note = waitingNote(underWindow, state, "en", NOW, undefined);
         expect(note).toContain(en["panel.quick.waits.window"]);
         expect(note).toContain(en["panel.quick.waits.end"]);
       });
       it("names the season", () => {
-        const note = waitingNote(underSeason, state, "en", NOW);
+        const note = waitingNote(underSeason, state, "en", NOW, undefined);
         expect(note).toContain(
           en["panel.quick.waits.season"].replace("{prefix}", en["season.summer"]),
         );
@@ -500,7 +502,7 @@ describe("room-line", () => {
           house: houseHoldView({ state: "resumed", holdsValves: false }),
           houseModeChange: "ignore",
         });
-        expect(waitingNote(room, state, "en", NOW)).toBe(
+        expect(waitingNote(room, state, "en", NOW, undefined)).toBe(
           `${earlier} A temperature you save replaces the earlier change and waits until Away ends; ` +
             `until then the room is held at ${formatTemperature(16, "en")}. ` +
             en["panel.quick.waits.never"],
@@ -519,11 +521,11 @@ describe("room-line", () => {
                 : { kind: "preset", preset: "frost" },
             },
           } as RoomView);
-        const plain = waitingNote(room(true), state, "en", NOW);
+        const plain = waitingNote(room(true), state, "en", NOW, undefined);
         expect(plain).toContain(earlier);
         expect(plain).toContain(`the room is held at ${formatTemperature(8, "en")}`);
         expect(plain).toContain(en["season.summer"]);
-        expect(waitingNote(room(false), state, "en", NOW)).toContain(
+        expect(waitingNote(room(false), state, "en", NOW, undefined)).toContain(
           en["panel.quick.waits.meanwhile_low"],
         );
       });
@@ -539,13 +541,13 @@ describe("room-line", () => {
           window: underWindow.window,
           windowSettings: windowSettingsView({ manualChange: "resume_heating" }),
         } as RoomView);
-        const note = waitingNote(room, state, "en", NOW);
+        const note = waitingNote(room, state, "en", NOW, undefined);
         expect(note).toContain(later("Away ends"));
         expect(note).not.toMatch(/ now/);
       });
       it("a room turned off: nor is it", () => {
         const room = roomView({ ...away, thermostat: { kind: "off", rule: "manual", since: 0 } });
-        const note = waitingNote(room, state, "en", NOW);
+        const note = waitingNote(room, state, "en", NOW, undefined);
         expect(note).toContain(later("Away ends"));
         expect(note).not.toMatch(/ now/);
       });
@@ -557,7 +559,7 @@ describe("room-line", () => {
             window: { ...underWindow.window, state: windowState, holdsValves: false },
             windowSettings: windowSettingsView({ manualChange: "ignore", afterLimit: "stay" }),
           } as RoomView);
-          expect(waitingNote(room, state, "en", NOW)).toContain(
+          expect(waitingNote(room, state, "en", NOW, undefined)).toContain(
             later(en["panel.quick.waits.until_window"]),
           );
         }
@@ -568,21 +570,169 @@ describe("room-line", () => {
           window: { ...underWindow.window, state: "limit_reached", holdsValves: false },
           windowSettings: windowSettingsView({ manualChange: "ignore", afterLimit: "heat" }),
         } as RoomView);
-        expect(waitingNote(room, state, "en", NOW)).toBeUndefined();
+        expect(waitingNote(room, state, "en", NOW, undefined)).toBeUndefined();
       });
     });
 
     describe("The hold lets a new change through", () => {
       it("is undefined", () => {
         const room = roomView({ house: houseHoldView(), houseModeChange: "resume_heating" });
-        expect(waitingNote(room, state, "en", NOW)).toBeUndefined();
+        expect(waitingNote(room, state, "en", NOW, undefined)).toBeUndefined();
       });
     });
     describe("No hold in force", () => {
       it("is undefined", () => {
         expect(
-          waitingNote(roomView({ houseModeChange: "ignore" }), state, "en", NOW),
+          waitingNote(roomView({ houseModeChange: "ignore" }), state, "en", NOW, undefined),
         ).toBeUndefined();
+      });
+    });
+  });
+
+  describe("a room that is off, with a window", () => {
+    /** The room is off, and the window has just dropped a change; its limit is an hour. */
+    const off = (since: number, settings: Partial<RoomView["windowSettings"]> = {}) =>
+      roomView({
+        thermostat: { kind: "off", rule: "manual", since: 0 },
+        window: { ...underWindow.window, state: "dropped", since, holdsValves: false },
+        windowSettings: windowSettingsView({ manualChange: "ignore", ...settings }),
+      } as RoomView);
+    const HOUR_MS = 60 * 60 * 1000;
+
+    describe("With the window's limit passed and heating to go on after it", () => {
+      it("does not say that a change waits for the window", () => {
+        for (const since of [NOW - HOUR_MS, NOW - 2 * HOUR_MS]) {
+          expect(waitingNote(off(since), state, "en", NOW, undefined)).toBeUndefined();
+        }
+      });
+    });
+    describe("With the limit not passed yet, none set, or the room kept cold after it", () => {
+      it("says that a change waits for the window", () => {
+        for (const room of [
+          off(NOW - HOUR_MS + 1),
+          off(NOW - 2 * HOUR_MS, { limitMs: null }),
+          off(NOW - 2 * HOUR_MS, { afterLimit: "stay" }),
+        ]) {
+          expect(waitingNote(room, state, "en", NOW, undefined)).toContain(
+            en["panel.quick.waits.until_window"],
+          );
+        }
+      });
+    });
+  });
+
+  describe("the note of the quick change", () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const MADE = NOW - HOUR_MS;
+    const CHANGE = NOW + 4 * HOUR_MS;
+    const REPLACES = "replaces the earlier change";
+    /** Some fields of a view; undefined leaves one out. */
+    type Some<T> = { readonly [K in keyof T]?: T[K] | undefined };
+    type Override = Some<NonNullable<RoomView["thermostat"]>>;
+    /** An override of 22 °C made before Away, which heats through it; a new change would wait. */
+    const heating = (override: Override, over: Some<RoomView> = {}) =>
+      roomView({
+        thermostat: {
+          kind: "override",
+          target: 22,
+          rule: "next_change",
+          endsAt: CHANGE,
+          since: MADE,
+          ...override,
+        },
+        nextChangeAt: CHANGE,
+        nextChangeEndAt: CHANGE,
+        house: houseHoldView({ state: "resumed", holdsValves: false, since: MADE + 1 }),
+        houseModeChange: "ignore",
+        ...over,
+      } as RoomView);
+    const untilRequest = (at: number): OverrideRequest => ({
+      target: 22,
+      end: { rule: "timer", until: new Date(at).toISOString() },
+    });
+    const manual = heating({ rule: "manual", endsAt: undefined });
+    const untilCancel: OverrideRequest = { target: 22, end: { rule: "manual" } };
+    const nextChange: OverrideRequest = { target: 22, end: { rule: "next_change" } };
+    const note = (room: RoomView, request: OverrideRequest | undefined) =>
+      waitingNote(room, state, "en", NOW, request);
+
+    describe("With the same temperature and end as the override in force", () => {
+      it("does not say that Save replaces it", () => {
+        expect(note(heating({}), nextChange)).toBeUndefined();
+        expect(note(heating({ rule: "timer" }), untilRequest(CHANGE))).toBeUndefined();
+        expect(note(manual, untilCancel)).toBeUndefined();
+      });
+      it("says that it waits where it does, for a mode under an open window", () => {
+        const room = heating(
+          {},
+          {
+            house: houseHoldView({ state: "ignored", holdsValves: false, since: MADE - 1 }),
+            window: underWindow.window,
+            windowSettings: windowSettingsView({ manualChange: "resume_heating" }),
+          },
+        );
+        expect(note(room, nextChange)).toContain("A temperature you save waits until Away ends");
+        expect(note(room, { ...nextChange, target: 21 })).toContain(REPLACES);
+      });
+    });
+    describe("With a limit of the room between two steps", () => {
+      it("compares the temperature as the core rounds it", () => {
+        const room = heating({ target: 16.5 }, { minTemp: 16.3 });
+        expect(note(room, { ...nextChange, target: 16.3 })).toBeUndefined();
+      });
+    });
+    describe("With the preset in force", () => {
+      const presetTargets = { comfort: 22, eco: 17, frost: 7, boost: 24 };
+      const boost = heating(
+        { preset: "boost", target: 24, rule: "timer", endsAt: NOW + 1 },
+        { presetTargets },
+      );
+      const comfort = heating({ preset: "comfort" }, { presetTargets });
+      it("without an end picked: does not say that Save replaces it, whenever it ends", () => {
+        expect(note(boost, { preset: "boost" })).toBeUndefined();
+        expect(note(comfort, { preset: "comfort" })).toBeUndefined();
+      });
+      it("with another end, end rule or temperature, or its temperature alone: says so", () => {
+        const { end } = untilRequest(CHANGE);
+        expect(note(boost, { preset: "boost", end } as OverrideRequest)).toContain(REPLACES);
+        const timer = { ...comfort, overrideEnd: "timer" } as const;
+        expect(note(timer, { preset: "comfort" })).toContain(REPLACES);
+        const warmer = { ...comfort, presetTargets: { ...presetTargets, comfort: 23 } };
+        expect(note(warmer, { preset: "comfort" })).toContain(REPLACES);
+        expect(note(comfort, nextChange)).toContain(REPLACES);
+      });
+    });
+    describe("With another temperature or end", () => {
+      it("says that Save replaces it", () => {
+        expect(note(heating({}), { ...nextChange, target: 21.5 })).toContain(REPLACES);
+        expect(note(heating({}), untilCancel)).toContain(REPLACES);
+        expect(note(heating({}), untilRequest(CHANGE))).toContain(REPLACES);
+        expect(note(heating({ rule: "timer" }), untilRequest(CHANGE - 1))).toContain(REPLACES);
+        expect(note(heating({ endsAt: CHANGE - HOUR_MS }), nextChange)).toContain(REPLACES);
+        expect(note(heating({}), undefined)).toContain(REPLACES);
+      });
+    });
+    describe("With an end that counts from now", () => {
+      it("says that Save replaces it: the end moves on", () => {
+        const hours: OverrideRequest = {
+          target: 22,
+          end: { rule: "timer", durationMs: CHANGE - NOW },
+        };
+        expect(note(heating({ rule: "timer" }), hours)).toContain(REPLACES);
+        // Cut to the longest override: the state may still name the end of that very change.
+        const cap = { overrideMaxMs: 2 * HOUR_MS, nextChangeEndAt: MADE + 2 * HOUR_MS };
+        const cut = { endsAt: MADE + 2 * HOUR_MS };
+        expect(note(heating(cut, cap), nextChange)).toContain(REPLACES);
+        expect(note(heating({ ...cut, rule: "manual" }, cap), untilCancel)).toContain(REPLACES);
+        // No next change: the core ends it after the room's duration.
+        expect(note(heating({}, { nextChangeAt: undefined }), nextChange)).toContain(REPLACES);
+      });
+    });
+    describe("With a longest override that does not cut the end", () => {
+      it("does not say that Save replaces it", () => {
+        const cap = { overrideMaxMs: 24 * HOUR_MS };
+        expect(note(heating({}, cap), nextChange)).toBeUndefined();
+        expect(note(heating({ rule: "timer" }, cap), untilRequest(CHANGE))).toBeUndefined();
       });
     });
   });
