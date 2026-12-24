@@ -3734,6 +3734,32 @@ describe("house-mode", () => {
           ),
       },
     );
+    /**
+     * A vacation of a few hours, by hand or by an event in a house that empties as it begins, a Home
+     * until cleared set while it runs, and moves past its end that give no command.
+     */
+    const stays = fc
+      .record({
+        byHand: fc.boolean(),
+        list: moves({ back: false, choose: undefined, plan: undefined, events: undefined }),
+        lengthMin: fc.integer({ min: 100, max: 8 * 60 }),
+        /** Longer than any Away delay, and shorter than the vacation. */
+        afterMin: fc.integer({ min: 61, max: 90 }),
+      })
+      .map(({ byHand, list, lengthMin, afterMin }): readonly Move[] => {
+        const quiet = { guests: false, link: undefined, restart: false, ignore: false } as const;
+        const away = { igor: "not_home", yulia: "not_home", toEnd: undefined } as const;
+        const range = { fromMin: 0, lengthMin };
+        const event = { ...range, title: "Vacation" as const };
+        const start = byHand ? { plan: { range } } : { events: [event] };
+        return list.map((item, i): Move => {
+          const calm: Move = { ...item, ...quiet, ...away, calendar: "available" };
+          if (i === 0) return { ...calm, ...start };
+          if (i === 1) return { ...calm, seconds: afterMin * 60 };
+          if (i === 2) return { ...calm, seconds: 60, choose: "home", until: "cleared" };
+          return { ...item, ignore: false };
+        });
+      });
     const minutesOf = (...values: readonly number[]) =>
       fc.constantFrom(...values).map((n) => n * MINUTE_MS);
     const arbSettings: fc.Arbitrary<HouseModeSettings> = fc.record({
@@ -3942,9 +3968,17 @@ describe("house-mode", () => {
         },
       );
 
-      fcTest.prop([arbSettings, fc.oneof(moves(), trips, calendarTrips)])(
+      const anyOrStays = fc.oneof(
+        { weight: 1, arbitrary: fc.oneof(moves(), trips, calendarTrips) },
+        { weight: 3, arbitrary: stays },
+      );
+      fcTest.prop([arbSettings, anyOrStays])(
         "a mode forced until it is cleared ends only by hand",
-        (settings, list) => {
+        (any, list) => {
+          const settings: HouseModeSettings = {
+            ...any,
+            vacation: { ...any.vacation, calendar: BUILDER_CALENDAR },
+          };
           runMoves(settings, list, ({ before, command, result: { state } }) => {
             if (before.forced?.rule !== "cleared") return;
             if (command !== undefined && "choice" in command) return;

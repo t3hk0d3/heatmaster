@@ -108,7 +108,6 @@ export const IDS = [
   "season.writes.dateChange",
   "house.writes.held",
   "house.writes.arrival",
-  "house.cleared",
   "notices.dismissed",
   "notices.delay",
   "notices.restart",
@@ -1123,21 +1122,26 @@ function watchArrivals(rig: Rig, found: (id: Id, text: string) => void): void {
 }
 
 /**
- * house.cleared (H24): no tick ends or changes a mode that is forced until it is cleared, whatever
- * vacation ends meanwhile, and while the house has a mode it is that one.
+ * Runs a plan and gives what breaks house.cleared (H24): no tick ends or changes a mode that is
+ * forced until it is cleared, whatever vacation ends meanwhile, and while the house has a mode it is
+ * that one. The plan does not quiesce, as nothing on the valves is checked.
  */
-function watchCleared(rig: Rig, found: (id: Id, text: string) => void): void {
+export function runCleared(plan: FaultPlan): ReadonlyMap<"house.cleared", readonly string[]> {
+  const { found, add } = findings<"house.cleared">();
+  const rig = createRig(plan.initial);
   rig.onStep(({ world, result }) => {
     const forced = world.thermostats?.house.forced;
     if (forced?.rule !== "cleared") return;
     const after = rig.sim.thermostats().house.forced;
     const mode = result.house?.mode ?? forced.mode;
     if (after?.mode === forced.mode && after.rule === "cleared" && mode === forced.mode) return;
-    found(
+    add(
       "house.cleared",
       `${forced.mode} until cleared became ${after?.mode ?? "no force"}, the house ${mode}, at ${world.now.toPlainDateTime().toString()}`,
     );
   });
+  rig.run(plan);
+  return found;
 }
 
 // Child lock (plan 3e) ----------------------------------------------------------------------------
@@ -1460,7 +1464,6 @@ export function execute(
     watchSeasonWrites(rig, heldIds(plan), add);
     watchArrivals(rig, add);
   }
-  watchCleared(rig, add);
   watchNotices(rig, add);
   watch(rig, add);
   // season.slots: at quiesce, and at every step of the idle hours before P-one's turn.

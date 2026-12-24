@@ -239,10 +239,12 @@ export type FaultPlan = Readonly<{ initial: Initial; steps: readonly Fault[]; tu
  * followed by a wait of 10 or 40 min, so that Away starts and ends (house.writes); `lock`, every
  * fault and an unlock in Zigbee2MQTT, with more of what moves a lock, and valves that start locked
  * or not (the child lock); `heat`, every fault but a competing writer, and the heat faults
- * (`HEAT_FAULTS`), over the heat networks of `Initial.heat` (plan 4a). Only `lock` draws unlocks
- * and locked valves, so that the other plans keep every knob turn; only `heat` draws heat faults.
+ * (`HEAT_FAULTS`), over the heat networks of `Initial.heat` (plan 4a); `stay`, a vacation of a few
+ * hours, a Home until cleared set while it runs, a few faults that neither force a mode nor plan a
+ * vacation, and a wait past its end (H24). Only `lock` draws unlocks and locked valves, so that the
+ * other plans keep every knob turn; only `heat` draws heat faults.
  */
-export type Subset = "all" | "own" | "keep" | "house" | "lock" | "heat";
+export type Subset = "all" | "own" | "keep" | "house" | "lock" | "heat" | "stay";
 
 /** Faults the `house` subset leaves out: a request's fate and a competing writer. */
 const NOT_HOUSE: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
@@ -645,6 +647,30 @@ export function faultPlan(
         initial: heatInitial,
         steps: steps((fault) => fault.k !== "compete", 4, 40, true),
       });
+    case "stay": {
+      const other = faultArbitrary(crashy)
+        .filter((f) => f.k !== "house" && f.k !== "vacation")
+        .map((f): Fault[] => [f]);
+      return fc
+        .record({
+          initial,
+          fromMin: fc.constantFrom(-30, 0, 20),
+          lengthMin: fc.constantFrom(60, 120, 240),
+          between: fc
+            .array(fc.oneof(other, presenceSettled), { maxLength: 6, size: "large" })
+            .map((groups) => groups.flat()),
+        })
+        .map(({ initial: start, fromMin, lengthMin, between }): FaultPlan => ({
+          initial: start,
+          steps: [
+            { k: "vacation", fromMin, lengthMin },
+            { k: "wait", seconds: (Math.max(0, fromMin) + 10) * 60 },
+            { k: "house", choice: "home", until: "cleared" },
+            ...between,
+            { k: "wait", seconds: (fromMin + lengthMin) * 60 },
+          ],
+        }));
+    }
     case "keep":
       return fc
         .record({

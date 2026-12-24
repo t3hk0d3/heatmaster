@@ -1,5 +1,6 @@
-import { describe } from "vitest";
-import { propertyTest } from "./properties.ts";
+import { describe, it } from "vitest";
+import { faultPlan } from "./faults.ts";
+import { SLOW_MS, holds, propertyTest, runCleared } from "./properties.ts";
 
 describe("properties (fast-check, each over arbitrary fault plans with one TRVZB and one TRV-ZBT)", () => {
   describe("house.writes", () => {
@@ -18,11 +19,13 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
   });
 
   describe("house.cleared", () => {
-    describe("At every moment", () => {
-      propertyTest(
-        "a mode forced until it is cleared, a Home over a vacation too, never ends by itself",
-        ["house.cleared"],
-        { subset: "house" },
+    describe("With Home forced until it is cleared while a vacation of a few hours runs", () => {
+      it(
+        "it never ends by itself, also past the end of the vacation",
+        () => {
+          holds(faultPlan({ subset: "stay" }), ["house.cleared"], runCleared);
+        },
+        SLOW_MS,
       );
     });
   });
