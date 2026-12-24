@@ -18,6 +18,7 @@ import type { ConnectionStatus } from "./events.ts";
 import { formatDateTimeIn, formatSinceIn, toLocalField } from "./house-time.ts";
 import { DICTIONARIES, codeText, isTextKey } from "./i18n.ts";
 import type { Language, Translate } from "./i18n.ts";
+import { plannedEnd } from "./vacation.ts";
 
 type Child = Node | string;
 
@@ -153,7 +154,7 @@ function outdoorText(outdoor: SeasonView["outdoor"], language: Language, t: Tran
 }
 
 /**
- * The header's house line: the mode with the people home, since when, or the planned vacation's
+ * The header's house line: the mode with the people home, since when, or a planned vacation's
  * end; then why the house is in its mode. A `since` of 0 is unknown and is not shown.
  */
 function houseText(
@@ -176,10 +177,10 @@ function houseLine(
 ): string {
   const mode = t(`house.mode.${house.mode}`);
   if (house.forced) return mode;
-  if (house.mode === "vacation" && house.reason === "planned" && house.planned !== undefined) {
-    return t("house.header.planned", {
-      until: formatDateTimeIn(house.planned.until, timeZone, language),
-    });
+  const end = plannedEnd(house, nowMs);
+  if (end === "arrival") return t("house.header.planned_arrival");
+  if (end !== undefined) {
+    return t("house.header.planned", { until: formatDateTimeIn(end, timeZone, language) });
   }
   if (house.mode === "home" && house.home.length > 0) {
     return t("house.header.home", { n: house.home.length });
@@ -490,17 +491,19 @@ function renderRoomHouse(
   state: StateView,
   language: Language,
   t: Translate,
+  nowMs: number,
 ): HTMLElement | undefined {
   const hold = room.house;
   if (hold === undefined) return undefined;
-  const planned = state.houseMode?.planned;
-  const prefix =
-    hold.mode === "vacation" &&
-    state.houseMode?.mode === "vacation" &&
-    state.houseMode.reason === "planned" &&
-    planned !== undefined
-      ? t("room.house.until", { until: formatDateTimeIn(planned.until, state.timeZone, language) })
-      : t(`house.mode.${hold.mode}`);
+  const end =
+    hold.mode === "vacation" && state.houseMode !== undefined
+      ? plannedEnd(state.houseMode, nowMs)
+      : undefined;
+  let prefix = t(`house.mode.${hold.mode}`);
+  if (end === "arrival") prefix = t("room.house.until_arrival");
+  else if (end !== undefined) {
+    prefix = t("room.house.until", { until: formatDateTimeIn(end, state.timeZone, language) });
+  }
   return textElement(
     "p",
     t(`room.house.${hold.state}`, { prefix, celsius: formatTemperature(hold.celsius, language) }),
@@ -585,6 +588,7 @@ function renderRoom(
   state: StateView,
   language: Language,
   t: Translate,
+  nowMs: number,
 ): HTMLElement {
   const article = el("article", { class: "room" });
   article.append(textElement("h3", room.name));
@@ -610,7 +614,7 @@ function renderRoom(
   if (windowLine !== undefined) article.append(windowLine);
   const seasonLine = renderRoomSeason(room, state, language, t);
   if (seasonLine !== undefined) article.append(seasonLine);
-  const houseLine = renderRoomHouse(room, state, language, t);
+  const houseLine = renderRoomHouse(room, state, language, t, nowMs);
   if (houseLine !== undefined) article.append(houseLine);
   const childLockLine = renderRoomChildLock(room, t);
   if (childLockLine !== undefined) article.append(childLockLine);
@@ -732,13 +736,18 @@ export function renderHeatSources(
   return section;
 }
 
-export function renderRooms(state: StateView, language: Language, t: Translate): HTMLElement {
+export function renderRooms(
+  state: StateView,
+  language: Language,
+  t: Translate,
+  nowMs: number = Date.now(),
+): HTMLElement {
   const section = el("section", { class: "rooms" });
   section.append(textElement("h2", t("rooms.title")));
   if (state.rooms.length === 0) {
     section.append(textElement("p", t(state.house === "live" ? "rooms.none" : "rooms.unknown")));
   }
-  for (const room of state.rooms) section.append(renderRoom(room, state, language, t));
+  for (const room of state.rooms) section.append(renderRoom(room, state, language, t, nowMs));
   return section;
 }
 

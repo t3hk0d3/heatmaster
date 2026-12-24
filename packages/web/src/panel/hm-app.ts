@@ -7,6 +7,7 @@ import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
 import type { TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import { sameEvent } from "../vacation.ts";
 import type { DroppedDraft } from "./config-draft.ts";
 import type { EditOutcome } from "./config-form.ts";
 import { droppedText } from "./form-parts.ts";
@@ -328,6 +329,13 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-clear-vacation", () => {
       this.houseCall({ kind: "vacation_cleared" }, (store) => store.clearVacation());
+    });
+    this.addEventListener("hm-ignore-event", ({ detail: { event } }) => {
+      const taken = this.snapshot?.state?.houseMode?.calendar;
+      const running = taken?.startedAt !== undefined && sameEvent(taken, event);
+      this.houseCall({ kind: "event_ignored", event, running }, (store) =>
+        store.ignoreEvent(event),
+      );
     });
     this.addEventListener("hm-room-choice", (event) => {
       const { roomId, choice } = event.detail;

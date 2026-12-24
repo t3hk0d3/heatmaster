@@ -169,6 +169,20 @@ describe("store", () => {
     });
   });
 
+  describe("ignoreEvent", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under vacation_event, and does not ask again", async () => {
+        const ignoreEvent = vi.fn(() => Promise.resolve(fail("vacation_event_changed")));
+        const { store } = setup(fakeClient({ ignoreEvent }));
+        await store.ignoreEvent({ title: "Vacation in Rome", from: 1798153200000 });
+        expect(store.snapshot.errors.get("vacation_event")).toEqual(
+          apiError("vacation_event_changed"),
+        );
+        expect(ignoreEvent).toHaveBeenCalledOnce();
+      });
+    });
+  });
+
   describe("clearVacation", () => {
     describe("With a refusal", () => {
       it("keeps the error under vacation", async () => {

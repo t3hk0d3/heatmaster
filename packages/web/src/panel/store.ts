@@ -20,6 +20,7 @@ import type { AppDeps } from "../app.ts";
 import type { ConnectionStatus } from "../events.ts";
 import { LANGUAGE_KEY, pickLanguage } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
+import type { EventKey } from "../vacation.ts";
 import { saveEdit } from "./config-form.ts";
 import type { ConfigBase, EditOutcome, SavedEdit } from "./config-form.ts";
 
@@ -48,6 +49,7 @@ export type ActionKey =
   | "config_apply"
   | "house_mode"
   | "vacation"
+  | "vacation_event"
   | "quick_change"
   | "house_child_lock"
   | "add_room"
@@ -176,6 +178,8 @@ export type PanelStore = Readonly<{
   setVacation(from: string, until: string): Promise<Result<void>>;
   /** Clears the planned vacation (`vacation`). */
   clearVacation(): Promise<Result<void>>;
+  /** Ignores the calendar's event that the person sees (`vacation_event`). */
+  ignoreEvent(event: EventKey): Promise<Result<void>>;
   /** Sets a room's target or preset, with its end (`quick_change`). */
   override(roomId: string, request: OverrideRequest): Promise<Result<void>>;
   /** Turns a room off, with its end (`quick_change`). */
@@ -230,6 +234,7 @@ function keep(storage: StoreDeps["storage"], key: string, value: string): void {
 export const HOUSE_PANEL_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
   "house_mode",
   "vacation",
+  "vacation_event",
 ]);
 
 /**
@@ -363,6 +368,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
     setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
     clearVacation: () => act("vacation", () => client.clearVacation()),
+    ignoreEvent: (event) => act("vacation_event", () => client.ignoreEvent(event)),
     override: (roomId, request) => act("quick_change", () => client.override(roomId, request)),
     off: (roomId, request) => act("quick_change", () => client.off(roomId, request)),
     resume: (roomId) => act("quick_change", () => client.resume(roomId)),

@@ -15,6 +15,7 @@ import { formatSinceIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit, formatTemperature } from "../render.ts";
+import { plannedEnd } from "../vacation.ts";
 import { TARGET_STEP } from "./end-choice.ts";
 
 /** What a room's card and tile mark it with (see `roomLine`). */
@@ -103,13 +104,12 @@ function seasonPrefix(hold: SeasonHoldView, f: Formats): string {
 /** The house mode's name; a planned vacation names its end. */
 function housePrefix(hold: HouseHoldView, f: Formats): string {
   const house = f.state.houseMode;
-  const planned = house?.planned;
-  return hold.mode === "vacation" &&
-    house?.mode === "vacation" &&
-    house.reason === "planned" &&
-    planned !== undefined
-    ? f.t("room.house.until", { until: when(planned.until, f) })
-    : f.t(`house.mode.${hold.mode}`);
+  const end =
+    hold.mode === "vacation" && house !== undefined ? plannedEnd(house, f.nowMs) : undefined;
+  if (end === "arrival") return f.t("room.house.until_arrival");
+  return end === undefined
+    ? f.t(`house.mode.${hold.mode}`)
+    : f.t("room.house.until", { until: when(end, f) });
 }
 
 /** What an open window does to the room, as the classic page says it. */

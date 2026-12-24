@@ -209,6 +209,11 @@ describe("hm-app", () => {
         en["panel.saved.vacation_cleared"],
       ],
       [
+        "Event ignored",
+        (app) => act(app, "hm-ignore-event", { event: { title: "Vacation in Rome", from: 0 } }),
+        en["panel.saved.event_ignored"],
+      ],
+      [
         "Resync",
         (app) => act(app, "hm-resync-room", { roomId: "living" }),
         "Living room: resync of its valves",
@@ -467,16 +472,16 @@ describe("hm-app", () => {
         .mockResolvedValueOnce(fail("network"))
         .mockResolvedValue(ok(undefined));
       const { app } = await setup({ state: living, client: { houseMode } });
-      const press = async (selector: string): Promise<void> => {
-        find(app, "hm-rooms", selector).click();
+      const press = async (...selector: readonly string[]): Promise<void> => {
+        find(app, "hm-rooms", ...selector).click();
         await settled(app);
       };
       await press("button.house-mode");
-      await press('button[data-mode="away"]');
-      await press("button.mode-save");
+      await press("hm-house-mode", 'button[data-mode="away"]');
+      await press("hm-house-mode", "button.mode-save");
       const toggle = find(app, "hm-rooms", "button.house-mode") as HTMLButtonElement;
       expect(toggle.disabled).toBe(false);
-      await press("button.mode-save");
+      await press("hm-house-mode", "button.mode-save");
       expect(houseMode).toHaveBeenCalledTimes(2);
       expect(maybe(app, "hm-rooms", ".house")).toBeUndefined();
     });

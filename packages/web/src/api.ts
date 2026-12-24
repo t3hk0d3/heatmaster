@@ -16,6 +16,7 @@ import type {
   SeasonChoice,
   StateView,
 } from "@heatmaster/core";
+import type { EventKey } from "./vacation.ts";
 
 export type Result<T> =
   Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; status: number; error: ApiError }>;
@@ -58,6 +59,8 @@ export type ApiClient = Readonly<{
   setVacation(from: string, until: string): Promise<Result<void>>;
   /** Clears the planned vacation. */
   clearVacation(): Promise<Result<void>>;
+  /** Ignores the calendar's event that plans a Vacation; refused when it is no longer that one. */
+  ignoreEvent(event: EventKey): Promise<Result<void>>;
   /** Drops the saved room states a failed read left unusable. */
   resetThermostats(): Promise<Result<void>>;
   /** Arms or disarms a heat network; arming makes Heatmaster switch its outputs. */
@@ -174,6 +177,8 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     resume: (roomId) => call<undefined>("DELETE", `rooms/${encodeURIComponent(roomId)}/override`),
     setVacation: (from, until) => call<undefined>("POST", "house/vacation", { from, until }),
     clearVacation: () => call<undefined>("DELETE", "house/vacation"),
+    ignoreEvent: ({ title, from }) =>
+      call<undefined>("POST", "house/vacation/event/ignore", { title, from }),
     resetThermostats: () => call<undefined>("POST", "thermostats/reset"),
     heatNetworkArmed: (networkId, armed) =>
       call<undefined>("POST", `heat-networks/${encodeURIComponent(networkId)}/armed`, { armed }),

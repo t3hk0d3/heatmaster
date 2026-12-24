@@ -1,9 +1,10 @@
-import type { OverrideRequest, RoomView } from "@heatmaster/core";
+import type { HouseView, OverrideRequest, RoomView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import {
   houseHoldView,
+  houseView,
   problemView,
   roomView,
   stateView,
@@ -364,6 +365,51 @@ describe("room-line", () => {
           expect(line.badge).toBe("override");
           expect(line.target).toBe(23);
         }
+      });
+    });
+
+    describe("a Vacation's end", () => {
+      const DAY = 24 * 60 * 60 * 1000;
+      const room = roomView({ house: houseHoldView({ mode: "vacation", celsius: 7 }) });
+      const event = { title: "Vacation in Rome", from: NOW - 2 * DAY, until: NOW + DAY };
+      const textOf = (house: Partial<HouseView>) => {
+        const houseMode = houseView({ mode: "vacation", reason: "planned", ...house });
+        return roomLine(room, { ...state, houseMode }, "en", NOW).text;
+      };
+      describe("With a range or an event past its end", () => {
+        const until = NOW - 1000;
+        it("says “until someone comes home”, never a date that is over", () => {
+          const vacationEnd = "arrival";
+          const planned = { from: NOW - DAY, until };
+          expect(textOf({ vacationEnd, planned })).toBe(
+            `Vacation until someone comes home: ${T(7)}`,
+          );
+          const calendar = { ...event, until, startedAt: NOW - DAY };
+          expect(textOf({ vacationEnd, calendar })).toBe(
+            `Vacation until someone comes home: ${T(7)}`,
+          );
+        });
+        it("names no end when it is just about to be dropped", () => {
+          const planned = { from: NOW - DAY, until };
+          expect(textOf({ vacationEnd: "date", planned })).toBe(`Vacation: ${T(7)}`);
+        });
+      });
+      describe("With an event before its end", () => {
+        it("names the event's end", () => {
+          const calendar = { ...event, startedAt: NOW - DAY };
+          expect(textOf({ calendar })).toBe(`Vacation until 18 Dec 13:00: ${T(7)}`);
+        });
+        it("does not name a range by hand that is still to come", () => {
+          const calendar = { ...event, startedAt: NOW - DAY };
+          const planned = { from: NOW + 5 * DAY, until: NOW + 9 * DAY };
+          expect(textOf({ calendar, planned })).toBe(`Vacation until 18 Dec 13:00: ${T(7)}`);
+        });
+      });
+      describe("With a range before its end, and an event that waits for an empty house", () => {
+        it("names the range's end", () => {
+          const planned = { from: NOW - DAY, until: NOW + 60 * 60 * 1000 };
+          expect(textOf({ calendar: event, planned })).toBe(`Vacation until 14:00: ${T(7)}`);
+        });
       });
     });
 

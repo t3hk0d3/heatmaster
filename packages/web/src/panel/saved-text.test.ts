@@ -63,6 +63,29 @@ describe("saved-text", () => {
         expect(savedText(done, snapshot())).toBe(text);
       });
     });
+    describe("With a range by hand cleared", () => {
+      it("does not say that no vacation is planned, as the calendar may plan one", () => {
+        expect(savedText({ kind: "vacation_cleared" }, snapshot())).toBe(
+          "Saved · vacation dates cleared",
+        );
+      });
+    });
+    describe("With an event of the calendar ignored", () => {
+      const ignored = (running: boolean) =>
+        ({
+          kind: "event_ignored",
+          event: { title: "Vacation in Rome", from: 0 },
+          running,
+        }) as const;
+      it("says so, without its title", () => {
+        expect(savedText(ignored(true), snapshot())).toBe("Saved · calendar event ignored");
+      });
+      it("says that nothing was sent yet only when its Vacation ran", () => {
+        const text = (running: boolean) => savedText(ignored(running), snapshot({ held: true }));
+        expect(text(true)).toContain(en["panel.saved.unsent"]);
+        expect(text(false)).not.toContain(en["panel.saved.unsent"]);
+      });
+    });
     describe("With writes held or the transport down", () => {
       it("says that it is saved and not sent yet", () => {
         for (const over of [{ held: true }, { links: { z2m: false } }]) {

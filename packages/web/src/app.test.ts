@@ -52,6 +52,7 @@ function setup(
     resume: vi.fn<ApiClient["resume"]>(() => Promise.resolve(ok(undefined))),
     setVacation: vi.fn<ApiClient["setVacation"]>(() => Promise.resolve(ok(undefined))),
     clearVacation: vi.fn<ApiClient["clearVacation"]>(() => Promise.resolve(ok(undefined))),
+    ignoreEvent: vi.fn<ApiClient["ignoreEvent"]>(() => Promise.resolve(ok(undefined))),
     resetThermostats: vi.fn<ApiClient["resetThermostats"]>(() => Promise.resolve(ok(undefined))),
     heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(() => Promise.resolve(ok(undefined))),
     me: vi.fn<ApiClient["me"]>(() => Promise.resolve(ok({ role: "admin" }))),

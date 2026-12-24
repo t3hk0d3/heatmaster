@@ -127,6 +127,24 @@ describe("api", () => {
       });
     });
 
+    describe("ignoreEvent", () => {
+      describe("With the event the person sees", () => {
+        it("posts its title and start to /api/house/vacation/event/ignore", async () => {
+          const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));
+          const result = await createClient("/api/", fetchFn).ignoreEvent({
+            title: "Vacation in Rome",
+            from: 1798153200000,
+          });
+          expect([calls[0]?.url, calls[0]?.init?.method, calls[0]?.init?.body]).toEqual([
+            "/api/house/vacation/event/ignore",
+            "POST",
+            '{"title":"Vacation in Rome","from":1798153200000}',
+          ]);
+          expect(result.ok).toBe(true);
+        });
+      });
+    });
+
     describe("resetThermostats", () => {
       it("sends POST /api/thermostats/reset", async () => {
         const { fetchFn, calls } = fakeFetch(() => new Response(null, { status: 204 }));

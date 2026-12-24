@@ -10,6 +10,7 @@ import { formatSinceIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
+import type { EventKey } from "../vacation.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { roomChoices } from "./room-choices.ts";
 import { sendingBlock, transportDown } from "./sending.ts";
@@ -32,6 +33,8 @@ export type Saved =
   | Readonly<{ kind: "season"; season: SeasonChoice }>
   | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
   | Readonly<{ kind: "vacation"; from: string; until: string }>
+  /** `running`: the Vacation that the event planned had begun, so ignoring it ended that. */
+  | Readonly<{ kind: "event_ignored"; event: EventKey; running: boolean }>
   | Readonly<{ kind: "add_room"; request: AddRoomRequest }>
   | Readonly<{ kind: "add_valve"; roomId: string; valveId: string }>
   /** The form of Seasons and modes, or that of House settings. */
@@ -123,6 +126,7 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
         room: roomName(state, saved.roomId),
       });
     case "vacation_cleared":
+    case "event_ignored":
     case "stop":
     case "release":
       return t(`panel.saved.${saved.kind}`);
@@ -132,6 +136,8 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
 /** Whether the saved change has something to send that cannot go out now. */
 function unsent(saved: Saved, state: StateView | undefined): boolean {
   if (state === undefined || saved.kind === "stop") return false;
+  // An event that has not started a Vacation changed nothing on the valves.
+  if (saved.kind === "event_ignored" && !saved.running) return false;
   // The valves get another schedule only with their room; they hold no schedule's name.
   if (saved.kind === "schedule_action" && !saved.moved) return false;
   // The state still says "held" just after a release; only a broken link keeps it from sending.

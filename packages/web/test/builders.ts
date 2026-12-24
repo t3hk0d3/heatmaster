@@ -269,6 +269,7 @@ export function fakeClient(over: Partial<ClientMocks> = {}): ClientMocks {
     resume: vi.fn<ApiClient["resume"]>(done),
     setVacation: vi.fn<ApiClient["setVacation"]>(done),
     clearVacation: vi.fn<ApiClient["clearVacation"]>(done),
+    ignoreEvent: vi.fn<ApiClient["ignoreEvent"]>(done),
     resetThermostats: vi.fn<ApiClient["resetThermostats"]>(done),
     heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(done),
     override: vi.fn<ApiClient["override"]>(done),

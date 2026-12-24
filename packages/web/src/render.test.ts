@@ -1565,6 +1565,29 @@ describe("render", () => {
         ).toBe("Vacation until 27 Dec 18:00 (planned)");
       });
     });
+    describe("a Vacation's end", () => {
+      const vacation = (over: Partial<HouseView>) =>
+        lineOf(houseView({ mode: "vacation", reason: "planned", ...over }));
+      describe("With a range or an event past its end", () => {
+        it("says “until someone comes home”, never a date that is over", () => {
+          const over = { from: AT_0940 - 1000, until: AT_0940 };
+          const vacationEnd = "arrival";
+          expect(vacation({ vacationEnd, planned: over })).toBe(
+            "Vacation until someone comes home (planned)",
+          );
+          const calendar = { title: "Vacation in Rome", ...over, startedAt: over.from };
+          expect(vacation({ vacationEnd, calendar })).toBe(
+            "Vacation until someone comes home (planned)",
+          );
+        });
+      });
+      describe("With an event before its end", () => {
+        it("names the event's end", () => {
+          const calendar = { title: "Vacation in Rome", from: 0, until: UNTIL, startedAt: 1 };
+          expect(vacation({ calendar })).toBe("Vacation until 27 Dec 18:00 (planned)");
+        });
+      });
+    });
     describe("With away forced", () => {
       it('shows "Away (forced)"', () => {
         expect(lineOf(houseView({ mode: "away", forced: true, reason: "forced" }))).toBe(
@@ -1683,6 +1706,7 @@ describe("render", () => {
   });
 
   describe("renderRooms house line", () => {
+    const NOW = Date.UTC(2026, 11, 20, 12, 0);
     const UNTIL = Date.UTC(2026, 11, 27, 17, 0);
     const lineOf = (
       hold: HouseHoldView | undefined,
@@ -1696,6 +1720,7 @@ describe("render", () => {
         }),
         language,
         translator(language),
+        NOW,
       ).querySelector(".room-house")?.textContent;
     describe("With a room in away at 16 °C", () => {
       it('shows "Away: 16.0 °C"', () => {
@@ -1719,6 +1744,30 @@ describe("render", () => {
             }),
           ),
         ).toBe("Vacation until 27 Dec 18:00: 7.0 °C");
+      });
+    });
+    describe("a Vacation's end", () => {
+      const hold = houseHoldView({ mode: "vacation", celsius: 7 });
+      const vacation = (over: Partial<HouseView>) =>
+        lineOf(hold, houseView({ mode: "vacation", reason: "planned", ...over }));
+      describe("With a range or an event past its end", () => {
+        it("says “until someone comes home”, never a date that is over", () => {
+          const over = { from: 0, until: NOW - 1000 };
+          const vacationEnd = "arrival";
+          expect(vacation({ vacationEnd, planned: over })).toBe(
+            "Vacation until someone comes home: 7.0 °C",
+          );
+          const calendar = { title: "Vacation in Rome", ...over, startedAt: 1 };
+          expect(vacation({ vacationEnd, calendar })).toBe(
+            "Vacation until someone comes home: 7.0 °C",
+          );
+        });
+      });
+      describe("With an event before its end", () => {
+        it("names the event's end", () => {
+          const calendar = { title: "Vacation in Rome", from: 0, until: UNTIL, startedAt: 1 };
+          expect(vacation({ calendar })).toBe("Vacation until 27 Dec 18:00: 7.0 °C");
+        });
       });
     });
     describe("With an override heating through away", () => {

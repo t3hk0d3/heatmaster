@@ -14,6 +14,7 @@ import type {
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
+import type { EventKey } from "../vacation.ts";
 import type {
   ConfigBase,
   SavedEdit,
@@ -92,6 +93,10 @@ export interface PanelEvents {
   /** Plans a vacation; `from` and `until` are ISO instants. */
   "hm-set-vacation": Readonly<{ from: string; until: string }>;
   "hm-clear-vacation": Readonly<Record<string, never>>;
+  /** Ignores the event of the calendar that the person saw when they asked. */
+  "hm-ignore-event": Readonly<{ event: EventKey }>;
+  /** The house mode element: the last call was saved and nothing in it is left to save. */
+  "hm-house-mode-done": Readonly<Record<string, never>>;
   /** The quick change saves a target or preset for the room. */
   "hm-override-room": Readonly<{ roomId: string; request: OverrideRequest }>;
   /** The quick change turns the room off. */
@@ -235,6 +240,8 @@ declare global {
     "hm-set-season": CustomEvent<PanelEvents["hm-set-season"]>;
     "hm-set-vacation": CustomEvent<PanelEvents["hm-set-vacation"]>;
     "hm-clear-vacation": CustomEvent<PanelEvents["hm-clear-vacation"]>;
+    "hm-ignore-event": CustomEvent<PanelEvents["hm-ignore-event"]>;
+    "hm-house-mode-done": CustomEvent<PanelEvents["hm-house-mode-done"]>;
     "hm-override-room": CustomEvent<PanelEvents["hm-override-room"]>;
     "hm-turn-off-room": CustomEvent<PanelEvents["hm-turn-off-room"]>;
     "hm-resume-room": CustomEvent<PanelEvents["hm-resume-room"]>;

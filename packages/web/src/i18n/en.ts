@@ -244,7 +244,8 @@ export const en = {
   "panel.saved.schedule.assign": "rooms of schedule “{name}”",
   "panel.saved.schedule.default": "“{name}” as the default schedule",
   "panel.saved.schedule.delete": "schedule “{name}” deleted",
-  "panel.saved.vacation_cleared": "No vacation planned",
+  "panel.saved.vacation_cleared": "vacation dates cleared",
+  "panel.saved.event_ignored": "calendar event ignored",
   "panel.saved.stop": "Writing is stopped for the whole house",
   "panel.saved.release": "Writing is allowed again",
   "panel.toast.dismiss": "Dismiss",
@@ -284,10 +285,57 @@ export const en = {
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
   "panel.house.vacation_hint":
-    "The house goes to Vacation by itself in this time, unless a mode is set by hand or something keeps the house at Home.",
+    "A planned vacation puts the house in Vacation by itself, unless a mode is set by hand or something keeps the house at Home.",
   "panel.house.vacation_save": "Save vacation",
   "panel.house.vacation_clear": "Clear vacation",
   "panel.house.vacation_range": "Planned vacation",
+  "panel.house.away_ends": "Someone came home. Away lasts until {at}, then the house goes to Home.",
+  "panel.house.away_ends_vacation":
+    "Someone came home. Away lasts until {at}, then the planned vacation begins.",
+  "panel.house.near":
+    "Someone is near home, so the rooms are heated as usual until {at}. If nobody has come home by then, the heating goes down again.",
+  "panel.house.near_vacation":
+    "Someone is near home, so the rooms are heated as usual until {at}. Then the planned vacation begins.",
+  "panel.house.near_open": "Someone is near home, so the rooms are heated as usual.",
+  "panel.house.range_date":
+    "A vacation set here lasts until its end. Coming home earlier does not end it: clear it then.",
+  "panel.house.range_either":
+    "A vacation set here ends when someone comes home, at the latest at its end. After a short absence it ends half an hour later.",
+  "panel.house.range_arrival":
+    "A vacation set here lasts until someone comes home. While the house is empty, it goes on past its end. After a short absence it ends half an hour later.",
+  "panel.house.range_untracked":
+    "No trackers are set, so the house cannot see anyone come home. A vacation set here lasts until its end: clear it if you are back earlier.",
+  "panel.house.range_home":
+    "Someone is home, and the vacation still goes on. Clear it if it should end now.",
+  "panel.house.range_over":
+    "The end of the vacation has passed. It lasts until someone comes home, or until you clear it.",
+  "panel.house.event": "From the calendar",
+  "panel.house.event_starts":
+    "This vacation starts once the event has begun and nobody has been home for a while.",
+  "panel.house.event_started": "This vacation has begun.",
+  "panel.house.event_ends": "It ends when someone comes home, at the latest with the event.",
+  "panel.house.event_ends_arrival":
+    "It lasts until someone comes home, also past the end of the event.",
+  "panel.house.event_first_day":
+    "If someone comes home on the first day, it starts again once the house is empty.",
+  "panel.house.event_untracked":
+    "No trackers are set, so this vacation lasts from the start to the end of the event.",
+  "panel.house.event_over": "The event is over. This vacation lasts until someone comes home.",
+  "panel.house.event_only":
+    "Only this event is ignored; other events of the calendar still plan a vacation.",
+  "panel.house.event_next":
+    "Another event took the place of the one you ignored. You can ignore it too.",
+  "panel.house.event_replaced":
+    "These dates overlap the event from the calendar. Once saved, they replace for good every event they overlap.",
+  "panel.house.event_ignore": "Ignore this event",
+  "panel.house.event_ignore_question":
+    "Ignore this event? It will plan no vacation, and that cannot be undone here.",
+  "panel.house.event_ignore_question_started":
+    "Ignore this event? Its vacation ends now, and that cannot be undone here.",
+  "panel.house.event_changed":
+    "The event from the calendar changed in the meantime, so nothing was ignored.",
+  "panel.house.event_changed_now": "This is the event that counts now.",
+  "panel.house.event_changed_none": "No event plans a vacation now.",
   "panel.badge.heating": "Heating",
   "panel.badge.override": "Override",
   "panel.badge.window": "Window open",
@@ -886,6 +934,7 @@ export const en = {
   "house.header.home": "Home · {n} home",
   "house.header.since": "{mode} since {since}",
   "house.header.planned": "Vacation until {until}",
+  "house.header.planned_arrival": "Vacation until someone comes home",
   "house.header.why": "{line} ({why})",
   "house.reason.untracked": "no trackers set",
   "house.reason.presence": "by presence",
@@ -933,6 +982,7 @@ export const en = {
   "house.vacation.set": "Set",
   "house.vacation.clear": "Clear",
   "room.house.until": "Vacation until {until}",
+  "room.house.until_arrival": "Vacation until someone comes home",
   "room.house.held": "{prefix}: {celsius}",
   "room.house.resumed": "{prefix}: heating on by request",
   "room.house.ignored": "{prefix}: heating stays low, the change was dropped",
