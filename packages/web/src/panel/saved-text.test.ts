@@ -1,8 +1,9 @@
 import type { StateView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { scheduleView, stateView } from "../../test/builders.ts";
+import { houseView, scheduleView, stateView } from "../../test/builders.ts";
 import { savedText } from "./saved-text.ts";
+import type { Saved } from "./saved-text.ts";
 import type { PanelSnapshot } from "./store.ts";
 
 const en = DICTIONARIES.en;
@@ -57,10 +58,69 @@ describe("saved-text", () => {
       it.each([
         [{ kind: "season", season: "winter" }, "Saved · Season: Winter"],
         [{ kind: "season", season: "auto" }, "Saved · Season: Auto"],
-        [{ kind: "modes" }, "Saved · Seasons and modes"],
+        [{ kind: "modes" }, "Saved · settings of Seasons and modes"],
         [{ kind: "house_settings" }, "Saved · House settings"],
       ] as const)("names it (%o)", (done, text) => {
         expect(savedText(done, snapshot())).toBe(text);
+      });
+    });
+    describe("With the settings of Seasons and modes while a choice beside them is open", () => {
+      it("says that the choice is not saved yet", () => {
+        expect(savedText({ kind: "modes" }, snapshot(), true)).toBe(
+          `Saved · settings of Seasons and modes. ${en["panel.saved.choice_open"]}`,
+        );
+      });
+    });
+    describe("With a house mode", () => {
+      const text = (done: Saved, tracked = true) =>
+        savedText(done, snapshot({ houseMode: houseView({ tracked }) }));
+      it("names it and its end", () => {
+        expect(text({ kind: "house_mode", mode: "home", until: "change" })).toBe(
+          `Saved · House mode: Home. ${en["panel.house.lasts_home"]}`,
+        );
+        expect(text({ kind: "house_mode", mode: "home", until: "cleared" })).toBe(
+          `Saved · House mode: Home. ${en["panel.house.lasts_cleared_home"]}`,
+        );
+      });
+      it("names no end of Auto", () => {
+        expect(text({ kind: "house_mode", mode: "auto" })).toBe("Saved · House mode: Auto");
+      });
+      it("says once that nothing was sent yet", () => {
+        const held = snapshot({ held: true, houseMode: houseView() });
+        expect(savedText({ kind: "house_mode", mode: "home", until: "change" }, held)).toBe(
+          `Saved · House mode: Home. ${en["panel.house.lasts_home"]} ${en["panel.saved.unsent"]}`,
+        );
+      });
+    });
+    describe("With a range by hand", () => {
+      /** 13:00 in the house zone on 17 December 2026. */
+      const nowMs = Date.UTC(2026, 11, 17, 12);
+      const typed = {
+        kind: "vacation",
+        from: "2026-01-10T09:00:00.000Z",
+        until: "2027-01-20T17:00:00.000Z",
+      } as const;
+      const text = (planned?: Readonly<{ from: number; until: number }>, done: Saved = typed) =>
+        savedText(done, {
+          ...snapshot({ houseMode: houseView(planned === undefined ? {} : { planned }) }),
+          nowMs,
+        });
+      it("names the dates the server saved, with their years when they differ", () => {
+        expect(text({ from: nowMs + 2000, until: Date.UTC(2027, 0, 20, 17) })).toBe(
+          "Saved · Planned vacation: 17 Dec 2026 13:00 – 20 Jan 2027 18:00",
+        );
+      });
+      it("names no dates while the state does not have the saved ones", () => {
+        const earlier = { from: Date.UTC(2027, 0, 10, 9), until: Date.UTC(2027, 0, 20, 17) };
+        expect(text()).toBe("Saved · Planned vacation");
+        expect(text(earlier)).toBe("Saved · Planned vacation");
+        expect(text({ from: nowMs, until: Date.UTC(2027, 0, 9) })).toBe("Saved · Planned vacation");
+        const later = { ...typed, from: "2027-01-12T09:00:00.000Z" };
+        expect(text(earlier, later)).toBe("Saved · Planned vacation");
+      });
+      it("keeps the start of one that runs, which the server keeps", () => {
+        const from = Date.UTC(2026, 11, 15, 9);
+        expect(text({ from, until: Date.UTC(2027, 0, 20, 17) })).toContain("15 Dec 2026 10:00");
       });
     });
     describe("With a range by hand cleared", () => {

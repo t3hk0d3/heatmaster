@@ -180,6 +180,11 @@ Every text the web page shows has a key in both of its language files (`en`, `ru
 codes and data, not sentences. In Russian a Home Assistant entity is "объект", a zone "зона"
 and an area "пространство".
 
+One thing has one name in every text. A house mode or a season that a person chose is "set by hand"
+("задан вручную"), never "forced"; a room's own temperature is a "change" ("изменение"), never an
+"override". `i18n.test.ts` holds both. A date of a vacation names its year when that is not the
+current one, and a range then names it twice (`formatDateTimeIn`, `formatRangeIn`).
+
 ## Web panel
 
 The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit. The classic page

@@ -7,6 +7,7 @@ import type { Language, Translate } from "../i18n.ts";
 import "./hm-house-mode.ts";
 import "./hm-room-card.ts";
 import "./hm-room-tile.ts";
+import { roomsNote } from "./house-notes.ts";
 import { LOCK_ICON } from "./icons.ts";
 import { takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
@@ -34,7 +35,7 @@ const LEGEND: readonly RoomBadge[] = [
  * The Rooms tab: a toolbar with Set house mode (everyone) and the cards or tiles switch, the rooms
  * in the chosen view, and Add room (admins; shown locked to a family member). Set house mode opens a
  * panel with `hm-house-mode`, a new one each time, so that it opens without a draft; it closes when
- * that says that nothing is left to save.
+ * that says that nothing is left to save, or by its button, which asks when something is not saved.
  */
 export class HmRooms extends LitElement {
   static override properties = {
@@ -75,6 +76,10 @@ export class HmRooms extends LitElement {
         margin-left: auto;
         display: flex;
         gap: var(--hm-space-1);
+      }
+      .house-notes:empty,
+      .house-notes:not(:has(p)) {
+        display: none;
       }
       .house {
         padding: var(--hm-space-3);
@@ -134,8 +139,29 @@ export class HmRooms extends LitElement {
   }
 
   private readonly toggleHouse = (): void => {
-    emit(this, this.houseOpen ? "hm-close-house-panel" : "hm-open-house-panel", {});
+    if (!this.houseOpen) {
+      emit(this, "hm-open-house-panel", {});
+      return;
+    }
+    const close = (): void => {
+      emit(this, "hm-close-house-panel", {});
+    };
+    if (!this.holdsUnsaved) close();
+    else {
+      emit(this, "hm-confirm", {
+        question: translator(this.language)("panel.house.close_question"),
+        confirmed: close,
+      });
+    }
   };
+
+  /** What the closed panel would say of a planned Vacation. */
+  private notes(state: StateView, t: Translate): TemplateResult {
+    const note = this.houseOpen ? undefined : roomsNote(state, this.language, this.nowMs, t);
+    return html`<div class="house-notes" aria-live="polite">
+      ${note === undefined ? nothing : html`<p class="note">${note}</p>`}
+    </div>`;
+  }
 
   private housePanel(t: Translate): TemplateResult {
     return html`<div class="house" role="group" aria-label=${t("panel.house.set")}>
@@ -221,13 +247,14 @@ export class HmRooms extends LitElement {
           ?disabled=${this.houseBusy}
           @click=${this.toggleHouse}
         >
-          ${t("panel.house.set")}
+          ${t(this.houseOpen ? "panel.house.close" : "panel.house.set")}
         </button>
         <div class="views" role="group" aria-label=${t("panel.rooms.view")}>
           ${this.viewButton("cards", t)} ${this.viewButton("tiles", t)}
         </div>
       </div>
-      ${this.houseOpen ? this.housePanel(t) : nothing} ${this.roomList(state, t)}
+      ${this.houseOpen ? this.housePanel(t) : nothing} ${this.notes(state, t)}
+      ${this.roomList(state, t)}
       <div class="add">
         <button
           type="button"

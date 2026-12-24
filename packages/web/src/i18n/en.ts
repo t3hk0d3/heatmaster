@@ -129,12 +129,13 @@ export const en = {
   "panel.strip.title": "The house at a glance",
   "panel.strip.season": "Season",
   "panel.strip.auto": "auto",
-  "panel.strip.forced": "forced",
+  "panel.strip.forced": "set by hand",
   "panel.strip.heating_allowed": "Heating allowed",
   "panel.strip.heating_off": "Heating off",
   "panel.strip.house": "House mode",
-  "panel.strip.forced_rule.change": "Forced until presence changes",
-  "panel.strip.forced_rule.cleared": "Forced until cleared",
+  "panel.strip.forced_rule.change": "Set by hand, until someone comes or everyone has left",
+  "panel.strip.forced_rule.cleared": "Set by hand, until it is set back to Auto",
+  "panel.strip.forced_rule.vacation": "Set by hand, until the planned vacation ends",
   "panel.strip.near_home": "Someone is near home",
   "panel.strip.demand": "Heat demand",
   "panel.strip.networks_on": "On: {names}",
@@ -247,6 +248,9 @@ export const en = {
   "panel.saved.schedule.delete": "schedule “{name}” deleted",
   "panel.saved.vacation_cleared": "vacation dates cleared",
   "panel.saved.event_ignored": "calendar event ignored",
+  "panel.saved.modes": "settings of Seasons and modes",
+  "panel.saved.choice_open":
+    "The season, mode or vacation dates you chose there are not saved yet.",
   "panel.saved.stop": "Writing is stopped for the whole house",
   "panel.saved.release": "Writing is allowed again",
   "panel.toast.dismiss": "Dismiss",
@@ -277,18 +281,48 @@ export const en = {
   "panel.rooms.add_hint": "Rooms are Home Assistant areas that hold a valve.",
   "panel.admins_only": "Admins only",
   "panel.house.set": "Set house mode",
+  "panel.house.close": "Close",
   "panel.house.auto": "Auto",
   "panel.house.now": "now",
   "panel.house.save": "Save mode",
   "panel.house.leave_question":
     "Leave this page without saving? What you chose or typed here is lost.",
+  "panel.house.close_question": "Close without saving? What you chose or typed here is lost.",
   "panel.house.hint": "Choose a mode for the whole house, then save it.",
   "panel.house.hint_mode":
     "Save sets the whole house to {mode} now. A room that does not follow the house mode keeps its week.",
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
+  "panel.house.lasts": "The mode lasts",
+  "panel.house.lasts_home": "Home ends when everyone with a phone has left.",
+  "panel.house.lasts_empty": "{mode} ends when someone with a phone comes home.",
+  "panel.house.lasts_absence":
+    "{mode} ends once everyone with a phone has left and then someone comes back.",
+  "panel.house.lasts_vacation":
+    "Home ends together with the planned vacation, {until} at the latest, whoever comes or goes.",
+  "panel.house.lasts_vacation_arrival":
+    "Home ends together with the planned vacation: when someone comes home, or {until} if someone is home then.",
+  "panel.house.lasts_vacation_over":
+    "Home ends together with the planned vacation, when someone comes home.",
+  "panel.house.lasts_into_vacation":
+    "If Home still lasts when the planned vacation begins, it goes on until that vacation ends.",
+  "panel.house.lasts_then": "After that the mode depends on who is home.",
+  "panel.house.lasts_untracked":
+    "No trackers are set, so the house cannot see anyone come or go: {mode} lasts until it is set back to Auto.",
+  "panel.house.lasts_cleared_home":
+    "Home stays until it is set back to Auto, also when everyone with a phone has left.",
+  "panel.house.lasts_cleared":
+    "{mode} stays until it is set back to Auto, also when someone comes home.",
+  "panel.house.lasts_unseen":
+    "No tracker reports now. While that lasts, {mode} does not end by itself.",
+  "panel.house.lasts_kept": "The house counts as occupied while this is on: {names}.",
+  "panel.house.lasts_stays":
+    "If somebody stays without a phone, make the other choice, or the rooms cool down then.",
+  "panel.house.lasts_stays_or":
+    "If somebody stays without a phone, make the other choice or switch this on: {names}. Otherwise the rooms cool down then.",
   "panel.house.vacation_hint":
-    "A planned vacation puts the house in Vacation by itself, unless a mode is set by hand or something keeps the house at Home.",
+    "A vacation planned here begins at its start, even with people at home. Only a mode set by hand, or something that keeps the house at Home, comes before it.",
+  "panel.house.vacation_hint_calendar": "A trip from the calendar waits until the house is empty.",
   "panel.house.vacation_save": "Save vacation",
   "panel.house.vacation_clear": "Clear vacation",
   "panel.house.vacation_range": "Planned vacation",
@@ -313,7 +347,30 @@ export const en = {
   "panel.house.range_unseen":
     "No tracker reports now, so the house cannot see anyone come home. While that lasts, a vacation set here goes on until its end: clear it if you are back earlier.",
   "panel.house.range_home":
-    "Someone is home, and the vacation still goes on. Clear it if it should end now.",
+    "Home now: {names}. The vacation still goes on. Clear it if it should end now.",
+  "panel.house.others_unseen":
+    "While that is so, the house does not notice anyone else coming back.",
+  "panel.house.arrival_hidden":
+    "If a phone stays at home during the vacation, the house does not notice anyone else coming back. Home now: {names}.",
+  "panel.house.then_away":
+    "If nobody is home at its end, the house goes to Away, {delay} later at the earliest.",
+  "panel.house.then_away_now": "If nobody is home at its end, the house goes to Away.",
+  "panel.house.then_away_later":
+    "If nobody is home at its end, the house goes to Away a while later.",
+  "panel.house.now_starts": "This vacation starts now, even with people at home.",
+  "panel.house.now_forced":
+    "This vacation starts now, but while a mode is set by hand, the house stays in that mode.",
+  "panel.house.now_kept":
+    "This vacation starts now, but the house stays at Home while this is on: {names}.",
+  "panel.house.now_date": "It lasts until {until}.",
+  "panel.house.now_either": "It lasts until {until}, or until someone comes home before that.",
+  "panel.house.now_arrival":
+    "It lasts until someone comes home, and in an empty house also past {until}.",
+  "panel.house.now_question": "Save it?",
+  "panel.house.coming": "A vacation is planned from {at}.",
+  "panel.house.coming_home": "It begins even with people at home.",
+  "panel.house.rooms_home":
+    "Home now: {names}. The planned vacation still goes on. To end it, clear it under “Set house mode”.",
   "panel.house.range_over":
     "The end of the vacation has passed. It lasts until someone comes home, or until you clear it.",
   "panel.house.range_over_unseen":
@@ -362,7 +419,7 @@ export const en = {
   "panel.house.event_changed_now": "This is the event that counts now.",
   "panel.house.event_changed_none": "No event plans a vacation now.",
   "panel.badge.heating": "Heating",
-  "panel.badge.override": "Override",
+  "panel.badge.override": "Changed",
   "panel.badge.window": "Window open",
   "panel.badge.problem": "Problem",
   "panel.badge.at_target": "At target",
@@ -385,6 +442,7 @@ export const en = {
   "panel.line.until_next_change": "until the next change",
   "panel.line.until_cancel": "until you cancel",
   "panel.line.next_change": "{target} from {at}",
+  "panel.line.next_vacation": "Vacation: {change}",
   "panel.line.origin.valve": "set on the valve knob",
   "panel.line.origin.climate": "set in Home Assistant",
   "panel.line.origin.api": "set in the panel",
@@ -479,7 +537,7 @@ export const en = {
   "panel.choice.schedule": "Schedule",
   "panel.choice.schedule.open": "Open “{name}”",
   "panel.choice.override_end": "A change ends",
-  "panel.choice.override_end.next_change": "At the next change",
+  "panel.choice.override_end.next_change": "At the next change of the schedule",
   "panel.choice.override_end.timer": "After a set time",
   "panel.choice.override_end.manual": "When cancelled",
   "panel.choice.child_lock": "Child lock",
@@ -507,8 +565,8 @@ export const en = {
   "panel.choice.window_limit.none": "No limit",
   "panel.choice.window_manual_change": "Change while open",
   "panel.setup.title": "Room setup",
-  "panel.setup.limits": "Override limits",
-  "panel.setup.longest": "Longest override",
+  "panel.setup.limits": "Limits of a change",
+  "panel.setup.longest": "Longest change",
   "panel.setup.hours": "{n} h",
   "panel.setup.no_limit": "No limit",
   "panel.setup.house_modes": "Follows house mode",
@@ -685,6 +743,8 @@ export const en = {
   "panel.seasons.group.zones": "Zones and silent trackers",
   "panel.seasons.advanced_holds":
     "Here is what rooms do out of season, when no heating is allowed.",
+  "panel.seasons.forced_default":
+    "The choice above starts with this each time a mode is picked. A mode that is set already keeps its own.",
   "panel.seasons.unread": "The settings of this page cannot be read now, so they are not shown.",
   "panel.force.now_dates": "It is {season} now, by its dates. Next comes {next} on {date}.",
   "panel.force.now_always": "It is {season} now, by its dates. No other season has a date.",
@@ -716,6 +776,10 @@ export const en = {
   "panel.outdoor.warm": "The rule has kept heating off since {since}, as it is warm outside.",
   "panel.outdoor.allowed": "The rule has allowed heating since {since}.",
   "panel.outdoor.off": "The rule has kept heating off since {since}.",
+  "panel.outdoor.cold_now": "It is cold enough outside, so the rule allows heating now.",
+  "panel.outdoor.warm_now": "It is warm outside, so the rule keeps heating off now.",
+  "panel.outdoor.allowed_now": "The rule allows heating now.",
+  "panel.outdoor.off_now": "The rule keeps heating off now.",
   "panel.outdoor.follows": "Heating is allowed.",
   "panel.outdoor.no_source": "No outdoor source is chosen, so heating follows the season alone.",
   "panel.outdoor.untracked":
@@ -769,7 +833,8 @@ export const en = {
   "panel.presence.entry_date":
     "This interrupts Away and a vacation that began by itself, but not a vacation planned by hand.",
   "panel.presence.entry_any": "This interrupts Away and any vacation.",
-  "panel.presence.entry_forced": "It does not interrupt a mode set by hand.",
+  "panel.presence.entry_forced":
+    "A mode set by hand is interrupted only if it was set in an empty house to last until someone comes.",
   "panel.presence.silent_ignore": "It is left out at once, and the other trackers decide.",
   "panel.presence.silent_kept": "What it last reported counts for 10 more minutes.",
   "panel.presence.silent_all":
@@ -821,7 +886,7 @@ export const en = {
   "panel.setting.vacation.end": "A planned vacation ends",
   "panel.setting.vacation.calendar": "Vacation calendar",
   "panel.setting.vacation.calendar_match": "Events whose title has",
-  "panel.setting.forced_until": "A mode set by hand lasts",
+  "panel.setting.forced_until": "By default, a mode set by hand lasts",
   "panel.setting.override_duration": "Set time of a change",
   "panel.setting.window.target": "Temperature while a window is open",
   "panel.setting.window.open_after": "A window counts as open after",
@@ -860,7 +925,7 @@ export const en = {
   "panel.settings.refused_in_others_below":
     "Not saved. The page shows why beside: {settings} and others. There is another reason at the bottom of the page.",
   "panel.settings.group.presets": "Presets",
-  "panel.settings.group.changes": "Changes and overrides",
+  "panel.settings.group.changes": "Changes by hand",
   "panel.settings.group.windows": "Windows (house defaults)",
   "panel.settings.group.notifications": "Notifications",
   "panel.settings.group.house": "House",
@@ -925,7 +990,7 @@ export const en = {
   "panel.option.vacation.end.either": "By date, or when someone arrives",
   "panel.option.vacation.after_away.none": "Never by itself",
   "panel.option.vacation.calendar.none": "No calendar",
-  "panel.option.forced_until.change": "Until presence changes",
+  "panel.option.forced_until.change": "Until someone comes or everyone has left",
   "panel.option.forced_until.cleared": "Until it is set back to Auto",
   "panel.option.window.after_limit.heat": "Heat again",
   "panel.option.window.after_limit.stay": "Stay down until it is closed",
@@ -1059,8 +1124,8 @@ export const en = {
   "season.winter": "Winter",
   "season.autumn_spring": "Autumn/Spring",
   "season.summer": "Summer",
-  "header.season.forced": "{season} (forced until {until})",
-  "header.season.forced_open": "{season} (forced)",
+  "header.season.forced": "{season} (set by hand until {until})",
+  "header.season.forced_open": "{season} (set by hand)",
   "header.season.allowed": "heating allowed",
   "header.season.off": "heating off",
   "header.season.warm": "warm outside: heating off since {since}",
@@ -1086,7 +1151,7 @@ export const en = {
   "house.reason.keep_home": "kept home",
   "house.reason.link_lost": "Home Assistant link lost",
   "house.reason.no_report": "no tracker reports",
-  "house.reason.forced": "forced",
+  "house.reason.forced": "set by hand",
   "house.reason.planned": "planned",
   "house.reason.after_away": "after a long absence",
   "house.reason.near_home": "near home",
@@ -1502,7 +1567,7 @@ export const en = {
   "error.limits_outside_valves":
     "The limits of room {roomId} reach past its valves' range, {min}–{max} °C.",
   "error.override_until_invalid":
-    "The end {until} must be after now and within the room's longest override.",
+    "The end {until} must be after now and within the room's longest change.",
   "error.admin_only": "Only a Home Assistant administrator can do this.",
   "error.valve_not_unassigned": "Valve {valveId} is already in a room.",
   "error.area_unknown": "Home Assistant has no area {areaId}.",

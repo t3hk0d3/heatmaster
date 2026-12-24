@@ -202,7 +202,7 @@ describe("hm-seasons", () => {
   });
 
   describe("headings", () => {
-    it("have the planned vacation below House mode, and what the mode lasts under its buttons", async () => {
+    it("have the planned vacation below House mode, and the default of how long a mode lasts after its Save", async () => {
       const panel = await mountSeasonsPanel({
         state: house({ calendar: { title: "Trip", from: NOW + DAY, until: NOW + 2 * DAY } }),
       });
@@ -210,12 +210,26 @@ describe("hm-seasons", () => {
       expect(findAll(mode, "h3")).toEqual([]);
       expect(findAll(mode, "h4").map(deepText)).toEqual([en["panel.house.vacation_range"]]);
       expect(findAll(mode, "h5").map(deepText)).toEqual([en["panel.house.event"]]);
-      expect(find(mode, ".modes").nextElementSibling?.matches("slot")).toBe(true);
+      const after = find(mode, ".mode-save").compareDocumentPosition(find(mode, "slot"));
+      expect(after).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
       expect(
         findAll(find(panel.page(), "hm-house-mode > .part"), "hm-setting-rows", "[data-field]").map(
           (one) => one.dataset.field,
         ),
       ).toEqual([FORCED_UNTIL]);
+    });
+  });
+
+  describe("how long a mode set by hand lasts", () => {
+    it("starts on the saved setting while that is changed and not saved", async () => {
+      const panel = await mountSeasonsPanel();
+      await panel.choose(FORCED_UNTIL, "change");
+      const mode = find(panel.page(), "hm-house-mode");
+      await panel.press(find(mode, 'button[data-mode="home"]'));
+      const pressed = findAll(mode, '.duration button[aria-pressed="true"]');
+      expect(pressed.map((one) => one.dataset.until)).toEqual(["cleared"]);
+      await panel.press(find(mode, ".mode-save"));
+      expect(panel.client.houseMode.mock.calls).toEqual([[{ mode: "home", until: "cleared" }]]);
     });
   });
 
@@ -501,16 +515,16 @@ describe("hm-seasons", () => {
     describe("With near-home zones and `date`", () => {
       it("says that an entry warms the rooms for a while in Away, but not in a Vacation by hand", async () => {
         const panel = await mountSeasonsPanel({
-          config: { [VACATION_END]: "date", [FORCED_UNTIL]: "change" },
+          config: { [VACATION_END]: "date" },
         });
         const start =
           "When nobody is home and someone comes into one of these zones from farther away, the rooms are heated as usual for a while.";
         expect(deepText(find(panel.row(NEAR_ZONES), ".about"))).toBe(
-          `${start} This interrupts Away and a vacation that began by itself, but not a vacation planned by hand.`,
+          `${start} This interrupts Away and a vacation that began by itself, but not a vacation planned by hand. ${en["panel.presence.entry_forced"]}`,
         );
         await panel.choose(VACATION_END, "either");
         expect(deepText(find(panel.row(NEAR_ZONES), ".about"))).toBe(
-          `${start} This interrupts Away and any vacation.`,
+          `${start} This interrupts Away and any vacation. ${en["panel.presence.entry_forced"]}`,
         );
       });
     });
@@ -655,7 +669,8 @@ describe("hm-seasons", () => {
         const mode = find(panel.page(), "hm-house-mode");
         await panel.press(find(mode, 'button[data-mode="away"]'));
         await panel.press(find(mode, ".mode-save"));
-        expect(panel.client.houseMode.mock.calls).toEqual([["away"]]);
+        // How long it lasts starts on the setting, which a family member sees as text.
+        expect(panel.client.houseMode.mock.calls).toEqual([[{ mode: "away", until: "cleared" }]]);
         await panel.arrive({ houseMode: houseView({ planned: { from: NOW, until: NOW + DAY } }) });
         await panel.press(find(mode, ".vacation-clear"));
         expect(panel.client.clearVacation).toHaveBeenCalledOnce();

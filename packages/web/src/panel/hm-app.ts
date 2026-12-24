@@ -28,7 +28,7 @@ import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { parseRoute, routeHash } from "./router.ts";
 import type { Route } from "./router.ts";
-import { savedText } from "./saved-text.ts";
+import { savedRange, savedText } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import {
   HOUSE_PANEL_KEYS,
@@ -325,8 +325,8 @@ export class HmApp extends LitElement {
       if (!this.houseBusy) this.setHousePanel(false);
     });
     this.addEventListener("hm-set-house-mode", (event) => {
-      const { mode } = event.detail;
-      this.houseCall({ kind: "house_mode", mode }, (store) => store.houseMode(mode));
+      const request = event.detail;
+      this.houseCall({ kind: "house_mode", ...request }, (store) => store.houseMode(request));
     });
     this.addEventListener("hm-set-season", (event) => {
       const { season } = event.detail;
@@ -590,12 +590,21 @@ export class HmApp extends LitElement {
     this.snapshot = snapshot;
     for (const { id, name } of snapshot.state?.schedules ?? []) this.names.set(id, name);
     const gone = this.routeGone(snapshot.state);
+    this.nameSavedRange(snapshot);
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
       this.drafted = false;
       this.dropped = { unanswered: this.unanswered };
     } else if (wasGone && !gone) this.dropped = undefined;
     this.closeOrphans();
+  }
+
+  /** The notice of saved vacation dates names them once the state shows what the server made of them. */
+  private nameSavedRange(snapshot: PanelSnapshot): void {
+    const { saved } = this;
+    if (saved?.about.kind !== "vacation" || savedRange(saved.about, snapshot) === undefined) return;
+    const text = savedText(saved.about, snapshot);
+    if (text !== saved.text) this.saved = { ...saved, text };
   }
 
   /** Closes what lies over a page that is left; a call in flight keeps it, to show a refusal. */
@@ -671,7 +680,11 @@ export class HmApp extends LitElement {
     const snapshot = this.panel?.store.snapshot;
     if (snapshot === undefined || !this.isConnected) return;
     clearTimeout(this.savedTimer);
-    this.saved = { text: savedText(saved, snapshot), about: saved, since: this.clock() };
+    this.saved = {
+      text: savedText(saved, snapshot, this.holdsChoice),
+      about: saved,
+      since: this.clock(),
+    };
     this.savedTimer = setTimeout(() => {
       this.saved = undefined;
     }, SAVED_MS);
@@ -1006,6 +1019,7 @@ export class HmApp extends LitElement {
             : html`<hm-status-strip
                 .state=${state}
                 .language=${snapshot.language}
+                .nowMs=${snapshot.nowMs}
               ></hm-status-strip>`
         }
         <nav aria-label=${t("panel.tabs")}>

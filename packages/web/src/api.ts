@@ -6,7 +6,7 @@ import type {
   ChildLockPolicy,
   ConfigView,
   EntitiesView,
-  HouseChoice,
+  HouseModeRequest,
   MeView,
   NotifyServicesView,
   OffRequest,
@@ -76,7 +76,7 @@ export type ApiClient = Readonly<{
   /** Forces a season, or `auto`. */
   season(season: SeasonChoice): Promise<Result<void>>;
   /** Forces a house mode, or `auto`. */
-  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  houseMode(request: HouseModeRequest): Promise<Result<void>>;
   houseChildLock(policy: ChildLockPolicy): Promise<Result<void>>;
   /** Holds every write, as the `stop_writing` button does. */
   stopWriting(): Promise<Result<void>>;
@@ -188,7 +188,7 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     heat: (roomId) => call<undefined>("POST", roomPath(roomId, "heat"), {}),
     roomChoice: (roomId, choice) => call<undefined>("POST", roomPath(roomId, "choice"), choice),
     season: (season) => call<undefined>("POST", "season", { season }),
-    houseMode: (mode) => call<undefined>("POST", "house/mode", { mode }),
+    houseMode: (request) => call<undefined>("POST", "house/mode", request),
     houseChildLock: (policy) => call<undefined>("POST", "house/child-lock", { policy }),
     stopWriting: () => call<undefined>("POST", "stop-writing", {}),
     entities: (filter) => call<EntitiesView>("GET", entitiesPath(filter)),

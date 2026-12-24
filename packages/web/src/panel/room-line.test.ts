@@ -7,6 +7,7 @@ import {
   houseView,
   problemView,
   roomView,
+  scheduleView,
   stateView,
   valveView,
   windowSettingsView,
@@ -115,6 +116,44 @@ describe("room-line", () => {
         expect(roomLine(room, state, "en", NOW).next).toBe(
           en["panel.line.next_change"].replace("{target}", T(17)).replace("{at}", "23:00"),
         );
+      });
+    });
+
+    describe("With a planned vacation that brings the next change", () => {
+      const from = Date.UTC(2026, 11, 17, 22);
+      const planned = { from, until: Date.UTC(2026, 11, 27, 22) };
+      const room = { currentTemperature: 20, target: 20, nextChangeAt: from, nextTarget: 8 };
+      const next = (over: Partial<RoomView> = {}, house: Partial<HouseView> = { planned }) =>
+        roomLine(
+          roomView({ ...room, ...over }),
+          stateView({
+            houseMode: houseView(house),
+            schedules: [
+              scheduleView(),
+              scheduleView({
+                id: "loft",
+                document: {
+                  ...scheduleView().document,
+                  id: "loft",
+                  house_modes: { vacation: "ignore" },
+                },
+              }),
+            ],
+          }),
+          "en",
+          NOW,
+        ).next;
+      const change = en["panel.line.next_change"]
+        .replace("{target}", T(8))
+        .replace("{at}", "23:00");
+      it("names the vacation", () => {
+        expect(next()).toBe(en["panel.line.next_vacation"].replace("{change}", change));
+      });
+      it("does not for a change at another time, and for a room or schedule that ignores it", () => {
+        expect(next({}, { planned: { ...planned, from: from + 60_000 } })).toBe(change);
+        expect(next({}, {})).toBe(change);
+        expect(next({ houseModes: "ignore" })).toBe(change);
+        expect(next({ scheduleId: "loft" })).toBe(change);
       });
     });
 

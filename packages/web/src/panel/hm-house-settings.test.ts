@@ -43,7 +43,7 @@ describe("hm-house-settings", () => {
         expect(findAll(page(), "h2").map(deepText)).toEqual(["House settings"]);
         expect(findAll(page(), "h3").map(deepText)).toEqual([
           "Presets",
-          "Changes and overrides",
+          "Changes by hand",
           "Windows (house defaults)",
           "Notifications",
           "House",

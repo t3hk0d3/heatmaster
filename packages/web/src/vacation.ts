@@ -79,12 +79,11 @@ export function arrivalOnlyStops(event: EventKey, nowMs: number, timeZone: strin
 }
 
 /**
- * When the planned Vacation that the house is in ends: an instant to come, or `arrival` when it is
- * past its end and lasts until someone comes home. Undefined when the house is in none, or when the
- * state names no end that is not over.
+ * The end of the planned Vacation that has begun, by hand or from the calendar, whatever mode the
+ * house is in: an instant to come, the later one of two, or `arrival` when it is past its end and
+ * lasts until someone comes home. Undefined when none has begun.
  */
-export function plannedEnd(house: HouseView, nowMs: number): number | "arrival" | undefined {
-  if (house.mode !== "vacation" || house.reason !== "planned") return undefined;
+export function begunEnd(house: HouseView, nowMs: number): number | "arrival" | undefined {
   const event = calendarEvent(house, nowMs);
   const range = rangeByHand(house, nowMs);
   const running = [
@@ -93,6 +92,13 @@ export function plannedEnd(house: HouseView, nowMs: number): number | "arrival" 
   ].filter((one) => one !== undefined);
   if (running.some((one) => one.over)) return "arrival";
   return running.length === 0 ? undefined : Math.max(...running.map((one) => one.until));
+}
+
+/** `begunEnd` of the planned Vacation that the house is in; undefined when it is in none. */
+export function plannedEnd(house: HouseView, nowMs: number): number | "arrival" | undefined {
+  return house.mode === "vacation" && house.reason === "planned"
+    ? begunEnd(house, nowMs)
+    : undefined;
 }
 
 /** The most characters of an event's title in a sentence. */

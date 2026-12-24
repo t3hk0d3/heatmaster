@@ -3,6 +3,7 @@ import { LitElement, css, html } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
+import { begunEnd } from "../vacation.ts";
 import { routeHash } from "./router.ts";
 import { base } from "./theme.ts";
 
@@ -27,21 +28,26 @@ function seasonBlock(season: SeasonView | undefined, t: Translate): Block {
 }
 
 /** Why the house is in its mode. A pause comes before the forced mode that it interrupts. */
-function houseDetail(house: HouseView, t: Translate): string {
+function houseDetail(house: HouseView, nowMs: number, t: Translate): string {
   if (house.reason === "near_home") return t("panel.strip.near_home");
-  return house.forced && house.forcedRule !== undefined
-    ? t(`panel.strip.forced_rule.${house.forcedRule}`)
-    : t(`house.reason.${house.reason}`);
+  if (!house.forced || house.forcedRule === undefined) return t(`house.reason.${house.reason}`);
+  const byPresence = house.forcedRule === "change";
+  // As `lastsUntil` says it in full.
+  if (byPresence && house.mode === "home" && begunEnd(house, nowMs) !== undefined) {
+    return t("panel.strip.forced_rule.vacation");
+  }
+  // Without trackers nobody is seen to come or go.
+  return t(`panel.strip.forced_rule.${byPresence && house.tracked ? "change" : "cleared"}`);
 }
 
-function houseBlock(house: HouseView | undefined, t: Translate): Block {
+function houseBlock(house: HouseView | undefined, nowMs: number, t: Translate): Block {
   const title = t("panel.strip.house");
   if (house === undefined) return { name: "house", title, value: t("unknown"), detail: "" };
   return {
     name: "house",
     title,
     value: t(`house.mode.${house.mode}`),
-    detail: houseDetail(house, t),
+    detail: houseDetail(house, nowMs, t),
   };
 }
 
@@ -93,6 +99,7 @@ export class HmStatusStrip extends LitElement {
   static override properties = {
     state: { attribute: false },
     language: { attribute: false },
+    nowMs: { attribute: false },
   };
 
   static override styles = [
@@ -124,11 +131,13 @@ export class HmStatusStrip extends LitElement {
 
   declare state: StateView | undefined;
   declare language: Language;
+  declare nowMs: number;
 
   constructor() {
     super();
     this.state = undefined;
     this.language = "en";
+    this.nowMs = 0;
   }
 
   override render(): TemplateResult {
@@ -137,7 +146,7 @@ export class HmStatusStrip extends LitElement {
     const href = routeHash({ tab: "seasons" });
     const blocks: readonly Block[] = [
       { ...seasonBlock(state?.season, t), href },
-      { ...houseBlock(state?.houseMode, t), href },
+      { ...houseBlock(state?.houseMode, this.nowMs, t), href },
       demandBlock(state?.heatNetworks, t),
       outputBlock(state?.heatNetworks, t),
     ];

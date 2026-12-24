@@ -3,7 +3,7 @@ import type {
   ApplyRequest,
   ChildLockPolicy,
   ConfigView,
-  HouseChoice,
+  HouseModeRequest,
   OffRequest,
   OverrideRequest,
   PlanView,
@@ -87,7 +87,7 @@ export interface PanelEvents {
   /** Set house mode was tapped: open its panel on the Rooms tab. */
   "hm-open-house-panel": Readonly<Record<string, never>>;
   "hm-close-house-panel": Readonly<Record<string, never>>;
-  "hm-set-house-mode": Readonly<{ mode: HouseChoice }>;
+  "hm-set-house-mode": HouseModeRequest;
   /** Forces a season, or `auto`. */
   "hm-set-season": Readonly<{ season: SeasonChoice }>;
   /** Plans a vacation; `from` and `until` are ISO instants. */

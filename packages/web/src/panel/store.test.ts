@@ -151,7 +151,7 @@ describe("store", () => {
         const { store } = setup(
           fakeClient({ houseMode: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
         );
-        await store.houseMode("away");
+        await store.houseMode({ mode: "away" });
         expect(store.snapshot.errors.get("house_mode")).toEqual(apiError("store_locked"));
       });
     });

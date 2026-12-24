@@ -180,7 +180,7 @@ function houseLine(
   const end = plannedEnd(house, nowMs);
   if (end === "arrival") return t("house.header.planned_arrival");
   if (end !== undefined) {
-    return t("house.header.planned", { until: formatDateTimeIn(end, timeZone, language) });
+    return t("house.header.planned", { until: formatDateTimeIn(end, nowMs, timeZone, language) });
   }
   if (house.mode === "home" && house.home.length > 0) {
     return t("house.header.home", { n: house.home.length });
@@ -502,7 +502,9 @@ function renderRoomHouse(
   let prefix = t(`house.mode.${hold.mode}`);
   if (end === "arrival") prefix = t("room.house.until_arrival");
   else if (end !== undefined) {
-    prefix = t("room.house.until", { until: formatDateTimeIn(end, state.timeZone, language) });
+    prefix = t("room.house.until", {
+      until: formatDateTimeIn(end, nowMs, state.timeZone, language),
+    });
   }
   return textElement(
     "p",

@@ -261,7 +261,20 @@ describe("api", () => {
           '{"kind":"child_lock","policy":"default"}',
         ],
         ["season", (c) => c.season("summer"), "POST", "/api/season", '{"season":"summer"}'],
-        ["houseMode", (c) => c.houseMode("away"), "POST", "/api/house/mode", '{"mode":"away"}'],
+        [
+          "houseMode",
+          (c) => c.houseMode({ mode: "auto" }),
+          "POST",
+          "/api/house/mode",
+          '{"mode":"auto"}',
+        ],
+        [
+          "houseMode, with how long",
+          (c) => c.houseMode({ mode: "away", until: "cleared" }),
+          "POST",
+          "/api/house/mode",
+          '{"mode":"away","until":"cleared"}',
+        ],
         [
           "houseChildLock",
           (c) => c.houseChildLock("when_away"),

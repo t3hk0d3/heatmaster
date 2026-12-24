@@ -74,6 +74,15 @@ describe("modes-notes", () => {
     });
   });
 
+  describe("where a tracker counts", () => {
+    it("calls nobody “he” in Russian", () => {
+      const { ru } = DICTIONARIES;
+      for (const counts of ["home", "away"] as const) {
+        expect(ru[`panel.presence.counts.${counts}`]).not.toMatch(/(^|\s)(он|его)(\s|$)/);
+      }
+    });
+  });
+
   describe("trackers", () => {
     describe("With one that counts", () => {
       it("adds nothing", () => {
@@ -111,11 +120,11 @@ describe("modes-notes", () => {
         expect(notes(stateOf(), { [NEAR_ZONES]: [] })).not.toHaveProperty([NEAR_ZONES]);
       });
     });
-    describe("With a mode by hand that lasts until it is cleared", () => {
-      it("says that an entry does not interrupt it", () => {
+    describe("With a mode set by hand", () => {
+      it("says which one an entry interrupts, whatever the default is", () => {
         const forced = en["panel.presence.entry_forced"];
         expect(notes(stateOf(), { [FORCED_UNTIL]: "cleared" })[NEAR_ZONES]).toContain(forced);
-        expect(notes(stateOf(), { [FORCED_UNTIL]: "change" })[NEAR_ZONES]).not.toContain(forced);
+        expect(notes(stateOf(), { [FORCED_UNTIL]: "change" })[NEAR_ZONES]).toContain(forced);
       });
     });
   });
@@ -129,6 +138,12 @@ describe("modes-notes", () => {
       expect(notes(stateOf(), { [UNREPORTING]: value })[UNREPORTING]).toBe(
         `${en[key]} ${en["panel.presence.silent_all"]}`,
       );
+    });
+  });
+
+  describe("how long a mode set by hand lasts", () => {
+    it("says that this is only the default, not for a mode that is set", () => {
+      expect(notes(stateOf())[FORCED_UNTIL]).toBe(en["panel.seasons.forced_default"]);
     });
   });
 

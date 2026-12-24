@@ -1,5 +1,7 @@
+import type { HouseView } from "@heatmaster/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
+import type { Language } from "../i18n.ts";
 import { heatNetworkView, houseView, seasonView, stateView } from "../../test/builders.ts";
 import { deepText, find, settled } from "../../test/dom.ts";
 import "./hm-status-strip.ts";
@@ -45,9 +47,56 @@ describe("hm-status-strip", () => {
         }
       });
     });
+    describe("With a mode set by hand", () => {
+      const NOW = Date.UTC(2026, 11, 17, 12);
+      const planned = { from: NOW - 60_000, until: NOW + 60_000 };
+      const detail = async (house: Partial<HouseView>, language: Language = "en") => {
+        const strip = document.createElement("hm-status-strip");
+        const force = {
+          mode: "home",
+          reason: "forced",
+          forced: true,
+          forcedRule: "change",
+        } as const;
+        strip.state = stateView({
+          houseMode: houseView({ ...force, ...house }),
+          season: seasonView({ forced: true }),
+        });
+        strip.nowMs = NOW;
+        strip.language = language;
+        document.body.append(strip);
+        await settled(strip);
+        return { house: deepText(find(strip, ".house")), season: deepText(find(strip, ".season")) };
+      };
+      it("says that it was set by hand, and how long it lasts", async () => {
+        expect((await detail({})).house).toContain(
+          "Set by hand, until someone comes or everyone has left",
+        );
+        expect((await detail({ forcedRule: "cleared" })).house).toContain(
+          "Set by hand, until it is set back to Auto",
+        );
+      });
+      it("says of a Home over a planned vacation that it lasts until that ends", async () => {
+        expect((await detail({ planned })).house).toContain(en["panel.strip.forced_rule.vacation"]);
+        expect((await detail({ planned, forcedRule: "cleared" })).house).toContain(
+          en["panel.strip.forced_rule.cleared"],
+        );
+        expect((await detail({ planned, mode: "away" })).house).toContain(
+          en["panel.strip.forced_rule.change"],
+        );
+      });
+      it("claims no change of presence without trackers", async () => {
+        const { house } = await detail({ tracked: false, forcedRule: "change" });
+        expect(house).toContain(en["panel.strip.forced_rule.cleared"]);
+      });
+      it("says the same of a season", async () => {
+        expect((await detail({})).season).toContain("Winter · set by hand");
+        expect((await detail({}, "ru")).season).toContain("Зима · задан вручную");
+      });
+    });
     describe("With season winter, house Away forced until 18:00 and one network on", () => {
       it("shows the four blocks with those values", async () => {
-        // A forced house mode has an end rule, not an end time: "until presence changes" here.
+        // A forced house mode has an end rule, not an end time: by presence here.
         const strip = document.createElement("hm-status-strip");
         strip.state = stateView({
           season: seasonView({ season: "winter", heatingAllowed: true }),

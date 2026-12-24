@@ -16,7 +16,10 @@ function seasonNow(view: SeasonView, since: string, t: Translate): string {
   return t("panel.outdoor.season_dates", { season, since });
 }
 
-/** Whether heating is allowed, since when the season or the rule says so, and by what. */
+/**
+ * Whether heating is allowed, since when the season or the rule says so, and by what. In a season set
+ * by hand the rule goes undated: the date can be that of the setting, and the rule's verdict older.
+ */
 function verdict(season: SeasonView, since: string, t: Translate): string {
   switch (season.reason) {
     case "winter":
@@ -24,12 +27,16 @@ function verdict(season: SeasonView, since: string, t: Translate): string {
       return `${seasonNow(season, since, t)} ${t(`panel.outdoor.${season.reason}`)}`;
     case "cold":
     case "warm":
-      return t(`panel.outdoor.${season.reason}`, { since });
+      return season.forced
+        ? t(`panel.outdoor.${season.reason}_now`)
+        : t(`panel.outdoor.${season.reason}`, { since });
     case "no_source":
       // Without a source, or with no gate kept, the rule closes nothing.
       return t("panel.outdoor.follows");
-    case "no_data":
-      return t(season.heatingAllowed ? "panel.outdoor.allowed" : "panel.outdoor.off", { since });
+    case "no_data": {
+      const rule = season.heatingAllowed ? "allowed" : "off";
+      return season.forced ? t(`panel.outdoor.${rule}_now`) : t(`panel.outdoor.${rule}`, { since });
+    }
   }
 }
 

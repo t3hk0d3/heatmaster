@@ -252,6 +252,23 @@ describe("hm-app", () => {
       });
     });
 
+    describe("Vacation, whose dates the server decides", () => {
+      it("names them once the state shows them", async () => {
+        const { app, push } = await setup({ state: house });
+        await act(app, "hm-set-vacation", {
+          from: "2026-12-20T09:00:00.000Z",
+          until: "2026-12-27T15:00:00.000Z",
+        });
+        expect(shown(app)).not.toContain("Dec");
+        const planned = { from: Date.UTC(2026, 11, 20, 9), until: Date.UTC(2026, 11, 27, 15) };
+        await push({ ...house, houseMode: houseView({ planned }) });
+        expect(shown(app)).toContain("20 Dec 10:00 – 27 Dec 16:00");
+        // A later state changes a notice that is right no more.
+        await push(house);
+        expect(shown(app)).toContain("20 Dec 10:00 – 27 Dec 16:00");
+      });
+    });
+
     describe("the “Saved” message (m4)", () => {
       /** The message of another thing than the open form, and a clock to move on. */
       const shownSaved = async (over: ScheduleHouse = {}) => {
@@ -1343,6 +1360,24 @@ describe("hm-app", () => {
       });
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toContain(en[title]);
+    });
+    it("says that a mode picked beside the settings is not saved with them", async () => {
+      const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
+      const save = () => {
+        emit(app, "hm-save-config", {
+          key: "modes_form",
+          base: { revision: 3, config: {} },
+          edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+          done: vi.fn(),
+        });
+        return settled(app);
+      };
+      await save();
+      expect(deepText(find(app, ".saved-region"))).not.toContain(en["panel.saved.choice_open"]);
+      find(app, "hm-seasons", "hm-house-mode", 'button[data-mode="home"]').click();
+      await settled(app);
+      await save();
+      expect(deepText(find(app, ".saved-region"))).toContain(en["panel.saved.choice_open"]);
     });
     it("takes the notice away with the next edit of that page", async () => {
       const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });

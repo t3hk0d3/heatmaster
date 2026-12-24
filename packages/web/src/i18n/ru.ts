@@ -28,8 +28,9 @@ export const ru: Dictionary = {
   "panel.strip.heating_allowed": "Отопление разрешено",
   "panel.strip.heating_off": "Отопление выключено",
   "panel.strip.house": "Режим дома",
-  "panel.strip.forced_rule.change": "Задан вручную до смены присутствия",
-  "panel.strip.forced_rule.cleared": "Задан вручную до отмены",
+  "panel.strip.forced_rule.change": "Задан вручную, пока кто-то не придёт или все не уйдут",
+  "panel.strip.forced_rule.cleared": "Задан вручную, пока не вернут «Авто»",
+  "panel.strip.forced_rule.vacation": "Задан вручную, пока не закончится запланированный отпуск",
   "panel.strip.near_home": "Кто-то рядом с домом",
   "panel.strip.demand": "Запрос тепла",
   "panel.strip.networks_on": "Включено: {names}",
@@ -144,6 +145,8 @@ export const ru: Dictionary = {
   "panel.saved.schedule.delete": "расписание «{name}» удалено",
   "panel.saved.vacation_cleared": "даты отпуска очищены",
   "panel.saved.event_ignored": "событие календаря не учитывается",
+  "panel.saved.modes": "настройки страницы «Сезоны и режимы»",
+  "panel.saved.choice_open": "Выбранные там сезон, режим или даты отпуска ещё не сохранены.",
   "panel.saved.stop": "Запись остановлена для всего дома",
   "panel.saved.release": "Запись снова разрешена",
   "panel.toast.dismiss": "Закрыть",
@@ -175,18 +178,50 @@ export const ru: Dictionary = {
   "panel.rooms.add_hint": "Комнаты — это зоны Home Assistant, в которых есть клапан.",
   "panel.admins_only": "Только для администраторов",
   "panel.house.set": "Задать режим дома",
+  "panel.house.close": "Закрыть",
   "panel.house.auto": "Авто",
   "panel.house.now": "сейчас",
   "panel.house.save": "Сохранить режим",
   "panel.house.leave_question":
     "Уйти со страницы без сохранения? Всё, что вы здесь выбрали или ввели, пропадёт.",
+  "panel.house.close_question":
+    "Закрыть без сохранения? Всё, что вы здесь выбрали или ввели, пропадёт.",
   "panel.house.hint": "Выберите режим для всего дома и сохраните его.",
   "panel.house.hint_mode":
     "После сохранения весь дом сразу перейдёт в режим «{mode}». Комната, которая не следует режиму дома, продолжит работать по своему расписанию.",
   "panel.house.hint_auto":
     "После сохранения весь дом сразу перейдёт в режим «Авто»: его определят присутствие и запланированный отпуск.",
+  "panel.house.lasts": "Режим длится",
+  "panel.house.lasts_home": "Режим «Дома» закончится, когда уйдут все, у кого есть телефон.",
+  "panel.house.lasts_empty": "Режим «{mode}» закончится, когда вернётся кто-то с телефоном.",
+  "panel.house.lasts_absence":
+    "Режим «{mode}» закончится, когда уйдут все, у кого есть телефон, а потом кто-то из них вернётся.",
+  "panel.house.lasts_vacation":
+    "Режим «Дома» закончится вместе с запланированным отпуском, не позже {until}, кто бы ни пришёл и ни ушёл.",
+  "panel.house.lasts_vacation_arrival":
+    "Режим «Дома» закончится вместе с запланированным отпуском: когда кто-то вернётся домой или {until}, если в это время кто-то дома.",
+  "panel.house.lasts_vacation_over":
+    "Режим «Дома» закончится вместе с запланированным отпуском, когда кто-то вернётся домой.",
+  "panel.house.lasts_into_vacation":
+    "Если режим «Дома» ещё действует, когда начнётся запланированный отпуск, он продлится до конца отпуска.",
+  "panel.house.lasts_then": "Дальше режим зависит от того, кто дома.",
+  "panel.house.lasts_untracked":
+    "Трекеры не заданы, поэтому дом не узнает, кто пришёл или ушёл: режим «{mode}» продлится, пока не вернут «Авто».",
+  "panel.house.lasts_cleared_home":
+    "Режим «Дома» продлится, пока не вернут «Авто», даже если уйдут все, у кого есть телефон.",
+  "panel.house.lasts_cleared":
+    "Режим «{mode}» продлится, пока не вернут «Авто», даже если кто-то вернётся домой.",
+  "panel.house.lasts_unseen":
+    "Сейчас от трекеров нет данных. Пока это так, режим «{mode}» сам не закончится.",
+  "panel.house.lasts_kept": "Дом считается занятым, пока включено: {names}.",
+  "panel.house.lasts_stays":
+    "Если кто-то остаётся без телефона, выберите другой вариант, иначе в комнатах станет холоднее.",
+  "panel.house.lasts_stays_or":
+    "Если кто-то остаётся без телефона, выберите другой вариант или включите: {names}. Иначе в комнатах станет холоднее.",
   "panel.house.vacation_hint":
-    "Запланированный отпуск сам переводит дом в режим «Отпуск», если режим не задан вручную и ничто не держит дом в режиме «Дома».",
+    "Отпуск, запланированный здесь, начинается точно в указанное время, даже если дома кто-то есть. Важнее него только режим, заданный вручную, и то, что удерживает дом в режиме «Дома».",
+  "panel.house.vacation_hint_calendar":
+    "Поездка из календаря, наоборот, ждёт, пока дом не опустеет.",
   "panel.house.vacation_save": "Сохранить отпуск",
   "panel.house.vacation_clear": "Отменить отпуск",
   "panel.house.vacation_range": "Запланированный отпуск",
@@ -212,7 +247,31 @@ export const ru: Dictionary = {
   "panel.house.range_unseen":
     "Сейчас от трекеров нет данных, поэтому дом не узнает о возвращении. Пока это так, отпуск, заданный здесь, длится до указанного окончания: если вернётесь раньше, отмените его.",
   "panel.house.range_home":
-    "Кто-то дома, но отпуск ещё идёт. Отмените его, если он должен закончиться сейчас.",
+    "Сейчас дома: {names}. Отпуск всё равно идёт. Отмените его, если он должен закончиться сейчас.",
+  "panel.house.others_unseen": "Пока это так, дом не заметит, что вернулся кто-то ещё.",
+  "panel.house.arrival_hidden":
+    "Если во время отпуска чей-то телефон останется дома, дом не заметит, что вернулся кто-то ещё. Сейчас дома: {names}.",
+  "panel.house.then_away":
+    "Если в момент окончания дома никого нет, дом перейдёт в режим «Нет дома», но не раньше чем через {delay}.",
+  "panel.house.then_away_now":
+    "Если в момент окончания дома никого нет, дом перейдёт в режим «Нет дома».",
+  "panel.house.then_away_later":
+    "Если в момент окончания дома никого нет, через некоторое время дом перейдёт в режим «Нет дома».",
+  "panel.house.now_starts": "Этот отпуск начнётся сразу, даже если дома кто-то есть.",
+  "panel.house.now_forced":
+    "Этот отпуск начнётся сразу, но пока режим задан вручную, дом остаётся в нём.",
+  "panel.house.now_kept":
+    "Этот отпуск начнётся сразу, но дом останется в режиме «Дома», пока включено: {names}.",
+  "panel.house.now_date": "Он продлится до {until}.",
+  "panel.house.now_either":
+    "Он продлится до {until} или закончится раньше, если кто-то вернётся домой.",
+  "panel.house.now_arrival":
+    "Он продлится, пока кто-то не вернётся домой, а в пустом доме и после {until}.",
+  "panel.house.now_question": "Сохранить его?",
+  "panel.house.coming": "Отпуск запланирован с {at}.",
+  "panel.house.coming_home": "Он начнётся, даже если дома кто-то есть.",
+  "panel.house.rooms_home":
+    "Сейчас дома: {names}. Запланированный отпуск всё равно идёт. Чтобы закончить его, нажмите «Задать режим дома», а затем «Отменить отпуск».",
   "panel.house.range_over":
     "Указанное окончание отпуска прошло. Отпуск длится, пока кто-то не вернётся домой или пока его не отменят.",
   "panel.house.range_over_unseen":
@@ -283,6 +342,7 @@ export const ru: Dictionary = {
   "panel.line.until_next_change": "до следующего изменения",
   "panel.line.until_cancel": "до отмены",
   "panel.line.next_change": "{target} с {at}",
+  "panel.line.next_vacation": "Отпуск: {change}",
   "panel.line.origin.valve": "задано ручкой клапана",
   "panel.line.origin.climate": "задано в Home Assistant",
   "panel.line.origin.api": "задано в панели",
@@ -378,7 +438,7 @@ export const ru: Dictionary = {
   "panel.choice.schedule": "Расписание",
   "panel.choice.schedule.open": "Открыть «{name}»",
   "panel.choice.override_end": "Изменение заканчивается",
-  "panel.choice.override_end.next_change": "При следующей смене",
+  "panel.choice.override_end.next_change": "При следующем изменении по расписанию",
   "panel.choice.override_end.timer": "Через заданное время",
   "panel.choice.override_end.manual": "При отмене",
   "panel.choice.child_lock": "Защита от детей",
@@ -406,8 +466,8 @@ export const ru: Dictionary = {
   "panel.choice.window_limit.none": "Без предела",
   "panel.choice.window_manual_change": "Изменение при открытом окне",
   "panel.setup.title": "Настройка комнаты",
-  "panel.setup.limits": "Пределы ручной настройки",
-  "panel.setup.longest": "Самая долгая ручная настройка",
+  "panel.setup.limits": "Пределы изменения",
+  "panel.setup.longest": "Самое долгое изменение",
   "panel.setup.hours": "{n} ч",
   "panel.setup.no_limit": "Без предела",
   "panel.setup.house_modes": "Следует режиму дома",
@@ -584,6 +644,8 @@ export const ru: Dictionary = {
   "panel.seasons.group.zones": "Зоны и молчащие трекеры",
   "panel.seasons.advanced_holds":
     "Здесь указано, что делают комнаты вне сезона, когда отопление не разрешено.",
+  "panel.seasons.forced_default":
+    "С этого значения начинается выбор выше, когда кто-то задаёт режим. Уже заданный режим эта настройка не меняет.",
   "panel.seasons.unread":
     "Настройки этой страницы сейчас не удаётся прочитать, поэтому они не показаны.",
   "panel.force.now_dates":
@@ -619,6 +681,11 @@ export const ru: Dictionary = {
   "panel.outdoor.warm": "По правилу отопление выключено с {since}: на улице тепло.",
   "panel.outdoor.allowed": "По правилу отопление разрешено с {since}.",
   "panel.outdoor.off": "По правилу отопление выключено с {since}.",
+  "panel.outdoor.cold_now":
+    "На улице достаточно холодно, поэтому сейчас по правилу отопление разрешено.",
+  "panel.outdoor.warm_now": "На улице тепло, поэтому сейчас по правилу отопление выключено.",
+  "panel.outdoor.allowed_now": "Сейчас по правилу отопление разрешено.",
+  "panel.outdoor.off_now": "Сейчас по правилу отопление выключено.",
   "panel.outdoor.follows": "Отопление разрешено.",
   "panel.outdoor.no_source":
     "Источник уличной температуры не выбран, поэтому отопление зависит только от сезона.",
@@ -645,8 +712,8 @@ export const ru: Dictionary = {
   "panel.presence.status.away": "Не дома.",
   "panel.presence.status.not_reporting": "Не сообщает.",
   "panel.presence.status.missing": "Нет в Home Assistant.",
-  "panel.presence.counts.home": "Сейчас считается, что он дома.",
-  "panel.presence.counts.away": "Сейчас считается, что его нет дома.",
+  "panel.presence.counts.home": "Сейчас считается: дома.",
+  "panel.presence.counts.away": "Сейчас считается: не дома.",
   "panel.presence.counts.nothing": "Сейчас не учитывается.",
   "panel.presence.unsaved": "Не учитывается, пока вы не сохраните.",
   "panel.presence.no_trackers":
@@ -673,7 +740,8 @@ export const ru: Dictionary = {
   "panel.presence.entry_date":
     "Это прерывает режим «Нет дома» и отпуск, который начался сам, но не отпуск, запланированный вручную.",
   "panel.presence.entry_any": "Это прерывает режим «Нет дома» и любой отпуск.",
-  "panel.presence.entry_forced": "Режим, заданный вручную, это не прерывает.",
+  "panel.presence.entry_forced":
+    "Режим, заданный вручную, это прерывает, только если его задали, когда дома никого не было, и он длится до чьего-то возвращения.",
   "panel.presence.silent_ignore": "Он сразу перестаёт учитываться, и решают остальные трекеры.",
   "panel.presence.silent_kept": "Ещё 10 минут учитывается то, что он сообщил последним.",
   "panel.presence.silent_all":
@@ -725,7 +793,7 @@ export const ru: Dictionary = {
   "panel.setting.vacation.end": "Запланированный отпуск заканчивается",
   "panel.setting.vacation.calendar": "Календарь отпуска",
   "panel.setting.vacation.calendar_match": "События, в названии которых есть",
-  "panel.setting.forced_until": "Режим, заданный вручную, длится",
+  "panel.setting.forced_until": "По умолчанию режим, заданный вручную, длится",
   "panel.setting.override_duration": "Заданное время изменения",
   "panel.setting.window.target": "Температура при открытом окне",
   "panel.setting.window.open_after": "Окно считается открытым через",
@@ -832,7 +900,7 @@ export const ru: Dictionary = {
   "panel.option.vacation.end.either": "По дате или когда кто-то вернётся",
   "panel.option.vacation.after_away.none": "Не начинается сам",
   "panel.option.vacation.calendar.none": "Без календаря",
-  "panel.option.forced_until.change": "До смены присутствия",
+  "panel.option.forced_until.change": "Пока кто-то не придёт или все не уйдут",
   "panel.option.forced_until.cleared": "Пока не вернут «Авто»",
   "panel.option.window.after_limit.heat": "Снова греть",
   "panel.option.window.after_limit.stay": "Не греть, пока открыто",
@@ -967,8 +1035,8 @@ export const ru: Dictionary = {
   "season.winter": "Зима",
   "season.autumn_spring": "Осень/весна",
   "season.summer": "Лето",
-  "header.season.forced": "{season} (принудительно до {until})",
-  "header.season.forced_open": "{season} (принудительно)",
+  "header.season.forced": "{season} (задан вручную до {until})",
+  "header.season.forced_open": "{season} (задан вручную)",
   "header.season.allowed": "отопление разрешено",
   "header.season.off": "отопление выключено",
   "header.season.warm": "на улице тепло: отопление выключено с {since}",
@@ -994,7 +1062,7 @@ export const ru: Dictionary = {
   "house.reason.keep_home": "включено удержание дома",
   "house.reason.link_lost": "нет связи с Home Assistant",
   "house.reason.no_report": "от трекеров нет данных",
-  "house.reason.forced": "принудительно",
+  "house.reason.forced": "задан вручную",
   "house.reason.planned": "по плану",
   "house.reason.after_away": "после долгого отсутствия",
   "house.reason.near_home": "рядом с домом",
@@ -1414,7 +1482,7 @@ export const ru: Dictionary = {
   "error.limits_outside_valves":
     "Пределы комнаты {roomId} выходят за диапазон её клапанов, {min}–{max} °C.",
   "error.override_until_invalid":
-    "Окончание {until} должно быть позже текущего момента и не дальше самой долгой ручной настройки комнаты.",
+    "Окончание {until} должно быть позже текущего момента и не дальше самого долгого изменения, разрешённого для комнаты.",
   "error.admin_only": "Это может сделать только администратор Home Assistant.",
   "error.valve_not_unassigned": "Клапан {valveId} уже в комнате.",
   "error.area_unknown": "В Home Assistant нет зоны {areaId}.",

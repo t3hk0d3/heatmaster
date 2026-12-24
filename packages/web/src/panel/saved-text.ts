@@ -1,16 +1,18 @@
 import type {
   AddRoomRequest,
   HouseChoice,
+  HouseModeRequest,
   OverrideRequest,
   RoomChoiceRequest,
   SeasonChoice,
   StateView,
 } from "@heatmaster/core";
-import { formatSinceIn } from "../house-time.ts";
+import { formatRangeIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
 import type { EventKey } from "../vacation.ts";
+import { lastsUntil } from "./house-notes.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { roomChoices } from "./room-choices.ts";
 import { sendingBlock, transportDown } from "./sending.ts";
@@ -31,7 +33,7 @@ export type Saved =
     }>
   | Readonly<{ kind: "house_child_lock" }>
   | Readonly<{ kind: "season"; season: SeasonChoice }>
-  | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
+  | (Readonly<{ kind: "house_mode" }> & HouseModeRequest)
   | Readonly<{ kind: "vacation"; from: string; until: string }>
   /** `running`: the Vacation that the event planned had begun, so ignoring it ended that. */
   | Readonly<{ kind: "event_ignored"; event: EventKey; running: boolean }>
@@ -66,6 +68,24 @@ function choiceLabel(
     state === undefined || room === undefined ? [] : roomChoices(room, state, language);
   const label = controls.find((control) => control.key === choice.kind)?.label;
   return label ?? translator(language)("panel.setup.title");
+}
+
+const MINUTE_MS = 60 * 1000;
+
+/**
+ * The range by hand as the server saved it, which moves a start before now to now, or keeps that of
+ * one that runs. Undefined while the state does not show it yet.
+ */
+export function savedRange(
+  sent: Readonly<{ from: string; until: string }>,
+  { state, nowMs }: PanelSnapshot,
+): Readonly<{ from: number; until: number }> | undefined {
+  const planned = state?.houseMode?.planned;
+  if (planned?.until !== Date.parse(sent.until)) return undefined;
+  const from = Date.parse(sent.from);
+  // Its clock and this one may differ a little.
+  const begun = from <= nowMs && planned.from <= nowMs + MINUTE_MS;
+  return begun || Math.abs(planned.from - from) < MINUTE_MS ? planned : undefined;
 }
 
 function what(saved: Saved, snapshot: PanelSnapshot): string {
@@ -104,15 +124,21 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
       return `${t("panel.strip.season")}: ${t(season)}`;
     }
     case "modes":
-      return t("panel.tabs.seasons");
+      return t("panel.saved.modes");
     case "house_settings":
       return t("panel.settings.title");
-    case "house_mode":
-      return `${t("panel.strip.house")}: ${houseChoiceText(saved.mode, t)}`;
+    case "house_mode": {
+      const { mode, until } = saved;
+      const name = `${t("panel.strip.house")}: ${houseChoiceText(mode, t)}`;
+      if (state === undefined || mode === "auto" || until === undefined) return name;
+      const end = lastsUntil({ mode, until }, state, snapshot, t);
+      return end === undefined ? name : `${name}. ${end}`;
+    }
     case "vacation": {
-      const at = (iso: string): string =>
-        formatSinceIn(Date.parse(iso), snapshot.nowMs, state?.timeZone ?? "UTC", language);
-      return `${t("panel.house.vacation_range")}: ${at(saved.from)} – ${at(saved.until)}`;
+      const range = savedRange(saved, snapshot);
+      if (state === undefined || range === undefined) return t("panel.house.vacation_range");
+      const { from, until } = formatRangeIn(range, snapshot.nowMs, state.timeZone, language);
+      return `${t("panel.house.vacation_range")}: ${from} – ${until}`;
     }
     case "add_room": {
       const { areaId, name, valveId } = saved.request;
@@ -146,10 +172,13 @@ function unsent(saved: Saved, state: StateView | undefined): boolean {
 
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
- * reached, that nothing was sent yet. It never says that a valve has the change.
+ * reached, that nothing was sent yet. It never says that a valve has the change. `choiceOpen`: a
+ * season, a mode or dates stand beside the saved settings that have a Save of their own.
  */
-export function savedText(saved: Saved, snapshot: PanelSnapshot): string {
+export function savedText(saved: Saved, snapshot: PanelSnapshot, choiceOpen = false): string {
   const t = translator(snapshot.language);
-  const text = t("panel.saved", { what: what(saved, snapshot) });
-  return unsent(saved, snapshot.state) ? `${text}. ${t("panel.saved.unsent")}` : text;
+  const parts = [t("panel.saved", { what: what(saved, snapshot) })];
+  if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
+  if (unsent(saved, snapshot.state)) parts.push(t("panel.saved.unsent"));
+  return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);
 }

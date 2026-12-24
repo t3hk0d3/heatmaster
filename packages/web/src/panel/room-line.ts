@@ -283,12 +283,23 @@ function endText(thermostat: ThermostatView, f: Formats): string | undefined {
   return undefined;
 }
 
+/** Whether the room goes down in Vacation: neither its page nor its schedule leaves it out. */
+function followsVacation(room: RoomView, state: StateView): boolean {
+  const schedule = state.schedules.find(({ id }) => id === room.scheduleId);
+  return room.houseModes !== "ignore" && schedule?.document.house_modes?.vacation !== "ignore";
+}
+
+/** The next change; one that a planned Vacation brings at its start is not the schedule's. */
 function nextChangeText(room: RoomView, f: Formats): string | undefined {
   if (room.nextChangeAt === undefined || room.nextTarget === undefined) return undefined;
-  return f.t("panel.line.next_change", {
+  const change = f.t("panel.line.next_change", {
     target: formatTemperature(room.nextTarget, f.language),
     at: when(room.nextChangeAt, f),
   });
+  const vacation = f.state.houseMode?.planned?.from === room.nextChangeAt;
+  return vacation && followsVacation(room, f.state)
+    ? f.t("panel.line.next_vacation", { change })
+    : change;
 }
 
 /** Says that a valve lacks a wanted setting; held writes and frozen rooms have the house notice. */

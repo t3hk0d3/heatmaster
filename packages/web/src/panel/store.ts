@@ -6,7 +6,7 @@ import type {
   ChildLockPolicy,
   ConfigView,
   EntityView,
-  HouseChoice,
+  HouseModeRequest,
   MeView,
   OffRequest,
   OverrideRequest,
@@ -172,8 +172,8 @@ export type PanelStore = Readonly<{
   dismissError(key: ActionKey): void;
   /** Forces a season, or `auto` (`season`). */
   season(season: SeasonChoice): Promise<Result<void>>;
-  /** Forces a house mode, or `auto` (`house_mode`). */
-  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  /** Forces a house mode for as long as `until` says, or `auto` (`house_mode`). */
+  houseMode(request: HouseModeRequest): Promise<Result<void>>;
   /** Plans a vacation between two ISO instants (`vacation`). */
   setVacation(from: string, until: string): Promise<Result<void>>;
   /** Clears the planned vacation (`vacation`). */
@@ -371,7 +371,7 @@ export function createStore(deps: StoreDeps): PanelStore {
       if (snapshot.errors.has(key)) change({ errors: withError(key, undefined) });
     },
     season: (season) => act("season", () => client.season(season)),
-    houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
+    houseMode: (request) => act("house_mode", () => client.houseMode(request)),
     setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
     clearVacation: () => act("vacation", () => client.clearVacation()),
     ignoreEvent: (event) => act("vacation_event", () => client.ignoreEvent(event)),

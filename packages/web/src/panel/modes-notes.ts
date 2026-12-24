@@ -1,5 +1,5 @@
 import type { StateView } from "@heatmaster/core";
-import { formatDateTimeIn } from "../house-time.ts";
+import { formatRangeIn } from "../house-time.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { calendarEvent, shortTitle } from "../vacation.ts";
 import {
@@ -109,7 +109,7 @@ function entryNote(state: StateView, form: SettingsForm, t: Translate): string |
   return [
     t("panel.presence.entry"),
     t(byDate ? "panel.presence.entry_date" : "panel.presence.entry_any"),
-    ...(form[FORCED_UNTIL] === "cleared" ? [t("panel.presence.entry_forced")] : []),
+    t("panel.presence.entry_forced"),
   ].join(" ");
 }
 
@@ -133,11 +133,9 @@ function calendarNote(
   if (house === undefined) return undefined;
   const event = calendarEvent(house, nowMs);
   if (event !== undefined) {
-    const at = (instant: number): string => formatDateTimeIn(instant, state.timeZone, language);
     const found = t("panel.vacation.calendar_found", {
       title: shortTitle(event.title),
-      from: at(event.from),
-      until: at(event.until),
+      ...formatRangeIn(event, nowMs, state.timeZone, language),
     });
     return house.calendarRead === "read" ? found : `${found} ${t("panel.vacation.calendar_kept")}`;
   }
@@ -176,6 +174,7 @@ export function modesNotes(
       : end === "date"
         ? undefined
         : t("panel.vacation.no_trackers"),
+    [FORCED_UNTIL]: t("panel.seasons.forced_default"),
     [CALENDAR]: calendarNote(state, form, savedSettings(state), context, t),
   };
   return Object.fromEntries(

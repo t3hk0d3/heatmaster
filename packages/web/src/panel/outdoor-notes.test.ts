@@ -78,6 +78,25 @@ describe("outdoorNow", () => {
     });
   });
 
+  describe("With Autumn/Spring set by hand", () => {
+    it.each([
+      ["cold", true, "panel.outdoor.cold_now"],
+      ["warm", false, "panel.outdoor.warm_now"],
+      ["no_data", true, "panel.outdoor.allowed_now"],
+      ["no_data", false, "panel.outdoor.off_now"],
+    ] as const)(
+      "says what the rule does without a date, which can be that of the setting (%s, %s)",
+      (reason, heatingAllowed, key) => {
+        const season = { season: "autumn_spring", outdoor: outdoor(READING) } as const;
+        const { lines } = said({ ...season, reason, heatingAllowed, forced: true });
+        expect(has(lines, key)).toEqual([true]);
+        expect(lines.join(" ")).not.toContain("11:00");
+        const dated = said({ ...season, reason, heatingAllowed });
+        expect(dated.lines.join(" ")).toContain("since 11:00");
+      },
+    );
+  });
+
   describe("With the lowest value as the method", () => {
     it("names it once", () => {
       const { value, lines } = said({

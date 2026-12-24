@@ -71,8 +71,7 @@ export function formatClockIn(at: number, timeZone: string): string {
   return `${pad(f.hour)}:${pad(f.minute)}`;
 }
 
-/** A date and time in the house zone, as "27 Dec 18:00". */
-export function formatDateTimeIn(at: number, timeZone: string, language: Language): string {
+function dateTimeIn(at: number, timeZone: string, language: Language, withYear: boolean): string {
   const month = new Intl.DateTimeFormat(locale(language), {
     timeZone,
     month: "short",
@@ -80,7 +79,36 @@ export function formatDateTimeIn(at: number, timeZone: string, language: Languag
     .format(new Date(at))
     .replace(/\.$/, "");
   const f = fieldsOf(at, timeZone);
-  return `${String(f.day)} ${month} ${formatClockIn(at, timeZone)}`;
+  const year = withYear ? ` ${String(f.year)}` : "";
+  return `${String(f.day)} ${month}${year} ${formatClockIn(at, timeZone)}`;
+}
+
+/** Whether the instant is in another year than `nowMs`, by the house's calendar. */
+const inOtherYear = (at: number, nowMs: number, timeZone: string): boolean =>
+  fieldsOf(at, timeZone).year !== fieldsOf(nowMs, timeZone).year;
+
+/** A date and time in the house zone, as "27 Dec 18:00", or "10 Jan 2027 10:00" in another year. */
+export function formatDateTimeIn(
+  at: number,
+  nowMs: number,
+  timeZone: string,
+  language: Language,
+): string {
+  return dateTimeIn(at, timeZone, language, inOtherYear(at, nowMs, timeZone));
+}
+
+/** Two dates that belong together: both with their year when one of them is not in `nowMs`'s. */
+export function formatRangeIn(
+  { from, until }: Readonly<{ from: number; until: number }>,
+  nowMs: number,
+  timeZone: string,
+  language: Language,
+): Readonly<{ from: string; until: string }> {
+  const withYear = [from, until].some((at) => inOtherYear(at, nowMs, timeZone));
+  return {
+    from: dateTimeIn(from, timeZone, language, withYear),
+    until: dateTimeIn(until, timeZone, language, withYear),
+  };
 }
 
 /** A time: its time of day on `nowMs`'s day (house zone), else its date and time. */
@@ -94,5 +122,5 @@ export function formatSinceIn(
   const n = fieldsOf(nowMs, timeZone);
   return a.year === n.year && a.month === n.month && a.day === n.day
     ? formatClockIn(at, timeZone)
-    : formatDateTimeIn(at, timeZone, language);
+    : formatDateTimeIn(at, nowMs, timeZone, language);
 }

@@ -1450,7 +1450,7 @@ describe("render", () => {
       });
     });
     describe("With summer forced until 2026-12-01", () => {
-      it('shows "Summer (forced until Dec 1) · heating off"', () => {
+      it('shows "Summer (set by hand until Dec 1) · heating off"', () => {
         expect(
           lineOf(
             seasonOf({
@@ -1461,7 +1461,7 @@ describe("render", () => {
               reason: "summer",
             }),
           ),
-        ).toBe("Summer (forced until Dec 1) · heating off");
+        ).toBe("Summer (set by hand until Dec 1) · heating off");
       });
     });
     describe("With autumn_spring and the gate closed since 14:20 today, outdoor 13.1 °C", () => {
@@ -1590,9 +1590,9 @@ describe("render", () => {
       });
     });
     describe("With away forced", () => {
-      it('shows "Away (forced)"', () => {
+      it('shows "Away (set by hand)"', () => {
         expect(lineOf(houseView({ mode: "away", forced: true, reason: "forced" }))).toBe(
-          "Away (forced)",
+          "Away (set by hand)",
         );
       });
     });
@@ -1667,7 +1667,7 @@ describe("render", () => {
           "Нет дома (включено удержание дома)",
           "Нет дома (нет связи с Home Assistant)",
           "Нет дома (от трекеров нет данных)",
-          "Нет дома (принудительно)",
+          "Нет дома (задан вручную)",
           "Нет дома (по плану)",
           "Нет дома (после долгого отсутствия)",
           "Нет дома (рядом с домом)",

@@ -1,3 +1,4 @@
+import type { HouseView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
 import { fail, houseView, roomView, stateView } from "../../test/builders.ts";
@@ -153,6 +154,74 @@ describe("hm-rooms", () => {
     });
   });
 
+  describe("notes about a vacation", () => {
+    const HOUR = 60 * 60 * 1000;
+    const NOW = Date.UTC(2026, 11, 17, 12);
+    const ada = (status: "home" | "away") =>
+      ({ ref: "ha:person.ada", status, countsHome: status === "home" }) as const;
+    const show = async (house: Partial<HouseView>) => {
+      const { app } = await mountTestPanel({
+        state: {
+          ...rooms,
+          settingNames: { "ha:person.ada": "Ada" },
+          houseMode: houseView({ trackers: [ada("home")], ...house }),
+        },
+        nowMs: NOW,
+      });
+      return {
+        app,
+        notes: () => findAll(app, "hm-rooms", ".house-notes p").map((note) => deepText(note)),
+      };
+    };
+    const planned = (from: number) => ({ from, until: NOW + 90 * HOUR });
+    const running = {
+      mode: "vacation",
+      reason: "planned",
+      planned: planned(NOW - HOUR),
+    } as const;
+    describe("With a planned one that begins within a day", () => {
+      it("says from when, and that it begins with people at home", async () => {
+        const { notes } = await show({ planned: planned(NOW + 24 * HOUR) });
+        expect(notes()).toEqual([
+          `${en["panel.house.coming"].replace("{at}", "18 Dec 13:00")} ${en["panel.house.coming_home"]}`,
+        ]);
+      });
+      it("says nothing earlier than that", async () => {
+        const { notes } = await show({ planned: planned(NOW + 24 * HOUR + 60_000) });
+        expect(notes()).toEqual([]);
+      });
+      it("does not say that it begins while a mode is set by hand", async () => {
+        const { notes } = await show({
+          planned: planned(NOW + HOUR),
+          reason: "forced",
+          forced: true,
+        });
+        expect(notes()).toEqual([en["panel.house.coming"].replace("{at}", "14:00")]);
+      });
+      it("says it of an event only without trackers, as it waits for an empty house with them", async () => {
+        const calendar = { title: "Trip", ...planned(NOW + HOUR) };
+        expect((await show({ calendar })).notes()).toEqual([]);
+        const { notes } = await show({ calendar, tracked: false, trackers: [] });
+        expect(notes()).toHaveLength(1);
+      });
+    });
+    describe("With one that runs while someone is home", () => {
+      it("names them and says how to end it, without the panel being opened", async () => {
+        const { notes } = await show(running);
+        expect(notes()).toEqual([en["panel.house.rooms_home"].replace("{names}", "Ada")]);
+      });
+      it("says nothing with nobody home", async () => {
+        const { notes } = await show({ ...running, trackers: [ada("away")] });
+        expect(notes()).toEqual([]);
+      });
+      it("leaves it to the panel while that is open", async () => {
+        const { app, notes } = await show(running);
+        await openHouseMode(app);
+        expect(notes()).toEqual([]);
+      });
+    });
+  });
+
   describe("house panel", () => {
     const opened = async (options: PanelOptions = {}) => {
       const panel = await mountTestPanel({ state: rooms, ...options });
@@ -209,7 +278,7 @@ describe("hm-rooms", () => {
           const { press, sent, isOpen } = await opened();
           await press('button[data-mode="away"]');
           await press("button.mode-save");
-          expect(sent).toHaveBeenCalledExactlyOnceWith({ mode: "away" });
+          expect(sent).toHaveBeenCalledExactlyOnceWith({ mode: "away", until: "change" });
           expect(isOpen()).toBe(false);
         });
         it("a double tap makes one call", async () => {
@@ -218,7 +287,10 @@ describe("hm-rooms", () => {
           save(app).click();
           save(app).click();
           await settled(app);
-          expect(client.houseMode).toHaveBeenCalledExactlyOnceWith("away");
+          expect(client.houseMode).toHaveBeenCalledExactlyOnceWith({
+            mode: "away",
+            until: "change",
+          });
         });
       });
       describe("Mode is the one in force", () => {
@@ -343,6 +415,37 @@ describe("hm-rooms", () => {
           '.modes button[aria-pressed="true"]',
         );
         expect(pressed.map((button) => button.dataset.mode)).toEqual(["auto"]);
+      });
+    });
+
+    describe("closing it with its button", () => {
+      it("is what the button is called while the panel is open", async () => {
+        const { app, press } = await opened();
+        const name = (): string => deepText(find(app, "hm-rooms", "button.house-mode"));
+        expect(name()).toBe(en["panel.house.close"]);
+        await press("button.house-mode");
+        expect(name()).toBe(en["panel.house.set"]);
+      });
+      it("asks when something is chosen or typed, and stays open without a yes", async () => {
+        const confirm = vi.fn(() => false);
+        const { press, isOpen } = await opened({ confirm });
+        await press('button[data-mode="home"]');
+        await press("button.house-mode");
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.house.close_question"]);
+        expect(isOpen()).toBe(true);
+      });
+      it("closes after a yes", async () => {
+        const { press, isOpen } = await opened();
+        await press('button[data-mode="home"]');
+        await press("button.house-mode");
+        expect(isOpen()).toBe(false);
+      });
+      it("asks nothing with nothing to lose", async () => {
+        const confirm = vi.fn(() => false);
+        const { press, isOpen } = await opened({ confirm });
+        await press("button.house-mode");
+        expect(confirm).not.toHaveBeenCalled();
+        expect(isOpen()).toBe(false);
       });
     });
 

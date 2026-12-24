@@ -1,14 +1,21 @@
-import type { ApiError, HouseChoice, MeView, StateView } from "@heatmaster/core";
+import type {
+  ApiError,
+  ForcedUntil,
+  HouseChoice,
+  HouseModeRequest,
+  MeView,
+  StateView,
+} from "@heatmaster/core";
 import { LitElement, css, html, noChange, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
-import { formatDateTimeIn, fromLocalField, toLocalField } from "../house-time.ts";
+import { formatRangeIn, fromLocalField, toLocalField } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { calendarEvent, eventKey, rangeByHand, sameEvent, shortTitle } from "../vacation.ts";
 import type { CalendarEventView, EventKey } from "../vacation.ts";
-import { eventRule, modeNote, rangeRule } from "./house-notes.ts";
+import { eventRule, lastsRule, modeNote, rangeRule, startsNow } from "./house-notes.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { houseChoiceText } from "./saved-text.ts";
@@ -17,6 +24,13 @@ import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
 const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation"];
+
+/** How long a mode set by hand can last (H24), in the order of the setting. */
+const LASTING: readonly ForcedUntil[] = ["change", "cleared"];
+
+function sameChoice(a: HouseModeRequest | undefined, b: HouseModeRequest | undefined): boolean {
+  return a?.mode === b?.mode && a?.until === b?.until;
+}
 
 /** The vacation fields (`datetime-local` values in the house zone). */
 type RangeFields = Readonly<{ from: string; until: string }>;
@@ -29,17 +43,19 @@ function sameFields(a: RangeFields, b: RangeFields): boolean {
 
 /** The call in flight, with what the person had chosen or typed when it was sent. */
 type Sent =
-  | Readonly<{ kind: "mode"; mode: HouseChoice }>
+  | Readonly<{ kind: "mode"; choice: HouseModeRequest }>
   | Readonly<{ kind: "range"; fields: RangeFields }>
   | Readonly<{ kind: "event" }>;
 
 /** The choice in force: the forced mode, else auto; undefined while it is not known. */
-function choiceInForce(state: StateView | undefined): HouseChoice | undefined {
+function choiceInForce(state: StateView | undefined): HouseModeRequest | undefined {
   const house = state?.houseMode;
   if (house === undefined) return undefined;
-  if (!house.forced) return "auto";
+  if (!house.forced) return { mode: "auto" };
   // A pause makes the house Home; the state does not name the forced mode that it interrupts.
-  return house.reason === "near_home" ? undefined : house.mode;
+  if (house.reason === "near_home") return undefined;
+  const { mode, forcedRule: until } = house;
+  return until === undefined ? { mode } : { mode, until };
 }
 
 /** The fields of the range by hand; empty for none, and for one past its end. */
@@ -53,9 +69,10 @@ function plannedFields(state: StateView | undefined, nowMs: number): RangeFields
 }
 
 /**
- * The house mode and the planned Vacation, for everyone: Auto, Home, Away or Vacation, sent by its
- * Save; apart from them the range by hand with its own buttons, and the event of the calendar that
- * plans a Vacation, which can be ignored. It says what ends or starts each (`house-notes.ts`).
+ * The house mode and the planned Vacation, for everyone: Auto, Home, Away or Vacation, and how long
+ * one set by hand lasts, sent by its Save with what is shown; apart from them the range by hand with
+ * its own buttons, and the event of the calendar that plans a Vacation, which can be ignored. It says
+ * what ends or starts each (`house-notes.ts`).
  *
  * The chosen mode and the typed dates are two drafts, also a date typed only in part, which the
  * browser gives no value and no event for. While there is none, the state is shown. A call
@@ -63,7 +80,7 @@ function plannedFields(state: StateView | undefined, nowMs: number): RangeFields
  * `hm-house-mode-done` says, once, that nothing is left to save. After an event was ignored it waits
  * for the state: when another event takes the place, the person has to see that instead.
  * `holdsUnsaved` says whether leaving the page would lose a draft; it is asked then, as nothing tells
- * of a date typed only in part. What a page has to say of the mode goes into the slot, under the modes.
+ * of a date typed only in part. What a page has to say of the mode goes into the slot, after its Save.
  */
 export class HmHouseMode extends LitElement {
   static override properties = {
@@ -75,6 +92,7 @@ export class HmHouseMode extends LitElement {
     saved: { attribute: false },
     errors: { attribute: false },
     picked: { state: true },
+    lasting: { state: true },
     typed: { state: true },
     rangeError: { state: true },
     headingLevel: { attribute: false },
@@ -87,6 +105,7 @@ export class HmHouseMode extends LitElement {
         display: block;
       }
       .modes,
+      .duration,
       .mode-row,
       .vacation-plan {
         display: flex;
@@ -95,12 +114,15 @@ export class HmHouseMode extends LitElement {
         gap: var(--hm-space-2);
       }
       .modes button[aria-pressed="true"],
+      .duration button[aria-pressed="true"],
       .mode-save {
         background: var(--hm-bg-accent);
         color: var(--hm-text-accent);
         border-color: var(--hm-text-accent);
       }
       .now-note p,
+      .duration,
+      .lasts-rule p,
       .mode-row,
       .mode-error,
       .vacation-plan {
@@ -174,6 +196,8 @@ export class HmHouseMode extends LitElement {
   declare errors: ReadonlyMap<ActionKey, ApiError>;
   /** The mode the person chose and did not save; undefined: none, so the one in force is shown. */
   declare picked: HouseChoice | undefined;
+  /** How long it lasts, as the person chose it; undefined: they did not, so what is so is shown. */
+  declare lasting: ForcedUntil | undefined;
   /** The range fields as typed and not saved; undefined: they show the range there is. */
   declare typed: RangeFields | undefined;
   /** The level of the heading of the planned vacation; that of the calendar's event is below it. */
@@ -183,7 +207,7 @@ export class HmHouseMode extends LitElement {
 
   private sent: Sent | undefined = undefined;
   /** What the server accepted, until the next state message, which shows it. */
-  private savedMode: HouseChoice | undefined = undefined;
+  private savedMode: HouseModeRequest | undefined = undefined;
   private savedRange: RangeFields | undefined = undefined;
   /** What the fields held when a date typed only in part made `typed`; else undefined. */
   private frozen: RangeFields | undefined = undefined;
@@ -210,6 +234,7 @@ export class HmHouseMode extends LitElement {
     this.saved = undefined;
     this.errors = new Map();
     this.picked = undefined;
+    this.lasting = undefined;
     this.typed = undefined;
     this.rangeError = undefined;
     this.headingLevel = 3;
@@ -226,7 +251,7 @@ export class HmHouseMode extends LitElement {
     if (changed.has("busy") && !this.busy) {
       this.sent = undefined;
       // Chosen or typed back to what is in force while a call ran that was refused.
-      if (this.picked === this.baseMode) this.picked = undefined;
+      if (sameChoice(this.choice, this.baseMode)) this.dropMode();
       if (this.typed !== undefined && !this.rangeChanged) this.dropTyped();
     }
   }
@@ -246,7 +271,7 @@ export class HmHouseMode extends LitElement {
 
   /** What gets the focus from a control that is gone or can no longer be used. */
   private focusAfter(control: HTMLElement): HTMLElement | null {
-    const modes = control.matches(".mode-save")
+    const modes = control.matches(".mode-save, .duration button")
       ? this.renderRoot.querySelector<HTMLElement>(
           '.modes button[aria-pressed="true"], .modes button',
         )
@@ -260,9 +285,8 @@ export class HmHouseMode extends LitElement {
     this.savedMode = undefined;
     this.savedRange = undefined;
     const mode = choiceInForce(this.state);
-    if (!this.sending("mode") && this.picked === mode && choiceInForce(before) !== mode) {
-      this.picked = undefined;
-    }
+    const news = !sameChoice(choiceInForce(before), mode);
+    if (!this.sending("mode") && news && sameChoice(this.choice, mode)) this.dropMode();
     const fields = plannedFields(this.state, this.nowMs);
     const typed = this.typed !== undefined && sameFields(this.typed, fields);
     if (!this.sending("range") && typed && !sameFields(plannedFields(before, this.nowMs), fields)) {
@@ -282,8 +306,11 @@ export class HmHouseMode extends LitElement {
     this.sent = undefined;
     switch (saved.kind) {
       case "house_mode":
-        if (sent?.kind === "mode" && this.picked === sent.mode) this.picked = undefined;
-        this.savedMode = saved.mode;
+        if (sent?.kind === "mode" && sameChoice(this.choice, sent.choice)) this.dropMode();
+        this.savedMode =
+          saved.until === undefined
+            ? { mode: saved.mode }
+            : { mode: saved.mode, until: saved.until };
         break;
       case "vacation":
       case "vacation_cleared": {
@@ -324,18 +351,37 @@ export class HmHouseMode extends LitElement {
     this.rangeError = undefined;
   }
 
+  /** The mode in force is shown again, with how long that lasts. */
+  private dropMode(): void {
+    this.picked = undefined;
+    this.lasting = undefined;
+  }
+
   private sending(kind: Sent["kind"]): boolean {
     return this.busy && this.sent?.kind === kind;
   }
 
   /** The mode a choice is compared with: the one just saved, else the one in force. */
-  private get baseMode(): HouseChoice | undefined {
+  private get baseMode(): HouseModeRequest | undefined {
     return this.savedMode ?? choiceInForce(this.state);
+  }
+
+  /**
+   * What Save would send; undefined while nothing is chosen. How long the mode lasts starts with
+   * that of the one in force when it is the same mode, else with the house's saved setting.
+   */
+  private get choice(): HouseModeRequest | undefined {
+    const { baseMode, picked: mode } = this;
+    if (mode === undefined || mode === "auto") return mode === undefined ? undefined : { mode };
+    const now = mode === baseMode?.mode ? baseMode.until : undefined;
+    const byDefault = this.state?.seasonsAndModes?.house_modes.forced_until;
+    return { mode, until: this.lasting ?? now ?? byDefault ?? "change" };
   }
 
   /** While one is being sent any choice counts, as what will be in force is not known. */
   private get modeChanged(): boolean {
-    return this.picked !== undefined && (this.sending("mode") || this.picked !== this.baseMode);
+    const { choice } = this;
+    return choice !== undefined && (this.sending("mode") || !sameChoice(choice, this.baseMode));
   }
 
   /** The range there is, as its fields show it: the one just saved, else that of the state. */
@@ -393,15 +439,18 @@ export class HmHouseMode extends LitElement {
   /** Whether something in here would be lost with the page: not what is on its way to the server. */
   get holdsUnsaved(): boolean {
     const sent = this.busy ? this.sent : undefined;
-    const mode = this.modeChanged && !(sent?.kind === "mode" && sent.mode === this.picked);
+    const sentMode = sent?.kind === "mode" && sameChoice(sent.choice, this.choice);
+    const mode = this.modeChanged && !sentMode;
     const sentRange =
       sent?.kind === "range" && this.typed !== undefined && sameFields(this.typed, sent.fields);
     const half = this.halfTyped("from") || this.halfTyped("until");
     return mode || half || (this.rangeChanged && !sentRange);
   }
 
-  private choose(mode: HouseChoice): void {
-    this.picked = this.sending("mode") || mode !== this.baseMode ? mode : undefined;
+  private choose(mode: HouseChoice, lasting: ForcedUntil | undefined): void {
+    this.picked = mode;
+    this.lasting = lasting;
+    if (!this.modeChanged) this.dropMode();
   }
 
   private typeIn(name: keyof RangeFields, value: string): void {
@@ -412,10 +461,10 @@ export class HmHouseMode extends LitElement {
   }
 
   private readonly saveMode = (): void => {
-    const mode = this.picked;
-    if (this.busy || mode === undefined || !this.modeChanged) return;
-    this.sent = { kind: "mode", mode };
-    emit(this, "hm-set-house-mode", { mode });
+    const { choice } = this;
+    if (this.busy || choice === undefined || !this.modeChanged) return;
+    this.sent = { kind: "mode", choice };
+    emit(this, "hm-set-house-mode", choice);
   };
 
   /** The fields as instants; undefined when one is not a time, or the end is not after the start. */
@@ -439,8 +488,19 @@ export class HmHouseMode extends LitElement {
       return;
     }
     this.rangeError = undefined;
-    this.sent = { kind: "range", fields };
-    emit(this, "hm-set-vacation", range);
+    const send = (): void => {
+      if (this.busy) return;
+      this.sent = { kind: "range", fields };
+      emit(this, "hm-set-vacation", range);
+    };
+    const { state } = this;
+    const instants = { from: Date.parse(range.from), until: Date.parse(range.until) };
+    const question =
+      state?.houseMode === undefined
+        ? undefined
+        : startsNow(instants, state, state.houseMode, this, translator(this.language));
+    if (question === undefined) send();
+    else emit(this, "hm-confirm", { question, confirmed: send });
   };
 
   private readonly clearVacation = (): void => {
@@ -462,9 +522,7 @@ export class HmHouseMode extends LitElement {
 
   /** From when to when the Vacation of the calendar is; the end can be that of a later event. */
   private eventDates(event: CalendarEventView): Readonly<{ from: string; until: string }> {
-    const at = (instant: number): string =>
-      formatDateTimeIn(instant, this.state?.timeZone ?? "UTC", this.language);
-    return { from: at(event.from), until: at(event.until) };
+    return formatRangeIn(event, this.nowMs, this.state?.timeZone ?? "UTC", this.language);
   }
 
   /**
@@ -495,13 +553,13 @@ export class HmHouseMode extends LitElement {
     chosen: HouseChoice | undefined,
     t: Translate,
   ): TemplateResult {
-    const inForce = mode === choiceInForce(this.state);
+    const inForce = mode === choiceInForce(this.state)?.mode;
     return html`<button
       type="button"
       data-mode=${mode}
       aria-pressed=${mode === chosen ? "true" : "false"}
       @click=${() => {
-        this.choose(mode);
+        this.choose(mode, this.lasting);
       }}
     >
       ${houseChoiceText(mode, t)}
@@ -509,9 +567,45 @@ export class HmHouseMode extends LitElement {
     </button>`;
   }
 
+  /** How long the mode shown lasts, and what that means now; nothing for Auto. */
+  private duration(shown: HouseModeRequest | undefined, t: Translate): TemplateResult {
+    const { state } = this;
+    const mode = shown?.mode;
+    const until = shown?.until;
+    const manual = mode !== undefined && mode !== "auto";
+    const rule =
+      state === undefined || !manual || until === undefined
+        ? undefined
+        : lastsRule({ mode, until }, state, this, t);
+    return html`${
+        manual
+          ? html`<div class="duration" role="group" aria-label=${t("panel.house.lasts")}>
+              <span>${t("panel.house.lasts")}</span>
+              ${LASTING.map(
+                (one) =>
+                  html`<button
+                    type="button"
+                    data-until=${one}
+                    aria-pressed=${one === until ? "true" : "false"}
+                    @click=${() => {
+                      this.choose(mode, one);
+                    }}
+                  >
+                    ${t(`panel.option.forced_until.${one}`)}
+                  </button>`,
+              )}
+            </div>`
+          : nothing
+      }
+      <div class="lasts-rule" aria-live="polite">
+        ${rule === undefined ? nothing : html`<p>${rule}</p>`}
+      </div>`;
+  }
+
   /** The mode: chosen first, sent only by Save, as it changes the whole house at once. */
   private modeBlock(t: Translate): TemplateResult {
-    const chosen = this.picked ?? choiceInForce(this.state);
+    const shown = this.choice ?? choiceInForce(this.state);
+    const chosen = shown?.mode;
     const change = this.modeChanged;
     const error = this.errors.get("house_mode");
     const note =
@@ -526,7 +620,7 @@ export class HmHouseMode extends LitElement {
     return html`<div class="modes" role="group" aria-label=${t("panel.strip.house")}>
         ${HOUSE_CHOICES.map((mode) => this.modeButton(mode, chosen, t))}
       </div>
-      <slot></slot>
+      ${this.duration(shown, t)}
       <div class="now-note" aria-live="polite">
         ${note === undefined ? nothing : html`<p>${note}</p>`}
       </div>
@@ -545,7 +639,8 @@ export class HmHouseMode extends LitElement {
         error === undefined
           ? nothing
           : html`<p class="refused mode-error" role="alert">${errorText(error, t)}</p>`
-      }`;
+      }
+      <slot></slot>`;
   }
 
   /**
@@ -565,7 +660,12 @@ export class HmHouseMode extends LitElement {
 
   /** The range by hand, with its own buttons: one to come changes nothing now. */
   private vacationBlock(t: Translate): TemplateResult {
-    const house = this.state?.houseMode;
+    const { state } = this;
+    const house = state?.houseMode;
+    // Without trackers an event starts at its start, as a range by hand does.
+    const waitsForEmptyHouse =
+      house?.tracked === true &&
+      state?.seasonsAndModes?.house_modes.vacation?.calendar !== undefined;
     const planned =
       this.savedRange === undefined
         ? house !== undefined && rangeByHand(house, this.nowMs) !== undefined
@@ -599,7 +699,10 @@ export class HmHouseMode extends LitElement {
           ? html`<h3 class="vacation-title">${t("panel.house.vacation_range")}</h3>`
           : html`<h4 class="vacation-title">${t("panel.house.vacation_range")}</h4>`
       }
-      <p class="muted vacation-hint">${t("panel.house.vacation_hint")}</p>
+      <p class="muted vacation-hint">
+        ${t("panel.house.vacation_hint")}
+        ${waitsForEmptyHouse ? t("panel.house.vacation_hint_calendar") : nothing}
+      </p>
       ${field("from")} ${field("until")}
       <button type="button" class="vacation-set" ?disabled=${this.busy} @click=${this.setVacation}>
         ${t("panel.house.vacation_save")}
@@ -624,9 +727,11 @@ export class HmHouseMode extends LitElement {
             : nothing
         }
         ${
-          house === undefined
+          state === undefined || house === undefined
             ? nothing
-            : html`<p class="muted range-rule">${rangeRule(house, this.nowMs, t)}</p>`
+            : html`<p class="muted range-rule">
+                ${rangeRule(state, house, this.rangeChanged, this.nowMs, t)}
+              </p>`
         }
       </div>
     </div>`;
