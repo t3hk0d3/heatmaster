@@ -343,7 +343,8 @@ Open decisions of the owner, from the browser review:
 House modes and the calendar:
 
 - **The first day of an event** (coming home only pauses its Vacation) is one rule, `arrivalOnlyStops`. Keep it or
-  drop it after the first real trips.
+  drop it after the first real trips. The panel has its own copy, in `packages/web/src/vacation.ts`: drop both, as the
+  core alone would leave wrong texts in the panel with every test green.
 - **The absence is measured to the step,** not to the arrival inside a lost link. A Vacation can go on as Away for
   that trip.
 - **An absence wholly inside a lost link** is no arrival, so it does not end an `either` or `arrival` range.
@@ -358,6 +359,13 @@ House modes and the calendar:
 - **An event not read during a whole range by hand that overlaps it** is not replaced by that range, and may start
   after it.
 - **A renamed zone, or a near-home zone added around a tracker,** counts as one entry. Accepted, as it heats once.
+- **Ignored and replaced events** have no limit in number, and each is saved in `state.json` with a title of up to
+  1,024 characters. They go when they are over, and a usual calendar gives a handful. Save a shorter title, or set a
+  limit.
+- **Large files:** `runtime.ts` has grown to 3,039 lines and `house-mode.ts` to 778. Split them when one is changed
+  next.
+- **One name for two things:** `arrivedAt` is the arrival that the end delay of Away counts from in `HouseState`, and
+  the arrival that ended a calendar vacation in `CalendarMemo`. Rename the second when it is touched.
 
 The panel:
 
@@ -397,6 +405,11 @@ Tests:
 
 - **The longest simulator properties** took up to 213 s of their 240 s limit on a busy machine. Watch the CI time, and
   split them before raising the limit again.
+- **The panel repeats rules of the core** in `packages/web/src/vacation.ts` and
+  `packages/web/src/panel/house-notes.ts`. They agree today, but no test compares them, so a change in the core alone
+  makes the panel's texts wrong unnoticed. Add a contract test that reads both.
+- **The simulator's random plans** contain no calendar, near-home zone, end delay or `unreporting`, so only unit tests
+  cover the way of these to the valves. Add plans with them.
 
 ## Docs
 
