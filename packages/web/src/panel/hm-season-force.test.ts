@@ -97,7 +97,7 @@ describe("hm-season-force", () => {
       it("says it with the date as it stands in a sentence", async () => {
         const { now } = await mount({ language: "ru" });
         expect(now()).toBe(
-          "Сейчас сезон «Зима», он определён по датам. Следующий сезон: «Лето», начало 15 мая.",
+          "Сейчас сезон «Зима», он определён по датам. Следующий сезон: «Лето», начало 15 мая 2027 года.",
         );
       });
     });
@@ -123,10 +123,32 @@ describe("hm-season-force", () => {
       it("names the end by the dates that are saved, in the house's zone", async () => {
         const { choose, hint, set } = await mount();
         await choose("summer");
-        expect(hint()).toContain("It lasts until 15 May;");
+        expect(hint()).toContain("It lasts until 15 May 2027;");
         // 23:30 UTC on 14 May is the 15th in the house, so its own date is over.
         await set({ nowMs: Date.UTC(2027, 4, 14, 23, 30) });
         expect(hint()).toContain("It lasts until 1 November;");
+      });
+      it("names the year of an end that is not in this one", async () => {
+        const one = {
+          ...SETTINGS,
+          seasons: { ...seasons, starts: [{ from: "12-24", season: "winter" }] },
+        };
+        const { choose, hint, set, now } = await mount({
+          state: state(winter(), { seasonsAndModes: one as typeof SETTINGS }),
+          nowMs: Date.UTC(2026, 11, 24, 12),
+        });
+        await choose("summer");
+        expect(hint()).toContain("It lasts until 24 December 2027;");
+        // 23:30 UTC on New Year's Eve is the next year in the house.
+        await set({ nowMs: Date.UTC(2026, 11, 31, 23, 30) });
+        expect(hint()).toContain("It lasts until 24 December;");
+        await set({
+          nowMs: NOW,
+          state: state(winter({ forced: true, forcedUntil: Date.UTC(2027, 11, 23, 23) })),
+        });
+        expect(now()).toContain("is set by hand until 24 December 2027.");
+        await set({ language: "ru" });
+        expect(now()).toContain("задан вручную до 24 декабря 2027 года.");
       });
     });
     describe("With the dates not known", () => {

@@ -31,7 +31,8 @@ const PRESET_IDS: readonly string[] = HOUSE_GROUPS.presets.map(({ id }) => id);
  * House settings, for admins: `HOUSE_FIELDS` as one form, in the groups of `HOUSE_GROUPS`. A family
  * member who comes by its address reads that only admins can open it, and no config is read.
  *
- * "Advanced" is an `AdvancedPart`. Whether writes are held is no field of the form: its button asks and acts at once, as the header's does.
+ * "Advanced" is an `AdvancedPart`. Whether writes are held is no field of the form: its button asks
+ * and acts at once, as the header's does.
  */
 export class HmHouseSettings extends LitElement {
   static override properties = {

@@ -62,6 +62,8 @@ function plannedFields(state: StateView | undefined, nowMs: number): RangeFields
  * that the server accepts drops its own draft, unless that was changed after it was sent. Then
  * `hm-house-mode-done` says, once, that nothing is left to save. After an event was ignored it waits
  * for the state: when another event takes the place, the person has to see that instead.
+ * `holdsUnsaved` says whether leaving the page would lose a draft; it is asked then, as nothing tells
+ * of a date typed only in part. What a page has to say of the mode goes into the slot, under the modes.
  */
 export class HmHouseMode extends LitElement {
   static override properties = {
@@ -75,6 +77,7 @@ export class HmHouseMode extends LitElement {
     picked: { state: true },
     typed: { state: true },
     rangeError: { state: true },
+    headingLevel: { attribute: false },
   };
 
   static override styles = [
@@ -120,14 +123,15 @@ export class HmHouseMode extends LitElement {
         border-top: 1px solid var(--hm-border);
         padding-top: var(--hm-space-2);
       }
-      .vacation-plan h3,
+      .vacation-title,
       .vacation-hint,
       .range-notes,
       .vacation-error {
         flex-basis: 100%;
       }
       h3,
-      h4 {
+      h4,
+      h5 {
         font-size: var(--hm-font-size);
         font-weight: 500;
         margin: 0;
@@ -172,6 +176,8 @@ export class HmHouseMode extends LitElement {
   declare picked: HouseChoice | undefined;
   /** The range fields as typed and not saved; undefined: they show the range there is. */
   declare typed: RangeFields | undefined;
+  /** The level of the heading of the planned vacation; that of the calendar's event is below it. */
+  declare headingLevel: 3 | 4;
   /** Why the range typed last could not be sent: a field is not a time, or it ends too early. */
   declare rangeError: "incomplete" | "invalid" | undefined;
 
@@ -202,6 +208,7 @@ export class HmHouseMode extends LitElement {
     this.picked = undefined;
     this.typed = undefined;
     this.rangeError = undefined;
+    this.headingLevel = 3;
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
@@ -367,6 +374,16 @@ export class HmHouseMode extends LitElement {
     return this.modeChanged || this.rangeChanged;
   }
 
+  /** Whether something in here would be lost with the page: not what is on its way to the server. */
+  get holdsUnsaved(): boolean {
+    const sent = this.busy ? this.sent : undefined;
+    const mode = this.modeChanged && !(sent?.kind === "mode" && sent.mode === this.picked);
+    const sentRange =
+      sent?.kind === "range" && this.typed !== undefined && sameFields(this.typed, sent.fields);
+    const half = this.halfTyped("from") || this.halfTyped("until");
+    return mode || half || (this.rangeChanged && !sentRange);
+  }
+
   private choose(mode: HouseChoice): void {
     this.picked = this.sending("mode") || mode !== this.baseMode ? mode : undefined;
   }
@@ -488,6 +505,7 @@ export class HmHouseMode extends LitElement {
     return html`<div class="modes" role="group" aria-label=${t("panel.strip.house")}>
         ${HOUSE_CHOICES.map((mode) => this.modeButton(mode, chosen, t))}
       </div>
+      <slot></slot>
       <div class="now-note" aria-live="polite">
         ${note === undefined ? nothing : html`<p>${note}</p>`}
       </div>
@@ -554,7 +572,11 @@ export class HmHouseMode extends LitElement {
       role="group"
       aria-label=${t("panel.house.vacation_range")}
     >
-      <h3>${t("panel.house.vacation_range")}</h3>
+      ${
+        this.headingLevel === 3
+          ? html`<h3 class="vacation-title">${t("panel.house.vacation_range")}</h3>`
+          : html`<h4 class="vacation-title">${t("panel.house.vacation_range")}</h4>`
+      }
       <p class="muted vacation-hint">${t("panel.house.vacation_hint")}</p>
       ${field("from")} ${field("until")}
       <button type="button" class="vacation-set" ?disabled=${this.busy} @click=${this.setVacation}>
@@ -620,7 +642,11 @@ export class HmHouseMode extends LitElement {
     const rule = eventRule(event, state, state.houseMode, this.nowMs, t);
     const another = this.ignored !== undefined && !sameEvent(event, this.ignored);
     return html`<div class="event" role="group" aria-label=${t("panel.house.event")}>
-      <h4>${t("panel.house.event")}</h4>
+      ${
+        this.headingLevel === 3
+          ? html`<h4>${t("panel.house.event")}</h4>`
+          : html`<h5>${t("panel.house.event")}</h5>`
+      }
       ${another ? html`<p class="event-next">${t("panel.house.event_next")}</p>` : nothing}
       <p class="event-title" title=${event.title}>${event.title}</p>
       <p class="event-dates">${dates}</p>

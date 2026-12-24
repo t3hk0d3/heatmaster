@@ -121,6 +121,11 @@ export class HmRooms extends LitElement {
     this.errors = new Map();
   }
 
+  /** Whether the open panel holds a mode or dates that are not saved. */
+  get holdsUnsaved(): boolean {
+    return this.renderRoot.querySelector("hm-house-mode")?.holdsUnsaved === true;
+  }
+
   protected override updated(changed: PropertyValues<this>): void {
     // Only what this element saw close: showing the tab takes no focus.
     if (changed.get("houseOpen") === true && !this.houseOpen) {

@@ -280,6 +280,8 @@ export const en = {
   "panel.house.auto": "Auto",
   "panel.house.now": "now",
   "panel.house.save": "Save mode",
+  "panel.house.leave_question":
+    "Leave this page without saving? What you chose or typed here is lost.",
   "panel.house.hint": "Choose a mode for the whole house, then save it.",
   "panel.house.hint_mode":
     "Save sets the whole house to {mode} now. A room that does not follow the house mode keeps its week.",
@@ -690,6 +692,7 @@ export const en = {
     "{season} is set by hand until {date}. From that day the dates decide again. Choose Auto to end it sooner.",
   "panel.force.now_forced_open": "{season} is set by hand. Choose Auto to end it.",
   "panel.force.unknown": "The season is not known now.",
+  "panel.force.date_year": "{date} {year}",
   "panel.force.hint": "Choose a season for the whole house, then save it.",
   "panel.force.hint_season":
     "Save sets {season} for the whole house now. It lasts until {date}; from that day the dates decide again.",
@@ -702,14 +705,18 @@ export const en = {
     "This is the average outdoors over the last {window}. The lowest was {lowest}. Samples: {n}.",
   "panel.outdoor.min": "This is the lowest outdoors over the last {window}. Samples: {n}.",
   "panel.outdoor.unknown": "What the rule says now is not known.",
+  "panel.outdoor.season_dates": "It has been {season} since {since}.",
+  "panel.outdoor.season_forced": "{season} has been set by hand since {since}.",
+  "panel.outdoor.season_always": "By the dates it is {season} all year.",
   "panel.outdoor.winter":
-    "It is Winter, so heating has been allowed since {since}. The outdoor temperature counts only in Autumn/Spring.",
+    "Heating is therefore allowed. The outdoor temperature counts only in Autumn/Spring.",
   "panel.outdoor.summer":
-    "It is Summer, so heating has been off since {since}, except on schedules that heat in Summer. The outdoor temperature counts only in Autumn/Spring.",
-  "panel.outdoor.cold": "Heating has been allowed since {since}, as it is cold enough outside.",
-  "panel.outdoor.warm": "Heating has been off since {since}, as it is warm outside.",
-  "panel.outdoor.allowed": "Heating has been allowed since {since}.",
-  "panel.outdoor.off": "Heating has been off since {since}.",
+    "Heating is therefore off, except on schedules that heat in Summer. The outdoor temperature counts only in Autumn/Spring.",
+  "panel.outdoor.cold": "The rule has allowed heating since {since}, as it is cold enough outside.",
+  "panel.outdoor.warm": "The rule has kept heating off since {since}, as it is warm outside.",
+  "panel.outdoor.allowed": "The rule has allowed heating since {since}.",
+  "panel.outdoor.off": "The rule has kept heating off since {since}.",
+  "panel.outdoor.follows": "Heating is allowed.",
   "panel.outdoor.no_source": "No outdoor source is chosen, so heating follows the season alone.",
   "panel.outdoor.untracked":
     "The saved state of the rule cannot be read, so heating follows the season alone.",
@@ -724,6 +731,10 @@ export const en = {
   "panel.outdoor.rule_on": "After that, heating is allowed.",
   "panel.outdoor.rule_off": "After that, heating is off.",
   "panel.outdoor.rule_keep": "While there is no outdoor data, the last verdict stays.",
+  "panel.outdoor.kept_on":
+    "While there is no outdoor data, heating stays allowed, as the saved setting says.",
+  "panel.outdoor.kept_off":
+    "While there is no outdoor data, heating stays off, as the saved setting says.",
   "panel.outdoor.between": "Between the two temperatures heating stays as it was.",
   "panel.presence.status.home": "At home.",
   "panel.presence.status.near": "Near home.",
@@ -750,7 +761,9 @@ export const en = {
     "Being in one of these zones counts as home. Home Assistant's own Home zone always does.",
   "panel.presence.missing": "Not in Home Assistant, so it does not count.",
   "panel.presence.near_zone_missing":
-    "Not in Home Assistant. No near-home zone works until this one is removed here.",
+    "Not in Home Assistant. No near-home zone works until it is back or removed here.",
+  "panel.presence.near_zone_missing.family":
+    "Not in Home Assistant. No near-home zone works until it is back or an admin removes it.",
   "panel.presence.entry":
     "When nobody is home and someone comes into one of these zones from farther away, the rooms are heated as usual for a while.",
   "panel.presence.entry_date":
@@ -768,13 +781,21 @@ export const en = {
   "panel.vacation.calendar_missing": "Not in Home Assistant, so it plans no vacation.",
   "panel.vacation.calendar_link_down":
     "The Home Assistant link is down, so the calendar cannot be read now.",
+  "panel.vacation.calendar_unread":
+    "The calendar has not been read yet, so its events are not known.",
+  "panel.vacation.calendar_unavailable":
+    "The calendar is unavailable in Home Assistant now, so its events cannot be read.",
   "panel.vacation.calendar_unsaved": "The calendar is read with these settings once you save.",
   "panel.vacation.calendar_found": "Found: “{title}”, {from} – {until}.",
+  "panel.vacation.calendar_kept":
+    "This is from an earlier reading and still counts; the calendar gives nothing new now.",
   "panel.vacation.calendar_none":
     "No event of the next 14 days that counts has “{match}” in its title.",
   "panel.vacation.calendar_reads": "The calendar is read every 30 minutes.",
   "panel.vacation.opt_out":
     "Each schedule says what its rooms do in Away and Vacation; a room can opt out on its page.",
+  "panel.vacation.opt_out.family":
+    "Each schedule says what its rooms do in Away and Vacation; an admin can leave a room out.",
   "panel.decimal_point": ".",
   "panel.setting.season_dates": "Season dates",
   "panel.setting.outdoor.source": "Outdoor source",

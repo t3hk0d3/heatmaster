@@ -32,6 +32,7 @@ const NEAR_ZONES = "settings.house_modes.presence.near_zones";
 const KEEP_HOME = "settings.house_modes.presence.keep_home";
 const DELAY = "settings.house_modes.away.delay_min";
 const END_DELAY = "settings.house_modes.away.end_delay_min";
+const FORCED_UNTIL = "settings.house_modes.forced_until";
 const VACATION_END = "settings.house_modes.vacation.end";
 const CALENDAR = "settings.house_modes.vacation.calendar";
 const MATCH = "settings.house_modes.vacation.calendar_match";
@@ -51,6 +52,8 @@ const autumn = (over: Partial<SeasonView> = {}): SeasonView =>
     nextChange: { at: NOVEMBER, season: "winter" },
     ...over,
   });
+
+const FAMILY = { me: { role: "family" } } as const;
 
 type SeasonsPanel = Awaited<ReturnType<typeof mountSeasonsPanel>>;
 
@@ -198,6 +201,24 @@ describe("hm-seasons", () => {
     });
   });
 
+  describe("headings", () => {
+    it("have the planned vacation below House mode, and what the mode lasts under its buttons", async () => {
+      const panel = await mountSeasonsPanel({
+        state: house({ calendar: { title: "Trip", from: NOW + DAY, until: NOW + 2 * DAY } }),
+      });
+      const mode = find(panel.page(), "hm-house-mode");
+      expect(findAll(mode, "h3")).toEqual([]);
+      expect(findAll(mode, "h4").map(deepText)).toEqual([en["panel.house.vacation_range"]]);
+      expect(findAll(mode, "h5").map(deepText)).toEqual([en["panel.house.event"]]);
+      expect(find(mode, ".modes").nextElementSibling?.matches("slot")).toBe(true);
+      expect(
+        findAll(find(panel.page(), "hm-house-mode > .part"), "hm-setting-rows", "[data-field]").map(
+          (one) => one.dataset.field,
+        ),
+      ).toEqual([FORCED_UNTIL]);
+    });
+  });
+
   describe("dates", () => {
     it("shows them on the strip with today, and an edit waits for Save", async () => {
       const panel = await mountSeasonsPanel();
@@ -259,7 +280,7 @@ describe("hm-seasons", () => {
         });
         expect(now(panel)).toBe(
           "Right now 7.4 °C This is the average outdoors over the last 24 h. The lowest was 3.1 °C. Samples: 96. " +
-            "Heating has been allowed since 2 Oct 08:00, as it is cold enough outside. Source: Weather.",
+            "The rule has allowed heating since 2 Oct 08:00, as it is cold enough outside. Source: Weather.",
         );
         await panel.arrive({
           season: autumn({
@@ -271,7 +292,7 @@ describe("hm-seasons", () => {
           }),
         });
         expect(now(panel)).toContain(
-          "Heating has been off since 2 Oct 08:00, as it is warm outside.",
+          "The rule has kept heating off since 2 Oct 08:00, as it is warm outside.",
         );
       });
     });
@@ -283,7 +304,7 @@ describe("hm-seasons", () => {
           state: { season: autumn({ reason: "no_source", gate: "open", since: OCTOBER - DAY }) },
         });
         expect(now(panel)).toBe(
-          "Right now Heating has been allowed since 9 Oct 13:00. No outdoor source is chosen, so heating follows the season alone.",
+          "Right now Heating is allowed. No outdoor source is chosen, so heating follows the season alone.",
         );
       });
     });
@@ -296,8 +317,14 @@ describe("hm-seasons", () => {
           windowMs: DAY / 2,
           state: "missing",
         } as const;
-        const season = autumn({ reason: "no_data", gate: "open", since: OCTOBER - DAY, outdoor });
-        const rule = async (fallback: string) => {
+        const rule = async (fallback: string, allowed = true) => {
+          const season = autumn({
+            reason: "no_data",
+            gate: allowed ? "open" : "closed",
+            heatingAllowed: allowed,
+            since: OCTOBER - DAY,
+            outdoor,
+          });
           const panel = await mountSeasonsPanel({
             nowMs: OCTOBER,
             config: { [FALLBACK]: fallback },
@@ -305,15 +332,23 @@ describe("hm-seasons", () => {
           });
           return now(panel);
         };
-        const start =
-          "Right now Heating has been allowed since 9 Oct 13:00. Source: Weather. " +
-          "Home Assistant has no such entity, or it has no temperature. ";
+        const source =
+          "Source: Weather. Home Assistant has no such entity, or it has no temperature. ";
+        const start = `Right now The rule has allowed heating since 9 Oct 13:00. ${source}`;
+        const off = `Right now The rule has kept heating off since 9 Oct 13:00. ${source}`;
         const until = "Until the source has been watched for 12 h, the last verdict stays. ";
         expect(await rule("keep")).toBe(
           `${start}While there is no outdoor data, the last verdict stays.`,
         );
-        expect(await rule("on")).toBe(`${start}${until}After that, heating is allowed.`);
+        expect(await rule("on", false)).toBe(`${off}${until}After that, heating is allowed.`);
         expect(await rule("off")).toBe(`${start}${until}After that, heating is off.`);
+        // The fallback decides already.
+        expect(await rule("on")).toBe(
+          `${start}While there is no outdoor data, heating stays allowed, as the saved setting says.`,
+        );
+        expect(await rule("off", false)).toBe(
+          `${off}While there is no outdoor data, heating stays off, as the saved setting says.`,
+        );
       });
     });
   });
@@ -435,9 +470,17 @@ describe("hm-seasons", () => {
         });
         expect(listed(panel, NEAR_ZONES)).toEqual([
           "Village zone.near",
-          "zone.gone Not in Home Assistant. No near-home zone works until this one is removed here.",
+          "zone.gone Not in Home Assistant. No near-home zone works until it is back or removed here.",
         ]);
         expect(deepText(panel.row(NEAR_ZONES))).not.toContain("heated as usual");
+        const family = await mountSeasonsPanel({
+          ...FAMILY,
+          config: { [NEAR_ZONES]: ["ha:zone.gone"] },
+          state: { problems: panel.state().problems },
+        });
+        expect(listed(family, NEAR_ZONES)).toEqual([
+          "zone.gone Not in Home Assistant. No near-home zone works until it is back or an admin removes it.",
+        ]);
         await panel.press(find(panel.row(NEAR_ZONES), "li:last-child .remove"));
         expect(deepText(panel.row(NEAR_ZONES))).toContain("heated as usual");
       });
@@ -458,7 +501,7 @@ describe("hm-seasons", () => {
     describe("With near-home zones and `date`", () => {
       it("says that an entry warms the rooms for a while in Away, but not in a Vacation by hand", async () => {
         const panel = await mountSeasonsPanel({
-          config: { [VACATION_END]: "date", "settings.house_modes.forced_until": "change" },
+          config: { [VACATION_END]: "date", [FORCED_UNTIL]: "change" },
         });
         const start =
           "When nobody is home and someone comes into one of these zones from farther away, the rooms are heated as usual for a while.";
@@ -496,9 +539,34 @@ describe("hm-seasons", () => {
         expect(deepText(panel.row(CALENDAR))).toContain(
           "Found: “Trip to Rome”, 22 Dec 13:00 – 26 Dec 13:00.",
         );
-        await panel.arrive(house({}));
+        await panel.arrive(house({ calendarRead: "read" }));
         expect(deepText(panel.row(CALENDAR))).toContain(
           "No event of the next 14 days that counts has “Trip” in its title. The calendar is read every 30 minutes.",
+        );
+      });
+      it("says that it is not read yet, from its save until the first reading", async () => {
+        const panel = await mountSeasonsPanel({ config: { [CALENDAR]: undefined } });
+        const note = () => deepText(find(panel.row(CALENDAR), ".about"));
+        const calendar = "ha:calendar.family";
+        // The state has the new setting before the house has looked at it, and then after.
+        panel.elsewhere({ [CALENDAR]: calendar });
+        await panel.arrive(house({}));
+        expect(note()).toBe("The calendar has not been read yet, so its events are not known.");
+        await panel.arrive(house({ calendarRead: "unread" }));
+        expect(note()).toBe("The calendar has not been read yet, so its events are not known.");
+        await panel.arrive(house({ calendarRead: "read" }));
+        expect(note()).toContain("No event of the next 14 days");
+      });
+      it("says that it gives no events now, and still shows one of an earlier reading", async () => {
+        const panel = await mountSeasonsPanel({ state: house({ calendarRead: "unavailable" }) });
+        const note = () => deepText(find(panel.row(CALENDAR), ".about"));
+        expect(note()).toBe(
+          "The calendar is unavailable in Home Assistant now, so its events cannot be read.",
+        );
+        await panel.arrive(house({ calendarRead: "unavailable", calendar: EVENT }));
+        expect(note()).toBe(
+          "Found: “Trip to Rome”, 22 Dec 13:00 – 26 Dec 13:00. " +
+            "This is from an earlier reading and still counts; the calendar gives nothing new now.",
         );
       });
       it("claims nothing while it is not in Home Assistant, not reachable or not saved", async () => {
@@ -565,7 +633,6 @@ describe("hm-seasons", () => {
   });
 
   describe("family", () => {
-    const FAMILY = { me: { role: "family" } } as const;
     describe("With any admin control", () => {
       it("is locked with a hint; the season, mode and vacation controls work", async () => {
         const panel = await mountSeasonsPanel(FAMILY);
@@ -592,6 +659,11 @@ describe("hm-seasons", () => {
         await panel.arrive({ houseMode: houseView({ planned: { from: NOW, until: NOW + DAY } }) });
         await panel.press(find(mode, ".vacation-clear"));
         expect(panel.client.clearVacation).toHaveBeenCalledOnce();
+      });
+      it("says that an admin can leave a room out of the house mode", async () => {
+        const about = (panel: SeasonsPanel) => text(panel, ".vacation > p");
+        expect(about(await mountSeasonsPanel(FAMILY))).toBe(en["panel.vacation.opt_out.family"]);
+        expect(about(await mountSeasonsPanel())).toBe(en["panel.vacation.opt_out"]);
       });
       it("shows each tracker with its place, by its name", async () => {
         const panel = await mountSeasonsPanel(FAMILY);

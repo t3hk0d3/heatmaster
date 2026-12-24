@@ -40,7 +40,7 @@ const SAVED = savedSettings(stateOf()) ?? {};
 const notes = (state: StateView, form: SettingsForm = {}) =>
   modesNotes(state, { ...SAVED, ...form }, { language: "en", nowMs: NOW }, t);
 const about = (state: StateView, form: SettingsForm = {}) =>
-  modesAbout(state, { ...SAVED, ...form }, t);
+  modesAbout(state, { ...SAVED, ...form }, false, t);
 
 const missing = (kind: "zone_missing" | "tracker_missing", ref: string) =>
   problemView({ kind, subject: { kind: "sensor", id: ref } });
@@ -158,8 +158,12 @@ describe("modes-notes", () => {
     describe("With an event taken while the link is down", () => {
       it("still shows it", () => {
         const calendar = { title: "Trip", from: NOW + DAY, until: NOW + 2 * DAY };
-        const state = stateOf({ calendar }, { links: { z2m: true, ha: false } });
-        expect(notes(state)[CALENDAR]).toContain("“Trip”");
+        const down = { links: { z2m: true, ha: false } };
+        const kept = en["panel.vacation.calendar_kept"];
+        const note = notes(stateOf({ calendar, calendarRead: "unread" }, down))[CALENDAR];
+        expect(note).toContain("“Trip”");
+        expect(note).toContain(kept);
+        expect(notes(stateOf({ calendar, calendarRead: "read" }))[CALENDAR]).not.toContain(kept);
       });
     });
     describe("With only spaces typed around the text", () => {

@@ -6,9 +6,11 @@ import { formatTemperature } from "../render.ts";
 import {
   configView,
   fail,
+  houseView,
   ok,
   roomView,
   scheduleView,
+  seasonView,
   stateView,
   unassignedView,
 } from "../../test/builders.ts";
@@ -1183,6 +1185,132 @@ describe("hm-app", () => {
         const { app, hash } = await edited(true, address, page, values);
         expect(hash.get()).toBe("#/rooms");
         expect(maybe(app, page)).toBeUndefined();
+      });
+    });
+    describe("With something chosen or typed and not saved", () => {
+      const SEASON = ["hm-season-force", 'button[data-season="summer"]'];
+      const MODE = ["hm-house-mode", 'button[data-mode="away"]'];
+      const FROM = ["hm-house-mode", "input.vacation-from"];
+      const press = (page: HTMLElement, path: string[]) => {
+        find(page, ...path).click();
+      };
+      const typeDate = (page: HTMLElement) => {
+        const input = find(page, ...FROM) as HTMLInputElement;
+        input.value = "2027-01-05T10:00";
+        input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      };
+      /** As Chromium shows a date typed only in part: no value, and no `input` event. */
+      const typePart = (page: HTMLElement) => {
+        const input = find(page, ...FROM);
+        Object.defineProperty(input, "validity", { value: { badInput: true } });
+      };
+      type Input = Readonly<[string, string, string, (page: HTMLElement) => void]>;
+      const inputs: readonly Input[] = [
+        [
+          "a season",
+          "#/seasons",
+          "hm-seasons",
+          (page) => {
+            press(page, SEASON);
+          },
+        ],
+        [
+          "a house mode",
+          "#/seasons",
+          "hm-seasons",
+          (page) => {
+            press(page, MODE);
+          },
+        ],
+        ["a date", "#/seasons", "hm-seasons", typeDate],
+        ["half a date", "#/seasons", "hm-seasons", typePart],
+        [
+          "a house mode in the panel",
+          "#/rooms",
+          "hm-rooms",
+          (page) => {
+            press(page, MODE);
+          },
+        ],
+        ["a date in the panel", "#/rooms", "hm-rooms", typeDate],
+        ["half a date in the panel", "#/rooms", "hm-rooms", typePart],
+      ];
+      const start = async (
+        hash: string,
+        tag: string,
+        yes = false,
+        client: Partial<ClientMocks> = {},
+      ) => {
+        const confirm = vi.fn(() => yes);
+        const state = stateView({
+          rooms: living.rooms,
+          season: seasonView(),
+          houseMode: houseView(),
+        });
+        const admin = { role: "admin" } as const;
+        const panel = await setup({ me: admin, state, hash, confirm, client });
+        if (tag === "hm-rooms") emit(panel.app, "hm-open-house-panel", {});
+        await settled(panel.app);
+        return { ...panel, confirm, page: find(panel.app, tag) };
+      };
+      const unload = (): boolean => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+
+      it.each(inputs)("asks once, and stays on no (%s)", async (_, address, tag, enter) => {
+        const { app, hash, confirm, page } = await start(address, tag);
+        expect(unload()).toBe(false);
+        enter(page);
+        await settled(app);
+        expect(unload()).toBe(true);
+        expect(maybe(page, ".bar")).toBeUndefined();
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.house.leave_question"]);
+        expect(hash.get()).toBe(address);
+        expect(find(app, tag)).toBe(page);
+      });
+      it("leaves on yes, and asks nothing on the next page", async () => {
+        const { app, hash, confirm, page } = await start("#/seasons", "hm-seasons", true);
+        press(page, SEASON);
+        press(page, MODE);
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(unload()).toBe(false);
+      });
+      it("asks one question for it and changed settings", async () => {
+        const { app, hash, confirm, page } = await start("#/seasons", "hm-seasons");
+        press(page, SEASON);
+        emit(page, "hm-edit-settings", { values: { "settings.house_modes.away.delay_min": "45" } });
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.house.leave_question"]);
+      });
+      it("asks nothing once it was sent, but for what was chosen after", async () => {
+        const never = () => new Promise<never>(() => undefined);
+        const { app, hash, confirm, page } = await start("#/seasons", "hm-seasons", false, {
+          season: vi.fn(never),
+          houseMode: vi.fn(never),
+        });
+        press(page, SEASON);
+        press(page, MODE);
+        await settled(app);
+        press(page, ["hm-season-force", ".save"]);
+        press(page, ["hm-house-mode", ".mode-save"]);
+        await settled(app);
+        expect(unload()).toBe(false);
+        press(page, ["hm-season-force", 'button[data-season="winter"]']);
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
       });
     });
     describe("Without a change", () => {

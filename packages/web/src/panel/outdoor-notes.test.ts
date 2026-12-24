@@ -21,9 +21,18 @@ const outdoor = (over: Partial<SeasonView["outdoor"]> = {}): SeasonView["outdoor
 });
 const READING = { celsius: 7.4, lowest: 3.1, samples: 96 };
 
-const said = (season: Partial<SeasonView>, over: Partial<StateView> = {}) =>
+/** `dated`: another season's date comes. */
+const said = (season: Partial<SeasonView>, over: Partial<StateView> = {}, dated = true) =>
   outdoorNow(
-    stateView({ season: seasonView({ since: SINCE, gate: "open", ...season }), ...over }),
+    stateView({
+      season: seasonView({
+        since: SINCE,
+        gate: "open",
+        ...(dated ? { nextChange: { at: NOW + 24 * HOUR, season: "autumn_spring" } } : {}),
+        ...season,
+      }),
+      ...over,
+    }),
     { language: "en", nowMs: NOW },
     translator("en"),
   );
@@ -43,7 +52,7 @@ describe("outdoorNow", () => {
       const winter = said({ season: "winter", reason: "winter", outdoor: outdoor(READING) });
       expect(winter.value).toBe("7.4 °C");
       expect(winter.lines).toContain(
-        "It is Winter, so heating has been allowed since 11:00. The outdoor temperature counts only in Autumn/Spring.",
+        "It has been Winter since 11:00. Heating is therefore allowed. The outdoor temperature counts only in Autumn/Spring.",
       );
       const summer = said({
         season: "summer",
@@ -52,8 +61,16 @@ describe("outdoorNow", () => {
         outdoor: outdoor(READING),
       });
       expect(summer.lines).toContain(
-        "It is Summer, so heating has been off since 11:00, except on schedules that heat in Summer. The outdoor temperature counts only in Autumn/Spring.",
+        "It has been Summer since 11:00. Heating is therefore off, except on schedules that heat in Summer. The outdoor temperature counts only in Autumn/Spring.",
       );
+    });
+    it("says of one set by hand since when it is so, as the season may be older", () => {
+      const { lines } = said({ reason: "winter", forced: true });
+      expect(lines[0]).toMatch(/^Winter has been set by hand since 11:00\. Heating is therefore /);
+    });
+    it("names no start for a season that no other date ends", () => {
+      const { lines } = said({ reason: "winter" }, {}, false);
+      expect(lines[0]).toMatch(/^By the dates it is Winter all year\. Heating is therefore /);
     });
     it("names no rule for missing data, as none is used", () => {
       const { lines } = said({ reason: "winter", outdoor: outdoor({ state: "missing" }) });

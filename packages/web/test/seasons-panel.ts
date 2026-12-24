@@ -46,6 +46,7 @@ export function mountSeasonsPanel(options: SettingsOptions = {}) {
           trackers: TRACKERS,
           keepHome: [{ ref: "ha:input_boolean.guests", on: false }],
           vacationEnd: "either",
+          calendarRead: "read",
         }),
         seasonsAndModes: settingsOf(config),
         settingNames: NAMES,

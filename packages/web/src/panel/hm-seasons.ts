@@ -62,6 +62,9 @@ export class HmSeasons extends LitElement {
         border-top: 1px solid var(--hm-border);
         padding-top: var(--hm-space-3);
       }
+      .part.lasts {
+        margin-top: var(--hm-space-2);
+      }
       .now {
         padding: var(--hm-space-2) var(--hm-space-3);
         border-radius: var(--hm-radius);
@@ -125,6 +128,13 @@ export class HmSeasons extends LitElement {
     });
   }
 
+  /** Whether a season, a mode or dates are chosen or typed and not saved; the settings have their bar. */
+  get holdsUnsaved(): boolean {
+    return (["hm-season-force", "hm-house-mode"] as const).some(
+      (tag) => this.renderRoot.querySelector(tag)?.holdsUnsaved === true,
+    );
+  }
+
   private lockHint(t: Translate): TemplateResult | typeof nothing {
     return this.settings.locked
       ? html`<span class="lock-hint muted">${LOCK_ICON}${t("panel.admins_only")}</span>`
@@ -146,7 +156,7 @@ export class HmSeasons extends LitElement {
         names: state.settingNames,
         viewed: form,
         notes: modesNotes(state, form, this, t),
-        about: modesAbout(state, form, t),
+        about: modesAbout(state, form, this.settings.locked, t),
       },
       slots,
     )}`;
@@ -195,7 +205,9 @@ export class HmSeasons extends LitElement {
       <section class="vacation">
         <h3>${t("house.mode.vacation")}</h3>
         ${this.rows("vacation", state, form, t)}
-        <p class="muted">${t("panel.vacation.opt_out")}</p>
+        <p class="muted">
+          ${t(this.settings.locked ? "panel.vacation.opt_out.family" : "panel.vacation.opt_out")}
+        </p>
       </section>`;
   }
 
@@ -247,12 +259,14 @@ export class HmSeasons extends LitElement {
           .busy=${this.houseBusy}
           .saved=${this.houseSaved}
           .errors=${this.errors}
-        ></hm-house-mode>
-        ${
-          form === undefined
-            ? nothing
-            : html`<div class="part apart">${this.rows("mode", state, form, t)}</div>`
-        }
+          .headingLevel=${4}
+        >
+          ${
+            form === undefined
+              ? nothing
+              : html`<div class="part lasts">${this.rows("mode", state, form, t)}</div>`
+          }
+        </hm-house-mode>
       </section>
       ${form === undefined ? this.without(t) : this.houseGroups(state, form, t)}`;
   }

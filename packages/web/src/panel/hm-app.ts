@@ -705,16 +705,30 @@ export class HmApp extends LitElement {
     ];
   }
 
-  /** Shows the page the address names; one left with a draft asks first. */
+  /**
+   * Whether the page holds a season, a house mode or vacation dates that are not saved. The page is
+   * asked when it is left, as nothing tells of a date typed only in part.
+   */
+  private get holdsChoice(): boolean {
+    return (["hm-seasons", "hm-rooms"] as const).some(
+      (tag) => this.renderRoot.querySelector(tag)?.holdsUnsaved === true,
+    );
+  }
+
+  /** Shows the page the address names; one left with a draft or a choice asks first, once. */
   private readHash(panel: PanelHost): void {
     const address = panel.hash.get();
     const route = parseRoute(address);
     const leaves = routeHash(route) !== routeHash(this.route);
-    if (this.drafted && leaves) {
+    const chosen = this.holdsChoice;
+    if ((this.drafted || chosen) && leaves) {
       const t = translator(panel.store.snapshot.language);
-      const question = this.unanswered
-        ? "panel.setup.leave_unanswered"
-        : leaveQuestion(this.route.tab);
+      const question =
+        this.drafted && this.unanswered
+          ? "panel.setup.leave_unanswered"
+          : chosen
+            ? "panel.house.leave_question"
+            : leaveQuestion(this.route.tab);
       if (!panel.confirm(t(question))) {
         // The address has changed already: put back the one of the page that stays.
         panel.hash.set(this.address);
@@ -753,9 +767,9 @@ export class HmApp extends LitElement {
     else style.setProperty("scroll-padding-bottom", `${String(barHeight + BAR_GAP_PX)}px`);
   }
 
-  /** Asks the browser to warn before the page goes with a draft in it. */
+  /** Asks the browser to warn before the page goes with a draft or a choice in it. */
   private readonly onUnload = (event: Event): void => {
-    if (this.drafted) event.preventDefault();
+    if (this.drafted || this.holdsChoice) event.preventDefault();
   };
 
   private releaseWrites(): void {

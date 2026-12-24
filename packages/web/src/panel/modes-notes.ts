@@ -70,20 +70,24 @@ function keepHomeAbout(state: StateView, refs: readonly string[], t: Translate):
   });
 }
 
-/** What stands under the entities of the lists, by the field's id. */
+/** What stands under the entities of the lists, by the field's id; `locked`: for a family member. */
 export function modesAbout(
   state: StateView,
   form: SettingsForm,
+  locked: boolean,
   t: Translate,
 ): Readonly<Record<string, About>> {
   const refs = (id: string): readonly string[] => refsOf(form[id]);
   const zones = (id: string, missing: string): About =>
     aboutEach(refs(id), (ref) => (isMissing(state, "zone_missing", ref) ? missing : undefined));
+  const nearMissing = locked
+    ? "panel.presence.near_zone_missing.family"
+    : "panel.presence.near_zone_missing";
   return {
     [TRACKERS]: trackersAbout(state, refs(TRACKERS), t),
     [KEEP_HOME]: keepHomeAbout(state, refs(KEEP_HOME), t),
     [HOME_ZONES]: zones(HOME_ZONES, t("panel.presence.missing")),
-    [NEAR_ZONES]: zones(NEAR_ZONES, t("panel.presence.near_zone_missing")),
+    [NEAR_ZONES]: zones(NEAR_ZONES, t(nearMissing)),
   };
 }
 
@@ -109,7 +113,10 @@ function entryNote(state: StateView, form: SettingsForm, t: Translate): string |
   ].join(" ");
 }
 
-/** The event found in the calendar, or why there is none to show. */
+/**
+ * The event found in the calendar, or why there is none to show. One of an earlier reading counts on
+ * while the calendar cannot be read (H15); that none fits is said only of a calendar that was read.
+ */
 function calendarNote(
   state: StateView,
   form: SettingsForm,
@@ -127,16 +134,19 @@ function calendarNote(
   const event = calendarEvent(house, nowMs);
   if (event !== undefined) {
     const at = (instant: number): string => formatDateTimeIn(instant, state.timeZone, language);
-    return t("panel.vacation.calendar_found", {
+    const found = t("panel.vacation.calendar_found", {
       title: shortTitle(event.title),
       from: at(event.from),
       until: at(event.until),
     });
+    return house.calendarRead === "read" ? found : `${found} ${t("panel.vacation.calendar_kept")}`;
   }
   if (state.links.ha !== true) return t("panel.vacation.calendar_link_down");
   if (isMissing(state, "vacation_calendar_missing", calendar)) {
     return t("panel.vacation.calendar_missing");
   }
+  if (house.calendarRead === "unavailable") return t("panel.vacation.calendar_unavailable");
+  if (house.calendarRead !== "read") return t("panel.vacation.calendar_unread");
   return `${t("panel.vacation.calendar_none", { match })} ${t("panel.vacation.calendar_reads")}`;
 }
 

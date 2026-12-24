@@ -21,8 +21,11 @@ function choiceInForce(state: StateView | undefined): SeasonChoice | undefined {
   return season.forced ? season.season : "auto";
 }
 
-/** The date of an instant in the house's zone, `"MM-DD"`. */
-const dateIn = (at: number, zone: string): string => toLocalField(at, zone).slice(5, 10);
+/** The date of an instant in the house's zone. */
+const dateIn = (at: number, zone: string): Readonly<{ year: number; date: string }> => {
+  const field = toLocalField(at, zone);
+  return { year: Number(field.slice(0, 4)), date: field.slice(5, 10) };
+};
 
 /**
  * The season, for everyone: which it is now and until when, and the choice between Auto (its dates)
@@ -164,13 +167,29 @@ export class HmSeasonForce extends LitElement {
     emit(this, "hm-set-season", { season });
   };
 
+  /** Whether what is chosen would be lost with the page: not what is on its way to the server. */
+  get holdsUnsaved(): boolean {
+    return this.changedChoice && !(this.sending && this.picked === this.sent);
+  }
+
+  /** A date to come, `"MM-DD"`, with its year when that is not the house's current one. */
+  private dateText(date: string, year: number, zone: string, t: Translate): string {
+    const text = rawDateText(date, this.language);
+    if (year === dateIn(this.nowMs, zone).year) return text;
+    return t("panel.force.date_year", { date: text, year });
+  }
+
   /** Which season it is now, why, and what comes next. */
   private nowText(t: Translate): string {
-    const { state, language } = this;
+    const { state } = this;
     const season = state?.season;
     if (state === undefined || season === undefined) return t("panel.force.unknown");
     const name = t(`season.${season.season}`);
-    const date = (at: number): string => rawDateText(dateIn(at, state.timeZone), language);
+    const zone = state.timeZone;
+    const date = (at: number): string => {
+      const day = dateIn(at, zone);
+      return this.dateText(day.date, day.year, zone, t);
+    };
     if (season.forced) {
       return season.forcedUntil === undefined
         ? t("panel.force.now_forced_open", { season: name })
@@ -188,7 +207,7 @@ export class HmSeasonForce extends LitElement {
 
   /** What Save does, with the end of a season set by hand: the next date that is saved. */
   private hint(t: Translate): string {
-    const { state, picked, language, nowMs } = this;
+    const { state, picked, nowMs } = this;
     if (picked === undefined || !this.changedChoice) return t("panel.force.hint");
     if (picked === "auto") return t("panel.force.hint_auto");
     const season = t(`season.${picked}`);
@@ -196,8 +215,14 @@ export class HmSeasonForce extends LitElement {
     if (state === undefined || starts === undefined) {
       return t("panel.force.hint_season_open", { season });
     }
-    const end = nextStart(starts, dateIn(nowMs, state.timeZone));
-    return t("panel.force.hint_season", { season, date: rawDateText(end.from, language) });
+    const today = dateIn(nowMs, state.timeZone);
+    const end = nextStart(starts, today.date);
+    // As `forcedUntil` of the core: a date that is today or over comes again next year.
+    const year = end.from > today.date ? today.year : today.year + 1;
+    return t("panel.force.hint_season", {
+      season,
+      date: this.dateText(end.from, year, state.timeZone, t),
+    });
   }
 
   override render(): TemplateResult {

@@ -8,15 +8,26 @@ import { savedSettings } from "./modes-notes.ts";
 /** The outdoor rule as it is now: the outdoor temperature by itself, and sentences about the rest. */
 export type OutdoorNow = Readonly<{ value: string | undefined; lines: readonly string[] }>;
 
-/** Whether heating is allowed, since when, and by what. */
+/** Since when a season that decides alone runs: the state dates the season, not the permission. */
+function seasonNow(view: SeasonView, since: string, t: Translate): string {
+  const season = t(`season.${view.season}`);
+  if (view.forced) return t("panel.outdoor.season_forced", { season, since });
+  if (view.nextChange === undefined) return t("panel.outdoor.season_always", { season });
+  return t("panel.outdoor.season_dates", { season, since });
+}
+
+/** Whether heating is allowed, since when the season or the rule says so, and by what. */
 function verdict(season: SeasonView, since: string, t: Translate): string {
   switch (season.reason) {
     case "winter":
     case "summer":
+      return `${seasonNow(season, since, t)} ${t(`panel.outdoor.${season.reason}`)}`;
     case "cold":
     case "warm":
       return t(`panel.outdoor.${season.reason}`, { since });
     case "no_source":
+      // Without a source, or with no gate kept, the rule closes nothing.
+      return t("panel.outdoor.follows");
     case "no_data":
       return t(season.heatingAllowed ? "panel.outdoor.allowed" : "panel.outdoor.off", { since });
   }
@@ -39,13 +50,22 @@ function sourceNotes(outdoor: SeasonView["outdoor"], t: Translate): readonly str
   }
 }
 
-/** What the rule does as long as there is no outdoor data (`gateStep` of the core). */
-function withoutData(state: StateView, windowMs: number, t: Translate): readonly string[] {
+/**
+ * What the rule does as long as there is no outdoor data (`gateStep` of the core). The verdict stays
+ * for a whole window from the start or a new source on, then it is the fallback's: once it is, there
+ * is nothing left to wait for.
+ */
+function withoutData(
+  state: StateView,
+  { heatingAllowed, outdoor }: SeasonView,
+  t: Translate,
+): readonly string[] {
   const fallback = savedSettings(state)?.[OUTDOOR_FALLBACK];
   if (fallback === "keep") return [t("panel.outdoor.rule_keep")];
   if (fallback !== "on" && fallback !== "off") return [];
+  if (heatingAllowed === (fallback === "on")) return [t(`panel.outdoor.kept_${fallback}`)];
   return [
-    t("panel.outdoor.rule_wait", { window: formatLimit(windowMs, t) }),
+    t("panel.outdoor.rule_wait", { window: formatLimit(outdoor.windowMs, t) }),
     t(`panel.outdoor.rule_${fallback}`),
   ];
 }
@@ -82,7 +102,7 @@ export function outdoorNow(
     }),
     ...sourceNotes(outdoor, t),
   );
-  if (season.reason === "no_data") lines.push(...withoutData(state, outdoor.windowMs, t));
+  if (season.reason === "no_data") lines.push(...withoutData(state, season, t));
   return {
     value: celsius === undefined ? undefined : formatTemperature(celsius, language),
     lines,

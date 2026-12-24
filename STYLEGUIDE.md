@@ -295,7 +295,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   `hm-draft-changed`, also when its element leaves the page, with whether a save of it without an
   answer may be applied or still arrive: no text then says that the changes are lost. `hm-app` asks
   before the route changes, puts the old address back when the answer is no, and lets the browser
-  warn on unload.
+  warn on unload. A season, house mode or vacation dates chosen and not saved are no form: `hm-app`
+  asks their page (`holdsUnsaved`) when it is left, and puts one question for all of it.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

@@ -178,6 +178,8 @@ export const ru: Dictionary = {
   "panel.house.auto": "Авто",
   "panel.house.now": "сейчас",
   "panel.house.save": "Сохранить режим",
+  "panel.house.leave_question":
+    "Уйти со страницы без сохранения? Всё, что вы здесь выбрали или ввели, пропадёт.",
   "panel.house.hint": "Выберите режим для всего дома и сохраните его.",
   "panel.house.hint_mode":
     "После сохранения весь дом сразу перейдёт в режим «{mode}». Комната, которая не следует режиму дома, продолжит работать по своему расписанию.",
@@ -593,6 +595,7 @@ export const ru: Dictionary = {
   "panel.force.now_forced_open":
     "Сезон «{season}» задан вручную. Чтобы закончить его, выберите «Авто».",
   "panel.force.unknown": "Сезон сейчас неизвестен.",
+  "panel.force.date_year": "{date} {year} года",
   "panel.force.hint": "Выберите сезон для всего дома и сохраните его.",
   "panel.force.hint_season":
     "После сохранения во всём доме сразу начнётся сезон «{season}». Он продлится до {date}, с этого дня сезон снова определят даты.",
@@ -605,14 +608,18 @@ export const ru: Dictionary = {
     "Это средняя уличная температура за период {window}. Самая низкая: {lowest}. Измерений: {n}.",
   "panel.outdoor.min": "Это самая низкая уличная температура за период {window}. Измерений: {n}.",
   "panel.outdoor.unknown": "Что сейчас решает правило, неизвестно.",
+  "panel.outdoor.season_dates": "Сезон «{season}» идёт с {since}.",
+  "panel.outdoor.season_forced": "Сезон «{season}» задан вручную и действует с {since}.",
+  "panel.outdoor.season_always": "По датам сезон «{season}» длится весь год.",
   "panel.outdoor.winter":
-    "Сейчас сезон «Зима», поэтому отопление разрешено с {since}. Уличная температура учитывается только в сезон «Осень/весна».",
+    "Поэтому отопление разрешено. Уличная температура учитывается только в сезон «Осень/весна».",
   "panel.outdoor.summer":
-    "Сейчас сезон «Лето», поэтому отопление выключено с {since}, кроме расписаний, которые отапливают летом. Уличная температура учитывается только в сезон «Осень/весна».",
-  "panel.outdoor.cold": "Отопление разрешено с {since}: на улице достаточно холодно.",
-  "panel.outdoor.warm": "Отопление выключено с {since}: на улице тепло.",
-  "panel.outdoor.allowed": "Отопление разрешено с {since}.",
-  "panel.outdoor.off": "Отопление выключено с {since}.",
+    "Поэтому отопление выключено, кроме расписаний, которые отапливают летом. Уличная температура учитывается только в сезон «Осень/весна».",
+  "panel.outdoor.cold": "По правилу отопление разрешено с {since}: на улице достаточно холодно.",
+  "panel.outdoor.warm": "По правилу отопление выключено с {since}: на улице тепло.",
+  "panel.outdoor.allowed": "По правилу отопление разрешено с {since}.",
+  "panel.outdoor.off": "По правилу отопление выключено с {since}.",
+  "panel.outdoor.follows": "Отопление разрешено.",
   "panel.outdoor.no_source":
     "Источник уличной температуры не выбран, поэтому отопление зависит только от сезона.",
   "panel.outdoor.untracked":
@@ -628,6 +635,10 @@ export const ru: Dictionary = {
   "panel.outdoor.rule_on": "После этого отопление разрешается.",
   "panel.outdoor.rule_off": "После этого отопление выключается.",
   "panel.outdoor.rule_keep": "Пока данных с улицы нет, действует последнее решение.",
+  "panel.outdoor.kept_on":
+    "Пока данных с улицы нет, отопление остаётся разрешённым: так задано в сохранённой настройке.",
+  "panel.outdoor.kept_off":
+    "Пока данных с улицы нет, отопление остаётся выключенным: так задано в сохранённой настройке.",
   "panel.outdoor.between": "Между этими температурами отопление остаётся как было.",
   "panel.presence.status.home": "Дома.",
   "panel.presence.status.near": "Рядом с домом.",
@@ -654,7 +665,9 @@ export const ru: Dictionary = {
     "Кто находится в одной из этих зон, считается дома. Основная зона «Дом» из Home Assistant учитывается всегда.",
   "panel.presence.missing": "Нет в Home Assistant, поэтому не учитывается.",
   "panel.presence.near_zone_missing":
-    "Нет в Home Assistant. Пока эта зона не удалена здесь, не работает ни одна зона рядом с домом.",
+    "Нет в Home Assistant. Пока эту зону не вернут или не удалят здесь, не работает ни одна зона рядом с домом.",
+  "panel.presence.near_zone_missing.family":
+    "Нет в Home Assistant. Пока эту зону не вернут или администратор её не удалит, не работает ни одна зона рядом с домом.",
   "panel.presence.entry":
     "Когда дома никого нет и кто-то приезжает издалека в одну из этих зон, комнаты какое-то время отапливаются как обычно.",
   "panel.presence.entry_date":
@@ -672,14 +685,21 @@ export const ru: Dictionary = {
   "panel.vacation.calendar_missing": "Нет в Home Assistant, поэтому отпуск по нему не планируется.",
   "panel.vacation.calendar_link_down":
     "Связи с Home Assistant нет, поэтому календарь сейчас не прочитать.",
+  "panel.vacation.calendar_unread": "Календарь ещё не прочитан, поэтому его события неизвестны.",
+  "panel.vacation.calendar_unavailable":
+    "Календарь сейчас недоступен в Home Assistant, поэтому его события не прочитать.",
   "panel.vacation.calendar_unsaved":
     "Календарь будет прочитан с этими настройками после сохранения.",
   "panel.vacation.calendar_found": "Найдено: «{title}», {from} – {until}.",
+  "panel.vacation.calendar_kept":
+    "Событие известно из прошлого чтения и по-прежнему учитывается; новых данных из календаря сейчас нет.",
   "panel.vacation.calendar_none":
     "Среди учитываемых событий ближайших 14 дней нет ни одного, в названии которого есть «{match}».",
   "panel.vacation.calendar_reads": "Календарь читается каждые 30 минут.",
   "panel.vacation.opt_out":
     "Каждое расписание определяет, что делают его комнаты в режимах «Нет дома» и «Отпуск»; комнату можно исключить на её странице.",
+  "panel.vacation.opt_out.family":
+    "Каждое расписание определяет, что делают его комнаты в режимах «Нет дома» и «Отпуск»; администратор может исключить комнату.",
   "panel.decimal_point": ",",
   "panel.setting.season_dates": "Даты сезонов",
   "panel.setting.outdoor.source": "Источник уличной температуры",
@@ -973,7 +993,7 @@ export const ru: Dictionary = {
   "house.reason.presence": "по присутствию",
   "house.reason.keep_home": "включено удержание дома",
   "house.reason.link_lost": "нет связи с Home Assistant",
-  "house.reason.no_report": "трекеры не сообщают",
+  "house.reason.no_report": "от трекеров нет данных",
   "house.reason.forced": "принудительно",
   "house.reason.planned": "по плану",
   "house.reason.after_away": "после долгого отсутствия",
