@@ -756,9 +756,13 @@ export function problemTrackerMissing(ref: string): Problem {
   return problem("tracker_missing", "sensor", ref, "warning");
 }
 
-/** A home or near-home zone does not exist in Home Assistant; `ref` is its ref. */
-export function problemZoneMissing(ref: string): Problem {
-  return problem("zone_missing", "sensor", ref, "warning");
+/**
+ * A home or near-home zone does not exist in Home Assistant; `ref` is its ref. A home zone then does
+ * not count. While a near-home zone is missing none of them works, so its data says `zone: near_home`
+ * and it has a text of its own.
+ */
+export function problemZoneMissing(ref: string, zone: "home" | "near_home"): Problem {
+  return problem("zone_missing", "sensor", ref, "warning", zone === "near_home" ? { zone } : {});
 }
 
 /** The calendar that plans a Vacation does not exist in Home Assistant; `ref` is its ref. */

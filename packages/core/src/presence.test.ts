@@ -1048,14 +1048,16 @@ describe("presence", () => {
           zoneNames: new Map([["ha:zone.home", undefined]]),
         });
         expect(presenceProblems(SETTINGS, live, false)).toEqual([
-          problemZoneMissing("ha:zone.home"),
+          problemZoneMissing("ha:zone.home", "home"),
         ]);
       });
     });
     describe("With a near zone Home Assistant does not have", () => {
-      it("reports zone_missing for it", () => {
+      it("reports zone_missing for it, as a near-home zone", () => {
         const live = input({ [IGOR]: "home", [YULIA]: "home" });
-        expect(presenceProblems(WITH_NEAR, live, false)).toEqual([problemZoneMissing(NEAR_HOME)]);
+        expect(presenceProblems(WITH_NEAR, live, false)).toEqual([
+          problemZoneMissing(NEAR_HOME, "near_home"),
+        ]);
       });
     });
     describe("With a keep-home entity absent", () => {

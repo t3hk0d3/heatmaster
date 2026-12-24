@@ -5,6 +5,7 @@ import {
   FRESH_STORED,
   capture,
   findProfile,
+  problemZoneMissing,
   scheduleToRaw,
   seasonsAndModesToRaw,
   validateConfig,
@@ -1334,6 +1335,25 @@ describe("views", () => {
         const message = noticeText(valveProblem({ battery: "8" }), named("en")).message;
         expect(message).toContain("8");
         expect(message).not.toContain("{battery}");
+      });
+    });
+
+    describe("With a near-home zone missing", () => {
+      it("says that no near-home zone works, in either language", () => {
+        for (const language of ["en", "ru"] as const) {
+          const zone = "ha:zone.office";
+          const text = noticeText(problemZoneMissing(zone, "near_home"), named(language));
+          const words = TEXTS[language].nearZoneMissing;
+          expect(text.title).toBe(`Heatmaster: ${words.title}`);
+          expect(text.message).toMatch(new RegExp(`: ${words.description}$`));
+        }
+      });
+    });
+
+    describe("With a home zone missing", () => {
+      it("says that it does not count", () => {
+        const text = noticeText(problemZoneMissing("ha:zone.home", "home"), named("en"));
+        expect(text.message).toContain(TEXTS.en.notices.zone_missing.description);
       });
     });
 

@@ -204,6 +204,11 @@ export const en: ServerTexts = {
       description: "The valve shows {shown} °C where its week has {expected} °C",
     },
   },
+  nearZoneMissing: {
+    title: "Near-home zone missing",
+    description:
+      "The near-home zone does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
+  },
   entities: {
     temperature: "Temperature",
     problem: "Problem",

@@ -615,7 +615,14 @@ describe("status", () => {
             [],
           ],
           [problemTrackerMissing("ha:person.igor"), "tracker_missing", "sensor", "warning", []],
-          [problemZoneMissing("ha:zone.near_home"), "zone_missing", "sensor", "warning", []],
+          [problemZoneMissing("ha:zone.home", "home"), "zone_missing", "sensor", "warning", []],
+          [
+            problemZoneMissing("ha:zone.near_home", "near_home"),
+            "zone_missing",
+            "sensor",
+            "warning",
+            ["zone"],
+          ],
           [
             problemVacationCalendarMissing("ha:calendar.family"),
             "vacation_calendar_missing",
@@ -985,7 +992,7 @@ describe("status", () => {
     });
     describe('With the ref "ha:zone.near_home"', () => {
       it("the subject is the sensor with that ref", () => {
-        expect(problemZoneMissing("ha:zone.near_home").subject).toEqual({
+        expect(problemZoneMissing("ha:zone.near_home", "near_home").subject).toEqual({
           kind: "sensor",
           id: "ha:zone.near_home",
         });

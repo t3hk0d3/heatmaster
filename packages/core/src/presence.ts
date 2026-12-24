@@ -441,8 +441,12 @@ export function presenceProblems(
     if (reading?.state === undefined) problems.push(problemTrackerMissing(ref));
   }
   if (settings.trackers.length > 0) {
-    for (const ref of [...settings.homeZones, ...settings.nearZones]) {
-      if (input.zoneNames.get(ref) === undefined) problems.push(problemZoneMissing(ref));
+    const missing = (ref: string): boolean => input.zoneNames.get(ref) === undefined;
+    for (const ref of settings.homeZones.filter(missing)) {
+      problems.push(problemZoneMissing(ref, "home"));
+    }
+    for (const ref of settings.nearZones.filter(missing)) {
+      problems.push(problemZoneMissing(ref, "near_home"));
     }
   }
   return problems;

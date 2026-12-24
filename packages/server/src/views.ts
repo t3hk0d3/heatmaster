@@ -330,7 +330,9 @@ export function noticeText(
   snapshot: Snapshot,
 ): Readonly<{ title: string; message: string }> {
   const devices = new Map(snapshot.devices.map((device) => [device.deviceId, device]));
-  const words = TEXTS[snapshot.language].notices[problem.kind];
+  const texts = TEXTS[snapshot.language];
+  const nearZone = problem.kind === "zone_missing" && problem.data.zone === "near_home";
+  const words = nearZone ? texts.nearZoneMissing : texts.notices[problem.kind];
   const data =
     problem.data.entities === undefined
       ? problem.data
