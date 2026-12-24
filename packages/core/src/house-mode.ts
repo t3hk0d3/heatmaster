@@ -1,5 +1,5 @@
 import { SCHEDULE_SKEW_MS } from "./desired.ts";
-import type { ForcedUntil, HouseMode, HouseModeSettings } from "./model.ts";
+import type { ForcedUntil, HouseMode, HouseModeSettings, VacationEnd } from "./model.ts";
 import { sameMemo } from "./presence.ts";
 import type { PresenceMemo, PresenceVerdict } from "./presence.ts";
 
@@ -12,7 +12,8 @@ export type HouseReason =
   | "no_report"
   | "forced"
   | "planned"
-  | "after_away";
+  | "after_away"
+  | "near_home";
 
 export const HOUSE_REASONS: readonly HouseReason[] = [
   "untracked",
@@ -23,6 +24,7 @@ export const HOUSE_REASONS: readonly HouseReason[] = [
   "forced",
   "planned",
   "after_away",
+  "near_home",
 ];
 
 /** A mode forced by hand (H7): when, its end rule, and whether the house was occupied then. */
@@ -36,11 +38,18 @@ export type ForcedMode = Readonly<{
 /** A planned vacation, `from` inclusive, `until` exclusive. */
 export type PlannedVacation = Readonly<{ from: number; until: number }>;
 
+/** A pause after a near-home entry (H2): when somebody came near, and the mode it interrupted. */
+export type HousePause = Readonly<{ at: number; mode: HouseMode; reason: HouseReason }>;
+
 /**
  * The house's saved mode (H5): the mode, since when (changed only by a change of mode) and why;
  * `emptySince` the instant the house last became empty by trackers; `presence` the presence step's
  * memo; the forced mode and the planned range, each undefined when none; `notifiedAt` the instant
  * the Away notice went out (undefined: none is shown).
+ *
+ * `goneSince`: since when no reporting tracker is home (H5); undefined while one is, and while no
+ * setting needs it. `arrivedAt`: the arrival that the end delay of Away counts from (H6); undefined
+ * when none waits. `paused`: the pause that lasts; undefined when none does.
  */
 export type HouseState = Readonly<{
   mode: HouseMode;
@@ -51,6 +60,9 @@ export type HouseState = Readonly<{
   forced: ForcedMode | undefined;
   planned: PlannedVacation | undefined;
   notifiedAt: number | undefined;
+  goneSince: number | undefined;
+  arrivedAt: number | undefined;
+  paused: HousePause | undefined;
 }>;
 
 /** Home since the epoch, untracked, with nothing saved. */
@@ -63,6 +75,9 @@ export const INITIAL_HOUSE_STATE: HouseState = {
   forced: undefined,
   planned: undefined,
   notifiedAt: undefined,
+  goneSince: undefined,
+  arrivedAt: undefined,
+  paused: undefined,
 };
 
 /** A span the week overlay flattens (H8); `until` undefined: open. */
@@ -87,9 +102,184 @@ const UNKNOWN: readonly PresenceVerdict["reason"][] = ["held", "link_lost", "no_
 /** Verdict reasons that say who is home: they clear `emptySince` and end a force by `change`. */
 const KNOWN: readonly PresenceVerdict["reason"][] = ["trackers", "keep_home"];
 
-/** Whether the planned range is running at `nowMs`: `from ≤ now < until`. */
-export function plannedActive(planned: PlannedVacation | undefined, nowMs: number): boolean {
-  return planned !== undefined && planned.from <= nowMs && nowMs < planned.until;
+/** The shortest pause after a near-home entry, for a short Away delay (H2). */
+const MIN_PAUSE_MS = 10 * 60 * 1000;
+
+/** The mode and its reason, as a step finds them. */
+type ModeFound = Readonly<{ mode: HouseMode; reason: HouseReason }>;
+
+/** Whether the trackers say that the house is empty, or said so just before they were lost. */
+function saysEmpty(verdict: PresenceVerdict): boolean {
+  return verdict.tracked && !verdict.occupied;
+}
+
+/**
+ * Whether a planned range runs at `nowMs`: `from ≤ now < until`, and with `arrival` also past
+ * `until`, but only while the trackers say that the house is empty (H8): never frost for ever.
+ */
+export function rangeRuns(
+  range: PlannedVacation,
+  end: VacationEnd,
+  verdict: PresenceVerdict,
+  nowMs: number,
+): boolean {
+  if (nowMs < range.from) return false;
+  return nowMs < range.until || (end === "arrival" && saysEmpty(verdict));
+}
+
+/** When the pause ends: one Away delay after the entry, at least `MIN_PAUSE_MS` (H2). */
+export function pauseEnd(
+  paused: HousePause | undefined,
+  settings: HouseModeSettings,
+): number | undefined {
+  if (paused === undefined) return undefined;
+  return paused.at + Math.max(settings.away.delayMs, MIN_PAUSE_MS);
+}
+
+/**
+ * `goneSince` after this step, and how long nobody was home when somebody arrives in it, undefined
+ * when nobody does (H5). It starts from `emptySince` when a setting first needs it. In a step with
+ * the link up it moves up to the latest leaving, so a visit during a lost link counts.
+ */
+function goneStep(
+  state: HouseState,
+  verdict: PresenceVerdict,
+  settings: HouseModeSettings,
+  nowMs: number,
+): Readonly<{ goneSince: number | undefined; arrivedAfterMs: number | undefined }> {
+  if (settings.away.endDelayMs === 0 && settings.vacation.end === "date") {
+    return { goneSince: undefined, arrivedAfterMs: undefined };
+  }
+  // While an arrival waits, `emptySince` is older than that arrival.
+  const saved = state.goneSince ?? (state.arrivedAt === undefined ? state.emptySince : undefined);
+  if (verdict.homeReported) {
+    return {
+      goneSince: undefined,
+      arrivedAfterMs: saved === undefined ? undefined : nowMs - saved,
+    };
+  }
+  const gone = saved ?? (verdict.reporting > 0 || saysEmpty(verdict) ? nowMs : undefined);
+  const left = verdict.lastLeftAt;
+  const goneSince =
+    gone === undefined || left === undefined ? gone : Math.max(gone, Math.min(left, nowMs));
+  return { goneSince, arrivedAfterMs: undefined };
+}
+
+/** A range after a step: undefined once dropped, whether it runs, and since when it is over. */
+type RangeStep = Readonly<{
+  range: PlannedVacation | undefined;
+  runs: boolean;
+  endedAt: number | undefined;
+}>;
+
+/**
+ * What becomes of a range by hand (H7, H8). With `arrival` or `either` somebody who arrives after
+ * nobody was home for the Away delay ends it, also while a keep-home entity suspends it. With
+ * `arrival` it is dropped in the step past `until` that it does not run in, so that it cannot start
+ * again; else once `until + SCHEDULE_SKEW_MS ≤ now`.
+ */
+function rangeStep(
+  saved: PlannedVacation | undefined,
+  verdict: PresenceVerdict,
+  arrivedAfterMs: number | undefined,
+  settings: HouseModeSettings,
+  nowMs: number,
+): RangeStep {
+  if (saved === undefined) return { range: undefined, runs: false, endedAt: undefined };
+  const { end } = settings.vacation;
+  const over = nowMs >= saved.until;
+  const cameBack =
+    end !== "date" &&
+    nowMs >= saved.from &&
+    arrivedAfterMs !== undefined &&
+    arrivedAfterMs >= settings.away.delayMs;
+  if (cameBack) {
+    return {
+      range: undefined,
+      runs: false,
+      endedAt: end === "either" && over ? saved.until : nowMs,
+    };
+  }
+  const runs = rangeRuns(saved, end, verdict, nowMs);
+  if (runs || !over) return { range: saved, runs, endedAt: undefined };
+  if (end === "arrival") return { range: undefined, runs, endedAt: nowMs };
+  const dropped = saved.until + SCHEDULE_SKEW_MS <= nowMs;
+  return { range: dropped ? undefined : saved, runs, endedAt: saved.until };
+}
+
+/**
+ * Whether every tracker that counts as home does so by `presence.unreporting` and not by its last
+ * report, which is nobody's arrival (H5).
+ */
+function homeBySettingOnly(verdict: PresenceVerdict, memo: PresenceMemo | undefined): boolean {
+  if (verdict.reason !== "trackers" || !verdict.occupied || verdict.homeReported) return false;
+  return !verdict.trackers.some(
+    ({ ref, countsHome }) => countsHome === true && memo?.trackers.get(ref)?.home === true,
+  );
+}
+
+/**
+ * The force after this step (H7): one by `change` ends when the occupied value differs from the one
+ * saved with it, not while a forced Home suspends a range that runs, and not when trackers count as
+ * home by the setting only. A forced Home that suspends a range ends past the range's end date, once
+ * the range does (H10).
+ */
+function forceStep(
+  forced: ForcedMode | undefined,
+  verdict: PresenceVerdict,
+  memo: PresenceMemo | undefined,
+  saved: PlannedVacation | undefined,
+  { runs, endedAt }: RangeStep,
+  nowMs: number,
+): ForcedMode | undefined {
+  if (forced === undefined) return undefined;
+  if (
+    forced.rule === "change" &&
+    KNOWN.includes(verdict.reason) &&
+    verdict.occupied !== forced.occupied &&
+    !homeBySettingOnly(verdict, memo) &&
+    !(forced.mode === "home" && runs)
+  ) {
+    return undefined;
+  }
+  const rangeOver = saved !== undefined && nowMs >= saved.until && endedAt !== undefined;
+  return forced.mode === "home" && rangeOver && forced.at < endedAt ? undefined : forced;
+}
+
+/**
+ * The arrival that the end delay of Away counts from after this step (H6): the one that waits, or
+ * one in this step that finds an Away by presence (during a pause the mode is Home, so none waits).
+ * It waits only while trackers say that somebody is home; `overruled` (a force, or a range that
+ * runs) and an entry end it too.
+ */
+function waitStep(
+  state: HouseState,
+  verdict: PresenceVerdict,
+  arrived: boolean,
+  overruled: boolean,
+  settings: HouseModeSettings,
+  nowMs: number,
+): number | undefined {
+  if (overruled || verdict.entered || verdict.reason !== "trackers" || !verdict.occupied) {
+    return undefined;
+  }
+  const awayByPresence = state.mode === "away" && state.reason === "presence";
+  const at = state.arrivedAt ?? (arrived && awayByPresence ? nowMs : undefined);
+  return at !== undefined && nowMs < at + settings.away.endDelayMs ? at : undefined;
+}
+
+/**
+ * Whether a near-home entry may pause this mode in an empty house (H2): not Home, nor a mode forced
+ * until it is cleared, nor a planned range with `date`.
+ */
+function mayPause(
+  { mode, reason }: ModeFound,
+  forced: ForcedMode | undefined,
+  end: VacationEnd,
+): boolean {
+  if (mode === "home") return false;
+  if (forced !== undefined) return forced.rule === "change" && !forced.occupied;
+  return reason !== "planned" || end !== "date";
 }
 
 /** Whether `now` is inside the quiet hours; `from > to` wraps midnight. */
@@ -105,24 +295,25 @@ function inQuietHours(settings: HouseModeSettings, now: Temporal.ZonedDateTime):
 }
 
 /**
- * The automatic mode (H6) over the verdict, the state as stepped so far (`emptySince` and
- * `planned` already brought up to date) and the previous mode and reason.
+ * The automatic mode (H6) over the verdict, `emptySince` already brought up to date, whether a
+ * planned range runs, and the previous mode and reason.
  */
 function automaticMode(
-  previous: HouseState,
+  previous: ModeFound,
   verdict: PresenceVerdict,
   emptySince: number | undefined,
-  planned: PlannedVacation | undefined,
+  runs: boolean,
   settings: HouseModeSettings,
   now: Temporal.ZonedDateTime,
-): Readonly<{ mode: HouseMode; reason: HouseReason }> {
+): ModeFound {
   const nowMs = now.epochMilliseconds;
-  // A held verdict has no reason of its own: Home keeps the previous one, but never `forced` once
-  // the force is gone (this function runs only without a force).
-  const kept = previous.mode === "home" && previous.reason !== "forced";
+  // A held verdict has no reason of its own: Home keeps the previous one, but never `forced` or
+  // `near_home` once the force or the pause is gone (this function runs only without a force).
+  const kept =
+    previous.mode === "home" && previous.reason !== "forced" && previous.reason !== "near_home";
   const homeReason = REASON_OF[verdict.reason] ?? (kept ? previous.reason : "presence");
   // (1) A planned range, unless a keep-home entity suspends it (a forced home never gets here).
-  if (plannedActive(planned, nowMs) && verdict.reason !== "keep_home") {
+  if (runs && verdict.reason !== "keep_home") {
     return { mode: "vacation", reason: "planned" };
   }
   // (2) Untracked or occupied.
@@ -159,15 +350,15 @@ function automaticMode(
  *   tracker's home value changed at or after the loss (`latestChangeAt`), which moves it to that
  *   change if later (never earlier), and the memo's `lostAt` is cleared;
  * - `emptySince` is set when the house is empty by trackers and cleared by a verdict that says
- *   who is home;
- * - after a planned range's `until` the Away delay counts from `until`; the range is dropped once
- *   `until + SCHEDULE_SKEW_MS ≤ now`;
- * - a force by `change` ends when the occupied value differs from the one saved with it (not
- *   while a forced Home suspends an active range, and not when only silent trackers count as home,
- *   which is nobody's arrival); a forced Home that suspends a range ends at the range's `until`;
- * - the mode is the force's, or the automatic one; `since` changes only with the mode;
+ *   who is home, except while an arrival waits for the end delay (`waitStep`);
+ * - the planned range is kept or dropped (`rangeStep`); once it is over, the Away delay counts from
+ *   its end;
+ * - the force is kept or dropped (`forceStep`);
+ * - the mode is the force's, or Away while an arrival waits, or the automatic one, all of them from
+ *   the mode a pause interrupted; a pause that lasts makes it Home (H2);
+ * - `since` changes only with the mode;
  * - `notify` when Away starts by presence with `away.notify` on, `dismiss` when Away ends after a
- *   notice.
+ *   notice; a pause does neither.
  *
  * Returns `state` itself when nothing changes.
  */
@@ -179,6 +370,7 @@ export function houseStep(
   now: Temporal.ZonedDateTime,
 ): Readonly<{ state: HouseState; notice: "notify" | "dismiss" | undefined }> {
   const nowMs = now.epochMilliseconds;
+  const empty = saysEmpty(verdict);
   let presence = memo;
   let emptySince = state.emptySince;
 
@@ -198,51 +390,58 @@ export function houseStep(
     }
     presence = { ...memo, lostAt: undefined };
   }
-  if (verdict.tracked && !verdict.occupied) emptySince ??= nowMs;
-  else if (KNOWN.includes(verdict.reason)) emptySince = undefined;
 
-  // The planned range: the Away delay counts from `until`, before the range is dropped.
+  const { goneSince, arrivedAfterMs } = goneStep(state, verdict, settings, nowMs);
   const saved = state.planned;
-  if (saved !== undefined && nowMs >= saved.until && emptySince !== undefined) {
-    emptySince = Math.max(emptySince, saved.until);
-  }
-  const planned =
-    saved !== undefined && saved.until + SCHEDULE_SKEW_MS <= nowMs ? undefined : saved;
+  const range = rangeStep(saved, verdict, arrivedAfterMs, settings, nowMs);
+  const planned = range.range;
+  const forced = forceStep(state.forced, verdict, memo, saved, range, nowMs);
+  const arrived = arrivedAfterMs !== undefined;
+  const overruled = forced !== undefined || range.runs;
+  const arrivedAt = waitStep(state, verdict, arrived, overruled, settings, nowMs);
 
-  // The force (H7).
-  let forced = state.forced;
-  const silentHome = verdict.reason === "trackers" && verdict.occupied && !verdict.homeReported;
-  if (
-    forced?.rule === "change" &&
-    KNOWN.includes(verdict.reason) &&
-    verdict.occupied !== forced.occupied &&
-    !silentHome &&
-    !(forced.mode === "home" && plannedActive(planned, nowMs))
+  // Somebody was home when an arrival that waited is lost sight of: the house is not empty since
+  // before it. Empty again, it is as if nobody had come.
+  if (empty) emptySince ??= nowMs;
+  else if (
+    arrivedAt === undefined &&
+    (KNOWN.includes(verdict.reason) || state.arrivedAt !== undefined)
   ) {
-    forced = undefined;
+    emptySince = undefined;
   }
-  if (
-    forced?.mode === "home" &&
-    saved !== undefined &&
-    forced.at < saved.until &&
-    nowMs >= saved.until
-  ) {
-    forced = undefined;
+  if (range.endedAt !== undefined && emptySince !== undefined) {
+    emptySince = Math.max(emptySince, range.endedAt);
   }
 
-  const { mode, reason } =
-    forced === undefined
-      ? automaticMode(state, verdict, emptySince, planned, settings, now)
-      : { mode: forced.mode, reason: "forced" as const };
+  // The mode without the pause, from the one that a pause interrupted.
+  const previous: ModeFound = state.paused ?? state;
+  let found: ModeFound;
+  if (forced !== undefined) found = { mode: forced.mode, reason: "forced" };
+  else if (arrivedAt !== undefined) found = { mode: "away", reason: "presence" };
+  else found = automaticMode(previous, verdict, emptySince, range.runs, settings, now);
+
+  // H2: the pause after an entry.
+  let paused: HousePause | undefined = verdict.entered ? { at: nowMs, ...found } : state.paused;
+  const pauseEndsAt = pauseEnd(paused, settings);
+  const pauseLasts = pauseEndsAt !== undefined && nowMs < pauseEndsAt && empty;
+  if (!pauseLasts || !mayPause(found, forced, settings.vacation.end)) paused = undefined;
+  const { mode, reason }: ModeFound =
+    paused === undefined ? found : { mode: "home", reason: "near_home" };
   const since = mode === state.mode ? state.since : nowMs;
 
-  // H14: the Away notice.
+  // H14: the Away notice; it stands for the Away that a pause interrupts.
   let notifiedAt = state.notifiedAt;
   let notice: "notify" | "dismiss" | undefined;
-  if (mode === "away" && state.mode !== "away" && reason === "presence" && settings.away.notify) {
+  const awayStarts = found.mode === "away" && previous.mode !== "away";
+  if (
+    awayStarts &&
+    found.reason === "presence" &&
+    settings.away.notify &&
+    notifiedAt === undefined
+  ) {
     notice = "notify";
     notifiedAt = nowMs;
-  } else if (mode !== "away" && state.mode === "away" && notifiedAt !== undefined) {
+  } else if (found.mode !== "away" && notifiedAt !== undefined) {
     notice = "dismiss";
     notifiedAt = undefined;
   }
@@ -255,29 +454,61 @@ export function houseStep(
     sameMemo(presence, state.presence) &&
     forced === state.forced &&
     planned === state.planned &&
-    notifiedAt === state.notifiedAt;
+    notifiedAt === state.notifiedAt &&
+    goneSince === state.goneSince &&
+    arrivedAt === state.arrivedAt &&
+    paused === state.paused;
   if (unchanged) return { state, notice };
   return {
-    state: { mode, since, reason, emptySince, presence, forced, planned, notifiedAt },
+    state: {
+      mode,
+      since,
+      reason,
+      emptySince,
+      presence,
+      forced,
+      planned,
+      notifiedAt,
+      goneSince,
+      arrivedAt,
+      paused,
+    },
     notice,
   };
 }
 
 /**
- * The spans the week overlay flattens (H8), the planned one first:
+ * The spans the week overlay flattens (H8, H9), the planned one first:
  * - the planned range from the moment it is saved until `until + SCHEDULE_SKEW_MS ≤ now`, unless
- *   the house is suspended (reason `keep_home`, or a forced `home`);
+ *   the house is suspended (reason `keep_home`, or a forced `home`); with `arrival` it is open, as
+ *   its end is not known, until the house step drops it;
  * - an open span from `since` while the mode is `vacation` and the reason is not `planned`.
+ *
+ * During a pause a span of the mode it interrupted starts at the end of the pause: the valves then
+ * go back by themselves, and only today's day is written.
  */
-export function vacationSpans(state: HouseState, nowMs: number): readonly VacationSpan[] {
+export function vacationSpans(
+  state: HouseState,
+  settings: HouseModeSettings,
+  nowMs: number,
+): readonly VacationSpan[] {
   const spans: VacationSpan[] = [];
-  const { planned } = state;
+  const { planned, paused } = state;
+  const { end } = settings.vacation;
+  const pausedUntil = pauseEnd(paused, settings);
   const suspended = state.reason === "keep_home" || state.forced?.mode === "home";
-  if (planned !== undefined && nowMs < planned.until + SCHEDULE_SKEW_MS && !suspended) {
-    spans.push({ from: planned.from, until: planned.until });
+  if (planned !== undefined && !suspended) {
+    // No entry pauses a range with `date`: one that starts during a pause ends it.
+    const from =
+      end === "date" ? planned.from : Math.max(planned.from, pausedUntil ?? planned.from);
+    if (end === "arrival") spans.push({ from, until: undefined });
+    else if (from < planned.until && nowMs < planned.until + SCHEDULE_SKEW_MS) {
+      spans.push({ from, until: planned.until });
+    }
   }
-  if (state.mode === "vacation" && state.reason !== "planned") {
-    spans.push({ from: state.since, until: undefined });
+  const { mode, reason } = paused ?? state;
+  if (mode === "vacation" && reason !== "planned") {
+    spans.push({ from: pausedUntil ?? state.since, until: undefined });
   }
   return spans;
 }

@@ -5,7 +5,7 @@ import { trackRoom } from "../feed.ts";
 import type { HeatOutputState } from "../heat-output.ts";
 import { houseHoldStep, roomMode } from "../house-hold.ts";
 import type { HouseHoldStatus } from "../house-hold.ts";
-import { houseStep, vacationSpans } from "../house-mode.ts";
+import { houseStep, pauseEnd, vacationSpans } from "../house-mode.ts";
 import type { HouseState, VacationSpan } from "../house-mode.ts";
 import type { Membership } from "../ledger.ts";
 import { markByAge } from "../memory.ts";
@@ -173,7 +173,7 @@ export function roomVacation(
   const setting = houseModeSetting(schedule, "vacation");
   const celsius = absenceCelsius(config, room, setting, "vacation");
   if (celsius === undefined) return undefined;
-  const spans = vacationSpans(house, nowMs);
+  const spans = vacationSpans(house, config.settings.houseModes, nowMs);
   return spans.length === 0 ? undefined : { spans, celsius };
 }
 
@@ -285,6 +285,9 @@ export function stepHouseMode(
       planned: house.planned,
       verdict: presence.verdict,
       emptySince: house.emptySince,
+      awayEndsAt:
+        house.arrivedAt === undefined ? undefined : house.arrivedAt + settings.away.endDelayMs,
+      pausedUntil: pauseEnd(house.paused, settings),
     },
     notice,
   };

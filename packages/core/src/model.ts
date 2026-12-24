@@ -260,17 +260,28 @@ export type PresenceSettings = Readonly<{
   unreporting: Unreporting;
 }>;
 
+/** `endDelayMs`: how long Away goes on after an arrival (H6); 0: it ends at once. */
 export type AwaySettings = Readonly<{
   delayMs: number;
   quietHours: QuietHours | undefined;
   target: WindowTarget;
   notify: boolean;
+  endDelayMs: number;
 }>;
+
+/**
+ * When a planned vacation ends (H7): at its end date, when somebody arrives (also after the end
+ * date), or at the first of the two.
+ */
+export type VacationEnd = "date" | "arrival" | "either";
+
+export const VACATION_ENDS: readonly VacationEnd[] = ["date", "arrival", "either"];
 
 /** `afterAwayMs` undefined: Away never turns into Vacation by itself. */
 export type VacationSettings = Readonly<{
   afterAwayMs: number | undefined;
   target: WindowTarget;
+  end: VacationEnd;
 }>;
 
 /** How long a forced house mode lasts: until presence changes, or until it is cleared. */
@@ -551,10 +562,12 @@ export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
     quietHours: undefined,
     target: { kind: "preset", preset: "eco" },
     notify: false,
+    endDelayMs: 0,
   },
   vacation: {
     afterAwayMs: 24 * 60 * 60 * 1000,
     target: { kind: "preset", preset: "frost" },
+    end: "date",
   },
   forcedUntil: "change",
 };

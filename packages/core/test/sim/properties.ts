@@ -698,7 +698,8 @@ function watchSeasonWrites(
     const after = sim.thermostats().house;
     if (
       house === undefined ||
-      JSON.stringify(vacationSpans(house, nowMs)) !== JSON.stringify(vacationSpans(after, nowMs))
+      JSON.stringify(vacationSpans(house, config.settings.houseModes, nowMs)) !==
+        JSON.stringify(vacationSpans(after, config.settings.houseModes, nowMs))
     ) {
       return false;
     }

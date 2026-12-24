@@ -239,8 +239,11 @@ const PLANNED_VACATION: HouseStatus = {
     trackers: [],
     entered: false,
     homeReported: false,
+    lastLeftAt: Date.UTC(2026, 11, 18, 12, 0, 0),
   },
   emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
+  awayEndsAt: undefined,
+  pausedUntil: undefined,
 };
 
 function viewOf(over: Partial<Snapshot>) {

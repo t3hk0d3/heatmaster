@@ -71,6 +71,8 @@ export type TrackerStatus = "home" | "near" | "away" | "not_reporting" | "missin
  * it counts as (`countsHome` undefined: it is left out). `entered`: in this step a tracker came from
  * far into a near zone (H1). `homeReported`: a tracker that reports now is home (H5), whatever the
  * reason; false while the link is not up, and for a silent tracker that counts as home.
+ * `lastLeftAt`: the latest leaving (H5), the newest `lastAt` among the trackers whose last reported
+ * value is not home, with `ignore` only among those that report; undefined while the link is not up.
  */
 export type PresenceVerdict = Readonly<{
   tracked: boolean;
@@ -86,12 +88,15 @@ export type PresenceVerdict = Readonly<{
   }>[];
   entered: boolean;
   homeReported: boolean;
+  lastLeftAt: number | undefined;
 }>;
 
 /** `TrackerMemo.silentSince` once the link was lost: the time counts from the first step with it back. */
 const SINCE_LINK_BACK = 0;
 
 const NOT_REPORTING: readonly (string | undefined)[] = ["unavailable", "unknown", undefined];
+/** What Home Assistant shows of a tracker that is in no zone. */
+const IN_NO_ZONE = "not_home";
 const ZONE_DOMAINS: readonly string[] = ["person", "device_tracker", "group"];
 
 function domainOf(ref: string): string {
@@ -130,6 +135,23 @@ function trackerStatus(
   if (home === undefined) return "not_reporting";
   if (home) return "home";
   return ZONE_DOMAINS.includes(domainOf(ref)) && nearNames.has(reading.state) ? "near" : "away";
+}
+
+/**
+ * Whether the last state a silent tracker reported was home; undefined while that is not known:
+ * the link has none, or a home zone has no name now, which this state may be.
+ */
+function lastHome(
+  ref: string,
+  reading: TrackerReading | undefined,
+  zoneNames: ReadonlyMap<string, string | undefined>,
+): boolean | undefined {
+  if (reading === undefined) return undefined;
+  const home = trackerHome(ref, { ...reading, state: reading.lastState }, zoneNames);
+  const nameless = [...zoneNames.values()].includes(undefined);
+  const unsure =
+    nameless && ZONE_DOMAINS.includes(domainOf(ref)) && reading.lastState !== IN_NO_ZONE;
+  return home === false && unsure ? undefined : home;
 }
 
 /** Whether two memos hold the same, so that an unchanged one is not saved again. */
@@ -182,11 +204,7 @@ function trackersStep(
       if (kept !== undefined) next.set(ref, kept);
     } else if (status === "not_reporting") {
       // The link keeps the last reported state, but not over a restart of the server.
-      const reading = input.readings.get(ref);
-      const last =
-        reading === undefined
-          ? undefined
-          : trackerHome(ref, { ...reading, state: reading.lastState }, zoneNames);
+      const last = lastHome(ref, input.readings.get(ref), zoneNames);
       const since = kept?.silentSince;
       // Another value than the one kept: it reported in between, so this is a new silence.
       const goesOn =
@@ -306,6 +324,13 @@ export function presenceStep(
     const lastAt = readings.get(ref)?.lastAt;
     if (lastAt !== undefined) latestChangeAt = Math.max(latestChangeAt ?? lastAt, lastAt);
   }
+  let lastLeftAt: number | undefined;
+  for (const [ref, status] of statuses) {
+    if (!up || status === "home" || status === "missing") continue;
+    if (status === "not_reporting" && kept.get(ref)?.home !== false) continue;
+    const lastAt = readings.get(ref)?.lastAt;
+    if (lastAt !== undefined) lastLeftAt = Math.max(lastLeftAt ?? lastAt, lastAt);
+  }
   const trackers = [...statuses].map(([ref, status]) => ({
     ref,
     status,
@@ -326,6 +351,7 @@ export function presenceStep(
     trackers,
     entered,
     homeReported: trackers.some((tracker) => tracker.status === "home"),
+    lastLeftAt,
   });
   /** The memo with these fields and the trackers' parts; `memo` itself when it holds the same. */
   const memoOf = (fields: Pick<PresenceMemo, "occupied" | "unknownSince" | "lostAt">) => {

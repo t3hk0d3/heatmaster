@@ -33,6 +33,7 @@ import {
   DEFAULT_WINDOW_SETTINGS,
   LANGUAGES,
   UNREPORTINGS,
+  VACATION_ENDS,
 } from "../src/model.ts";
 import type { Language } from "../src/model.ts";
 import type {
@@ -391,10 +392,12 @@ export const arbHouseModeSettings: fc.Arbitrary<HouseModeSettings> = fc.record({
     quietHours: maybe(arbQuietHours),
     target: windowTarget,
     notify: fc.boolean(),
+    endDelayMs: fc.integer({ min: 0, max: 30 }).map((n) => n * 60_000),
   }),
   vacation: fc.record({
     afterAwayMs: maybe(fc.integer({ min: 1, max: 336 }).map((n) => n * 3_600_000)),
     target: windowTarget,
+    end: fc.constantFrom(...VACATION_ENDS),
   }),
   forcedUntil: fc.constantFrom<ForcedUntil>("change", "cleared"),
 });
@@ -1379,6 +1382,15 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
       .map(([from, lengthMs]) => ({ from, until: from + lengthMs })),
   ),
   notifiedAt: maybe(instant),
+  goneSince: maybe(instant),
+  arrivedAt: maybe(instant),
+  paused: maybe(
+    fc.record({
+      at: instant,
+      mode: fc.constantFrom(...HOUSE_MODES),
+      reason: fc.constantFrom(...HOUSE_REASONS),
+    }),
+  ),
 });
 
 /**
@@ -1489,6 +1501,7 @@ export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVer
     latestChangeAt: undefined,
     trackers: [],
     entered: false,
+    lastLeftAt: undefined,
     homeReported: occupied && reason === "trackers",
     ...options,
   };

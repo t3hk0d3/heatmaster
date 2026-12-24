@@ -74,6 +74,7 @@ import type {
   HeatRequestMode,
   HeatTimingPatch,
   HouseMode,
+  HouseModeSettings,
   ManualChange,
   OutdoorSettings,
   Room,
@@ -7404,6 +7405,60 @@ describe("control", () => {
     const third = tick(later(heard, 29 * SECOND_MS));
     return [first, second, third];
   }
+
+  describe("tick — when Away or a pause ends", () => {
+    const at = "2026-12-15T11:00";
+    /** Igor in `state` at 11:00, the house Away since 10:00, with these Away settings. */
+    const awayWith = (state: string, away: Partial<HouseModeSettings["away"]>): World => {
+      const world = withIgor(awayPair(at), state, msOf(at));
+      const stored = storedOf(world);
+      const { settings } = stored.config;
+      const houseModes: HouseModeSettings = {
+        ...settings.houseModes,
+        presence: { ...settings.houseModes.presence, nearZones: ["ha:zone.near_home"] },
+        away: { ...settings.houseModes.away, ...away },
+      };
+      const config = { ...stored.config, settings: { ...settings, houseModes } };
+      const presence = makePresenceInput({
+        readings: world.presence?.readings ?? new Map(),
+        zoneNames: new Map([
+          ["ha:zone.home", "Home"],
+          ["ha:zone.near_home", "Near Home"],
+        ]),
+      });
+      return { ...world, stored: { ...stored, config }, presence };
+    };
+
+    describe("With an arrival and an end delay of 15 minutes", () => {
+      it("the status says when Away ends, and the valves stay at the Away temperature", () => {
+        const result = tick(awayWith("home", { endDelayMs: 15 * MINUTE_MS }));
+        expect(result.house).toMatchObject({
+          mode: "away",
+          awayEndsAt: msOf(at) + 15 * MINUTE_MS,
+          pausedUntil: undefined,
+        });
+        expect(publishes(valveEffects(result))).toEqual([]);
+      });
+    });
+
+    describe("With somebody who comes near home", () => {
+      it("the status says when the pause ends, and the valves go back to the week", () => {
+        const world = awayWith("Near Home", {});
+        const house = world.thermostats?.house ?? makeHouseState();
+        const far = { ...house, presence: makePresenceMemo({ far: [IGOR] }) };
+        const result = tick(withHouse(world, far));
+        expect(result.house).toMatchObject({
+          mode: "home",
+          reason: "near_home",
+          awayEndsAt: undefined,
+          pausedUntil: msOf(at) + 30 * MINUTE_MS,
+        });
+        expect(publishes(valveEffects(result, V))).toEqual([
+          expect.objectContaining({ system_mode: "auto" }),
+        ]);
+      });
+    });
+  });
 
   describe("tick — the Away hold", () => {
     describe("With the house going away and a room following away (eco 16)", () => {

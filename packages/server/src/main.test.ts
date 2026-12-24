@@ -1186,9 +1186,10 @@ const HOUSE_MODES: Shape = {
         quiet_hours: { fields: { from: "leaf", to: "leaf" } },
         target: "leaf",
         notify: "leaf",
+        end_delay_min: "leaf",
       },
     },
-    vacation: { fields: { after_away_h: "leaf", target: "leaf" } },
+    vacation: { fields: { after_away_h: "leaf", target: "leaf", end: "leaf" } },
     forced_until: "leaf",
   },
 };

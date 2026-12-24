@@ -3,8 +3,14 @@ import { membershipsOf } from "./control/control.ts";
 import { roomSpecs, roomVacation, roomWeek } from "./control/rooms.ts";
 import type { Effect, World } from "./control/world.ts";
 import type { HeatOutputState } from "./heat-output.ts";
-import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.ts";
-import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
+import { HOUSE_REASONS, INITIAL_HOUSE_STATE, rangeRuns } from "./house-mode.ts";
+import type {
+  ForcedMode,
+  HouseChoice,
+  HousePause,
+  HouseState,
+  PlannedVacation,
+} from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
 import type { HaChangeItem, StoredConfig } from "./ledger.ts";
 import { EMPTY_NOTICES } from "./notices.ts";
@@ -429,9 +435,10 @@ export function seasonCommand(world: World, choice: SeasonChoice): readonly Effe
 /**
  * Forces a house mode or, with `auto`, lets presence and the planned range decide (H7). A mode
  * saves `{ mode, at: nowMs, rule: forcedUntil, occupied }` in place of any force, `occupied` from
- * the presence step at now over the saved memo; `auto` saves the house without its force. The mode
- * itself changes at the next tick. Returns `[{ kind: "saveThermostats", state }]`, or `[]` for
- * `auto` with no force. Refuses with `config_unreadable`, then `state_unreadable`.
+ * the presence step at now over the saved memo; `auto` saves the house without its force. Either
+ * ends a pause (H2). The mode itself changes at the next tick. Returns
+ * `[{ kind: "saveThermostats", state }]`, or `[]` for `auto` with no force. Refuses with
+ * `config_unreadable`, then `state_unreadable`.
  */
 export function houseModeCommand(world: World, choice: HouseChoice): readonly Effect[] {
   const config = world.configState === "ok" ? world.stored?.config : undefined;
@@ -448,7 +455,12 @@ export function houseModeCommand(world: World, choice: HouseChoice): readonly Ef
     const { verdict } = presenceStep(settings.presence, world.presence, house.presence, nowMs);
     forced = { mode: choice, at: nowMs, rule: settings.forcedUntil, occupied: verdict.occupied };
   }
-  return [{ kind: "saveThermostats", state: { ...state, house: { ...house, forced } } }];
+  return [
+    {
+      kind: "saveThermostats",
+      state: { ...state, house: { ...house, forced, paused: undefined } },
+    },
+  ];
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -463,7 +475,9 @@ function minuteUp(ms: number): number {
  * rounded up to the minute and a `from` before now is raised to now; the range is then checked.
  * While the saved range is running, a `from` at or before now keeps the saved `from` (an edit of
  * the end only does not move the start), and a clear or a later `from` ends the running range now:
- * `emptySince` is raised to now, so the Away delay counts from the range's end (spec).
+ * `emptySince` is raised to now, so the Away delay counts from the range's end (spec). A range runs
+ * as `rangeRuns` says: with `arrival` also past its end while it waits for somebody. A range saved
+ * or cleared ends a pause (H2).
  * Returns `[{ kind: "saveThermostats", state }]`, or `[]` when there is no range to clear. Refuses
  * with `config_unreadable`, then `state_unreadable`, then `vacation_range_invalid` when `until` is
  * not after `from` or not after now, or an instant is not finite.
@@ -478,7 +492,11 @@ export function vacationCommand(
   if (state === undefined) throw new ChangeRefused("state_unreadable");
   const { house } = state;
   const nowMs = world.now.epochMilliseconds;
-  const running = plannedActive(house.planned, nowMs) ? house.planned : undefined;
+  const { presence, vacation } = config.settings.houseModes;
+  const { verdict } = presenceStep(presence, world.presence, house.presence, nowMs);
+  const saved = house.planned;
+  const running =
+    saved !== undefined && rangeRuns(saved, vacation.end, verdict, nowMs) ? saved : undefined;
   const continues = running !== undefined && range !== undefined && range.from <= nowMs;
   // A running range that ends here ends now.
   const emptySince =
@@ -486,8 +504,8 @@ export function vacationCommand(
       ? Math.max(house.emptySince, nowMs)
       : house.emptySince;
   if (range === undefined) {
-    if (house.planned === undefined) return [];
-    const cleared = { ...house, planned: undefined, emptySince };
+    if (saved === undefined) return [];
+    const cleared = { ...house, planned: undefined, emptySince, paused: undefined };
     return [{ kind: "saveThermostats", state: { ...state, house: cleared } }];
   }
   const from = continues ? running.from : Math.max(minuteUp(range.from), nowMs);
@@ -496,9 +514,8 @@ export function vacationCommand(
     throw new ChangeRefused("vacation_range_invalid");
   }
   const planned: PlannedVacation = { from, until };
-  return [
-    { kind: "saveThermostats", state: { ...state, house: { ...house, planned, emptySince } } },
-  ];
+  const changed = { ...house, planned, emptySince, paused: undefined };
+  return [{ kind: "saveThermostats", state: { ...state, house: changed } }];
 }
 
 type WindowChoice = Extract<RoomChoice, { kind: `window_${string}` }>;
@@ -872,6 +889,12 @@ function plannedToRaw(planned: PlannedVacation | undefined): Record<string, unkn
   return instantsRaw({ from: planned.from, until: planned.until }, "the planned vacation");
 }
 
+function pausedToRaw(paused: HousePause | undefined): Record<string, unknown> | undefined {
+  if (paused === undefined) return undefined;
+  const raw = { at: paused.at, mode: paused.mode, reason: paused.reason };
+  return instantsRaw(raw, "the pause", ["at"]);
+}
+
 function houseToRaw(house: HouseState): Record<string, unknown> {
   return instantsRaw(
     {
@@ -883,9 +906,12 @@ function houseToRaw(house: HouseState): Record<string, unknown> {
       ...optional("forced", forcedModeToRaw(house.forced)),
       ...optional("planned", plannedToRaw(house.planned)),
       ...optional("notified_at", house.notifiedAt),
+      ...optional("gone_since", house.goneSince),
+      ...optional("arrived_at", house.arrivedAt),
+      ...optional("paused", pausedToRaw(house.paused)),
     },
     "the house",
-    ["since", "empty_since", "notified_at"],
+    ["since", "empty_since", "notified_at", "gone_since", "arrived_at"],
   );
 }
 
@@ -1194,11 +1220,30 @@ function plannedFromRaw(value: unknown): PlannedVacation {
   return until > from ? { from, until } : malformed();
 }
 
+function pausedFromRaw(value: unknown): HousePause {
+  const obj = objectOf(value, ["at", "mode", "reason"]);
+  return {
+    at: instant(obj.at),
+    mode: oneOf(obj.mode, HOUSE_MODES),
+    reason: oneOf(obj.reason, HOUSE_REASONS),
+  };
+}
+
+/** A house of 0.12.0 has no `gone_since`, no `arrived_at` and no `paused`: none is known. */
 function houseFromRaw(value: unknown): HouseState {
   const obj = objectOf(
     value,
     ["mode", "since", "reason"],
-    ["empty_since", "presence", "forced", "planned", "notified_at"],
+    [
+      "empty_since",
+      "presence",
+      "forced",
+      "planned",
+      "notified_at",
+      "gone_since",
+      "arrived_at",
+      "paused",
+    ],
   );
   return {
     mode: oneOf(obj.mode, HOUSE_MODES),
@@ -1209,6 +1254,9 @@ function houseFromRaw(value: unknown): HouseState {
     forced: maybe(obj.forced, forcedModeFromRaw),
     planned: maybe(obj.planned, plannedFromRaw),
     notifiedAt: maybe(obj.notified_at, instant),
+    goneSince: maybe(obj.gone_since, instant),
+    arrivedAt: maybe(obj.arrived_at, instant),
+    paused: maybe(obj.paused, pausedFromRaw),
   };
 }
 

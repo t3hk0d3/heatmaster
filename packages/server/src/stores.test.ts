@@ -183,7 +183,12 @@ function currentConfigFile(): Record<string, unknown> {
   };
   const settings = {
     ...written,
-    house_modes: { ...houseModes, presence },
+    house_modes: {
+      ...houseModes,
+      presence,
+      away: { ...(houseModes.away as Section), end_delay_min: 0 },
+      vacation: { ...(houseModes.vacation as Section), end: "date" },
+    },
     notifications: { enabled: true, delay_min: 5, push: [] },
   };
   return { data: { ...rest, config: { ...config, settings, rooms } } };

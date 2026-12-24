@@ -274,6 +274,7 @@ describe("i18n", () => {
           "house.reason.forced",
           "house.reason.planned",
           "house.reason.after_away",
+          "house.reason.near_home",
           "house.vacation.title",
           "house.vacation.from",
           "house.vacation.until",

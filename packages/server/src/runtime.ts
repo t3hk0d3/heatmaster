@@ -806,15 +806,21 @@ function redactRefs(value: unknown, refs: ReadonlySet<string>): unknown {
   return value;
 }
 
-/** The house status without when the house became empty, the latest change or the range. */
+/** The house status without when somebody left, arrived or came near, and without the range. */
 function houseDiagnostics(house: HouseStatus | undefined): unknown {
   if (house === undefined) return undefined;
   const hidden = (at: number | undefined): string | undefined =>
     at === undefined ? undefined : REDACTED;
   return {
     ...house,
-    verdict: { ...house.verdict, latestChangeAt: hidden(house.verdict.latestChangeAt) },
+    verdict: {
+      ...house.verdict,
+      latestChangeAt: hidden(house.verdict.latestChangeAt),
+      lastLeftAt: hidden(house.verdict.lastLeftAt),
+    },
     emptySince: hidden(house.emptySince),
+    awayEndsAt: hidden(house.awayEndsAt),
+    pausedUntil: hidden(house.pausedUntil),
     planned: house.planned === undefined ? undefined : REDACTED,
   };
 }

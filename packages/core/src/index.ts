@@ -37,6 +37,7 @@ export {
   OVERRIDE_UNTIL_MAX_MS,
   PRESET_NAMES,
   UNREPORTINGS,
+  VACATION_ENDS,
   VALVE_DETECTIONS,
   WEEKDAYS,
   WINDOW_ACTIONS,
@@ -90,6 +91,7 @@ export type {
   TemperatureDetection,
   TemperaturePatch,
   Unreporting,
+  VacationEnd,
   VacationSettings,
   ValveDetection,
   ValveEntry,
@@ -161,6 +163,7 @@ export { HOUSE_REASONS, INITIAL_HOUSE_STATE, houseStep, vacationSpans } from "./
 export type {
   ForcedMode,
   HouseChoice,
+  HousePause,
   HouseReason,
   HouseState,
   PlannedVacation,

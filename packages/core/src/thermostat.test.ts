@@ -1326,6 +1326,65 @@ describe("thermostat", () => {
         expect(house.planned?.from).toBe(NOW_MS + 60 * MINUTE_MS);
       });
     });
+
+    describe("With a range past its end date that waits for an arrival", () => {
+      const ARRIVAL: HouseModeSettings = {
+        ...SETTINGS,
+        vacation: { ...SETTINGS.vacation, end: "arrival" },
+      };
+      const past = { from: NOW_MS - 3 * DAY_MS, until: NOW_MS - DAY_MS };
+      const waiting = makeHouseState({ ...AWAY_3_DAYS, planned: past, goneSince: past.from });
+      const base = world(waiting);
+      const stored = base.stored ?? FRESH_STORED;
+      const settings = { ...stored.config.settings, houseModes: ARRIVAL };
+      const trackedWorld: World = {
+        ...base,
+        stored: { ...stored, config: { ...stored.config, settings } },
+        presence: makePresenceInput({
+          readings: new Map([["ha:person.igor", makeTrackerReading("not_home", past.from)]]),
+        }),
+      };
+      const after = (house: HouseState, minutes: number): HouseState =>
+        houseStep(house, EMPTY, EMPTY_MEMO, ARRIVAL, BUILDER_NOW.add({ minutes })).state;
+      it("clearing it ends the Vacation now", () => {
+        expect(after(waiting, 0)).toMatchObject({ mode: "vacation", reason: "planned" });
+        const house = savedHouse(vacationCommand(trackedWorld, undefined));
+        expect([house.planned, house.emptySince]).toEqual([undefined, NOW_MS]);
+        expect(after(house, 0)).toMatchObject({ mode: "home", reason: "presence" });
+        expect(after(house, 30)).toMatchObject({ mode: "away", reason: "presence" });
+      });
+      it("a new end date keeps the saved from", () => {
+        const until = NOW_MS + DAY_MS;
+        const house = savedHouse(vacationCommand(trackedWorld, { from: past.from, until }));
+        expect([house.planned, house.emptySince]).toEqual([
+          { from: past.from, until },
+          waiting.emptySince,
+        ]);
+      });
+    });
+  });
+
+  describe("houseModeCommand and vacationCommand (a pause)", () => {
+    describe("With a pause that lasts", () => {
+      it("each clears it", () => {
+        const paused = { at: NOW_MS - 5 * MINUTE_MS, mode: "away", reason: "presence" } as const;
+        const forced = { mode: "away", at: NOW_MS, rule: "change", occupied: false } as const;
+        const planned = { from: NOW_MS + 60 * MINUTE_MS, until: NOW_MS + 120 * MINUTE_MS };
+        const house = makeHouseState({ reason: "near_home", paused, forced, planned });
+        const world = roomWorld({ thermostats: { ...EMPTY_THERMOSTAT_STATE, house } });
+        const later = { from: planned.from, until: planned.until + 60 * MINUTE_MS };
+        for (const effects of [
+          houseModeCommand(world, "home"),
+          houseModeCommand(world, "auto"),
+          vacationCommand(world, later),
+          vacationCommand(world, undefined),
+        ]) {
+          const [effect] = effects;
+          if (effect?.kind !== "saveThermostats") throw new Error("expected saveThermostats");
+          expect(effect.state.house.paused).toBeUndefined();
+        }
+      });
+    });
   });
 
   describe("withRoomChoice", () => {
@@ -2285,6 +2344,52 @@ describe("thermostat", () => {
         };
         expect(() => thermostatStateToRaw(state)).toThrow(RangeError);
         expect(() => thermostatStateToRaw(state)).toThrow("valve_silent:valve:v1");
+      });
+    });
+  });
+
+  describe("thermostatStateFromRaw / thermostatStateToRaw (an arrival, a pause)", () => {
+    describe("With an arrival waiting, a pause and `goneSince`", () => {
+      const house = makeHouseState({
+        mode: "home",
+        since: NOW_MS - 5 * MINUTE_MS,
+        reason: "near_home",
+        goneSince: NOW_MS - 90 * MINUTE_MS,
+        arrivedAt: NOW_MS - 2 * MINUTE_MS,
+        paused: { at: NOW_MS - 5 * MINUTE_MS, mode: "vacation", reason: "after_away" },
+      });
+      const raw: unknown = JSON.parse(
+        JSON.stringify(thermostatStateToRaw({ ...EMPTY_THERMOSTAT_STATE, house })),
+      );
+      it("reads back what it wrote; a 0.12.0 file has none of them", () => {
+        expect(raw).toMatchObject({
+          house: {
+            gone_since: NOW_MS - 90 * MINUTE_MS,
+            arrived_at: NOW_MS - 2 * MINUTE_MS,
+            paused: { at: NOW_MS - 5 * MINUTE_MS, mode: "vacation", reason: "after_away" },
+          },
+        });
+        expect(thermostatStateFromRaw(raw)?.house).toEqual(house);
+        const old = thermostatStateFromRaw({ ...RAW_EMPTY, house: RAW_HOUSE })?.house;
+        expect(old).toStrictEqual(INITIAL_HOUSE_STATE);
+        expect(Object.keys(old ?? {})).toEqual(
+          expect.arrayContaining(["goneSince", "arrivedAt", "paused"]),
+        );
+        expect(thermostatStateToRaw(EMPTY_THERMOSTAT_STATE).house).toStrictEqual(RAW_HOUSE);
+      });
+      it("is unreadable with an instant of -1 or a reason nobody knows", () => {
+        const paused = { at: NOW_MS, mode: "away", reason: "presence" };
+        for (const broken of [
+          { gone_since: -1 },
+          { arrived_at: -1 },
+          { paused: { ...paused, at: -1 } },
+          { paused: { ...paused, reason: "party" } },
+        ]) {
+          expect(
+            thermostatStateFromRaw({ ...RAW_EMPTY, house: { ...RAW_HOUSE, ...broken } }),
+            JSON.stringify(broken),
+          ).toBeUndefined();
+        }
       });
     });
   });

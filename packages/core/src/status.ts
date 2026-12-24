@@ -248,7 +248,9 @@ export type SeasonStatus = Readonly<{
 /**
  * The house's mode after the tick's house step (H5–H7): the mode, since when and why, the forced
  * mode and the planned range (each undefined when none), the presence verdict, and the instant
- * the house last became empty by trackers.
+ * the house last became empty by trackers. `awayEndsAt`: when Away ends after the arrival that
+ * waits (H6); `pausedUntil`: when the pause after a near-home entry ends (H2); each undefined when
+ * none.
  */
 export type HouseStatus = Readonly<{
   mode: HouseMode;
@@ -258,6 +260,8 @@ export type HouseStatus = Readonly<{
   planned: PlannedVacation | undefined;
   verdict: PresenceVerdict;
   emptySince: number | undefined;
+  awayEndsAt: number | undefined;
+  pausedUntil: number | undefined;
 }>;
 
 /** The subject id of system problems, except `transport_unusable` and `link_down`. */

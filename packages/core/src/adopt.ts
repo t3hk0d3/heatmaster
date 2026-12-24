@@ -507,18 +507,21 @@ function clampHolds(
 }
 
 /**
- * The house state with its `since`, `emptySince`, `notifiedAt`, the force's `at` and the presence
- * memo's `unknownSince`, `lostAt` and trackers' `silentSince` not after `nowMs`; itself if so. The
- * planned range is ahead by design and is kept.
+ * The house state with its `since`, `emptySince`, `notifiedAt`, `goneSince`, `arrivedAt`, the
+ * force's and the pause's `at` and the presence memo's `unknownSince`, `lostAt` and trackers'
+ * `silentSince` not after `nowMs`; itself if so. The planned range is ahead by design and is kept.
  */
 function clampHouse(house: HouseState, nowMs: number): HouseState {
-  const { since, emptySince, notifiedAt, forced, presence } = house;
+  const { since, emptySince, notifiedAt, goneSince, arrivedAt, forced, paused, presence } = house;
   const late = (at: number | undefined): boolean => at !== undefined && at > nowMs;
   const instants = [
     since,
     emptySince,
     notifiedAt,
+    goneSince,
+    arrivedAt,
     forced?.at,
+    paused?.at,
     presence?.unknownSince,
     presence?.lostAt,
     ...[...(presence?.trackers.values() ?? [])].map((tracker) => tracker.silentSince),
@@ -531,7 +534,10 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
     since: Math.min(since, nowMs),
     emptySince: notAfter(emptySince),
     notifiedAt: notAfter(notifiedAt),
+    goneSince: notAfter(goneSince),
+    arrivedAt: notAfter(arrivedAt),
     forced: forced === undefined ? undefined : { ...forced, at: Math.min(forced.at, nowMs) },
+    paused: paused === undefined ? undefined : { ...paused, at: Math.min(paused.at, nowMs) },
     presence:
       presence === undefined
         ? undefined

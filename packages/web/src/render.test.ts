@@ -1614,6 +1614,13 @@ describe("render", () => {
         );
       });
     });
+    describe("With the house warm because somebody is near", () => {
+      it('shows "Home since 09:40 (near home)"', () => {
+        expect(lineOf(houseView({ reason: "near_home", since: AT_0940 }))).toBe(
+          "Home since 09:40 (near home)",
+        );
+      });
+    });
     describe("With russian and every reason", () => {
       it("shows each reason in Russian", () => {
         const all: readonly HouseView["reason"][] = [
@@ -1625,6 +1632,7 @@ describe("render", () => {
           "forced",
           "planned",
           "after_away",
+          "near_home",
         ];
         const reasons = all.map((reason) =>
           lineOf(houseView({ mode: "away", reason, since: 0 }), "ru"),
@@ -1638,6 +1646,7 @@ describe("render", () => {
           "Нет дома (принудительно)",
           "Нет дома (по плану)",
           "Нет дома (после долгого отсутствия)",
+          "Нет дома (рядом с домом)",
         ]);
       });
     });

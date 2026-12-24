@@ -1060,6 +1060,7 @@ function houseSeed(
     language?: Language;
     keepHome?: boolean;
     nearZones?: readonly string[];
+    away?: Readonly<Record<string, number>>;
   }> = {},
 ): Seed {
   const config = raw();
@@ -1074,7 +1075,7 @@ function houseSeed(
           ...(options.keepHome === true ? { keep_home: [SITTER_REF] } : {}),
           ...(options.nearZones === undefined ? {} : { near_zones: options.nearZones }),
         },
-        away: { notify: options.notify ?? false },
+        away: { notify: options.notify ?? false, ...options.away },
       },
     },
   } as RawConfig;
@@ -4941,12 +4942,43 @@ describe("runtime", () => {
         expect(empty.houseMode).toMatchObject({
           emptySince: "<redacted>",
           planned: "<redacted>",
-          verdict: { occupied: false, home: [], latestChangeAt: "<redacted>" },
+          verdict: {
+            occupied: false,
+            home: [],
+            latestChangeAt: "<redacted>",
+            lastLeftAt: "<redacted>",
+          },
         });
         expect(occupied.houseMode).toMatchObject({
           mode: "home",
           planned: "<redacted>",
           verdict: { occupied: true, home: ["ha:person.<redacted>"] },
+        });
+      });
+    });
+
+    describe("With an arrival that waits for the end delay, or a pause after somebody came near", () => {
+      it("redacts when it ends", async () => {
+        const near = "ha:zone.near_home";
+        const ha = createStubHaLink();
+        const show = (igor: string): void => {
+          const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, T - HOUR);
+          const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+          ha.setPresence({ ...presence, zoneNames });
+        };
+        const seen = async (igor: string): Promise<unknown> => {
+          show("not_home");
+          const away = { delay_min: 0, end_delay_min: 15 };
+          const rig = await boot({ seed: houseSeed({ nearZones: [near], away }), ha });
+          show(igor);
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          return rig.rt.diagnostics().houseMode;
+        };
+        expect(await seen("home")).toMatchObject({ mode: "away", awayEndsAt: "<redacted>" });
+        expect(await seen("Near Home")).toMatchObject({
+          reason: "near_home",
+          pausedUntil: "<redacted>",
         });
       });
     });

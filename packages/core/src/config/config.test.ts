@@ -2576,12 +2576,14 @@ describe("house-mode settings in the config", () => {
           quietHours: undefined,
           target: { kind: "preset", preset: "eco" },
           notify: false,
+          endDelayMs: 0,
         });
       });
       it("gives Vacation after_away 24 h and target frost", () => {
         expect(config.settings.houseModes.vacation).toEqual({
           afterAwayMs: 24 * 60 * 60 * 1000,
           target: { kind: "preset", preset: "frost" },
+          end: "date",
         });
       });
       it("gives forced_until change and house_mode_change resume_heating", () => {
@@ -2823,8 +2825,8 @@ describe("house-mode settings in the config", () => {
             keep_home: [],
             unreporting: "ignore",
           },
-          away: { delay_min: 30, target: "eco", notify: false },
-          vacation: { after_away_h: 24, target: "frost" },
+          away: { delay_min: 30, target: "eco", notify: false, end_delay_min: 0 },
+          vacation: { after_away_h: 24, target: "frost", end: "date" },
           forced_until: "change",
         });
         expect(raw.settings?.house_mode_change).toBe("resume_heating");
@@ -2921,6 +2923,53 @@ describe("house-mode settings in the config", () => {
           withPresence({ unreporting: "warm" }),
           "window_value_unsupported",
           "settings.house_modes.presence.unreporting",
+        );
+      });
+    });
+  });
+
+  describe("validateConfig (away, vacation)", () => {
+    describe("With end_delay_min 0, 30, 31 and 2.5", () => {
+      it("takes the first two and reports the others as delay_min does", () => {
+        const delays = [0, 30].map(
+          (minutes) =>
+            validateConfig(withAway({ end_delay_min: minutes })).settings.houseModes.away
+              .endDelayMs,
+        );
+        expect(delays).toEqual([0, 30 * 60 * 1000]);
+        for (const minutes of [31, 2.5]) {
+          expectIssue(
+            withAway({ end_delay_min: minutes }),
+            "setting_out_of_range",
+            "settings.house_modes.away.end_delay_min",
+          );
+        }
+      });
+    });
+
+    describe("With each of the three ends", () => {
+      it("reads it, and configToRaw writes it back", () => {
+        for (const end of ["date", "arrival", "either"]) {
+          const config = validateConfig(withVacation({ end }));
+          expect(config.settings.houseModes.vacation.end).toBe(end);
+          expect(configToRaw(config).settings?.house_modes?.vacation?.end).toBe(end);
+        }
+      });
+    });
+
+    describe("With neither", () => {
+      it("gives no delay and `date`", () => {
+        const { away, vacation } = validateConfig(validRaw()).settings.houseModes;
+        expect([away.endDelayMs, vacation.end]).toEqual([0, "date"]);
+      });
+    });
+
+    describe('With end "never"', () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          withVacation({ end: "never" }),
+          "window_value_unsupported",
+          "settings.house_modes.vacation.end",
         );
       });
     });

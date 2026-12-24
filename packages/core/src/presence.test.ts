@@ -860,6 +860,108 @@ describe("presence", () => {
     });
   });
 
+  describe("presenceStep (silent trackers, a home zone without a name)", () => {
+    const COTTAGE = "ha:zone.cottage";
+    const settings = { ...COUNT_AWAY, homeZones: ["ha:zone.home", COTTAGE] };
+    const named = new Map<string, string | undefined>([
+      ["ha:zone.home", "Home"],
+      [COTTAGE, "Cottage"],
+    ]);
+    const nameless = new Map<string, string | undefined>([...named, [COTTAGE, undefined]]);
+
+    describe("With a home zone that has no name for one step", () => {
+      it("keeps the last value and the time of a silent tracker", () => {
+        const silent = { [IGOR]: "unavailable", [YULIA]: "not_home" };
+        const results = run(settings, [
+          { at: 0, states: { [IGOR]: "Cottage", [YULIA]: "not_home" }, zoneNames: named },
+          { at: 1, states: silent },
+          { at: 5, states: silent, zoneNames: nameless },
+          { at: 6, states: silent, zoneNames: named },
+          { at: 10, states: silent },
+          { at: 11, states: silent },
+        ]);
+        const kept = { home: true, silentSince: NOW + MINUTE_MS };
+        expect(results.slice(1).map(({ memo }) => memo?.trackers.get(IGOR))).toEqual(
+          results.slice(1).map(() => kept),
+        );
+        expect(results.map(({ verdict }) => verdict.occupied)).toEqual([
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+        ]);
+      });
+      it("still knows that `not_home` is not home", () => {
+        const states = { [IGOR]: "unavailable", [YULIA]: "not_home" };
+        const [result] = run(settings, [
+          { at: 0, states, last: { [IGOR]: "not_home" }, zoneNames: nameless },
+        ]);
+        expect(result?.memo?.trackers.get(IGOR)?.home).toBe(false);
+      });
+    });
+  });
+
+  describe("presenceStep (the latest leaving)", () => {
+    const left = { [IGOR]: -30, [YULIA]: -20 };
+    const at = (minute: number): number => NOW + minute * MINUTE_MS;
+
+    describe("With two trackers that left", () => {
+      it("gives the later instant", () => {
+        const states = { [IGOR]: "not_home", [YULIA]: "Work" };
+        const verdict = lastOf(SETTINGS, [{ at: 0, states, changed: left }]);
+        expect(verdict.lastLeftAt).toBe(at(-20));
+      });
+    });
+
+    describe("With the later one home now, or missing", () => {
+      it("gives the instant of the other", () => {
+        for (const state of ["home", undefined]) {
+          const states = { [IGOR]: "not_home", [YULIA]: state };
+          const verdict = lastOf(SETTINGS, [{ at: 0, states, changed: left }]);
+          expect(verdict.lastLeftAt).toBe(at(-30));
+        }
+      });
+    });
+
+    describe("With the later one silent, last seen away", () => {
+      const steps: readonly RunStep[] = [
+        {
+          at: 0,
+          states: { [IGOR]: "not_home", [YULIA]: "unavailable" },
+          last: { [YULIA]: "not_home" },
+          changed: left,
+        },
+      ];
+      it("gives its instant, and with `ignore` that of the other", () => {
+        expect([COUNT_HOME, COUNT_AWAY, SETTINGS].map((s) => lastOf(s, steps).lastLeftAt)).toEqual([
+          at(-20),
+          at(-20),
+          at(-30),
+        ]);
+      });
+      it("gives it also when the silent one counts as home by the setting", () => {
+        const verdict = lastOf(COUNT_HOME, [
+          ...steps,
+          { at: 10, states: { [IGOR]: "not_home", [YULIA]: "unavailable" }, changed: left },
+        ]);
+        expect([verdict.occupied, verdict.lastLeftAt]).toEqual([true, at(-20)]);
+      });
+    });
+
+    describe("With the link lost", () => {
+      it("gives none", () => {
+        const states = { [IGOR]: "not_home", [YULIA]: "not_home" };
+        const verdict = lastOf(SETTINGS, [
+          { at: 0, states, changed: left },
+          { at: 1, states: { lost: 1 } },
+        ]);
+        expect(verdict.lastLeftAt).toBeUndefined();
+      });
+    });
+  });
+
   describe("presenceProblems", () => {
     describe("With a tracker absent while the link is up", () => {
       it("raises tracker_missing for its ref", () => {

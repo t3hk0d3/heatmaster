@@ -737,6 +737,7 @@ export const en = {
   "house.reason.forced": "forced",
   "house.reason.planned": "planned",
   "house.reason.after_away": "after a long absence",
+  "house.reason.near_home": "near home",
   "house.vacation.title": "Vacation",
   "heat.title": "Heat sources",
   "heat.house": "House",

@@ -638,6 +638,7 @@ export const ru: Dictionary = {
   "house.reason.forced": "принудительно",
   "house.reason.planned": "по плану",
   "house.reason.after_away": "после долгого отсутствия",
+  "house.reason.near_home": "рядом с домом",
   "house.vacation.title": "Отпуск",
   "heat.title": "Источники тепла",
   "heat.house": "Дом",

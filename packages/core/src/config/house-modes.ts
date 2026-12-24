@@ -1,4 +1,4 @@
-import { DEFAULT_HOUSE_MODES, FORCED_UNTILS, UNREPORTINGS } from "../model.ts";
+import { DEFAULT_HOUSE_MODES, FORCED_UNTILS, UNREPORTINGS, VACATION_ENDS } from "../model.ts";
 import type {
   AwaySettings,
   ForcedUntil,
@@ -7,6 +7,7 @@ import type {
   PresetName,
   QuietHours,
   Unreporting,
+  VacationEnd,
   VacationSettings,
 } from "../model.ts";
 import {
@@ -46,6 +47,8 @@ export type RawAway = Readonly<{
   /** A preset name or degrees. */
   target?: number | PresetName;
   notify?: boolean;
+  /** Whole minutes that Away goes on after somebody arrived. */
+  end_delay_min?: number;
 }>;
 
 export type RawVacation = Readonly<{
@@ -53,6 +56,8 @@ export type RawVacation = Readonly<{
   after_away_h?: number | "off";
   /** A preset name or degrees. */
   target?: number | PresetName;
+  /** When a planned vacation ends. */
+  end?: VacationEnd;
 }>;
 
 export type RawHouseModes = Readonly<{
@@ -228,6 +233,7 @@ function parseAway(report: Report, path: string, value: unknown): AwaySettings {
     "quiet_hours",
     "target",
     "notify",
+    "end_delay_min",
   ]);
   const delay = optionalDuration(
     report,
@@ -236,17 +242,29 @@ function parseAway(report: Report, path: string, value: unknown): AwaySettings {
     [0, 240],
     MS_PER_MINUTE,
   );
+  const endDelay = optionalDuration(
+    report,
+    at(path, "end_delay_min"),
+    read(obj, "end_delay_min"),
+    [0, 30],
+    MS_PER_MINUTE,
+  );
   return {
     delayMs: delay ?? defaults.delayMs,
     quietHours: parseQuietHours(report, at(path, "quiet_hours"), read(obj, "quiet_hours")),
     target: parseWindowTarget(report, at(path, "target"), read(obj, "target")) ?? defaults.target,
     notify: optionalBoolean(report, at(path, "notify"), read(obj, "notify")) ?? defaults.notify,
+    endDelayMs: endDelay ?? defaults.endDelayMs,
   };
 }
 
 function parseVacation(report: Report, path: string, value: unknown): VacationSettings {
   const defaults = DEFAULT_HOUSE_MODES.vacation;
-  const obj = asObject(report, path, value === undefined ? {} : value, ["after_away_h", "target"]);
+  const obj = asObject(report, path, value === undefined ? {} : value, [
+    "after_away_h",
+    "target",
+    "end",
+  ]);
   const afterPath = at(path, "after_away_h");
   const rawAfter = read(obj, "after_away_h");
   const after =
@@ -257,6 +275,7 @@ function parseVacation(report: Report, path: string, value: unknown): VacationSe
   return {
     afterAwayMs: after,
     target: parseWindowTarget(report, at(path, "target"), read(obj, "target")) ?? defaults.target,
+    end: optionalChoice(report, at(path, "end"), read(obj, "end"), VACATION_ENDS) ?? defaults.end,
   };
 }
 
@@ -299,10 +318,12 @@ export function houseModesToRaw(houseModes: HouseModeSettings): RawHouseModes {
           }),
       target: windowTargetToRaw(away.target),
       notify: away.notify,
+      end_delay_min: away.endDelayMs / MS_PER_MINUTE,
     },
     vacation: {
       after_away_h: vacation.afterAwayMs === undefined ? "off" : vacation.afterAwayMs / MS_PER_HOUR,
       target: windowTargetToRaw(vacation.target),
+      end: vacation.end,
     },
     forced_until: houseModes.forcedUntil,
   };
