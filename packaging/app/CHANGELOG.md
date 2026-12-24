@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.13.0
+
+**An update changes nothing in how the house is heated.** The config gained six optional keys, and their defaults keep
+the house as it was. What is written to the valves, the existing routes and the entities are unchanged. The API's
+state only gained fields, and `state.json` gets new keys only once you use a new setting.
+**Going back to 0.12.0 needs the app's backup restored:** the first save of the config writes the new keys, 0.12.0
+refuses them, and then it freezes every valve. Take a backup before upgrading.
+
+- **A Seasons and modes tab in the panel.** It has the season and its dates, the outdoor rule for autumn and spring
+  with what it says right now, the house mode, who counts as home, Away and Vacation. Everyone can force the season or
+  the mode and plan a vacation; only administrators change the settings.
+- **A House settings page,** for administrators, behind the gear: presets, changes and overrides, windows,
+  notifications, child lock, frost floor, language, time zone and the technical settings. The heat source stays on the
+  Classic page for now.
+- **A vacation from a calendar.** Choose a Home Assistant calendar (`vacation.calendar`), and an event whose title
+  contains "Vacation" (`vacation.calendar_match`) puts the house in Vacation once everyone has left. Coming home ends
+  it; on the first day it starts again when you leave again. Everyone who can open the panel sees the title and dates
+  of the event, and can ignore it. Titles go into `state.json`, but not into the log, the diagnostics or Home
+  Assistant's entities.
+- **How a planned vacation ends** is your choice (`vacation.end`): on its date, as before, when someone arrives, or
+  whichever comes first.
+- **Near-home zones** (`presence.near_zones`). When someone comes into one while the house is empty, the rooms are
+  heated as usual for one Away delay, at least 10 minutes.
+- **Trackers that stop reporting** (`presence.unreporting`) can count as home or as away after 10 minutes, instead of
+  being left out at once.
+- **Away can go on for some minutes after an arrival** (`away.end_delay_min`, 0 to 30), for someone who only
+  fetches something.
+- **"Set house mode" says more:** when a vacation set there ends, why it is on hold, and when Away is about to end.
+- **New routes:** `POST /api/house/vacation/event/ignore` for everyone, and `GET /api/ha/notify-services` for
+  administrators. New problem: `vacation_calendar_missing`.
+
+Fixes:
+
+- Leaving the Rooms tab with a mode or vacation dates not saved asks first. A vacation date that is typed only in part
+  says so.
+- The quick change no longer says that it replaces a change when saving would change nothing, and it says until when a
+  preset is already set.
+- The panel no longer promises to send a change later when the saved valve records cannot be read.
+- Fields and questions are no longer hidden behind the bar with Save.
+- In room setup a sensor or contact that you just picked shows its name, not its entity id.
+- Diagnostics no longer show when the house became empty through the start of a mode or of a room's hold.
+
 ## 0.12.0
 
 The config and what is written to the valves are unchanged. The API's state only gained fields: each schedule's

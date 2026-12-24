@@ -14,17 +14,20 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Seasons](https://github.com/t3hk0d3/heatmaster#seasons): date ranges, a schedule's week per
   season, days written ahead and the TRV-ZBT read-back, forcing a season, the outdoor gate, heating
   off in Summer and the settings of that hold, the entities
-- [House modes](https://github.com/t3hk0d3/heatmaster#house-modes): presence from trackers and zones, Away,
-  Vacation (planned ranges and after Away), what each schedule does, a person's change, forcing a mode,
-  the entities
+- [House modes](https://github.com/t3hk0d3/heatmaster#house-modes): presence from trackers and zones,
+  near-home zones, silent trackers, Away, Vacation (planned ranges, after Away and from a calendar), what
+  each schedule does, a person's change, forcing a mode, the entities
+- [A vacation from a calendar](https://github.com/t3hk0d3/heatmaster#a-vacation-from-a-calendar): which
+  event counts, when it starts and ends, ignoring one, what is saved and who sees it
 - [Child lock](https://github.com/t3hk0d3/heatmaster#child-lock): the three policies, room, schedule and house levels,
   the saved original lock, release, a lock undone by hand, the entities
 - [Heat demand and heat networks](https://github.com/t3hk0d3/heatmaster#heat-demand-and-heat-networks): why a
   room calls for heat, the frost floor, heat networks with outputs and membership, the timings, the pulse,
   the fail-safe and the start hold, arming on the page only, the entities, and the wiring note
 - [The web panel](https://github.com/t3hk0d3/heatmaster#the-web-panel): the two roles, the Rooms tab, the
-  quick change sheet, room setup, adding a room or a valve, the admin menu, and the room settings added
-  in 0.11.0 (override limits, the longest override, ignoring house modes, contact roles)
+  quick change sheet, room setup, adding a room or a valve, the admin menu, the Schedules tab, the Seasons
+  and modes tab, House settings, and the room settings added in 0.11.0 (override limits, the longest
+  override, ignoring house modes, contact roles)
 - [Install as an app](https://github.com/t3hk0d3/heatmaster#install-as-an-app)
 - [First run](https://github.com/t3hk0d3/heatmaster#first-run)
 - [Labels](https://github.com/t3hk0d3/heatmaster#labels)
@@ -38,6 +41,7 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Upgrading to 0.9.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-090)
 - [Upgrading to 0.10.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-0100)
 - [Upgrading to 0.11.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-0110)
+- [Upgrading to 0.13.0](https://github.com/t3hk0d3/heatmaster#upgrading-to-0130)
 - [Pending valves](https://github.com/t3hk0d3/heatmaster#pending-valves)
 - [What Heatmaster does to a valve](https://github.com/t3hk0d3/heatmaster#what-heatmaster-does-to-a-valve)
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
@@ -68,6 +72,10 @@ and rooms drop to the `eco` target after the house has been empty for 30 minutes
 or 24 hours of Away drops them to `frost`, written into the valves' days. Each schedule can follow, ignore
 or set its own target per mode. Nothing changes until you list trackers or set a range. `state.json` moves
 to version 4, so **a downgrade to 0.5.x needs "Start over"** (or the app's backup restored).
+From 0.13.0 a Home Assistant calendar can plan the vacation, zones near home can start the heating early,
+and you choose how a planned vacation ends. The defaults keep the house as it was. Everyone who can open
+the page sees the title and dates of the calendar event. **A downgrade to 0.12.0 needs the app's backup
+restored.**
 
 **Child lock.** From 0.7.0 each room can hold its valves' child lock: `off` (the default, the lock is never
 touched), `always`, or `when_away` (locked while the house is Away or Vacation). Set it per room, per
@@ -91,8 +99,9 @@ upgrading.
 
 **Who can open the page.** Every Home Assistant user. Administrators set rooms up; everyone else is
 "family": they can see everything and change a room's temperature and its room options, the house
-mode and the vacation range, the season and the child lock, and start "Stop writing", while room setup,
-the YAML editor and other setup parts are locked. An administrator is told by Home
+mode and the vacation range, the season and the child lock, ignore an event of the vacation calendar, and
+start "Stop writing", while room setup, the house's settings, the YAML editor and other setup parts are
+locked. An administrator is told by Home
 Assistant's own user list, never by a header, and a user that Home Assistant does not list or cannot
 be asked about is family. Needs Supervisor 2026.10.4 or newer.
 
@@ -103,6 +112,7 @@ role for a contact. Since 0.11.1 the panel asks before "Stop writing", since tha
 valve and only an administrator can release them, and a house mode is chosen and then saved. From
 0.12.0 it has a Schedules tab: everyone sees each schedule's week, and administrators edit it (presets or a
 curve, a week per season, Away, Vacation and child lock), assign schedules to rooms and choose the default.
+From 0.13.0 it has a Seasons and modes tab, and a House settings page behind the gear for administrators.
 The earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app's
 backup restored.**
 

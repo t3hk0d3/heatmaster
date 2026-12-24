@@ -4,8 +4,9 @@ Known follow-ups left after plans 1 and 2 (0.2.0). None blocks daily use. Each l
 
 ## Behaviour
 
-- **Un-hold after a forced hold.** Applying `hold_writes: false` does not clear the in-memory forced hold; the user needs a
-  second toggle or a restart. The file is right; the error is on the side of holding.
+- ~~**Un-hold after a forced hold.**~~ Done in 0.13.0 as far as the panel goes: "Release writes" clears the in-memory
+  forced hold, and House settings never saves `hold_writes`. Left: applying `hold_writes: false` as YAML or through the
+  API does not clear it; then "Release writes" or a restart does. The error is on the side of holding.
 - **Refused registry retried every 5 s.** A registry list that Home Assistant always refuses (not a timeout) is asked
   for again every `HA_RETRY_MS` with a warning each time; back off instead.
 - **Device list through link loss.** After the first `bridge/devices` the Zigbee2MQTT device list is kept through a
@@ -88,10 +89,11 @@ Known follow-ups left after 0.6.0.
   would need the valve to hold a flat week for the whole absence.
 - **Renamed zones.** Zones are matched by friendly name; a renamed zone stops matching, and `zone_missing` only
   catches one whose entity is gone. Match by the zone's coordinates or entity id if Home Assistant ever reports it.
-- **A calendar trigger for Vacation** (main spec 5.6). The house has no vacation calendar; add one when it does.
+- ~~**A calendar trigger for Vacation** (main spec 5.6).~~ Done in 0.13.0: `vacation.calendar`.
 - **Arrivals while Heatmaster is down** are not seen: H5's continuity runs only after a Home Assistant link loss.
   Could use the trackers' `last_changed`, or their history since the last save.
-- **Diagnostics** still show absence timing through `houseMode.since` (planned) and each room's house-hold `since`.
+- ~~**Diagnostics** still show absence timing through `houseMode.since` (planned) and each room's house-hold `since`.~~
+  Done in 0.13.0: both are redacted.
 - **`emptySince` survives removing every tracker**: listing them again while the house is empty gives an immediate
   after-Away Vacation.
 - **DST:** a planned span under 1 h inside the repeated hour can stay flat until the day's next normal point.
@@ -100,8 +102,8 @@ Known follow-ups left after 0.6.0.
   `valueInForce`/`activePoint`.
 - **Tests to tighten:** a malformed-input table for `parsePresenceHistory`; a tick-level pin for presence → house
   through a lost link (a tracker change during the outage); a tracker first seen through the history gets no `lastAt`.
-- **Diagnostics redaction:** the last tick's `tracker_missing` subjects stay unredacted for one tick; redacted keys
-  can collide.
+- **Diagnostics redaction:** ~~the last tick's `tracker_missing` subjects stay unredacted for one tick;~~ done in
+  0.13.0, as the last tick's trackers are redacted too. Left: redacted keys can collide.
 - **Page:** the Russian "Дома · дома {n}" wording; the draft flashes back after Clear; a draft goes stale after a
   change made elsewhere.
 
@@ -310,6 +312,64 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **The panel repeats the core's defaults** (`DEFAULTS` in `packages/web/src/panel/settings-form.ts`), as it may
   import only types from the core. A default changed in the core is not noticed there; it only matters for a config
   without the key, and the server writes every default.
+
+## Web panel, Seasons and modes and House settings (plan 5c, 0.13.0)
+
+The next phase is plan 5d: the tabs for the heat source and for health. Until then the Classic page stays.
+
+Never tried:
+
+- **A real touch device.** The browser runs used mouse events at phone width. The season strip's drag is the part that
+  needs it most.
+- **Safari and Firefox.** Every browser run was headless Chromium.
+- **A screen reader.** Roles, names and live texts are tested only as markup.
+- **The calendar against a real Home Assistant:** the shape of the `calendar.get_events` answer, the token's rights,
+  and what a calendar answers right after Home Assistant restarts.
+
+House modes and the calendar:
+
+- **The first day of an event** (coming home only pauses its Vacation) is one rule, `arrivalOnlyStops`. Keep it or
+  drop it after the first real trips.
+- **The absence is measured to the step,** not to the arrival inside a lost link. A Vacation can go on as Away for
+  that trip.
+- **An absence wholly inside a lost link** is no arrival, so it does not end an `either` or `arrival` range.
+- **A longer end read within two minutes after an event's end** loses a forced Home. Accepted, as it is rare.
+- **Two quick reloads of the calendar integration** that both answer with an empty list, 10 to 30 minutes apart, drop
+  an event for about 20 minutes. Remember since when the entity shows a value, and wait a little before the first
+  question.
+- **All-day events are picked in Home Assistant's zone** and dated in the house's. Ask for a day more on both sides
+  when the zones differ.
+- **Only one following event is saved.** With several trips ahead and a calendar that cannot be read, the later ones
+  are not known.
+- **An event not read during a whole range by hand that overlaps it** is not replaced by that range, and may start
+  after it.
+- **A renamed zone, or a near-home zone added around a tracker,** counts as one entry. Accepted, as it heats once.
+
+The panel:
+
+- **A week with one constant temperature** can get a false "a change waits" note: `sameEnd` in `room-line.ts` takes a
+  missing `nextChangeAt` as another end. The core should send which end "until the next change" takes.
+- **A shortened longest override** is not seen by the "replaces" note, as the state names the cut end, not the saved
+  one.
+- **"Vacation until <date>"** in a room's line also stands for an `arrival` range before its end, which may last
+  longer, and while no tracker reports.
+- **The Classic page** fills its vacation fields with a range past its end, and cannot ignore a calendar event. It
+  goes with plan 5d, so this is not worth a fix.
+- **A refused setting is named in the bar only on the two new pages.** Schedules and room setup still say only that
+  something was refused.
+- **A refused entry of a list is not named:** "The same entity is listed twice" does not say which one.
+- **The time zone select** is one list of a few hundred zones, with no search.
+- **Closing "Set house mode" with its own button** drops an unsaved choice without a question. Accepted, as the person
+  closes it on purpose; leaving the page asks.
+- **A season date moved by someone else** takes the focus from its edge, as the strip knows an edge by its date.
+- **Repeated code:** `hm-season-strip.ts` keeps typed dates on its own beside `TypedTexts`, and `hm-setting-rows.ts`
+  has grown to 800 lines. Split them when one is changed next.
+- **Russian wording:** the button says «Не учитывать это событие», the line under it «отключает» (with UX-30).
+
+Tests:
+
+- **The longest simulator properties** took up to 213 s of their 240 s limit on a busy machine. Watch the CI time, and
+  split them before raising the limit again.
 
 ## Docs
 
