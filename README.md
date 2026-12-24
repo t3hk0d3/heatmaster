@@ -122,10 +122,11 @@ or "Not home", and the title and dates of the calendar event that plans the vaca
   link is down, the rooms are frozen or the config cannot be read.
 - **A note about a vacation** appears here a day before one set by hand begins, and while a planned one
   goes on although someone is home. It also says when a Home set by hand heats the house during a
-  vacation, and from a day before that it will if it is still in force at the start; both times it says
-  how to avoid that. It says when an Away or Vacation until Auto goes on with people home, and when a mode
-  until Auto keeps a planned vacation from beginning, however far ahead that is. Without trackers it says
-  at any distance that a Home lasts through a vacation.
+  vacation, and from a day before that it will if it is still in force at the start. For a trip from the
+  calendar it says the second only when Home was set in an empty house. Both times it says how to avoid
+  that. It says when an Away or Vacation until Auto goes on with people home, and when a mode until Auto
+  keeps a planned vacation from beginning, however far ahead that is. Without trackers it says at any
+  distance that a Home lasts through a vacation.
 - **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
   its sensors, with those that are "left out"; its contacts; its options, with a link to its schedule; and
   the house child lock.
@@ -1187,7 +1188,8 @@ also while you are home. A Home with `change` that is still in force then lasts 
 so the house is heated even when it is empty. The panel says so, and how to avoid it. If everyone leaves
 before the start, the Home ends then and the vacation begins on time. A trip from the calendar does not
 have this: it waits for an empty house, and a Home that was set with somebody home ends when everyone
-leaves.
+leaves. But a Home that was set in the empty house, for example from afar, does hold the trip back, until
+someone comes home or the trip ends.
 
 A Home with `change` does not end together with the vacation in three cases:
 

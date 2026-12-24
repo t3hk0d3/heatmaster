@@ -36,7 +36,9 @@ API's state only gained fields, and `state.json` gets new keys only once you use
   something.
 - **"Set house mode" says more:** what ends the mode or the vacation, what follows, and whose phone at home hides that
   others come back. It asks before it saves a vacation that starts now or earlier, or one that a mode set by hand
-  keeps from beginning. The Rooms tab says that too, and announces a vacation set by hand a day ahead.
+  keeps from beginning. The Rooms tab says that too, and announces a vacation set by hand a day ahead. A message after
+  saving that warns of such a vacation, or of a house that is heated through it, stays until you close it or go to
+  another page.
 - **New routes:** `POST /api/house/vacation/event/ignore` for everyone, and `GET /api/ha/notify-services` for
   administrators. New problem: `vacation_calendar_missing`.
 

@@ -393,6 +393,9 @@ The panel:
   Home.
 - **The panel knows one calendar event,** as the state holds one. It does not say that a Home lasts on through a
   second event that begins before a range after the first is over.
+- **A Home set in an empty house over a trip that a range set by hand follows,** with `vacation.end: date`: the panel
+  says that it ends when someone with a phone comes home, but an arrival during the range does not end it. The latest
+  end that it names is right.
 - **Home, End and Page Up on the season strip** scroll the page, as the strip takes only the arrow keys.
 - **From the season strip to the bar with Save** it takes 73 presses of Tab.
 - **At 320 px width** the third tab is cut off.
