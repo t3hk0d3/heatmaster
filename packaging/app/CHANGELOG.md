@@ -2,16 +2,18 @@
 
 ## 0.13.0
 
-**An update changes nothing in how the house is heated.** The config gained six optional keys, and their defaults keep
-the house as it was. What is written to the valves, the existing routes and the entities are unchanged. The API's
-state only gained fields, and `state.json` gets new keys only once you use a new setting.
+**With `forced_until: cleared` an update changes one thing:** a Home set by hand during a vacation no longer ends with
+that vacation, but stays until you set it back to Auto. In every other house nothing changes in how it is heated. The
+config gained six optional keys, and their defaults keep the house as it was. The entities and the existing routes work
+as before, the API's state only gained fields, and `state.json` gets new keys only once you use a new setting.
+
 **Going back to 0.12.0 needs the app's backup restored:** the first save of the config writes the new keys, 0.12.0
 refuses them, and then it freezes every valve. Take a backup before upgrading.
 
 - **A Seasons and modes tab in the panel.** It has the season and its dates, the outdoor rule for autumn and spring
-  with what it says right now, the house mode, who counts as home, Away and Vacation. Everyone can force the season or
-  the mode and plan a vacation; only administrators change the settings.
-- **A House settings page,** for administrators, behind the gear: presets, changes and overrides, windows,
+  with what it says right now, the house mode, who counts as home, Away and Vacation. Everyone can set the season
+  or the mode by hand and plan a vacation; only administrators change the settings.
+- **A House settings page,** for administrators, behind the gear: presets, changes by hand, windows,
   notifications, child lock, frost floor, language, time zone and the technical settings. The heat source stays on the
   Classic page for now.
 - **A vacation from a calendar.** Choose a Home Assistant calendar (`vacation.calendar`), and an event whose title
@@ -19,6 +21,9 @@ refuses them, and then it freezes every valve. Take a backup before upgrading.
   it; on the first day it starts again when you leave again. Everyone who can open the panel sees the title and dates
   of the event, and can ignore it. Titles go into `state.json`, but not into the log, the diagnostics or Home
   Assistant's entities.
+- **How long a mode set by hand lasts** is chosen beside the mode, by the family too: until someone comes or everyone
+  has left, or until it is set back to Auto. Take the second when somebody stays without a phone. In the API it is
+  `until` in `POST /api/house/mode`; without it a mode sent again keeps its own, and another takes `forced_until`.
 - **How a planned vacation ends** is your choice (`vacation.end`): on its date, as before, when someone arrives, or
   whichever comes first.
 - **Near-home zones** (`presence.near_zones`). When someone comes into one while the house is empty, the rooms are
@@ -27,18 +32,22 @@ refuses them, and then it freezes every valve. Take a backup before upgrading.
   being left out at once.
 - **Away can go on for some minutes after an arrival** (`away.end_delay_min`, 0 to 30), for someone who only
   fetches something.
-- **"Set house mode" says more:** when a vacation set there ends, why it is on hold, and when Away is about to end.
+- **"Set house mode" says more:** what ends the mode or the vacation, what follows, and whose phone at home hides that
+  others come back. It asks before it saves a vacation that starts now or earlier. The Rooms tab announces a vacation
+  set by hand a day ahead.
 - **New routes:** `POST /api/house/vacation/event/ignore` for everyone, and `GET /api/ha/notify-services` for
   administrators. New problem: `vacation_calendar_missing`.
 
 Fixes:
 
-- Leaving the Rooms tab with a mode or vacation dates not saved asks first. A vacation date that is typed only in part
-  says so.
+- Leaving the Rooms tab or closing "Set house mode" with a mode or vacation dates not saved asks first. A vacation
+  date that is typed only in part says so, and one of another year shows its year.
 - The quick change no longer says that it replaces a change when saving would change nothing, and it says until when a
   preset is already set.
 - The panel no longer promises to send a change later when the saved valve records cannot be read.
 - Fields and questions are no longer hidden behind the bar with Save.
+- One name for one thing in the panel: a mode or season is "set by hand", not "forced", and a room's own temperature
+  is a "change", not an "override".
 - In room setup a sensor or contact that you just picked shows its name, not its entity id.
 - Diagnostics no longer show when the house became empty through the start of a mode or of a room's hold.
 

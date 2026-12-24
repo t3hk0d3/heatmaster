@@ -255,20 +255,24 @@ Known follow-ups left after 0.9.0.
 
 From the UX review of 0.11.0, not fixed in 0.11.1:
 
-- **UX-14:** the "Problems: 2" chip leads nowhere and house-level problems are not listed in the panel; some
-  texts name controls only the Classic page has.
+- **UX-14:** the "Problems: 2" chip leads nowhere, so on a phone one must search the cards, and house-level problems
+  are not listed in the panel; some texts name controls only the Classic page has. A room without a sensor shows "—",
+  although its valve reports a temperature (review of 0.13.0).
 - **UX-15:** a failed `/api/me` shows an admin as family until a reload; read the role again.
 - **UX-16:** nothing shows that a card's temperature can be tapped, and tiles have no quick change.
 - **UX-18:** "Turn off" in the quick change acts at once and does not state its end; make it a choice that Save
   applies.
-- **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled.
+- **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled. In Away it
+  does not say that the room goes back to Away's temperature after a change, and "Resume schedule" leads there too,
+  not to the schedule (review of 0.13.0).
 - **UX-20:** config refusals beside fields are untranslated codes, and an unmanaged room "does not exist".
 - **UX-21:** an old refusal stays after leaving the room; one beside a room choice stays until the next save.
 - **UX-24:** the house-wide child lock sits among one room's choices, and arrowing through a closed select can
   save several times.
 - **UX-25:** Add room and Add valve offer valves that must be refused, and do not say what adding one starts.
 - **UX-26:** with the connection lost, old values look live, the notice scrolls away and ages stop.
-- **UX-27:** valve rows on a phone have no labels, and the valve grid has no table roles.
+- **UX-27:** valve rows on a phone have no labels, and the valve grid has no table roles. Without a label the valve's
+  mode "heat" («нагрев») reads as if it were heating, as the badge has the same word (review of 0.13.0).
 - **UX-29:** Russian dates on another day use the wrong case ("27 май").
 - **UX-30:** Russian terms differ for one concept (зона / пространство, версия / редакция), and some are not
   idiomatic.
@@ -326,6 +330,13 @@ Never tried:
 - **The calendar against a real Home Assistant:** the shape of the `calendar.get_events` answer, the token's rights,
   and what a calendar answers right after Home Assistant restarts.
 
+Open decisions of the owner, from the browser review:
+
+- **Hold Away off for some hours after a planned end.** The house heats only for the Away delay after the end of a
+  vacation, so a family that is two hours late comes home to a cold house. For now the panel says so.
+- **Let any single tracker's arrival end a Vacation.** Now one phone left at home hides every other arrival, as the
+  house was never empty. For now the panel names the phone.
+
 House modes and the calendar:
 
 - **The first day of an event** (coming home only pauses its Vacation) is one rule, `arrivalOnlyStops`. Keep it or
@@ -359,8 +370,11 @@ The panel:
   something was refused.
 - **A refused entry of a list is not named:** "The same entity is listed twice" does not say which one.
 - **The time zone select** is one list of a few hundred zones, with no search.
-- **Closing "Set house mode" with its own button** drops an unsaved choice without a question. Accepted, as the person
-  closes it on purpose; leaving the page asks.
+- **The first setup:** without a schedule a room's card says only that Heatmaster does not manage it, with no way to
+  the Schedules tab, which explains it. In a Russian Home Assistant the language still starts as English, and the
+  calendar's word as "Vacation".
+- **"Home ends together with the planned vacation"** is not so when the calendar event is ignored or deleted: the Home
+  then stays until the next presence change, and the panel does not say it.
 - **A season date moved by someone else** takes the focus from its edge, as the strip knows an edge by its date.
 - **Repeated code:** `hm-season-strip.ts` keeps typed dates on its own beside `TypedTexts`, and `hm-setting-rows.ts`
   has grown to 800 lines. Split them when one is changed next.
