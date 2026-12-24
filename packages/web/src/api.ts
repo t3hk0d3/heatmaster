@@ -34,6 +34,9 @@ export function eventsUrl(pageUrl: string): string {
 /** What `entities` keeps: a field left out keeps everything; the device classes are any-of. */
 export type EntityFilter = Readonly<{ domain?: string; deviceClass?: readonly string[] }>;
 
+/** The answer to `notifyServices`: the core's `NotifyServicesView`. */
+export type NotifyServices = Readonly<{ services: readonly string[] }>;
+
 export type ApiClient = Readonly<{
   /** Who is looking. */
   me(): Promise<Result<MeView>>;
@@ -77,6 +80,8 @@ export type ApiClient = Readonly<{
   entities(filter: EntityFilter): Promise<Result<EntitiesView>>;
   /** Home Assistant's areas (admin). */
   areas(): Promise<Result<AreasView>>;
+  /** Home Assistant's services that can take a push, such as `notify.phone` (admin). */
+  notifyServices(): Promise<Result<NotifyServices>>;
   /** Puts an unassigned valve in an area, or in a new one by name (admin). */
   addRoom(request: AddRoomRequest): Promise<Result<void>>;
   /** Puts an unassigned valve in a room's area (admin). */
@@ -182,6 +187,7 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     stopWriting: () => call<undefined>("POST", "stop-writing", {}),
     entities: (filter) => call<EntitiesView>("GET", entitiesPath(filter)),
     areas: () => call<AreasView>("GET", "ha/areas"),
+    notifyServices: () => call<NotifyServices>("GET", "ha/notify-services"),
     addRoom: (request) => call<undefined>("POST", "rooms", request),
     addValve: (roomId, valveId) => call<undefined>("POST", roomPath(roomId, "valves"), { valveId }),
     resync: (roomId) => call<undefined>("POST", "resync", roomId === undefined ? {} : { roomId }),

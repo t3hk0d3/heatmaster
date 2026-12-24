@@ -156,10 +156,11 @@ export function saveBar(
 
 /**
  * That someone else changed `what` too and that the form shows this person's, with the other value
- * and the two answers. `value` is it as text, `picture` what shows it better than a text.
+ * and the two answers. `value` is it as text, `picture` what shows it better than a text, `id` that
+ * of the question, for a control that names it as its description.
  */
 export function conflictNote(
-  about: Readonly<{ field: string; title: string; what: string; value: string }>,
+  about: Readonly<{ field: string; title: string; what: string; value: string; id?: string }>,
   answers: Readonly<{ useTheirs: () => void; keepMine: () => void }>,
   t: Translate,
   picture: TemplateResult | typeof nothing = nothing,
@@ -170,8 +171,10 @@ export function conflictNote(
     aria-label=${about.title}
     data-field=${about.field}
   >
-    <span class="mine">${t("panel.conflict.mine", { what: about.what })}</span>
-    <span class="theirs">${t("panel.conflict.theirs", { value: about.value })}</span>
+    <div id=${about.id ?? nothing}>
+      <span class="mine">${t("panel.conflict.mine", { what: about.what })}</span>
+      <span class="theirs">${t("panel.conflict.theirs", { value: about.value })}</span>
+    </div>
     ${picture}
     <span class="answers">
       <button type="button" class="use-theirs" @click=${answers.useTheirs}>

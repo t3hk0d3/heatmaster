@@ -272,8 +272,7 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
   idiomatic.
 - **UX-31:** the Russian header takes three rows on a phone, and badges cut short the names in tiles.
 - **UX-32:** sizes are fixed px, so a larger default text size has no effect.
-- **UX-36:** the entity picker shows raw states without a unit, offers a valve's own sensor, and the picked name
-  is not kept.
+- **UX-36:** the entity picker shows raw states without a unit, and offers a valve's own sensor.
 - **UX-37:** empty house presets in room setup show no built-in value; "Limit" and "After a set time" do not say
   how long.
 - **UX-38:** "armed" and "dry run" in the heat sources block are jargon, and an unavailable source is not counted.

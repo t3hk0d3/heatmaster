@@ -297,6 +297,51 @@ describe("store", () => {
     });
   });
 
+  describe("season", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under season until it succeeds", async () => {
+        const season = vi
+          .fn<ApiClient["season"]>()
+          .mockResolvedValueOnce(fail("ha_link_missing"))
+          .mockResolvedValue(ok(undefined));
+        const { store } = setup(fakeClient({ season }));
+        await store.season("winter");
+        expect(season).toHaveBeenCalledWith("winter");
+        expect(store.snapshot.errors.get("season")).toEqual(apiError("ha_link_missing"));
+        await store.season("auto");
+        expect(store.snapshot.errors.get("season")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("loadNotifyServices", () => {
+    describe("With an answer", () => {
+      it("keeps the services in the snapshot", async () => {
+        const services = ["notify.phone_one"];
+        const { store } = setup(
+          fakeClient({ notifyServices: vi.fn(() => Promise.resolve(ok({ services }))) }),
+        );
+        store.loadNotifyServices();
+        expect(store.snapshot.notifyServices).toEqual({ kind: "loading" });
+        await settle();
+        expect(store.snapshot.notifyServices).toEqual({ kind: "loaded", value: services });
+      });
+    });
+    describe("With the HA link down", () => {
+      it("keeps the failure in the snapshot", async () => {
+        const { store } = setup(
+          fakeClient({ notifyServices: vi.fn(() => Promise.resolve(fail("ha_link_missing"))) }),
+        );
+        store.loadNotifyServices();
+        await settle();
+        expect(store.snapshot.notifyServices).toEqual({
+          kind: "failed",
+          error: apiError("ha_link_missing"),
+        });
+      });
+    });
+  });
+
   describe("saveConfig", () => {
     describe("With a refusal", () => {
       it("keeps the error under its key, out of the toast", async () => {
@@ -388,6 +433,16 @@ describe("store", () => {
   });
 
   describe("lastError", () => {
+    describe("With a settings form's error set after a toast's", () => {
+      it("gives the toast's, as the page shows its own", () => {
+        const errors = new Map([
+          ["resync", apiError("network")],
+          ["modes_form", apiError("config_invalid")],
+          ["house_form", apiError("config_invalid")],
+        ] as const);
+        expect(lastError(errors)?.key).toBe("resync");
+      });
+    });
     describe("With a dialog's error set after a toast's", () => {
       it("gives the toast's error", () => {
         const errors = new Map<ActionKey, ApiError>([

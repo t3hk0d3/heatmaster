@@ -261,6 +261,7 @@ describe("api", () => {
         ],
         ["entities (no filter)", (c) => c.entities({}), "GET", "/api/ha/entities", undefined],
         ["areas", (c) => c.areas(), "GET", "/api/ha/areas", undefined],
+        ["notifyServices", (c) => c.notifyServices(), "GET", "/api/ha/notify-services", undefined],
         [
           "addRoom",
           (c) => c.addRoom({ valveId: "z2m:0xb2", name: "Study" }),

@@ -26,6 +26,7 @@ export class HmRoomSensors extends LitElement {
     locked: { attribute: false },
     draft: { attribute: false },
     saved: { attribute: false },
+    picked: { attribute: false },
     language: { attribute: false },
     nowMs: { attribute: false },
   };
@@ -109,6 +110,8 @@ export class HmRoomSensors extends LitElement {
   declare draft: readonly SetupSensor[] | undefined;
   /** The refs the saved configuration has; a row of the draft without one is marked as new. */
   declare saved: ReadonlySet<string>;
+  /** The names of entities picked and not saved, by ref. */
+  declare picked: ReadonlyMap<string, string>;
   declare language: Language;
   declare nowMs: number;
 
@@ -119,6 +122,7 @@ export class HmRoomSensors extends LitElement {
     this.locked = true;
     this.draft = undefined;
     this.saved = new Set();
+    this.picked = new Map();
     this.language = "en";
     this.nowMs = 0;
   }
@@ -157,7 +161,7 @@ export class HmRoomSensors extends LitElement {
     t: Translate,
   ): TemplateResult {
     const live = this.sensors.find((sensor) => sensor.ref === entry.ref);
-    const name = live?.name ?? entry.ref.replace(/^ha:/, "");
+    const name = live?.name ?? this.picked.get(entry.ref) ?? entry.ref.replace(/^ha:/, "");
     const onWeight = (event: Event): void => {
       if (!(event.target instanceof HTMLInputElement)) return;
       const weight = Number(event.target.value);

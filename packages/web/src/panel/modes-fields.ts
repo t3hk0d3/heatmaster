@@ -9,9 +9,10 @@ import {
   settingAt,
   targetField,
   textField,
+  textsOf,
   toggleField,
 } from "./settings-form.ts";
-import type { SettingField, SettingValue } from "./settings-form.ts";
+import type { SettingField } from "./settings-form.ts";
 
 const STARTS = ["settings", "seasons", "starts"];
 const THRESHOLD = ["settings", "seasons", "outdoor", "threshold_c"];
@@ -19,14 +20,6 @@ const DIFFERENCE = ["settings", "seasons", "outdoor", "hysteresis_c"];
 const QUIET_HOURS = ["settings", "house_modes", "away", "quiet_hours"];
 /** The times that the form offers while no quiet hours are set. */
 const OFFERED_HOURS = { from: "23:00", to: "06:00" };
-
-/** The texts of a field that has several. */
-function textsOf(value: SettingValue): Readonly<Record<string, string>> {
-  if (typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("this field holds several texts");
-  }
-  return value as Readonly<Record<string, string>>;
-}
 
 /** Without the tail of a binary fraction: 13 - 10.1 is 2.9. A finer number stays one to refuse. */
 const exact = (value: number): number => Number(value.toFixed(6));

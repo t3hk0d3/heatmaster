@@ -3,9 +3,17 @@ import { LitElement, css, html } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
+import { routeHash } from "./router.ts";
 import { base } from "./theme.ts";
 
-type Block = Readonly<{ name: string; title: string; value: string; detail: string }>;
+type Block = Readonly<{
+  name: string;
+  title: string;
+  value: string;
+  detail: string;
+  /** The page about it. */
+  href?: string;
+}>;
 
 function seasonBlock(season: SeasonView | undefined, t: Translate): Block {
   const title = t("panel.strip.season");
@@ -73,7 +81,8 @@ function outputBlock(networks: readonly HeatNetworkView[] | undefined, t: Transl
 
 /**
  * The house at a glance, on every tab: season, house mode, heat demand and the heat outputs. The
- * blocks are plain text in 5a; each becomes a link when its tab exists (R7).
+ * blocks of the season and the house mode link to their tab; the others are plain text until theirs
+ * exists (R7).
  */
 export class HmStatusStrip extends LitElement {
   static override properties = {
@@ -89,10 +98,17 @@ export class HmStatusStrip extends LitElement {
         grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
         gap: var(--hm-space-3);
       }
-      section {
+      .block {
         background: var(--hm-surface-1);
         border-radius: var(--hm-radius);
         padding: var(--hm-space-2) var(--hm-space-3);
+      }
+      a.block {
+        color: inherit;
+        text-decoration: none;
+      }
+      a.block:hover {
+        box-shadow: inset 0 0 0 1px var(--hm-border-control);
       }
       .value {
         font-weight: 500;
@@ -113,21 +129,21 @@ export class HmStatusStrip extends LitElement {
   override render(): TemplateResult {
     const t = translator(this.language);
     const state = this.state;
-    const blocks = [
-      seasonBlock(state?.season, t),
-      houseBlock(state?.houseMode, t),
+    const href = routeHash({ tab: "seasons" });
+    const blocks: readonly Block[] = [
+      { ...seasonBlock(state?.season, t), href },
+      { ...houseBlock(state?.houseMode, t), href },
       demandBlock(state?.heatNetworks, t),
       outputBlock(state?.heatNetworks, t),
     ];
-    return html`${blocks.map(
-      (block) => html`
-        <section class=${block.name} aria-label=${block.title}>
-          <div class="muted">${block.title}</div>
-          <div class="value">${block.value}</div>
-          <div class="muted">${block.detail}</div>
-        </section>
-      `,
-    )}`;
+    return html`${blocks.map((block) => {
+      const text = html`<div class="muted">${block.title}</div>
+        <div class="value">${block.value}</div>
+        <div class="muted">${block.detail}</div>`;
+      return block.href === undefined
+        ? html`<section class="block ${block.name}" aria-label=${block.title}>${text}</section>`
+        : html`<a class="block ${block.name}" href=${block.href}>${text}</a>`;
+    })}`;
   }
 }
 

@@ -277,6 +277,7 @@ export function fakeClient(over: Partial<ClientMocks> = {}): ClientMocks {
     stopWriting: vi.fn<ApiClient["stopWriting"]>(done),
     entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [] }))),
     areas: vi.fn<ApiClient["areas"]>(() => Promise.resolve(ok({ areas: [] }))),
+    notifyServices: vi.fn<ApiClient["notifyServices"]>(() => Promise.resolve(ok({ services: [] }))),
     addRoom: vi.fn<ApiClient["addRoom"]>(done),
     addValve: vi.fn<ApiClient["addValve"]>(done),
     resync: vi.fn<ApiClient["resync"]>(done),

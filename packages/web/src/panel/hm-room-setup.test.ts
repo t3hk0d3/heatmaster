@@ -154,6 +154,31 @@ describe("hm-room-setup", () => {
         });
       });
 
+      it("shows its name before it is saved, also in a question about the list", async () => {
+        const picked = entityView({ entityId: "sensor.bookshelf", name: "Bookshelf" });
+        const theirs = { sensors: [{ ref: "ha:sensor.bookshelf", weight: 3 }] };
+        const { setup } = await openSetup(ADMIN, {
+          entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [picked] }))),
+          config: vi
+            .fn<ApiClient["config"]>()
+            .mockResolvedValueOnce(ok(configView({ revision: 3, config: CONFIG })))
+            .mockResolvedValue(
+              ok(configView({ revision: 4, config: { ...CONFIG, rooms: { living: theirs } } })),
+            ),
+          apply: vi.fn<ApiClient["apply"]>(() =>
+            Promise.resolve(fail("revision_conflict", { expected: "3", actual: "4" })),
+          ),
+        });
+        find(setup, "hm-room-sensors", "button.add").click();
+        await settled(setup);
+        find(setup, "hm-entity-picker", 'button.entity[data-entity="sensor.bookshelf"]').click();
+        await settled(setup);
+        const added = findAll(setup, "hm-room-sensors", ".sensor").at(-1);
+        expect(added && deepText(find(added, ".name"))).toBe("Bookshelf");
+        await save(setup);
+        expect(deepText(find(setup, ".conflict .theirs"))).toContain("Bookshelf");
+      });
+
       it("adds { ref: ha:<entity>, weight: 1 }", async () => {
         const { setup, client } = await openSetup(ADMIN, {
           entities: vi.fn<ApiClient["entities"]>(() =>
@@ -175,6 +200,23 @@ describe("hm-room-setup", () => {
 
   describe("contacts", () => {
     describe("With a door picked as inner door", () => {
+      it("shows its name before it is saved", async () => {
+        const door = entityView({ entityId: "binary_sensor.hall_door", name: "Hallway door" });
+        const { setup } = await openSetup(ADMIN, {
+          entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [door] }))),
+        });
+        find(setup, "hm-room-contacts", "button.add").click();
+        await settled(setup);
+        find(
+          setup,
+          "hm-entity-picker",
+          'button.entity[data-entity="binary_sensor.hall_door"]',
+        ).click();
+        await settled(setup);
+        const added = findAll(setup, "hm-room-contacts", ".contact").at(-1);
+        expect(added && deepText(find(added, ".name"))).toContain("Hallway door");
+      });
+
       it("asks for binary sensors of classes window, door and opening", async () => {
         const { setup, client } = await openSetup();
         find(setup, "hm-room-contacts", "button.add").click();
@@ -238,7 +280,9 @@ describe("hm-room-setup", () => {
       find(setup, "hm-room-sensors", "button.add").click();
       await settled(setup);
       setup.dispatchEvent(
-        new CustomEvent("hm-pick-entity", { detail: { entityId: "sensor.bookshelf" } }),
+        new CustomEvent("hm-pick-entity", {
+          detail: { entityId: "sensor.bookshelf", name: "Bookshelf" },
+        }),
       );
       await settled(setup);
     };
@@ -333,7 +377,9 @@ describe("hm-room-setup", () => {
         find(setup, "hm-room-contacts", "button.add").click();
         await settled(setup);
         setup.dispatchEvent(
-          new CustomEvent("hm-pick-entity", { detail: { entityId: "binary_sensor.bay" } }),
+          new CustomEvent("hm-pick-entity", {
+            detail: { entityId: "binary_sensor.bay", name: "Bay window" },
+          }),
         );
         await settled(setup);
         await save(setup);
@@ -595,7 +641,9 @@ describe("hm-room-setup", () => {
       ] as const) {
         find(setup, list, "button.add").click();
         await settled(app);
-        setup.dispatchEvent(new CustomEvent("hm-pick-entity", { detail: { entityId: ref } }));
+        setup.dispatchEvent(
+          new CustomEvent("hm-pick-entity", { detail: { entityId: ref, name: ref } }),
+        );
         await settled(app);
         const marks = findAll(setup, list, ".unsaved");
         expect(marks.map(deepText)).toEqual([en["panel.setup.new"]]);

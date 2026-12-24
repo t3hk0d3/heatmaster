@@ -38,6 +38,17 @@ describe("router", () => {
     });
   });
 
+  describe("parseRoute / routeHash", () => {
+    describe("With #/seasons and #/settings", () => {
+      it("gives their routes, and back", () => {
+        expect(parseRoute("#/seasons")).toEqual({ tab: "seasons" });
+        expect(parseRoute("#/settings")).toEqual({ tab: "settings" });
+        expect(routeHash({ tab: "seasons" })).toBe("#/seasons");
+        expect(routeHash({ tab: "settings" })).toBe("#/settings");
+      });
+    });
+  });
+
   describe("routeHash", () => {
     describe("With either new route", () => {
       it("gives a hash that parses back to it", () => {

@@ -65,6 +65,7 @@ function setup(
     stopWriting: vi.fn<ApiClient["stopWriting"]>(() => Promise.resolve(ok(undefined))),
     entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [] }))),
     areas: vi.fn<ApiClient["areas"]>(() => Promise.resolve(ok({ areas: [] }))),
+    notifyServices: vi.fn<ApiClient["notifyServices"]>(() => Promise.resolve(ok({ services: [] }))),
     addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(ok(undefined))),
     addValve: vi.fn<ApiClient["addValve"]>(() => Promise.resolve(ok(undefined))),
     resync: vi.fn<ApiClient["resync"]>(() => Promise.resolve(ok(undefined))),

@@ -12,6 +12,7 @@ import type {
   OverrideRequest,
   PlanView,
   RoomChoiceRequest,
+  SeasonChoice,
   StateView,
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
@@ -53,6 +54,11 @@ export type ActionKey =
   | "add_valve"
   | "resync"
   | "schedule_action"
+  | "season"
+  /** The form of the Seasons and modes tab. */
+  | "modes_form"
+  /** The form of the House settings page. */
+  | "house_form"
   | RoomChoiceKey
   | RoomSetupKey
   | ScheduleKey;
@@ -106,12 +112,14 @@ export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
 
 /**
  * Whether the key's error is shown where the action was made (its dialog, or beside its control or
- * form on the room or schedule page), so the toast leaves it out.
+ * form on its page), so the toast leaves it out.
  */
 export function shownInPlace(key: ActionKey): boolean {
   return (
     DIALOG_KEYS.has(key) ||
     key === "house_child_lock" ||
+    key === "modes_form" ||
+    key === "house_form" ||
     key.startsWith("room_choice:") ||
     key.startsWith("room_setup:") ||
     key.startsWith("schedule:")
@@ -124,7 +132,8 @@ export function shownInPlace(key: ActionKey): boolean {
  * `errors` holds each action's last error, the latest last. `nowMs` is the time of the last change.
  * `roomsView` is the stored choice, cards when none is stored or storage cannot be read.
  * `entities` holds the entity lists the pickers asked for, by `entityListKey`; `areas` Home
- * Assistant's areas once Add room asked for them.
+ * Assistant's areas once Add room asked for them, `notifyServices` its `notify` services once House
+ * settings did.
  */
 export type PanelSnapshot = Readonly<{
   state: StateView | undefined;
@@ -137,6 +146,7 @@ export type PanelSnapshot = Readonly<{
   errors: ReadonlyMap<ActionKey, ApiError>;
   entities: ReadonlyMap<string, Loaded<readonly EntityView[]>>;
   areas: Loaded<readonly AreaView[]> | undefined;
+  notifyServices: Loaded<readonly string[]> | undefined;
 }>;
 
 /**
@@ -158,6 +168,8 @@ export type PanelStore = Readonly<{
   stopWriting(): Promise<Result<void>>;
   releaseWrites(): Promise<Result<void>>;
   dismissError(key: ActionKey): void;
+  /** Forces a season, or `auto` (`season`). */
+  season(season: SeasonChoice): Promise<Result<void>>;
   /** Forces a house mode, or `auto` (`house_mode`). */
   houseMode(mode: HouseChoice): Promise<Result<void>>;
   /** Plans a vacation between two ISO instants (`vacation`). */
@@ -186,6 +198,8 @@ export type PanelStore = Readonly<{
   loadEntities(filter: EntityFilter): void;
   /** Reads Home Assistant's areas into `areas`. */
   loadAreas(): void;
+  /** Reads Home Assistant's `notify` services into `notifyServices`. */
+  loadNotifyServices(): void;
   /** Puts an unassigned valve in an area, or in a new one (`add_room`). */
   addRoom(request: AddRoomRequest): Promise<Result<void>>;
   /** Puts an unassigned valve in a room's area (`add_valve`). */
@@ -244,6 +258,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     errors: new Map(),
     entities: new Map(),
     areas: undefined,
+    notifyServices: undefined,
   };
   let events: Readonly<{ close(): void }> | undefined;
   let stopped = false;
@@ -344,6 +359,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     dismissError(key) {
       if (snapshot.errors.has(key)) change({ errors: withError(key, undefined) });
     },
+    season: (season) => act("season", () => client.season(season)),
     houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
     setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
     clearVacation: () => act("vacation", () => client.clearVacation()),
@@ -385,6 +401,18 @@ export function createStore(deps: StoreDeps): PanelStore {
         },
         (loaded) => {
           change({ areas: loaded });
+        },
+      );
+    },
+    loadNotifyServices() {
+      read(
+        "notify_services",
+        async () => {
+          const result = await client.notifyServices();
+          return result.ok ? { ok: true, value: result.value.services } : result;
+        },
+        (loaded) => {
+          change({ notifyServices: loaded });
         },
       );
     },

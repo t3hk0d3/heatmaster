@@ -180,6 +180,8 @@ export class HmRoomSetup extends LitElement {
   declare nowMs: number;
   /** The open entity picker; undefined: none is. */
   declare picker: PickerKind | undefined;
+  /** The names of the entities picked here, by ref: the state has them only once they are saved. */
+  private picked: ReadonlyMap<string, string> = new Map();
   private readonly form: ConfigDraft<RoomForm, SetupField, PresetName>;
 
   constructor() {
@@ -225,7 +227,9 @@ export class HmRoomSetup extends LitElement {
       this.picker = undefined;
     });
     this.addEventListener("hm-pick-entity", (event) => {
-      this.pick(event.detail.entityId);
+      const { entityId, name } = event.detail;
+      this.picked = new Map(this.picked).set(`ha:${entityId}`, name);
+      this.pick(entityId);
     });
   }
 
@@ -288,7 +292,9 @@ export class HmRoomSetup extends LitElement {
     const list = (parts: readonly string[]): string =>
       parts.length === 0 ? t("panel.conflict.empty") : parts.join(", ");
     const name = (ref: string, known: readonly Readonly<{ ref: string; name: string }>[] = []) =>
-      known.find((entry) => entry.ref === ref)?.name ?? ref.replace(/^ha:/, "");
+      known.find((entry) => entry.ref === ref)?.name ??
+      this.picked.get(ref) ??
+      ref.replace(/^ha:/, "");
     switch (field) {
       case "sensors":
         return list(
@@ -641,6 +647,7 @@ export class HmRoomSetup extends LitElement {
               .locked=${!admin || this.form.busy}
               .draft=${form?.sensors}
               .saved=${refs(baseline?.sensors)}
+              .picked=${this.picked}
               .language=${this.language}
               .nowMs=${this.nowMs}
             ></hm-room-sensors>`
@@ -655,6 +662,7 @@ export class HmRoomSetup extends LitElement {
               .locked=${!admin || this.form.busy}
               .draft=${form?.contacts}
               .saved=${refs(baseline?.contacts)}
+              .picked=${this.picked}
               .language=${this.language}
             ></hm-room-contacts>`
           : nothing

@@ -23,6 +23,7 @@ import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
+import type { SettingsForm } from "./settings-form.ts";
 import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
@@ -603,11 +604,18 @@ describe("hm-app", () => {
     const tabs = (app: Element) =>
       findAll(app, "nav a").map((a) => [deepText(a), a.getAttribute("aria-current")]);
 
+    it("shows Seasons and modes to everyone, and marks it", async () => {
+      const { app } = await setup({ state: house, hash: "#/seasons" });
+      expect(tabs(app).at(-1)).toEqual([en["panel.tabs.seasons"], "page"]);
+      const title = find(app, "hm-seasons", "h2[data-page-title]");
+      expect(deepText(title)).toBe(en["panel.tabs.seasons"]);
+    });
     it("shows Rooms and Schedules, and marks the current one also on a schedule's page", async () => {
       const { app, hash } = await setup({ state: house, hash: "#/schedules" });
       const marked = [
         [en["panel.tabs.rooms"], null],
         [en["panel.tabs.schedules"], "page"],
+        [en["panel.tabs.seasons"], null],
       ];
       expect(tabs(app)).toEqual(marked);
       expect(maybe(app, "hm-schedules")).toBeDefined();
@@ -1031,6 +1039,133 @@ describe("hm-app", () => {
       });
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toContain(`Living: ${en["panel.setup.title"]}`);
+    });
+  });
+
+  describe("House settings", () => {
+    describe("As an admin, from the menu", () => {
+      it("opens the page", async () => {
+        const { app, hash, client } = await setup({ me: { role: "admin" }, state: living });
+        find(app, "hm-header", "hm-admin-menu", "button.gear").click();
+        await settled(app);
+        const link = find(app, "hm-header", "hm-admin-menu", "a.settings");
+        // The test's hash is not the page's: a click on the link would change nothing.
+        hash.set(link.getAttribute("href") ?? "");
+        await settled(app);
+        const title = find(app, "hm-house-settings", "h2[data-page-title]");
+        expect(deepText(title)).toBe(en["panel.settings.title"]);
+        expect(maybe(app, "hm-house-settings", ".admins-only")).toBeUndefined();
+        expect(client.config).toHaveBeenCalledOnce();
+      });
+    });
+    describe("As a family member, by its address", () => {
+      it("says that only admins can open it, and reads no config", async () => {
+        const { app, client } = await setup({ state: living, hash: "#/settings" });
+        const note = find(app, "hm-house-settings", ".admins-only");
+        expect(deepText(note)).toBe(en["panel.settings.admins_only"]);
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("Seasons and modes", () => {
+    describe("As a family member", () => {
+      it("opens, and reads no config", async () => {
+        const { app, client } = await setup({ state: living, hash: "#/seasons" });
+        expect(maybe(app, "hm-seasons")).toBeDefined();
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("leaving", () => {
+    describe("With unsaved changes on either page", () => {
+      const PAGES = [
+        ["#/seasons", "hm-seasons", { "settings.house_modes.away.delay_min": "45" }],
+        ["#/settings", "hm-house-settings", { "presets.eco": "16.5" }],
+      ] as const;
+      const edited = async (yes: boolean, address: string, page: string, values: SettingsForm) => {
+        const confirm = vi.fn(() => yes);
+        const panel = await setup({
+          me: { role: "admin" },
+          state: living,
+          hash: address,
+          confirm,
+          client: { config: vi.fn(() => Promise.resolve(ok(configView()))) },
+        });
+        emit(find(panel.app, page), "hm-edit-settings", { values });
+        await settled(panel.app);
+        panel.hash.set("#/rooms");
+        await settled(panel.app);
+        return { ...panel, confirm };
+      };
+      it.each(PAGES)("asks first, as room setup does (%s)", async (address, page, values) => {
+        const { app, hash, confirm } = await edited(false, address, page, values);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.settings.leave_question"]);
+        expect(hash.get()).toBe(address);
+        expect(maybe(app, page)).toBeDefined();
+      });
+      it.each(PAGES)("leaves once that is confirmed (%s)", async (address, page, values) => {
+        const { app, hash } = await edited(true, address, page, values);
+        expect(hash.get()).toBe("#/rooms");
+        expect(maybe(app, page)).toBeUndefined();
+      });
+    });
+    describe("Without a change", () => {
+      it("asks nothing", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, hash } = await setup({
+          me: { role: "admin" },
+          state: living,
+          hash: "#/seasons",
+          confirm,
+        });
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("after a settings page's save", () => {
+    it.each([
+      ["modes_form", "panel.tabs.seasons"],
+      ["house_form", "panel.settings.title"],
+    ] as const)("shows the saved notice (%s)", async (key, title) => {
+      const { app } = await setup({ state: living });
+      emit(app, "hm-save-config", {
+        key,
+        base: { revision: 3, config: {} },
+        edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+        done: vi.fn(),
+      });
+      await settled(app);
+      expect(deepText(find(app, ".saved-region"))).toContain(en[title]);
+    });
+    it("takes the notice away with the next edit of that page", async () => {
+      const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
+      emit(app, "hm-save-config", {
+        key: "modes_form",
+        base: { revision: 3, config: {} },
+        edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+        done: vi.fn(),
+      });
+      await settled(app);
+      emit(app, "hm-form-edited", {});
+      await settled(app);
+      expect(maybe(app, ".saved")).toBeUndefined();
+    });
+  });
+
+  describe("hm-set-season and hm-load-notify-services", () => {
+    it("force the season, with the saved notice, and read the services", async () => {
+      const { app, client } = await setup({ state: living });
+      emit(app, "hm-set-season", { season: "summer" });
+      emit(app, "hm-load-notify-services", {});
+      await settled(app);
+      expect(client.season).toHaveBeenCalledExactlyOnceWith("summer");
+      expect(client.notifyServices).toHaveBeenCalledOnce();
+      expect(deepText(find(app, ".saved-region"))).toContain("Season: Summer");
     });
   });
 

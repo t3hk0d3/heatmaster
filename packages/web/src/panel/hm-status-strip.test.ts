@@ -11,6 +11,23 @@ afterEach(() => {
 });
 
 describe("hm-status-strip", () => {
+  describe("links", () => {
+    describe("With the season and the house mode", () => {
+      it("link to Seasons and modes", async () => {
+        const strip = document.createElement("hm-status-strip");
+        strip.state = stateView({ season: seasonView(), houseMode: houseView() });
+        document.body.append(strip);
+        await settled(strip);
+        for (const block of [".season", ".house"]) {
+          expect(find(strip, block).getAttribute("href")).toBe("#/seasons");
+        }
+        for (const block of [".demand", ".output"]) {
+          expect(find(strip, block).matches("a")).toBe(false);
+        }
+      });
+    });
+  });
+
   describe("render", () => {
     describe("With season winter, house Away forced until 18:00 and one network on", () => {
       it("shows the four blocks with those values", async () => {

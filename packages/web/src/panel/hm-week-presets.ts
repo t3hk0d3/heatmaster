@@ -11,7 +11,6 @@ import { emit } from "./panel-events.ts";
 import type { PanelEvents } from "./panel-events.ts";
 import { base } from "./theme.ts";
 import { TypedTexts, takeTime, typedStyles } from "./typed-texts.ts";
-import type { Taken } from "./typed-texts.ts";
 import {
   DAY_MINUTES,
   MAX_DAY_POINTS,
@@ -200,7 +199,16 @@ export class HmWeekPresets extends LitElement {
   declare language: Language;
   declare resets: number;
   declare dialog: "split" | "copy" | undefined;
-  private readonly typed = new TypedTexts<TimeField>(this, ["from", "to"]);
+  private readonly typed = new TypedTexts<DraftWeek, TimeField>(this, {
+    fields: () => ["from", "to"],
+    value: () => this.week,
+    // "To" is where the next slot starts.
+    taken: (week, field, text) =>
+      takeTime(week, this.block, field === "from" ? this.point : this.point + 1, text, "slot"),
+    changed: (week) => {
+      this.edit(week);
+    },
+  });
   /** A button here changed the selection or the week, and may be disabled by that. */
   private pressed = false;
 
@@ -253,11 +261,6 @@ export class HmWeekPresets extends LitElement {
   /** Takes what is typed, as leaving its field does; the page asks for it before it saves. */
   takeText(): void {
     this.typed.take();
-  }
-
-  taken(week: DraftWeek, field: TimeField, text: string): Taken {
-    // "To" is where the next slot starts.
-    return takeTime(week, this.block, field === "from" ? this.point : this.point + 1, text, "slot");
   }
 
   private step(to: SelectedPoint): void {

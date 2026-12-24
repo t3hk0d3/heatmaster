@@ -5,7 +5,7 @@ import { keyed } from "lit/directives/keyed.js";
 import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
-import type { Translate } from "../i18n.ts";
+import type { TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import type { DroppedDraft } from "./config-draft.ts";
 import type { EditOutcome } from "./config-form.ts";
@@ -14,12 +14,14 @@ import "./hm-add-room.ts";
 import "./hm-add-valve.ts";
 import "./hm-header.ts";
 import "./hm-house-notice.ts";
+import "./hm-house-settings.ts";
 import "./hm-quick-change.ts";
 import "./hm-room-page.ts";
 import "./hm-rooms.ts";
 import "./hm-schedule-dialog.ts";
 import "./hm-schedule-page.ts";
 import "./hm-schedules.ts";
+import "./hm-seasons.ts";
 import "./hm-status-strip.ts";
 import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
@@ -35,7 +37,7 @@ import {
   scheduleKey,
   setupRoomId,
 } from "./store.ts";
-import type { PanelSnapshot, PanelStore } from "./store.ts";
+import type { ActionKey, PanelSnapshot, PanelStore } from "./store.ts";
 import { base, theme } from "./theme.ts";
 
 /** The page's location hash: `location.hash` and its `hashchange` event in the browser. */
@@ -65,6 +67,25 @@ const READ_MS = 3000;
 
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
+/** The page of each settings form, and the notice that it was saved. */
+const SETTINGS_PAGES = {
+  modes_form: { tab: "seasons", saved: { kind: "modes" } },
+  house_form: { tab: "settings", saved: { kind: "house_settings" } },
+} as const satisfies Readonly<
+  Partial<Record<ActionKey, Readonly<{ tab: Route["tab"]; saved: Saved }>>>
+>;
+
+const settingsPage = (key: ActionKey) =>
+  key === "modes_form" || key === "house_form" ? SETTINGS_PAGES[key] : undefined;
+
+/** What asks before a page with a draft is left; the others hold none. */
+const leaveQuestion = (tab: Route["tab"]): TextKey =>
+  tab === "schedule"
+    ? "panel.schedule.leave_question"
+    : tab === "seasons" || tab === "settings"
+      ? "panel.settings.leave_question"
+      : "panel.setup.leave_question";
+
 /** What `hm-app` works with; `mountPanel` sets it before the element is connected. */
 export type PanelHost = Readonly<{
   store: PanelStore;
@@ -78,7 +99,8 @@ export type PanelHost = Readonly<{
  * The panel: the header, the status strip, the house notice, the routed tab and the toast with the
  * last action error. It is the one element that turns the other elements' `hm-<verb>` events into
  * store actions. It renders the routed page: the Rooms tab (`hm-rooms`), a room's page
- * (`hm-room-page`), the Schedules tab (`hm-schedules`) or a schedule's page (`hm-schedule-page`).
+ * (`hm-room-page`), the Schedules tab (`hm-schedules`), a schedule's page (`hm-schedule-page`), the
+ * Seasons and modes tab (`hm-seasons`) or House settings (`hm-house-settings`).
  * It also holds which room's quick change is open, which dialog (`OpenDialog`) is, and
  * whether the house mode panel is, with whether their calls are in flight, and closes each when its
  * call succeeds. Every action the server accepts shows the saved notice, which goes with the next
@@ -195,7 +217,7 @@ export class HmApp extends LitElement {
   declare houseBusy: boolean;
   /** The house mode panel's call accepted last; the panel then closes or keeps its other draft. */
   declare houseSaved: Saved | undefined;
-  /** Whether the open room's setup or schedule holds changes not saved; leaving then asks first. */
+  /** Whether the open page's form holds changes not saved; leaving then asks first. */
   declare drafted: boolean;
   /** The open room or schedule went elsewhere while it held changes, which went with it. */
   declare dropped: DroppedDraft | undefined;
@@ -294,6 +316,10 @@ export class HmApp extends LitElement {
       const { mode } = event.detail;
       this.houseCall({ kind: "house_mode", mode }, (store) => store.houseMode(mode));
     });
+    this.addEventListener("hm-set-season", (event) => {
+      const { season } = event.detail;
+      void this.act({ kind: "season", season }, (store) => store.season(season));
+    });
     this.addEventListener("hm-set-vacation", (event) => {
       const { from, until } = event.detail;
       this.houseCall({ kind: "vacation", from, until }, (store) => store.setVacation(from, until));
@@ -339,6 +365,7 @@ export class HmApp extends LitElement {
         done(answer);
         const roomId = setupRoomId(key);
         const scheduleId = savedScheduleId(key);
+        const settings = settingsPage(key)?.saved;
         if (wentBefore && this.isOpen(roomId, scheduleId)) {
           if (answer.kind === "saved") this.dropped = undefined;
           else if (answer.kind !== "unanswered") this.dropped = { unanswered: unknownBefore };
@@ -346,6 +373,7 @@ export class HmApp extends LitElement {
         if (answer.kind !== "saved") this.clearSaved();
         else if (roomId !== undefined) this.announce({ kind: "room_setup", roomId });
         else if (scheduleId !== undefined) this.announce({ kind: "schedule", scheduleId });
+        else if (settings !== undefined) this.announce(settings);
         if (inDialog && answer.kind !== "saved") this.unsaved = this.dialog;
         if (inDialog) this.closeOrphans();
       });
@@ -377,6 +405,9 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-load-areas", () => {
       this.panel?.store.loadAreas();
+    });
+    this.addEventListener("hm-load-notify-services", () => {
+      this.panel?.store.loadNotifyServices();
     });
     this.addEventListener("hm-resync-room", (event) => {
       const { roomId } = event.detail;
@@ -596,6 +627,9 @@ export class HmApp extends LitElement {
     if (saved === undefined) return;
     const { about } = saved;
     const same =
+      Object.values(SETTINGS_PAGES).some(
+        (page) => page.tab === route.tab && page.saved.kind === about.kind,
+      ) ||
       (about.kind === "room_setup" && route.tab === "room" && about.roomId === route.roomId) ||
       (about.kind === "schedule" &&
         route.tab === "schedule" &&
@@ -651,9 +685,7 @@ export class HmApp extends LitElement {
       const t = translator(panel.store.snapshot.language);
       const question = this.unanswered
         ? "panel.setup.leave_unanswered"
-        : this.route.tab === "schedule"
-          ? "panel.schedule.leave_question"
-          : "panel.setup.leave_question";
+        : leaveQuestion(this.route.tab);
       if (!panel.confirm(t(question))) {
         // The address has changed already: put back the one of the page that stays.
         panel.hash.set(this.address);
@@ -777,6 +809,24 @@ export class HmApp extends LitElement {
     if (route.tab === "schedules") return this.schedules(snapshot, state);
     if (route.tab === "schedule") {
       return this.schedulePage(route.scheduleId, snapshot, state, t);
+    }
+    if (route.tab === "seasons") {
+      return html`<hm-seasons
+        .state=${state}
+        .me=${snapshot.me}
+        .error=${snapshot.errors.get("modes_form")}
+        .entities=${snapshot.entities}
+        .language=${snapshot.language}
+      ></hm-seasons>`;
+    }
+    if (route.tab === "settings") {
+      return html`<hm-house-settings
+        .state=${state}
+        .me=${snapshot.me}
+        .error=${snapshot.errors.get("house_form")}
+        .entities=${snapshot.entities}
+        .language=${snapshot.language}
+      ></hm-house-settings>`;
     }
     if (this.routeGone(state)) {
       return html`${this.goneNote(t("panel.room_not_found", { id: route.roomId }), t)}
@@ -902,6 +952,12 @@ export class HmApp extends LitElement {
               this.route.tab === "schedules" || this.route.tab === "schedule" ? "page" : nothing
             }
             >${t("panel.tabs.schedules")}</a
+          >
+          <a
+            class="tap"
+            href=${routeHash({ tab: "seasons" })}
+            aria-current=${this.route.tab === "seasons" ? "page" : nothing}
+            >${t("panel.tabs.seasons")}</a
           >
         </nav>
         ${

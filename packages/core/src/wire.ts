@@ -500,6 +500,9 @@ export type EntityView = Readonly<{
 /** `GET /api/ha/entities`: sorted by name. */
 export type EntitiesView = Readonly<{ entities: readonly EntityView[] }>;
 
+/** `GET /api/ha/notify-services`: Home Assistant's services of the `notify` domain, sorted. */
+export type NotifyServicesView = Readonly<{ services: readonly string[] }>;
+
 /** One Home Assistant area; `ignored` says it carries the label `heatmaster_ignore`. */
 export type AreaView = Readonly<{ areaId: string; name: string; ignored: boolean }>;
 

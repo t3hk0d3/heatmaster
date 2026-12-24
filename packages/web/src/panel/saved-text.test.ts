@@ -18,6 +18,7 @@ const snapshot = (over: Partial<StateView> = {}): PanelSnapshot => ({
   errors: new Map(),
   entities: new Map(),
   areas: undefined,
+  notifyServices: undefined,
 });
 
 const saved = { kind: "schedule", scheduleId: "work" } as const;
@@ -50,6 +51,16 @@ describe("saved-text", () => {
           );
         expect(text(true)).toContain(en["panel.saved.unsent"]);
         expect(text(false)).not.toContain(en["panel.saved.unsent"]);
+      });
+    });
+    describe("With a season, or either settings page", () => {
+      it.each([
+        [{ kind: "season", season: "winter" }, "Saved · Season: Winter"],
+        [{ kind: "season", season: "auto" }, "Saved · Season: Auto"],
+        [{ kind: "modes" }, "Saved · Seasons and modes"],
+        [{ kind: "house_settings" }, "Saved · House settings"],
+      ] as const)("names it (%o)", (done, text) => {
+        expect(savedText(done, snapshot())).toBe(text);
       });
     });
     describe("With writes held or the transport down", () => {

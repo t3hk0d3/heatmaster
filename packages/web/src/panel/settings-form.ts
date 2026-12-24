@@ -1,4 +1,4 @@
-import type { ApiError, PresetName, RawPresets, RawSettings } from "@heatmaster/core";
+import type { ApiError, PresetName, Presets, RawPresets, RawSettings } from "@heatmaster/core";
 import { isTextKey } from "../i18n.ts";
 import type { TextKey, Translate } from "../i18n.ts";
 import {
@@ -83,7 +83,8 @@ type EveryKey<T> = T extends readonly (infer Item)[]
     ? { readonly [K in keyof T]-?: EveryKey<T[K]> | undefined }
     : T;
 
-type FormSettings = Omit<RawSettings, "hold_writes" | "heat_network" | "heat_output">;
+/** The settings that these forms hold. */
+export type FormSettings = Omit<RawSettings, "hold_writes" | "heat_network" | "heat_output">;
 
 /**
  * What the core takes for a key that the document leaves out. The page may import only types from
@@ -174,6 +175,17 @@ const DEFAULTS: EveryKey<Readonly<{ settings: FormSettings; presets: RawPresets 
 export const settingAt = (config: RawDocument, path: readonly string[]): unknown =>
   valueAt(config, path) ?? valueAt(DEFAULTS, path);
 
+/** The house's preset temperatures as the document has them. */
+export const housePresets = (config: RawDocument): Presets => {
+  const celsius = (name: PresetName): number => Number(settingAt(config, ["presets", name]));
+  return {
+    comfort: celsius("comfort"),
+    eco: celsius("eco"),
+    frost: celsius("frost"),
+    boost: celsius("boost"),
+  };
+};
+
 // ---- the kinds of fields ------------------------------------------------------------------------
 
 /** A range of numbers: whole ones, or in steps of `step`. */
@@ -193,7 +205,15 @@ export function textOf(value: SettingValue): string {
   return value;
 }
 
-function refsOf(value: unknown): readonly string[] {
+/** The texts of a field that has several. */
+export function textsOf(value: SettingValue): Readonly<Record<string, string>> {
+  if (typeof value !== "object" || isList(value)) {
+    throw new Error("this field holds several texts");
+  }
+  return value;
+}
+
+export function refsOf(value: unknown): readonly string[] {
   return isList(value) ? value.filter((item) => typeof item === "string") : [];
 }
 
@@ -246,7 +266,7 @@ export const toggleField = (path: string, label: TextKey): SettingField =>
     (value) => value === true,
   );
 
-const presetOf = (value: SettingValue): PresetName | undefined =>
+export const presetOf = (value: SettingValue): PresetName | undefined =>
   PRESET_NAMES.find((name) => name === value);
 
 export const targetField = (path: string, label: TextKey): SettingField =>
@@ -373,18 +393,41 @@ const NUMBER_CODES: readonly string[] = [
   "window_value_unsupported",
 ];
 
+/** A number of the form as the page shows it: `0.4`, in Russian `0,4`. */
+export const shownNumber = (value: string, t: Translate): string =>
+  value.replace(".", t("panel.decimal_point"));
+
+/** What to type instead of a number that the core does not take. */
+export function limitsText(limits: NumberLimits, t: Translate): string {
+  return t(limits.refusal, {
+    min: shownNumber(String(limits.min), t),
+    max: shownNumber(String(limits.max), t),
+    step: shownNumber(String(limits.step), t),
+    below: t("panel.setting.outdoor.below"),
+    above: t("panel.setting.outdoor.above"),
+  });
+}
+
+/** Whether the core takes the number: it lies in the range, on one of its steps. */
+function takes({ min, max, step }: NumberLimits, value: unknown): boolean {
+  if (typeof value !== "number" || value < min || value > max) return false;
+  const steps = value / step;
+  return Math.abs(steps - Math.round(steps)) < 1e-6;
+}
+
+/** The first limits of the field that the core would refuse this value for. */
+export function brokenLimits(
+  field: SettingField,
+  value: SettingValue,
+  form: SettingsForm,
+): NumberLimits | undefined {
+  const written = field.write(value, form);
+  return field.limits.find((limits, n) => !takes(limits, written[n]));
+}
+
 /** The issue in words; undefined for a code without a text. */
 function issueText(code: string, limits: NumberLimits | undefined, t: Translate) {
-  if (limits !== undefined && NUMBER_CODES.includes(code)) {
-    const number = (n: number): string => String(n).replace(".", t("panel.decimal_point"));
-    return t(limits.refusal, {
-      min: number(limits.min),
-      max: number(limits.max),
-      step: number(limits.step),
-      below: t("panel.setting.outdoor.below"),
-      above: t("panel.setting.outdoor.above"),
-    });
-  }
+  if (limits !== undefined && NUMBER_CODES.includes(code)) return limitsText(limits, t);
   const key = `issue.${code}`;
   return isTextKey(key) ? t(key) : undefined;
 }

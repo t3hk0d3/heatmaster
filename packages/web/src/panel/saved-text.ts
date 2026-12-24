@@ -3,6 +3,7 @@ import type {
   HouseChoice,
   OverrideRequest,
   RoomChoiceRequest,
+  SeasonChoice,
   StateView,
 } from "@heatmaster/core";
 import { formatSinceIn } from "../house-time.ts";
@@ -28,10 +29,13 @@ export type Saved =
       moved: boolean;
     }>
   | Readonly<{ kind: "house_child_lock" }>
+  | Readonly<{ kind: "season"; season: SeasonChoice }>
   | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
   | Readonly<{ kind: "vacation"; from: string; until: string }>
   | Readonly<{ kind: "add_room"; request: AddRoomRequest }>
   | Readonly<{ kind: "add_valve"; roomId: string; valveId: string }>
+  /** The form of Seasons and modes, or that of House settings. */
+  | Readonly<{ kind: "modes" | "house_settings" }>
   | Readonly<{ kind: "vacation_cleared" | "stop" | "release" }>;
 
 /** The name of a house mode choice, `auto` included. */
@@ -91,6 +95,15 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
       return t(`panel.saved.schedule.${saved.action}`, { name: saved.name });
     case "house_child_lock":
       return t("panel.choice.house_child_lock");
+    case "season": {
+      const season =
+        saved.season === "auto" ? "panel.house.auto" : (`season.${saved.season}` as const);
+      return `${t("panel.strip.season")}: ${t(season)}`;
+    }
+    case "modes":
+      return t("panel.tabs.seasons");
+    case "house_settings":
+      return t("panel.settings.title");
     case "house_mode":
       return `${t("panel.strip.house")}: ${houseChoiceText(saved.mode, t)}`;
     case "vacation": {
