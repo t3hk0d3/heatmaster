@@ -427,6 +427,12 @@ Tests:
   saved one, and the link holds, the message stays until it is closed.
 - **"Is not read out again"** in `hm-app.test.ts` cannot fail: happy-dom hands the changes to the observer's callback,
   which the test ignores. Count them there.
+- **A calendar time with a fraction** in a damaged `state.json` (`instant` in `thermostat.ts`) is accepted and then
+  breaks every step. The app never writes one. Take whole numbers only, so that the calendar part is dropped.
+- **A damaged `house.paused`** still makes the whole state unreadable, though the step finds the right mode without it.
+  Drop it alone, as the calendar part.
+- **`taken !== undefined`** in `calendarStep` (`vacation-calendar.ts`) has no test. It keeps a newly chosen calendar from
+  taking over the Vacation of the old one in the same step: change the calendar while a Vacation runs.
 
 ## Docs
 
