@@ -242,7 +242,7 @@ Known follow-ups left after 0.9.0.
 
 - **Configurable roles.** The two roles are fixed (password listener and Home Assistant administrators are admin,
   everyone else is family). Let the config say who is admin or which routes family may use.
-- **Dev-profile property counterexample on `main`:** `properties.test.ts` "an arrival reaches every valve's mode
+- **Dev-profile property counterexample on `main`:** `house-writes.test.ts` "an arrival reaches every valve's mode
   and setpoint..." fails with seed 1779643787. Predates the panel; propose it as its own fix.
 - **Core-sent Boost end and the 7-day until limit.** The page copies `BOOST_MS` and `UNTIL_MAX_MS`; send them in the
   view instead.
