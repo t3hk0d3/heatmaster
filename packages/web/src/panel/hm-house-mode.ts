@@ -1,5 +1,5 @@
 import type { ApiError, HouseChoice, MeView, StateView } from "@heatmaster/core";
-import { LitElement, css, html, nothing } from "lit";
+import { LitElement, css, html, noChange, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { formatDateTimeIn, fromLocalField, toLocalField } from "../house-time.ts";
@@ -7,7 +7,7 @@ import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { calendarEvent, eventKey, rangeByHand, sameEvent } from "../vacation.ts";
-import type { EventKey } from "../vacation.ts";
+import type { CalendarEventView, EventKey } from "../vacation.ts";
 import { eventRule, modeNote, rangeRule } from "./house-notes.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
@@ -22,6 +22,16 @@ const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation
 type RangeFields = Readonly<{ from: string; until: string }>;
 
 const NO_RANGE: RangeFields = { from: "", until: "" };
+
+/** The most characters of an event's title in a question. */
+const TITLE_LENGTH = 60;
+
+/** An event's title for a question, which is plain text: on one line, and cut when it is long. */
+function shortTitle(title: string): string {
+  const letters = Array.from(title.replace(/\s+/g, " ").trim());
+  if (letters.length <= TITLE_LENGTH) return letters.join("");
+  return `${letters.slice(0, TITLE_LENGTH - 1).join("")}…`;
+}
 
 function sameFields(a: RangeFields, b: RangeFields): boolean {
   return a.from === b.from && a.until === b.until;
@@ -57,7 +67,8 @@ function plannedFields(state: StateView | undefined, nowMs: number): RangeFields
  * Save; apart from them the range by hand with its own buttons, and the event of the calendar that
  * plans a Vacation, which can be ignored. It says what ends or starts each (`house-notes.ts`).
  *
- * The chosen mode and the typed dates are two drafts. While there is none, the state is shown. A call
+ * The chosen mode and the typed dates are two drafts, also a date typed only in part, which the
+ * browser gives no value and no event for. While there is none, the state is shown. A call
  * that the server accepts drops its own draft, unless that was changed after it was sent. Then
  * `hm-house-mode-done` says, once, that nothing is left to save. After an event was ignored it waits
  * for the state: when another event takes the place, the person has to see that instead.
@@ -256,7 +267,9 @@ export class HmHouseMode extends LitElement {
     }
     if (this.settling) {
       this.settling = false;
-      this.finished = this.state?.houseMode?.calendar === undefined && !this.holdsDraft;
+      // While another call runs its answer decides.
+      const gone = this.state?.houseMode?.calendar === undefined;
+      this.finished = gone && !this.busy && !this.holdsDraft;
     }
   }
 
@@ -298,7 +311,8 @@ export class HmHouseMode extends LitElement {
       default:
         return;
     }
-    this.finished = !this.holdsDraft;
+    // After an ignored event the state still has to tell what became of its place.
+    this.finished = !this.settling && !this.holdsDraft;
   }
 
   private sending(kind: Sent["kind"]): boolean {
@@ -320,7 +334,23 @@ export class HmHouseMode extends LitElement {
     return this.savedRange ?? plannedFields(this.state, this.nowMs);
   }
 
+  /** Whether a date is typed only in part: the field then has no value, and sends no `input`. */
+  private halfTyped(name: keyof RangeFields): boolean {
+    const input = this.renderRoot.querySelector<HTMLInputElement>(`input.vacation-${name}`);
+    return input?.validity.badInput === true;
+  }
+
+  /** What the fields show: the draft, else the range there is; one typed only in part is empty. */
+  private get fields(): RangeFields {
+    const { from, until } = this.typed ?? this.range;
+    return {
+      from: this.halfTyped("from") ? "" : from,
+      until: this.halfTyped("until") ? "" : until,
+    };
+  }
+
   private get rangeChanged(): boolean {
+    if (this.halfTyped("from") || this.halfTyped("until")) return true;
     return this.typed !== undefined && !sameFields(this.typed, this.range);
   }
 
@@ -333,7 +363,7 @@ export class HmHouseMode extends LitElement {
   }
 
   private typeIn(name: keyof RangeFields, value: string): void {
-    const fields = { ...(this.typed ?? this.range), [name]: value };
+    const fields = { ...this.fields, [name]: value };
     this.typed = this.sending("range") || !sameFields(fields, this.range) ? fields : undefined;
   }
 
@@ -355,7 +385,7 @@ export class HmHouseMode extends LitElement {
 
   private readonly setVacation = (): void => {
     if (this.busy) return;
-    const fields = this.typed ?? this.range;
+    const { fields } = this;
     const range = this.instants(fields);
     this.rangeInvalid = range === undefined;
     if (range === undefined) return;
@@ -365,18 +395,31 @@ export class HmHouseMode extends LitElement {
 
   private readonly clearVacation = (): void => {
     if (this.busy) return;
-    this.sent = { kind: "range", fields: this.typed ?? this.range };
+    this.sent = { kind: "range", fields: this.fields };
     emit(this, "hm-clear-vacation", {});
   };
 
-  /** It cannot be undone here and may end a Vacation of the whole house, so it asks first. */
-  private ignore(event: EventKey, started: boolean): void {
+  /** From when to when the Vacation of the calendar is; the end can be that of a later event. */
+  private eventDates(event: CalendarEventView): Readonly<{ from: string; until: string }> {
+    const at = (instant: number): string =>
+      formatDateTimeIn(instant, this.state?.timeZone ?? "UTC", this.language);
+    return { from: at(event.from), until: at(event.until) };
+  }
+
+  /**
+   * It cannot be undone here and may end a Vacation of the whole house, so it asks first. The question
+   * names the event, as another one can have taken the place under the same button.
+   */
+  private ignore(shown: CalendarEventView): void {
     if (this.busy) return;
     const t = translator(this.language);
+    const event = eventKey(shown);
+    const question =
+      shown.startedAt === undefined
+        ? "panel.house.event_ignore_question"
+        : "panel.house.event_ignore_question_started";
     emit(this, "hm-confirm", {
-      question: t(
-        started ? "panel.house.event_ignore_question_started" : "panel.house.event_ignore_question",
-      ),
+      question: t(question, { title: shortTitle(shown.title), ...this.eventDates(shown) }),
       confirmed: () => {
         if (this.busy) return;
         this.sent = { kind: "event" };
@@ -443,12 +486,15 @@ export class HmHouseMode extends LitElement {
       }`;
   }
 
-  /** Whether the dates typed replace the event of the calendar once saved. */
+  /**
+   * Whether the dates typed overlap the Vacation of the calendar. Once saved they replace the events
+   * of it that they overlap: several can make one Vacation, of which the state names the first.
+   */
   private get replacesEvent(): boolean {
     const house = this.state?.houseMode;
     const event = house === undefined ? undefined : calendarEvent(house, this.nowMs);
-    if (event === undefined || this.typed === undefined || !this.rangeChanged) return false;
-    const range = this.instants(this.typed);
+    if (event === undefined || !this.rangeChanged) return false;
+    const range = this.instants(this.fields);
     if (range === undefined) return false;
     // The server raises a start before now to now.
     const from = Math.max(Date.parse(range.from), this.nowMs);
@@ -465,14 +511,14 @@ export class HmHouseMode extends LitElement {
     const refusal = this.errors.get("vacation");
     let error = refusal === undefined ? undefined : errorText(refusal, t);
     if (this.rangeInvalid) error = t("error.vacation_range_invalid");
-    const fields = this.typed ?? this.range;
+    const { fields } = this;
     const field = (name: "from" | "until"): TemplateResult => html`
       <label>
         ${t(`house.vacation.${name}`)}
         <input
           type="datetime-local"
           class="vacation-${name}"
-          .value=${live(fields[name])}
+          .value=${this.halfTyped(name) ? noChange : live(fields[name])}
           @input=${(event: Event) => {
             this.typeIn(name, (event.target as HTMLInputElement).value);
           }}
@@ -546,21 +592,21 @@ export class HmHouseMode extends LitElement {
         ? nothing
         : html`<p class="refused event-error" role="alert">${error}</p>`;
     if (event === undefined || state?.houseMode === undefined) return html`${refused}`;
-    const at = (instant: number): string =>
-      formatDateTimeIn(instant, state.timeZone, this.language);
+    const dates = t("panel.house.event_dates", this.eventDates(event));
+    const rule = eventRule(event, state, state.houseMode, this.nowMs, t);
     const another = this.ignored !== undefined && !sameEvent(event, this.ignored);
     return html`<div class="event" role="group" aria-label=${t("panel.house.event")}>
       <h4>${t("panel.house.event")}</h4>
       ${another ? html`<p class="event-next">${t("panel.house.event_next")}</p>` : nothing}
       <p class="event-title" title=${event.title}>${event.title}</p>
-      <p class="event-dates">${at(event.from)} – ${at(event.until)}</p>
-      <p class="muted event-rule">${eventRule(event, state.houseMode, this.nowMs, t)}</p>
+      <p class="event-dates">${dates}</p>
+      <p class="muted event-rule">${rule}</p>
       <button
         type="button"
         class="event-ignore"
         ?disabled=${this.busy}
         @click=${() => {
-          this.ignore(eventKey(event), event.startedAt !== undefined);
+          this.ignore(event);
         }}
       >
         ${t("panel.house.event_ignore")}

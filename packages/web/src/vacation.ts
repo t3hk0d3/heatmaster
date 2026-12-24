@@ -1,4 +1,5 @@
 import type { HouseView } from "@heatmaster/core";
+import { toLocalField } from "./house-time.ts";
 
 /** An event of the calendar as the state shows it. */
 export type CalendarEventView = NonNullable<HouseView["calendar"]>;
@@ -45,6 +46,36 @@ export function calendarEvent(
   const over = nowMs >= event.until;
   const waits = event.startedAt !== undefined && waitsForArrival(house);
   return over && !waits ? undefined : { ...event, over };
+}
+
+/**
+ * Whether the house can see somebody come home now: a tracker says where it is. With trackers set and
+ * a lost link, or none that reports, an arrival ends nothing, and so a Vacation goes on.
+ */
+export function seesArrivals(house: HouseView): boolean {
+  return house.trackers.some(({ status }) => status !== "not_reporting" && status !== "missing");
+}
+
+/**
+ * Whether an event can start its Vacation now: a tracker reports, or the house still counts the last
+ * reports, which say that nobody is home (with `unreporting: home`, for ten minutes).
+ */
+export function seesEmptyHouse(house: HouseView): boolean {
+  const counted = house.trackers.filter(({ countsHome }) => countsHome !== undefined);
+  return seesArrivals(house) || (counted.length > 0 && counted.every((one) => !one.countsHome));
+}
+
+const FIRST_DAY_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Whether somebody who comes home at `nowMs` only stops the event's Vacation, so that it waits for an
+ * empty house again: on the event's first day in the house's zone, and in its first 12 hours. It is
+ * `arrivalOnlyStops` of the core.
+ */
+export function arrivalOnlyStops(event: EventKey, nowMs: number, timeZone: string): boolean {
+  if (nowMs < event.from + FIRST_DAY_MS) return true;
+  const dayOf = (at: number): string => toLocalField(at, timeZone).slice(0, 10);
+  return dayOf(nowMs) === dayOf(event.from);
 }
 
 /**

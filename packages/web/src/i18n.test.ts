@@ -147,6 +147,7 @@ describe("i18n", () => {
           "error.contact_unknown",
           "error.contact_not_binary",
           "error.vacation_range_invalid",
+          "error.vacation_event_changed",
           "error.heat_network_unknown",
           "error.heat_network_no_outputs",
           "error.heat_network_armed",

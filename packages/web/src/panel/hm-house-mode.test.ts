@@ -44,8 +44,15 @@ const STARTED = {
 const seen = ({ title, from }: Readonly<{ title: string; from: number }>) => ({ title, from });
 
 /** A tracker makes the house tracked, and here it is where the test says. */
-const tracker = (status: "home" | "away") =>
+const tracker = (status: "home" | "near" | "away") =>
   ({ ref: "ha:person.ada", status, countsHome: status === "home" }) as const;
+/** No tracker says where it is: the house cannot see anyone. */
+const unseen = {
+  trackers: [
+    { ref: "ha:person.ada", status: "not_reporting" },
+    { ref: "ha:person.bob", status: "missing" },
+  ],
+} as const;
 const tracked = { tracked: true, trackers: [tracker("away")] } as const;
 const untracked = { tracked: false, trackers: [], reason: "untracked" } as const;
 
@@ -113,6 +120,24 @@ async function mount(
       await settled(element);
     },
     fields: () => [field("from").value, field("until").value],
+    /**
+     * The person has typed only a part of the date: as Chromium shows it, the field has no value, says
+     * so in its validity, and tells nobody by an `input` event. Returns what is written to it.
+     */
+    halfTyped: (name: "from" | "until") => {
+      const input = field(name);
+      const written: string[] = [];
+      Object.defineProperty(input, "validity", {
+        configurable: true,
+        value: { badInput: true, valid: false },
+      });
+      Object.defineProperty(input, "value", {
+        configurable: true,
+        get: () => "",
+        set: (value: string) => written.push(value),
+      });
+      return written;
+    },
     chosen: () =>
       findAll(element, '.modes button[aria-pressed="true"]').map((one) => one.dataset.mode),
     /** The server accepted the call. */
@@ -360,7 +385,8 @@ describe("hm-house-mode", () => {
       it("names it and its dates apart from the fields", async () => {
         const { fields, text } = await mount({ calendar: EVENT });
         expect(text(".event-title")).toBe(EVENT.title);
-        expect(text(".event-dates")).toBe("23 Dec 00:00 – 3 Jan 00:00");
+        // The end can be that of a later event that goes on from this one.
+        expect(text(".event-dates")).toBe("Vacation dates: 23 Dec 00:00 – 3 Jan 00:00");
         expect(fields()).toEqual(EMPTY);
       });
       it("shows a title from outside as plain text, in full", async () => {
@@ -378,17 +404,40 @@ describe("hm-house-mode", () => {
       it("asks first, and sends nothing without a yes", async () => {
         const { press, questions, sent } = await mount({ calendar: EVENT }, { yes: false });
         await press(IGNORE);
-        expect(questions).toEqual([t("panel.house.event_ignore_question")]);
+        const from = "23 Dec 00:00";
+        const until = "3 Jan 00:00";
+        expect(questions).toEqual([
+          t("panel.house.event_ignore_question", { title: EVENT.title, from, until }),
+        ]);
         expect(sent).toEqual([]);
+      });
+      it("names the event in the question, its title on one line and shortened", async () => {
+        const title = `Vacation\n\n${"🏖".repeat(100)}`;
+        const { press, questions } = await mount({ calendar: { ...EVENT, title } });
+        await press(IGNORE);
+        expect(questions[0]).toContain(`“Vacation ${"🏖".repeat(50)}…”`);
+      });
+      it("asks about the next one by its own name when the button is pressed again", async () => {
+        const { accepted, arrive, press, questions } = await mount({ calendar: EVENT });
+        await press(IGNORE);
+        await accepted(ignored(EVENT));
+        await arrive({ calendar: NEXT_EVENT });
+        await press(IGNORE);
+        expect(questions[1]).toContain(`“${NEXT_EVENT.title}”`);
       });
       it("says in the question that a Vacation that runs ends now", async () => {
         const { press, questions } = await mount({ calendar: STARTED });
         await press(IGNORE);
-        expect(questions).toEqual([t("panel.house.event_ignore_question_started")]);
+        const dates = { from: "15 Dec 13:00", until: "21 Dec 13:00" };
+        expect(questions).toEqual([
+          t("panel.house.event_ignore_question_started", { title: EVENT.title, ...dates }),
+        ]);
+        expect(questions[0]).toMatch(/ends now, but another event .* may start it again/);
       });
-      it("says that only this event is ignored", async () => {
+      it("says that the button would ignore only this event, not that it is ignored", async () => {
         const { text } = await mount({ calendar: EVENT });
         expect(text(EVENT_BLOCK)).toContain(t("panel.house.event_only"));
+        expect(t("panel.house.event_only")).toMatch(/^This button ignores only this event/);
       });
       it("says after it when another event takes its place", async () => {
         for (const answerFirst of [true, false]) {
@@ -477,6 +526,32 @@ describe("hm-house-mode", () => {
           `${t("panel.house.event_started")} ${t("panel.house.event_ends")}`,
         );
       });
+      it("speaks of the first day for as long as an arrival only stops it", async () => {
+        for (const [from, first] of [
+          // Midnight, 13 hours ago: the same day in the house zone.
+          [NOW - 13 * HOUR, true],
+          // The day before, less than 24 hours ago.
+          [NOW - 14 * HOUR, false],
+          [NOW - 23 * HOUR, false],
+        ] as const) {
+          const calendar = { ...STARTED, from };
+          const { text } = await mount({ mode: "vacation", reason: "planned", calendar });
+          const rule = text(".event-rule") ?? "";
+          expect(rule.includes(t("panel.house.event_first_day")), String(from)).toBe(first);
+        }
+      });
+      it("speaks of the first day in the first 12 hours, also past midnight", async () => {
+        const { element, text } = await mount({ calendar: { ...STARTED, from: NOW } });
+        for (const [hours, first] of [
+          [11.5, true],
+          [12, false],
+        ] as const) {
+          element.nowMs = NOW + hours * HOUR;
+          await settled(element);
+          const rule = text(".event-rule") ?? "";
+          expect(rule.includes(t("panel.house.event_first_day")), String(hours)).toBe(first);
+        }
+      });
       it("says with `arrival` that it goes on past the end of the event", async () => {
         const { text } = await mount({ vacationEnd: "arrival", calendar: STARTED });
         expect(text(".event-rule")).toBe(
@@ -504,6 +579,144 @@ describe("hm-house-mode", () => {
           const { text } = await mount({ ...untracked, vacationEnd, calendar: EVENT });
           expect(text(".event-rule")).toBe(t("panel.house.event_untracked"));
         }
+      });
+    });
+
+    describe("With no tracker that reports", () => {
+      const running = { mode: "vacation", reason: "planned", ...unseen } as const;
+      const ruleOf = async (house: Partial<HouseView>) => (await mount(house)).text(".range-rule");
+      const eventRuleOf = async (house: Partial<HouseView>) =>
+        (await mount(house)).text(".event-rule");
+      it("says of a range by hand that nobody's return is seen, and to clear it", async () => {
+        for (const vacationEnd of ["arrival", "either"] as const) {
+          const unseenRule = t("panel.house.range_unseen");
+          expect(await ruleOf({ ...unseen, vacationEnd, planned: RANGE })).toBe(unseenRule);
+          expect(await ruleOf({ ...running, vacationEnd, planned: RUNNING })).toBe(unseenRule);
+        }
+        expect(t("panel.house.range_unseen")).toMatch(/cannot see anyone come home.*clear it/);
+      });
+      it("keeps the rule of `date`, which looks at nobody", async () => {
+        const rule = await ruleOf({ ...running, vacationEnd: "date", planned: RUNNING });
+        expect(rule).toBe(t("panel.house.range_date"));
+      });
+      it("says of a range past its end that it ends soon", async () => {
+        const rule = await ruleOf({ ...running, vacationEnd: "arrival", planned: OVER });
+        expect(rule).toBe(t("panel.house.range_over_unseen"));
+      });
+      it("says of an event that its Vacation does not start until a tracker reports", async () => {
+        for (const vacationEnd of ["date", "arrival", "either"] as const) {
+          const rule = await eventRuleOf({ ...unseen, vacationEnd, calendar: EVENT });
+          expect(rule).toBe(t("panel.house.event_starts_unseen"));
+        }
+      });
+      it("keeps the usual rule of an event while the last reports still count", async () => {
+        // `unreporting: home`: for ten minutes a silent tracker counts as it last reported.
+        const trackers = [{ ref: "ha:person.ada", status: "not_reporting", countsHome: false }];
+        const rule = await eventRuleOf({ trackers, calendar: EVENT } as Partial<HouseView>);
+        expect(rule).toContain(t("panel.house.event_starts"));
+      });
+      it("says of an event that runs that nobody's return is seen, and to ignore it", async () => {
+        for (const vacationEnd of ["date", "arrival", "either"] as const) {
+          const rule = await eventRuleOf({ ...running, vacationEnd, calendar: STARTED });
+          expect(rule).toBe(`${t("panel.house.event_started")} ${t("panel.house.event_unseen")}`);
+        }
+      });
+      it("says of an event past its end that its Vacation ends soon", async () => {
+        const calendar = { ...STARTED, until: NOW - HOUR };
+        const rule = await eventRuleOf({ ...running, vacationEnd: "arrival", calendar });
+        expect(rule).toBe(t("panel.house.event_over_unseen"));
+      });
+      it("does not say of a pause that the heating goes down after it", async () => {
+        const paused = { mode: "home", reason: "near_home", pausedUntil: NOW + HOUR } as const;
+        const { text } = await mount({ ...paused, ...unseen });
+        expect(text(".now-note")).toBe(t("panel.house.near_open"));
+      });
+      it("sees when one of them does", async () => {
+        for (const status of ["near", "away"] as const) {
+          const trackers = [...unseen.trackers, tracker(status)];
+          const rule = await ruleOf({ trackers, vacationEnd: "either", planned: RANGE });
+          expect(rule).toBe(t("panel.house.range_either"));
+        }
+      });
+    });
+
+    describe("With a Vacation that has begun while the house is not in it", () => {
+      const holds = [
+        [{ mode: "away", reason: "forced", forced: true }, "panel.house.hold_forced"],
+        [{ mode: "home", reason: "keep_home" }, "panel.house.hold_keep_home"],
+        [{ mode: "home", reason: "near_home" }, "panel.house.hold_near"],
+      ] as const;
+      it("says that the one of the calendar is on hold, and why", async () => {
+        for (const [house, key] of holds) {
+          const { text } = await mount({ ...house, calendar: STARTED });
+          expect(text(".event-rule")).toBe(`${t(key)} ${t("panel.house.event_ends")}`);
+        }
+      });
+      it("says it of a range by hand, also past its end", async () => {
+        const vacationEnd = "arrival";
+        for (const [house, key] of holds) {
+          const running = await mount({ ...house, vacationEnd, planned: RUNNING });
+          expect(running.text(".range-rule")).toBe(`${t(key)} ${t("panel.house.range_arrival")}`);
+          const over = await mount({ ...house, vacationEnd, planned: OVER });
+          expect(over.text(".range-rule")).toBe(`${t(key)} ${t("panel.house.range_over")}`);
+        }
+      });
+      it("says nothing of it before the Vacation begins", async () => {
+        const [house] = holds[0];
+        const { text } = await mount({ ...house, vacationEnd: "either", planned: RANGE });
+        expect(text(".range-rule")).toBe(t("panel.house.range_either"));
+      });
+    });
+
+    describe("With a date typed only in part", () => {
+      it("keeps it when the answer to another call comes, and does not say done", async () => {
+        const { accepted, arrive, done, halfTyped, press } = await mount();
+        await press('button[data-mode="away"]');
+        await press("button.mode-save");
+        const written = halfTyped("from");
+        await accepted(awaySaved);
+        await arrive({ mode: "away", forced: true, reason: "forced" });
+        expect(done).not.toHaveBeenCalled();
+        expect(written).toEqual([]);
+      });
+      it("is not written over by a range planned elsewhere, while the other field is", async () => {
+        const { arrive, fields, halfTyped } = await mount();
+        const written = halfTyped("from");
+        await arrive({ planned: RANGE });
+        expect(written).toEqual([]);
+        expect(fields()[1]).toBe(RANGE_FIELDS[1]);
+      });
+      it("cannot be sent as the range planned elsewhere", async () => {
+        const { arrive, halfTyped, press, sent, text } = await mount();
+        halfTyped("from");
+        await arrive({ planned: RANGE });
+        await press("button.vacation-set");
+        expect(sent).toEqual([]);
+        expect(text(".vacation-error")).toBe(t("error.vacation_range_invalid"));
+      });
+    });
+
+    describe("With an ignored event whose place is not known yet", () => {
+      const run = async () => {
+        const house = await mount({ calendar: EVENT, planned: RANGE });
+        await house.press(IGNORE);
+        await house.accepted(ignored(EVENT));
+        await house.press("button.vacation-clear");
+        return house;
+      };
+      it("says done once when the state comes during the next call", async () => {
+        const { accepted, arrive, done } = await run();
+        await arrive();
+        expect(done).not.toHaveBeenCalled();
+        await accepted(cleared);
+        expect(done).toHaveBeenCalledOnce();
+      });
+      it("says done once when the state comes after the next call", async () => {
+        const { accepted, arrive, done } = await run();
+        await accepted(cleared);
+        expect(done).not.toHaveBeenCalled();
+        await arrive();
+        expect(done).toHaveBeenCalledOnce();
       });
     });
 
@@ -610,6 +823,12 @@ describe("hm-house-mode", () => {
         const planned = { from, until: NOW + DAY };
         const { text } = await mount({ ...paused, pausedUntil: from, planned });
         expect(text(".now-note")).toBe(t("panel.house.near_vacation", { at: "13:10" }));
+      });
+      it("does not say that it begins then while a mode is forced", async () => {
+        const from = NOW + 10 * 60 * 1000;
+        const planned = { from, until: NOW + DAY };
+        const { text } = await mount({ ...paused, forced: true, pausedUntil: from, planned });
+        expect(text(".now-note")).toBe(t("panel.house.near", { at: "13:10" }));
       });
       it("says it without a time when the state has none", async () => {
         const { text } = await mount(paused);

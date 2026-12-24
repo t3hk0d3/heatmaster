@@ -135,6 +135,7 @@ export const en = {
   "panel.strip.house": "House mode",
   "panel.strip.forced_rule.change": "Forced until presence changes",
   "panel.strip.forced_rule.cleared": "Forced until cleared",
+  "panel.strip.near_home": "Someone is near home",
   "panel.strip.demand": "Heat demand",
   "panel.strip.networks_on": "On: {names}",
   "panel.strip.output": "Heat sources",
@@ -305,33 +306,47 @@ export const en = {
     "A vacation set here lasts until someone comes home. While the house is empty, it goes on past its end. After a short absence it ends half an hour later.",
   "panel.house.range_untracked":
     "No trackers are set, so the house cannot see anyone come home. A vacation set here lasts until its end: clear it if you are back earlier.",
+  "panel.house.range_unseen":
+    "No tracker reports now, so the house cannot see anyone come home. While that lasts, a vacation set here goes on until its end: clear it if you are back earlier.",
   "panel.house.range_home":
     "Someone is home, and the vacation still goes on. Clear it if it should end now.",
   "panel.house.range_over":
     "The end of the vacation has passed. It lasts until someone comes home, or until you clear it.",
+  "panel.house.range_over_unseen":
+    "The end of the vacation has passed, and no tracker reports now. The vacation ends soon, unless a tracker reports that nobody is home. Clear it to end it now.",
+  "panel.house.hold_forced": "This vacation has begun, but it is on hold: a mode is set by hand.",
+  "panel.house.hold_keep_home":
+    "This vacation has begun, but it is on hold: something keeps the house at Home.",
+  "panel.house.hold_near": "This vacation has begun, but it is on hold: someone is near home.",
   "panel.house.event": "From the calendar",
+  "panel.house.event_dates": "Vacation dates: {from} – {until}",
   "panel.house.event_starts":
     "This vacation starts once the event has begun and nobody has been home for a while.",
+  "panel.house.event_starts_unseen":
+    "No tracker reports now, so the house cannot see whether anyone is home. This vacation does not start until one does.",
   "panel.house.event_started": "This vacation has begun.",
-  "panel.house.event_ends": "It ends when someone comes home, at the latest with the event.",
-  "panel.house.event_ends_arrival":
-    "It lasts until someone comes home, also past the end of the event.",
+  "panel.house.event_ends": "It ends when someone comes home, at the latest on its last date.",
+  "panel.house.event_ends_arrival": "It lasts until someone comes home, also past its last date.",
+  "panel.house.event_unseen":
+    "No tracker reports now, so the house cannot see anyone come home. While that lasts, this vacation goes on until its last date: ignore the event if someone is back.",
   "panel.house.event_first_day":
     "If someone comes home on the first day, it starts again once the house is empty.",
   "panel.house.event_untracked":
-    "No trackers are set, so this vacation lasts from the start to the end of the event.",
-  "panel.house.event_over": "The event is over. This vacation lasts until someone comes home.",
+    "No trackers are set, so this vacation lasts from its first date to its last.",
+  "panel.house.event_over": "The dates are over. This vacation lasts until someone comes home.",
+  "panel.house.event_over_unseen":
+    "The dates are over, and no tracker reports now. This vacation ends soon, unless a tracker reports that nobody is home. Ignore the event to end it now.",
   "panel.house.event_only":
-    "Only this event is ignored; other events of the calendar still plan a vacation.",
+    "This button ignores only this event; other events of the calendar can still start a vacation.",
   "panel.house.event_next":
     "Another event took the place of the one you ignored. You can ignore it too.",
   "panel.house.event_replaced":
-    "These dates overlap the event from the calendar. Once saved, they replace for good every event they overlap.",
+    "These dates overlap the vacation from the calendar. Once saved, they replace for good every event they overlap.",
   "panel.house.event_ignore": "Ignore this event",
   "panel.house.event_ignore_question":
-    "Ignore this event? It will plan no vacation, and that cannot be undone here.",
+    "Ignore the event “{title}”? Vacation dates: {from} – {until}. It will start no vacation, but another event of the calendar may. This cannot be undone here.",
   "panel.house.event_ignore_question_started":
-    "Ignore this event? Its vacation ends now, and that cannot be undone here.",
+    "Ignore the event “{title}”? Vacation dates: {from} – {until}. Its vacation ends now, but another event of the calendar may start it again. This cannot be undone here.",
   "panel.house.event_changed":
     "The event from the calendar changed in the meantime, so nothing was ignored.",
   "panel.house.event_changed_now": "This is the event that counts now.",

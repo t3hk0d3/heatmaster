@@ -29,6 +29,22 @@ describe("hm-status-strip", () => {
   });
 
   describe("render", () => {
+    describe("With a pause as someone is near home, over a forced mode or not", () => {
+      it("says that someone is near home, and nothing of the forced mode", async () => {
+        for (const forced of [true, false]) {
+          const strip = document.createElement("hm-status-strip");
+          const pause = { mode: "home", reason: "near_home" } as const;
+          const force = forced ? ({ forced, forcedRule: "change" } as const) : {};
+          strip.state = stateView({ houseMode: houseView({ ...pause, ...force }) });
+          document.body.append(strip);
+          await settled(strip);
+          const house = deepText(find(strip, ".house"));
+          expect(house).toContain(en["house.mode.home"]);
+          expect(house).toContain(en["panel.strip.near_home"]);
+          expect(house).not.toContain(en["panel.strip.forced_rule.change"]);
+        }
+      });
+    });
     describe("With season winter, house Away forced until 18:00 and one network on", () => {
       it("shows the four blocks with those values", async () => {
         // A forced house mode has an end rule, not an end time: "until presence changes" here.

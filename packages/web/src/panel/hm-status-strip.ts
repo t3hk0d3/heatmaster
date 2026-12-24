@@ -26,6 +26,14 @@ function seasonBlock(season: SeasonView | undefined, t: Translate): Block {
   };
 }
 
+/** Why the house is in its mode. A pause comes before the forced mode that it interrupts. */
+function houseDetail(house: HouseView, t: Translate): string {
+  if (house.reason === "near_home") return t("panel.strip.near_home");
+  return house.forced && house.forcedRule !== undefined
+    ? t(`panel.strip.forced_rule.${house.forcedRule}`)
+    : t(`house.reason.${house.reason}`);
+}
+
 function houseBlock(house: HouseView | undefined, t: Translate): Block {
   const title = t("panel.strip.house");
   if (house === undefined) return { name: "house", title, value: t("unknown"), detail: "" };
@@ -33,10 +41,7 @@ function houseBlock(house: HouseView | undefined, t: Translate): Block {
     name: "house",
     title,
     value: t(`house.mode.${house.mode}`),
-    detail:
-      house.forced && house.forcedRule !== undefined
-        ? t(`panel.strip.forced_rule.${house.forcedRule}`)
-        : t(`house.reason.${house.reason}`),
+    detail: houseDetail(house, t),
   };
 }
 
