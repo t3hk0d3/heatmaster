@@ -201,9 +201,11 @@ describe("hm-rooms", () => {
           `${en["panel.house.coming"].replace("{at}", "14:00")} ${en["panel.house.coming_unless"].replace("{mode}", en["house.mode.home"])}`,
         ]);
       });
-      it("says it of an event only without trackers, as it waits for an empty house with them", async () => {
-        const calendar = { title: "Trip", ...planned(NOW + HOUR) };
+      const calendar = { title: "Trip", ...planned(NOW + HOUR) };
+      it("says nothing of an event, as that waits for an empty house", async () => {
         expect((await show({ calendar })).notes()).toEqual([]);
+      });
+      it("says it of an event without trackers", async () => {
         const { notes } = await show({ calendar, tracked: false, trackers: [] });
         expect(notes()).toHaveLength(1);
       });

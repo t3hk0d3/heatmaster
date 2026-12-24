@@ -74,12 +74,12 @@ describe("saved-text", () => {
     describe("With a house mode", () => {
       const text = (done: Saved, tracked = true) =>
         savedText(done, snapshot({ houseMode: houseView({ tracked }) }));
-      it("names it and its end", () => {
-        expect(text({ kind: "house_mode", mode: "home", until: "change" })).toBe(
-          `Saved · House mode: Home. ${en["panel.house.lasts_home"]}`,
-        );
-        expect(text({ kind: "house_mode", mode: "home", until: "cleared" })).toBe(
-          `Saved · House mode: Home. ${en["panel.house.lasts_cleared_home"]}`,
+      it.each([
+        ["change", "panel.house.lasts_home"],
+        ["cleared", "panel.house.lasts_cleared_home"],
+      ] as const)("names it and its end (%s)", (until, end) => {
+        expect(text({ kind: "house_mode", mode: "home", until })).toBe(
+          `Saved · House mode: Home. ${en[end]}`,
         );
       });
       it("says of Home saved shortly before a vacation that it can last through that", () => {
@@ -119,13 +119,14 @@ describe("saved-text", () => {
           "Saved · Planned vacation: 17 Dec 2026 13:00 – 20 Jan 2027 18:00",
         );
       });
-      it("names no dates while the state does not have the saved ones", () => {
-        const earlier = { from: Date.UTC(2027, 0, 10, 9), until: Date.UTC(2027, 0, 20, 17) };
-        expect(text()).toBe("Saved · Planned vacation");
-        expect(text(earlier)).toBe("Saved · Planned vacation");
-        expect(text({ from: nowMs, until: Date.UTC(2027, 0, 9) })).toBe("Saved · Planned vacation");
-        const later = { ...typed, from: "2027-01-12T09:00:00.000Z" };
-        expect(text(earlier, later)).toBe("Saved · Planned vacation");
+      const earlier = { from: Date.UTC(2027, 0, 10, 9), until: Date.UTC(2027, 0, 20, 17) };
+      it.each([
+        ["none", undefined, typed],
+        ["another start", earlier, typed],
+        ["another end", { from: nowMs, until: Date.UTC(2027, 0, 9) }, typed],
+        ["an earlier start", earlier, { ...typed, from: "2027-01-12T09:00:00.000Z" }],
+      ] as const)("names no dates while the state has %s", (_, planned, saved) => {
+        expect(text(planned, saved)).toBe("Saved · Planned vacation");
       });
       it("says under Home until Auto that it will not begin, and does not read as if all were well", () => {
         const forced = {

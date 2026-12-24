@@ -1396,22 +1396,25 @@ describe("hm-app", () => {
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toContain(en[title]);
     });
+    const saveSettings = (app: HTMLElement) => {
+      emit(app, "hm-save-config", {
+        key: "modes_form",
+        base: { revision: 3, config: {} },
+        edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+        done: vi.fn(),
+      });
+      return settled(app);
+    };
+    it("says nothing of a mode with none picked beside the settings", async () => {
+      const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
+      await saveSettings(app);
+      expect(deepText(find(app, ".saved-region"))).not.toContain(en["panel.saved.choice_open"]);
+    });
     it("says that a mode picked beside the settings is not saved with them", async () => {
       const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
-      const save = () => {
-        emit(app, "hm-save-config", {
-          key: "modes_form",
-          base: { revision: 3, config: {} },
-          edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
-          done: vi.fn(),
-        });
-        return settled(app);
-      };
-      await save();
-      expect(deepText(find(app, ".saved-region"))).not.toContain(en["panel.saved.choice_open"]);
       find(app, "hm-seasons", "hm-house-mode", 'button[data-mode="home"]').click();
       await settled(app);
-      await save();
+      await saveSettings(app);
       expect(deepText(find(app, ".saved-region"))).toContain(en["panel.saved.choice_open"]);
     });
     it("takes the notice away with the next edit of that page", async () => {

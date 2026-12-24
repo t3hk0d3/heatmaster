@@ -68,19 +68,24 @@ describe("hm-status-strip", () => {
         await settled(strip);
         return { house: deepText(find(strip, ".house")), season: deepText(find(strip, ".season")) };
       };
-      it("says that it was set by hand, and how long it lasts", async () => {
-        expect((await detail({})).house).toContain(
-          "Set by hand, until someone comes or everyone has left",
-        );
-        expect((await detail({ forcedRule: "cleared" })).house).toContain(
-          "Set by hand, until it is set back to Auto",
-        );
-      });
+      it.each([
+        ["change", "Set by hand, until someone comes or everyone has left"],
+        ["cleared", "Set by hand, until it is set back to Auto"],
+      ] as const)(
+        "says that it was set by hand, and how long it lasts (%s)",
+        async (rule, says) => {
+          expect((await detail({ forcedRule: rule })).house).toContain(says);
+        },
+      );
       it("says of a Home over a planned vacation that it lasts until that ends", async () => {
         expect((await detail({ planned })).house).toContain(en["panel.strip.forced_rule.vacation"]);
+      });
+      it("says of one until Auto that it lasts until then, vacation or not", async () => {
         expect((await detail({ planned, forcedRule: "cleared" })).house).toContain(
           en["panel.strip.forced_rule.cleared"],
         );
+      });
+      it("says of an Away over a planned vacation that presence ends it", async () => {
         expect((await detail({ planned, mode: "away" })).house).toContain(
           en["panel.strip.forced_rule.change"],
         );

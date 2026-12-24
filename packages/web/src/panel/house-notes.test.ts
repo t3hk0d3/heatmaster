@@ -93,15 +93,17 @@ describe("house-notes", () => {
           t("panel.house.lasts_vacation_home", { until }),
         );
       });
-      it("names no date with `arrival`, which an empty house can pass", () => {
-        const planned = RUNNING;
-        expect(rule("home", "change", { ...empty, vacationEnd: "arrival", planned })).toContain(
-          t("panel.house.lasts_vacation_over"),
-        );
-        expect(rule("home", "change", { ...full, vacationEnd: "arrival", planned })).toContain(
-          t("panel.house.lasts_vacation_home_open"),
-        );
-      });
+      it.each([
+        ["in an empty house", empty, "panel.house.lasts_vacation_over"],
+        ["with people home", full, "panel.house.lasts_vacation_home_open"],
+      ] as const)(
+        "names no date with `arrival`, which an empty house can pass (%s)",
+        (_, house, key) => {
+          expect(
+            rule("home", "change", { ...house, vacationEnd: "arrival", planned: RUNNING }),
+          ).toContain(t(key));
+        },
+      );
       it("ends over a trip from the calendar when someone comes home, as a visit can only pause that", () => {
         expect(rule("home", "change", { ...empty, calendar: TRIP_RUNS })).toBe(
           `${STAYS} ${t("panel.house.lasts_event", { until })}`,
@@ -155,12 +157,13 @@ describe("house-notes", () => {
           rule("home", "change", full),
         );
       });
-      it("ends with it without trackers, however far it is", () => {
-        const end = t("panel.house.lasts_vacation", { until: "20 Dec 13:00" });
-        expect(rule("home", "change", { ...untracked, planned: LATER })).toBe(end);
-        expect(
-          rule("home", "change", { ...untracked, calendar: { title: "Trip", ...LATER } }),
-        ).toBe(end);
+      it.each([
+        ["by hand", { planned: LATER }],
+        ["from the calendar", { calendar: { title: "Trip", ...LATER } }],
+      ] as const)("ends with it without trackers, however far it is (%s)", (_, vacation) => {
+        expect(rule("home", "change", { ...untracked, ...vacation })).toBe(
+          t("panel.house.lasts_vacation", { until: "20 Dec 13:00" }),
+        );
       });
     });
 
@@ -197,20 +200,21 @@ describe("house-notes", () => {
           t("panel.house.then_vacation_from", { from: "17 Dec 14:00", until }),
         );
       });
-      it("says nothing of a later one, nor of one that an arrival ends", () => {
-        const plain = t("panel.house.lasts_empty", { mode: AWAY });
-        expect(rule("away", "change", { ...empty, vacationEnd: "date", planned: LATER })).toBe(
-          plain,
-        );
-        expect(rule("away", "change", { ...empty, vacationEnd: "either", planned: RUNNING })).toBe(
-          plain,
+      it.each([
+        ["a later one", { vacationEnd: "date", planned: LATER }],
+        ["one that an arrival ends", { vacationEnd: "either", planned: RUNNING }],
+      ] as const)("says nothing of %s", (_, vacation) => {
+        expect(rule("away", "change", { ...empty, ...vacation })).toBe(
+          t("panel.house.lasts_empty", { mode: AWAY }),
         );
       });
     });
 
     describe("With a mode until it is set back to Auto", () => {
-      it.each([full, empty, untracked])("stays, whoever comes or goes (%#)", (house) => {
+      it.each([full, empty, untracked])("keeps Home, whoever comes or goes (%#)", (house) => {
         expect(rule("home", "cleared", house)).toBe(t("panel.house.lasts_cleared_home"));
+      });
+      it.each([full, empty, untracked])("keeps Away, whoever comes or goes (%#)", (house) => {
         expect(rule("away", "cleared", house)).toBe(t("panel.house.lasts_cleared", { mode: AWAY }));
       });
       it.each([
@@ -420,8 +424,10 @@ describe("house-notes", () => {
           t("panel.house.rooms_held", { names: "Ada", mode: t(`house.mode.${mode}`) }),
         );
       });
-      it("says nothing with nobody home, nor of one until presence changes", () => {
+      it("says nothing with nobody home", () => {
         expect(note({ ...empty, ...held("away") })).toBeUndefined();
+      });
+      it("says nothing of one until presence changes", () => {
         expect(note({ ...full, ...held("away"), forcedRule: "change" })).toBeUndefined();
       });
     });
