@@ -466,11 +466,15 @@ before any valve is written for it, so a failed save is tried again with the sam
 tick, and meanwhile no mode or setpoint is written; schedules, temperature pushes and frost
 protection go on.
 
-If `state.json` cannot be read, Heatmaster writes **no mode or setpoint to any valve** and judges
-nothing, and a problem says so. It does not overwrite the file. The page then offers **Start over**
-(`POST /api/thermostats/reset`): the unreadable file is set aside, an empty state is saved, every
-room goes back to its schedule and every valve is taken over. Start over is refused while the file
-can be read.
+If `state.json` cannot be read, Heatmaster writes **no mode or setpoint to any valve** and judges nothing,
+and a problem says so. It does not overwrite the file. The page then offers **Start over**
+(`POST /api/thermostats/reset`): the unreadable file is set aside, an empty state is saved, every room
+goes back to its schedule and every valve is taken over. Start over is refused while the file can be read.
+
+Since 0.13.0 a damaged calendar part does not make the file unreadable. That part alone is dropped, the
+rest is kept, and the log shows the warning `state.json calendar dropped` at the start. Home Assistant
+gives the events again. What is lost is which events were ignored, or ended because someone came home, so
+one that still runs can start a Vacation again once the house is empty. Ignore it again then.
 
 ## Open windows
 
@@ -2202,11 +2206,12 @@ come from Home Assistant, not from the config.)
 
 ## When a file cannot be read
 
-An unreadable config freezes every valve; apply a config with the overwrite switch, and the old
-file is kept beside the new one. A config in the shape of 0.1 or 0.2 is unreadable too, see
-[Upgrading from 0.1](#upgrading-from-01). A `state.json` with a bad notice entry still loads (the entry is
-dropped); with any other bad section it is unreadable, and "Start over" sets it aside. A file written by a
-newer build than the one that reads it is not supported.
+An unreadable config freezes every valve; apply a config with the overwrite switch, and the old file is
+kept beside the new one. A config in the shape of 0.1 or 0.2 is unreadable too, see [Upgrading from
+0.1](#upgrading-from-01). A `state.json` with a bad notice entry still loads (the entry is dropped), and
+since 0.13.0 so does one with a damaged calendar part (see [`state.json` and Start
+over](#statejson-and-start-over)). With any other bad section it is unreadable, and "Start over" sets it
+aside. A file written by a newer build than the one that reads it is not supported.
 
 **While the config cannot be saved** (a full or read-only disk), every tick that must save a room
 change (a valve joins or leaves a room, a release is ordered or ends) stops after the failed save:

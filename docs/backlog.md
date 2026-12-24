@@ -359,6 +359,9 @@ House modes and the calendar:
 - **An event not read during a whole range by hand that overlaps it** is not replaced by that range, and may start
   after it.
 - **A renamed zone, or a near-home zone added around a tracker,** counts as one entry. Accepted, as it heats once.
+- **One tick of Home or Away between two overlapping events** is left in two cases: dates by hand that replace the
+  first are saved while the calendar cannot be read, or `calendar_match` changes so that only the second matches. It
+  can cost two needless rounds of day writes.
 - **Ignored and replaced events** have no limit in number, and each is saved in `state.json` with a title of up to
   1,024 characters. They go when they are over, and a usual calendar gives a handful. Save a shorter title, or set a
   limit.
@@ -396,6 +399,8 @@ The panel:
 - **A Home set in an empty house over a trip that a range set by hand follows,** with `vacation.end: date`: the panel
   says that it ends when someone with a phone comes home, but an arrival during the range does not end it. The latest
   end that it names is right.
+- **Said twice on the Rooms tab:** the message with a warning after saving and the note about the vacation say nearly
+  the same until the message is closed.
 - **Home, End and Page Up on the season strip** scroll the page, as the strip takes only the arrow keys.
 - **From the season strip to the bar with Save** it takes 73 presses of Tab.
 - **At 320 px width** the third tab is cut off.
@@ -413,6 +418,8 @@ Tests:
   makes the panel's texts wrong unnoticed. Add a contract test that reads both.
 - **The simulator's random plans** contain no calendar, near-home zone, end delay or `unreporting`, so only unit tests
   cover the way of these to the valves. Add plans with them.
+- **Branches of the panel without a test:** `homeThrough` in `holdsBack` (`house-notes.ts`), clearing the message that
+  stays when the panel is removed (`hm-app.ts`), and the "equal choice" half of `isSentMode` (`hm-house-mode.ts`).
 
 ## Docs
 
