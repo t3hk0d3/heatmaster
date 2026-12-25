@@ -67,6 +67,8 @@ function snapshotOf(over: Partial<Snapshot> = {}): Snapshot {
     schedules: [],
     defaultScheduleId: undefined,
     presets: undefined,
+    seasonsAndModes: undefined,
+    settingNames: {},
     season: undefined,
     houseMode: undefined,
     childLock: undefined,
@@ -128,10 +130,12 @@ type Stub = Readonly<{
   seasonCommand: ReturnType<typeof vi.fn<ApiRuntime["seasonCommand"]>>;
   houseModeCommand: ReturnType<typeof vi.fn<ApiRuntime["houseModeCommand"]>>;
   vacationCommand: ReturnType<typeof vi.fn<ApiRuntime["vacationCommand"]>>;
+  ignoreEventCommand: ReturnType<typeof vi.fn<ApiRuntime["ignoreEventCommand"]>>;
   roomChoice: ReturnType<typeof vi.fn<ApiRuntime["roomChoice"]>>;
   houseChildLock: ReturnType<typeof vi.fn<ApiRuntime["houseChildLock"]>>;
   entities: ReturnType<typeof vi.fn<ApiRuntime["entities"]>>;
   areas: ReturnType<typeof vi.fn<ApiRuntime["areas"]>>;
+  notifyServices: ReturnType<typeof vi.fn<ApiRuntime["notifyServices"]>>;
   addRoom: ReturnType<typeof vi.fn<ApiRuntime["addRoom"]>>;
   addValve: ReturnType<typeof vi.fn<ApiRuntime["addValve"]>>;
 }>;
@@ -164,10 +168,12 @@ function stub(): Stub {
   const seasonCommand = vi.fn<ApiRuntime["seasonCommand"]>(() => Promise.resolve());
   const houseModeCommand = vi.fn<ApiRuntime["houseModeCommand"]>(() => Promise.resolve());
   const vacationCommand = vi.fn<ApiRuntime["vacationCommand"]>(() => Promise.resolve());
+  const ignoreEventCommand = vi.fn<ApiRuntime["ignoreEventCommand"]>(() => Promise.resolve());
   const roomChoice = vi.fn<ApiRuntime["roomChoice"]>(() => Promise.resolve());
   const houseChildLock = vi.fn<ApiRuntime["houseChildLock"]>(() => Promise.resolve());
   const entities = vi.fn<ApiRuntime["entities"]>(() => []);
   const areas = vi.fn<ApiRuntime["areas"]>(() => []);
+  const notifyServices = vi.fn<ApiRuntime["notifyServices"]>(() => []);
   const addRoom = vi.fn<ApiRuntime["addRoom"]>(() => Promise.resolve());
   const addValve = vi.fn<ApiRuntime["addValve"]>(() => Promise.resolve());
   const all = {
@@ -190,10 +196,12 @@ function stub(): Stub {
     seasonCommand,
     houseModeCommand,
     vacationCommand,
+    ignoreEventCommand,
     roomChoice,
     houseChildLock,
     entities,
     areas,
+    notifyServices,
     addRoom,
     addValve,
   };
@@ -680,6 +688,12 @@ describe("api", () => {
         { from: "2026-12-20T00:00:00Z", until: "2026-12-27T00:00:00Z" },
       ],
       ["DELETE", "/api/house/vacation", "/api/house/vacation", undefined],
+      [
+        "POST",
+        "/api/house/vacation/event/ignore",
+        "/api/house/vacation/event/ignore",
+        { title: "Vacation", from: 0 },
+      ],
       ["POST", "/api/rooms/:id/heat", "/api/rooms/living/heat", {}],
       [
         "POST",
@@ -694,6 +708,7 @@ describe("api", () => {
     const PANEL_ADMIN_ROUTES: readonly (readonly [string, string])[] = [
       ["GET", "/api/ha/entities"],
       ["GET", "/api/ha/areas"],
+      ["GET", "/api/ha/notify-services"],
       ["POST", "/api/rooms"],
       ["POST", "/api/rooms/:id/valves"],
     ];
@@ -1837,6 +1852,48 @@ describe("api", () => {
     });
   });
 
+  describe("GET /api/ha/notify-services", () => {
+    const url = "/api/ha/notify-services";
+    describe("As an admin", () => {
+      it("gives the services", async () => {
+        const { app, stub: runtime } = await rig({ viewer: ADMIN });
+        runtime.notifyServices.mockReturnValue(["notify.phone", "notify.tablet"]);
+        const response = await app.inject({ method: "GET", url });
+        expect(response.statusCode).toBe(200);
+        expect(response.json()).toEqual({ services: ["notify.phone", "notify.tablet"] });
+      });
+    });
+
+    describe("As a family member", () => {
+      it("403 admin_only", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await app.inject({ method: "GET", url });
+        expect(response.statusCode).toBe(403);
+        expect(errorOf(response).code).toBe("admin_only");
+        expect(runtime.calls()).toEqual([]);
+      });
+    });
+
+    describe("With the link down", () => {
+      it("answers as the entities route", async () => {
+        const { app, stub: runtime } = await rig({ viewer: ADMIN });
+        const down = (): never => {
+          throw new HeatmasterError("ha_link_missing");
+        };
+        runtime.notifyServices.mockImplementation(down);
+        runtime.entities.mockImplementation(down);
+        const response = await app.inject({ method: "GET", url });
+        const entities = await app.inject({ method: "GET", url: "/api/ha/entities" });
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("ha_link_missing");
+        expect([response.statusCode, response.json()]).toEqual([
+          entities.statusCode,
+          entities.json(),
+        ]);
+      });
+    });
+  });
+
   describe("POST /api/rooms", () => {
     describe("With an areaId", () => {
       it("calls addRoom with the area and the valve", async () => {
@@ -1991,7 +2048,7 @@ describe("api", () => {
       it("calls houseModeCommand with away", async () => {
         const { app, stub: runtime } = await rig();
         await post(app, "/api/house/mode", { mode: "away" });
-        expect(runtime.houseModeCommand.mock.calls).toEqual([["away"]]);
+        expect(runtime.houseModeCommand.mock.calls).toEqual([["away", undefined]]);
       });
       it("answers 204", async () => {
         const { app } = await rig();
@@ -2004,12 +2061,44 @@ describe("api", () => {
       it("calls houseModeCommand with vacation", async () => {
         const { app, stub: runtime } = await rig();
         await post(app, "/api/house/mode", { mode: "vacation" });
-        expect(runtime.houseModeCommand.mock.calls).toEqual([["vacation"]]);
+        expect(runtime.houseModeCommand.mock.calls).toEqual([["vacation", undefined]]);
       });
       it("answers 204", async () => {
         const { app } = await rig();
         const response = await post(app, "/api/house/mode", { mode: "vacation" });
         expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe('With { mode: "home" } and until change or cleared', () => {
+      it("calls houseModeCommand with home and that rule", async () => {
+        const { app, stub: runtime } = await rig();
+        for (const until of ["change", "cleared"]) {
+          const response = await post(app, "/api/house/mode", { mode: "home", until });
+          expect(response.statusCode).toBe(204);
+        }
+        expect(runtime.houseModeCommand.mock.calls).toEqual([
+          ["home", "change"],
+          ["home", "cleared"],
+        ]);
+      });
+    });
+
+    describe('With { mode: "auto" } and an until, or an until it does not know', () => {
+      it("answers 400", async () => {
+        const { app, stub: runtime } = await rig();
+        const bodies = [
+          { mode: "auto", until: "change" },
+          { mode: "auto", until: "cleared" },
+          { mode: "home", until: "tomorrow" },
+          { mode: "home", until: null },
+        ];
+        for (const body of bodies) {
+          const response = await post(app, "/api/house/mode", body);
+          expect(response.statusCode).toBe(400);
+          expect(errorOf(response).code).toBe("body_invalid");
+        }
+        expect(runtime.calls()).toEqual([]);
       });
     });
 
@@ -2082,6 +2171,70 @@ describe("api", () => {
         const { app } = await rig();
         const response = await app.inject({ method: "DELETE", url: "/api/house/vacation" });
         expect(response.statusCode).toBe(204);
+      });
+    });
+  });
+
+  describe("POST /api/house/vacation/event/ignore", () => {
+    const url = "/api/house/vacation/event/ignore";
+    const SHOWN = { title: "Vacation in Rome", from: Date.UTC(2026, 11, 24, 23, 0, 0) };
+    describe("As a family member", () => {
+      it("dismisses the event named, and 204", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        const response = await post(app, url, SHOWN);
+        expect(response.statusCode).toBe(204);
+        expect(runtime.calls()).toEqual(["ignoreEventCommand"]);
+        expect(runtime.ignoreEventCommand.mock.calls).toEqual([[SHOWN]]);
+      });
+      it("takes a title as long as the calendar gives", async () => {
+        const { app } = await rig({ viewer: FAMILY });
+        const response = await post(app, url, { ...SHOWN, title: "🏖".repeat(1024) });
+        expect(response.statusCode).toBe(204);
+      });
+    });
+
+    describe("With an event that is not the one taken", () => {
+      it("409 vacation_event_changed", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        runtime.ignoreEventCommand.mockRejectedValue(new ChangeRefused("vacation_event_changed"));
+        const response = await post(app, url, SHOWN);
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("vacation_event_changed");
+        expect(response.body).not.toContain("Rome");
+      });
+    });
+
+    describe("With the state unreadable", () => {
+      it("answers 409 state_unreadable, as clearing a range does", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        runtime.ignoreEventCommand.mockRejectedValue(new ChangeRefused("state_unreadable"));
+        const response = await post(app, url, SHOWN);
+        expect(response.statusCode).toBe(409);
+        expect(errorOf(response).code).toBe("state_unreadable");
+      });
+    });
+
+    describe("With a body that does not name an event", () => {
+      it("answers 400 without the title, and calls nothing", async () => {
+        const { app, stub: runtime } = await rig({ viewer: FAMILY });
+        for (const body of [
+          {},
+          { title: SHOWN.title },
+          { from: SHOWN.from },
+          { ...SHOWN, from: SHOWN.from + 0.5 },
+          { ...SHOWN, from: -1 },
+          { ...SHOWN, from: "2026-12-25T00:00:00Z" },
+          { ...SHOWN, title: "" },
+          { ...SHOWN, title: "Rome ".repeat(205) },
+          { ...SHOWN, until: SHOWN.from },
+          '{"title": "Rome", "from": Rome}',
+        ]) {
+          const response = await post(app, url, body);
+          expect(response.statusCode, JSON.stringify(body)).toBe(400);
+          expect(errorOf(response).code).toBe("body_invalid");
+          expect(response.body).not.toContain("Rome");
+        }
+        expect(runtime.calls()).toEqual([]);
       });
     });
   });
@@ -2304,6 +2457,7 @@ describe("api", () => {
         ["POST", "/api/stop-writing", {}, "setHold"],
         ["GET", "/api/ha/entities", undefined, "entities"],
         ["GET", "/api/ha/areas", undefined, "areas"],
+        ["GET", "/api/ha/notify-services", undefined, "notifyServices"],
         ["POST", "/api/rooms", { valveId: VALVE, name: "Study" }, "addRoom"],
         ["POST", "/api/rooms/living/valves", { valveId: VALVE }, "addValve"],
       ];

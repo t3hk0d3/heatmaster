@@ -27,7 +27,7 @@ function viewerText(me: MeView, t: Translate): string {
 }
 
 /**
- * The panel's header: the name, the problem chip (plain text in 5a, R7), who is looking, the
+ * The panel's header: the name, the count of problems, which opens their list, who is looking, the
  * language switch, Stop writing (anyone may pull it) and, for admins, the admin menu.
  */
 export class HmHeader extends LitElement {
@@ -51,6 +51,10 @@ export class HmHeader extends LitElement {
         font-size: var(--hm-font-size-title);
         font-weight: 500;
         margin: 0;
+      }
+      .problems {
+        border-color: currentColor;
+        font-size: var(--hm-font-size-small);
       }
       .viewer {
         margin-left: auto;
@@ -85,9 +89,16 @@ export class HmHeader extends LitElement {
       ${
         severity === undefined
           ? nothing
-          : html`<span class="chip problems ${severity}">
+          : html`<button
+              type="button"
+              class="chip problems ${severity}"
+              aria-haspopup="dialog"
+              @click=${() => {
+                emit(this, "hm-open-problems", {});
+              }}
+            >
               ${t("panel.header.problems", { n: problems.length })}
-            </span>`
+            </button>`
       }
       <span class="viewer muted">${viewerText(this.me, t)}</span>
       <div class="languages" role="group" aria-label=${t("header.language")}>

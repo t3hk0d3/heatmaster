@@ -20,8 +20,10 @@ import type {
   EntitiesView,
   EventMessage,
   HouseChildLockRequest,
-  HouseChoice,
+  HouseModeRequest,
+  IgnoreEventRequest,
   MeView,
+  NotifyServicesView,
   OffRequest,
   Origin,
   OverrideRequest,
@@ -38,6 +40,7 @@ import type { AddressInfo } from "node:net";
 import type { WebSocket } from "ws";
 import { type Document, isScalar, parseDocument, stringify, visit } from "yaml";
 import { HeatmasterError } from "./errors.ts";
+import { MAX_TITLE_LENGTH } from "./ha-calendar.ts";
 import { API_HOST } from "./options.ts";
 import type { Role, RoleHeaders, RoleResolver, Viewer } from "./roles.ts";
 import type { ApplyOptions, HeatmasterRuntime, Snapshot } from "./runtime.ts";
@@ -81,10 +84,12 @@ export type ApiRuntime = Pick<
   | "seasonCommand"
   | "houseModeCommand"
   | "vacationCommand"
+  | "ignoreEventCommand"
   | "roomChoice"
   | "houseChildLock"
   | "entities"
   | "areas"
+  | "notifyServices"
   | "addRoom"
   | "addValve"
 >;
@@ -348,17 +353,32 @@ const SCHEMAS = {
     required: ["season"],
     properties: { season: { enum: ["auto", "winter", "autumn_spring", "summer"] } },
   },
+  /** `until` belongs to a mode that is forced, so not to `auto`. */
   houseMode: {
     type: "object",
     additionalProperties: false,
     required: ["mode"],
-    properties: { mode: { enum: ["auto", "home", "away", "vacation"] } },
+    properties: {
+      mode: { enum: ["auto", "home", "away", "vacation"] },
+      until: { enum: ["change", "cleared"] },
+    },
+    dependencies: { until: { properties: { mode: { enum: ["home", "away", "vacation"] } } } },
   },
   vacation: {
     type: "object",
     additionalProperties: false,
     required: ["from", "until"],
     properties: { from: { type: "string" }, until: { type: "string" } },
+  },
+  /** The title as long as the calendar gives one, and an instant in milliseconds. */
+  ignoreEvent: {
+    type: "object",
+    additionalProperties: false,
+    required: ["title", "from"],
+    properties: {
+      title: { type: "string", minLength: 1, maxLength: MAX_TITLE_LENGTH },
+      from: { type: "integer", minimum: 0 },
+    },
   },
   childLock: {
     type: "object",
@@ -857,6 +877,10 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       areas: runtime.areas(),
     }));
 
+    routes.get("/api/ha/notify-services", { config: FOR_ADMIN }, (): NotifyServicesView => ({
+      services: runtime.notifyServices(),
+    }));
+
     routes.post<{ Body: AddRoomRequest }>(
       "/api/rooms",
       { config: FOR_ADMIN, schema: { body: SCHEMAS.addRoom } },
@@ -887,11 +911,12 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       },
     );
 
-    routes.post<{ Body: { mode: HouseChoice } }>(
+    routes.post<{ Body: HouseModeRequest }>(
       "/api/house/mode",
       { config: FOR_FAMILY, schema: { body: SCHEMAS.houseMode } },
       async (request, reply) => {
-        await runtime.houseModeCommand(request.body.mode);
+        const { mode, until } = request.body;
+        await runtime.houseModeCommand(mode, until);
         return noContent(reply);
       },
     );
@@ -922,6 +947,15 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       await runtime.vacationCommand(undefined);
       return noContent(reply);
     });
+
+    routes.post<{ Body: IgnoreEventRequest }>(
+      "/api/house/vacation/event/ignore",
+      { config: FOR_FAMILY, schema: { body: SCHEMAS.ignoreEvent } },
+      async (request, reply) => {
+        await runtime.ignoreEventCommand(request.body);
+        return noContent(reply);
+      },
+    );
 
     routes.post("/api/thermostats/reset", { config: FOR_ADMIN }, async (_request, reply) => {
       await runtime.resetThermostats();

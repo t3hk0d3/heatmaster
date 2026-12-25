@@ -661,9 +661,9 @@ export class HmScheduleDialog extends LitElement {
     const { fields, general } = placeScheduleRefusal(refused?.id ?? "", refused?.config, error, t);
     const other = [...fields].flatMap(([field, lines]) => (field === "name" ? [] : lines));
     const name = fields.get("name") ?? [];
-    // The first general line only introduces the others; beside the name it would lead to nothing.
-    const alone = name.length > 0 && general.length === 1 && other.length === 0;
-    return { name, other: alone ? [] : [...general, ...other] };
+    // Of what is beside a field, the dialog has only the name: the rest needs its introduction.
+    const intro = general.length === 0 && other.length > 0 ? [errorText(error, t)] : [];
+    return { name, other: [...intro, ...general, ...other] };
   }
 
   /** That a save without an answer may be in force: also beside a later refusal or another name. */

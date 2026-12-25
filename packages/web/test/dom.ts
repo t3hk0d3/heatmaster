@@ -3,6 +3,8 @@
  * every Lit element in a tree to finish rendering.
  */
 
+import { vi } from "vitest";
+
 type Updating = Element & Readonly<{ updateComplete: Promise<boolean>; isUpdatePending: boolean }>;
 
 function isUpdating(element: Element): element is Updating {
@@ -64,6 +66,22 @@ export function deepText(node: Node): string {
   };
   visit(node);
   return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+const nextFrame = () => new Promise(requestAnimationFrame);
+
+/** What `act` scrolls into view until the next frame is drawn: each element, and how. */
+export async function scrolledBy(act: () => Promise<void>): Promise<readonly unknown[]> {
+  // Not what an earlier test left to its next frame.
+  await nextFrame();
+  const spy = vi.spyOn(Element.prototype, "scrollIntoView");
+  try {
+    await act();
+    await nextFrame();
+    return spy.mock.contexts.map((element, i) => [element, ...(spy.mock.calls[i] ?? [])]);
+  } finally {
+    spy.mockRestore();
+  }
 }
 
 /** Leaves the field, as a person who goes on to another control does. */

@@ -44,11 +44,16 @@ const FIELDS = Array.from({ length: MAX_DAY_POINTS }, (_, point) => [
 ]).flat();
 
 /** Sets a point to typed degrees; `setValue` leaves the week as it is for a value it refuses. */
-function takeDegrees(week: DraftWeek, block: number, point: number, text: string): Taken {
+function takeDegrees(
+  week: DraftWeek,
+  block: number,
+  point: number,
+  text: string,
+): Taken<DraftWeek> {
   const value = typedDegrees(text);
   if (value !== undefined) {
     const next = setValue(week, block, point, { preset: undefined, temperature: value });
-    if (next !== week || week[block]?.points[point]?.temperature === value) return { week: next };
+    if (next !== week || week[block]?.points[point]?.temperature === value) return { value: next };
   }
   return { refused: (t) => t("panel.point.not_degrees") };
 }
@@ -183,7 +188,14 @@ export class HmWeekAdvanced extends LitElement {
   declare locked: boolean;
   declare language: Language;
   declare resets: number;
-  private readonly typed = new TypedTexts<PointField>(this, FIELDS);
+  private readonly typed = new TypedTexts<DraftWeek, PointField>(this, {
+    fields: () => FIELDS,
+    value: () => this.week,
+    taken: (week, field, text) => this.taken(week, field, text),
+    changed: (week) => {
+      this.edit(week);
+    },
+  });
   /** Moves the focus once the week with a point more or less is shown. */
   private focusNext: (() => void) | undefined = undefined;
   /** The control of a row that got the focus without the person going there. */
@@ -224,7 +236,7 @@ export class HmWeekAdvanced extends LitElement {
     this.typed.take();
   }
 
-  taken(week: DraftWeek, field: PointField, text: string): Taken {
+  private taken(week: DraftWeek, field: PointField, text: string): Taken<DraftWeek> {
     const point = Number(field.slice(field.indexOf("-") + 1));
     return field.startsWith("time-")
       ? takeTime(week, this.block, point, text, "point")

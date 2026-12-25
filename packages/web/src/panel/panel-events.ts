@@ -3,16 +3,18 @@ import type {
   ApplyRequest,
   ChildLockPolicy,
   ConfigView,
-  HouseChoice,
+  HouseModeRequest,
   OffRequest,
   OverrideRequest,
   PlanView,
   Presets,
   RoomChoiceRequest,
   ScheduleView,
+  SeasonChoice,
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
 import type { Language } from "../i18n.ts";
+import type { EventKey } from "../vacation.ts";
 import type {
   ConfigBase,
   SavedEdit,
@@ -22,6 +24,8 @@ import type {
 } from "./config-form.ts";
 import type { Route } from "./router.ts";
 import type { ScheduleForm } from "./schedule-form.ts";
+import type { SeasonStarts } from "./season-dates.ts";
+import type { SettingsForm } from "./settings-form.ts";
 import type { ActionKey, RoomsView } from "./store.ts";
 import type { DraftWeek } from "./week.ts";
 
@@ -79,14 +83,22 @@ export interface PanelEvents {
   "hm-open-room": Readonly<{ roomId: string }>;
   /** A room's temperature was tapped: open its quick change. */
   "hm-quick-change": Readonly<{ roomId: string }>;
+  /** "All rooms" on a room's page was followed: the list opens where it was left. */
+  "hm-back-to-rooms": Readonly<Record<string, never>>;
   "hm-set-rooms-view": Readonly<{ view: RoomsView }>;
   /** Set house mode was tapped: open its panel on the Rooms tab. */
   "hm-open-house-panel": Readonly<Record<string, never>>;
   "hm-close-house-panel": Readonly<Record<string, never>>;
-  "hm-set-house-mode": Readonly<{ mode: HouseChoice }>;
+  "hm-set-house-mode": HouseModeRequest;
+  /** Forces a season, or `auto`. */
+  "hm-set-season": Readonly<{ season: SeasonChoice }>;
   /** Plans a vacation; `from` and `until` are ISO instants. */
   "hm-set-vacation": Readonly<{ from: string; until: string }>;
   "hm-clear-vacation": Readonly<Record<string, never>>;
+  /** Ignores the event of the calendar that the person saw when they asked. */
+  "hm-ignore-event": Readonly<{ event: EventKey }>;
+  /** The house mode element: the last call was saved and nothing in it is left to save. */
+  "hm-house-mode-done": Readonly<Record<string, never>>;
   /** The quick change saves a target or preset for the room. */
   "hm-override-room": Readonly<{ roomId: string; request: OverrideRequest }>;
   /** The quick change turns the room off. */
@@ -131,11 +143,15 @@ export interface PanelEvents {
   "hm-load-entities": Readonly<{ filter: EntityFilter }>;
   /** Add room reads Home Assistant's areas into the store. */
   "hm-load-areas": Readonly<Record<string, never>>;
+  /** House settings reads the services that can take a push into the store. */
+  "hm-load-notify-services": Readonly<Record<string, never>>;
+  /** Opens the list of all problems. */
+  "hm-open-problems": Readonly<Record<string, never>>;
   "hm-open-add-room": Readonly<Record<string, never>>;
   "hm-add-room": Readonly<{ request: AddRoomRequest }>;
   "hm-open-add-valve": Readonly<{ roomId: string }>;
   "hm-add-valve": Readonly<{ roomId: string; valveId: string }>;
-  /** Closes the open dialog: Add room, Add valve or that of a schedule's action. */
+  /** Closes the open dialog: the problems, Add room, Add valve or that of a schedule's action. */
   "hm-close-dialog": Readonly<Record<string, never>>;
   "hm-resync-room": Readonly<{ roomId: string }>;
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
@@ -162,9 +178,12 @@ export interface PanelEvents {
   "hm-select-point": Readonly<{ block: number; point: number; unasked?: true }>;
   /** Presets asks to edit a point's free temperature, which Advanced does. */
   "hm-show-advanced": Readonly<{ block: number; point: number }>;
-  /** Whether the week lacks a text typed in a field, from the first key on, or a dragged point. */
+  /**
+   * Whether the week, the season dates or a settings form lack a text typed in a field, from the
+   * first key on, or a dragged point.
+   */
   "hm-typing-text": Readonly<{ typing: boolean }>;
-  /** Why a typed text is no valid time or temperature; undefined once there is none. */
+  /** Why a typed text cannot be taken; undefined once there is none. */
   "hm-invalid-text": Readonly<{ reason: string | undefined }>;
   /**
    * The plot moved a point of the shown block: a drag was released, or an arrow key pressed.
@@ -176,6 +195,18 @@ export interface PanelEvents {
   "hm-add-point": Readonly<{ minute: number; celsius: number }>;
   /** Delete was pressed on a point of the plot. */
   "hm-delete-point": Readonly<{ point: number }>;
+  /**
+   * The season start dates are changed; each start that stays keeps its place in the list. Handled by
+   * the page with the season strip, which gives them back to it as they are.
+   */
+  "hm-edit-starts": Readonly<{ starts: SeasonStarts }>;
+  /**
+   * The rows of a settings page changed these fields of its form, by their id (handled by the page's
+   * `SettingsDraft`, as the next one).
+   */
+  "hm-edit-settings": Readonly<{ values: SettingsForm }>;
+  /** Answers the question about a field that someone else changed too. */
+  "hm-answer-setting": Readonly<{ id: string; answer: "theirs" | "mine" }>;
   /** The split and copy dialog asks to be closed (handled by `hm-week-presets`). */
   "hm-close-days": Readonly<Record<string, never>>;
   /** The sensors list changes the room setup's sensors (handled by `hm-room-setup`). */
@@ -184,9 +215,12 @@ export interface PanelEvents {
   "hm-edit-contacts": Readonly<{ contacts: readonly SetupContact[] }>;
   /** A list asks for the entity picker (handled by `hm-room-setup`). */
   "hm-open-picker": Readonly<{ kind: "sensor" | "contact" }>;
-  /** The entity picker's pick (handled by `hm-room-setup`). */
-  "hm-pick-entity": Readonly<{ entityId: string }>;
-  /** The entity picker asks to be closed (handled by `hm-room-setup`). */
+  /**
+   * The entity picker's pick, handled by the element that opened it, as the next one. That element
+   * keeps the `name`: until the pick is saved, no state has it.
+   */
+  "hm-pick-entity": Readonly<{ entityId: string; name: string }>;
+  /** The entity picker asks to be closed. */
   "hm-close-picker": Readonly<Record<string, never>>;
 }
 
@@ -203,12 +237,16 @@ declare global {
     "hm-apply-config": CustomEvent<PanelEvents["hm-apply-config"]>;
     "hm-open-room": CustomEvent<PanelEvents["hm-open-room"]>;
     "hm-quick-change": CustomEvent<PanelEvents["hm-quick-change"]>;
+    "hm-back-to-rooms": CustomEvent<PanelEvents["hm-back-to-rooms"]>;
     "hm-set-rooms-view": CustomEvent<PanelEvents["hm-set-rooms-view"]>;
     "hm-open-house-panel": CustomEvent<PanelEvents["hm-open-house-panel"]>;
     "hm-close-house-panel": CustomEvent<PanelEvents["hm-close-house-panel"]>;
     "hm-set-house-mode": CustomEvent<PanelEvents["hm-set-house-mode"]>;
+    "hm-set-season": CustomEvent<PanelEvents["hm-set-season"]>;
     "hm-set-vacation": CustomEvent<PanelEvents["hm-set-vacation"]>;
     "hm-clear-vacation": CustomEvent<PanelEvents["hm-clear-vacation"]>;
+    "hm-ignore-event": CustomEvent<PanelEvents["hm-ignore-event"]>;
+    "hm-house-mode-done": CustomEvent<PanelEvents["hm-house-mode-done"]>;
     "hm-override-room": CustomEvent<PanelEvents["hm-override-room"]>;
     "hm-turn-off-room": CustomEvent<PanelEvents["hm-turn-off-room"]>;
     "hm-resume-room": CustomEvent<PanelEvents["hm-resume-room"]>;
@@ -223,6 +261,8 @@ declare global {
     "hm-overlay-opened": CustomEvent<PanelEvents["hm-overlay-opened"]>;
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
+    "hm-load-notify-services": CustomEvent<PanelEvents["hm-load-notify-services"]>;
+    "hm-open-problems": CustomEvent<PanelEvents["hm-open-problems"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;
     "hm-add-room": CustomEvent<PanelEvents["hm-add-room"]>;
     "hm-open-add-valve": CustomEvent<PanelEvents["hm-open-add-valve"]>;
@@ -240,6 +280,9 @@ declare global {
     "hm-move-point": CustomEvent<PanelEvents["hm-move-point"]>;
     "hm-add-point": CustomEvent<PanelEvents["hm-add-point"]>;
     "hm-delete-point": CustomEvent<PanelEvents["hm-delete-point"]>;
+    "hm-edit-starts": CustomEvent<PanelEvents["hm-edit-starts"]>;
+    "hm-edit-settings": CustomEvent<PanelEvents["hm-edit-settings"]>;
+    "hm-answer-setting": CustomEvent<PanelEvents["hm-answer-setting"]>;
     "hm-close-days": CustomEvent<PanelEvents["hm-close-days"]>;
     "hm-edit-sensors": CustomEvent<PanelEvents["hm-edit-sensors"]>;
     "hm-edit-contacts": CustomEvent<PanelEvents["hm-edit-contacts"]>;

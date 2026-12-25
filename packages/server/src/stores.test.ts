@@ -159,8 +159,9 @@ function withoutVersion(document: Readonly<Record<string, unknown>>): Record<str
 /**
  * house-config.v3.json as the current build writes it: no `version` in the envelope or in the
  * config document, no upgrade report (0.9.0 and before kept one; it is read and dropped), and the
- * defaults the fixture leaves out written: the notification settings and each room's
- * `heat_request` and `house_modes`.
+ * defaults the fixture leaves out written: the notification settings, the near-home zones and the
+ * rule for silent trackers, the end of a vacation by hand, and each room's `heat_request` and
+ * `house_modes`.
  */
 function currentConfigFile(): Record<string, unknown> {
   type Section = Record<string, unknown>;
@@ -174,8 +175,25 @@ function currentConfigFile(): Record<string, unknown> {
       { ...(entry as Section), heat_request: "count", house_modes: "follow" },
     ]),
   );
+  const written = config.settings as Section;
+  const houseModes = written.house_modes as Section;
+  const presence = {
+    ...(houseModes.presence as Section),
+    near_zones: [],
+    unreporting: "ignore",
+  };
   const settings = {
-    ...(config.settings as Section),
+    ...written,
+    house_modes: {
+      ...houseModes,
+      presence,
+      away: { ...(houseModes.away as Section), end_delay_min: 0 },
+      vacation: {
+        ...(houseModes.vacation as Section),
+        end: "either",
+        calendar_match: "Vacation",
+      },
+    },
     notifications: { enabled: true, delay_min: 5, push: [] },
   };
   return { data: { ...rest, config: { ...config, settings, rooms } } };
@@ -1347,6 +1365,25 @@ describe("stores", () => {
           const w = world();
           put(stateFile(w), "{ not json");
           expect((await store(w).load()).reason).toMatch(/^SyntaxError: /);
+        });
+      });
+      describe("With the opening quote of an event's title missing", () => {
+        it("its reason names a JSON error and holds nothing of the file", async () => {
+          const w = world();
+          const raw = {
+            calendar: { event: { title: "Rome with Yulia", from: 1, until: 2 } },
+          };
+          put(stateFile(w), JSON.stringify(raw, null, 2).replace('"Rome', "Rome"));
+          const { state, reason } = await store(w).load();
+          expect(state).toBe("unreadable");
+          expect(reason).toBe("SyntaxError: the text is not valid JSON");
+        });
+      });
+      describe("With a file that was cut off", () => {
+        it("its reason still says where", async () => {
+          const w = world();
+          put(stateFile(w), '{ "rooms": {}, "house": { "mode": "ho');
+          expect((await store(w).load()).reason).toMatch(/^SyntaxError: .* at position \d+/);
         });
       });
       describe("With a file holding version 7, a text or null", () => {

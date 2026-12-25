@@ -6,8 +6,9 @@ import type {
   ChildLockPolicy,
   ConfigView,
   EntitiesView,
-  HouseChoice,
+  HouseModeRequest,
   MeView,
+  NotifyServicesView,
   OffRequest,
   OverrideRequest,
   PlanView,
@@ -15,6 +16,7 @@ import type {
   SeasonChoice,
   StateView,
 } from "@heatmaster/core";
+import type { EventKey } from "./vacation.ts";
 
 export type Result<T> =
   Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; status: number; error: ApiError }>;
@@ -33,6 +35,9 @@ export function eventsUrl(pageUrl: string): string {
 
 /** What `entities` keeps: a field left out keeps everything; the device classes are any-of. */
 export type EntityFilter = Readonly<{ domain?: string; deviceClass?: readonly string[] }>;
+
+/** The answer to `notifyServices`. */
+export type NotifyServices = NotifyServicesView;
 
 export type ApiClient = Readonly<{
   /** Who is looking. */
@@ -54,6 +59,8 @@ export type ApiClient = Readonly<{
   setVacation(from: string, until: string): Promise<Result<void>>;
   /** Clears the planned vacation. */
   clearVacation(): Promise<Result<void>>;
+  /** Ignores the calendar's event that plans a Vacation; refused when it is no longer that one. */
+  ignoreEvent(event: EventKey): Promise<Result<void>>;
   /** Drops the saved room states a failed read left unusable. */
   resetThermostats(): Promise<Result<void>>;
   /** Arms or disarms a heat network; arming makes Heatmaster switch its outputs. */
@@ -69,7 +76,7 @@ export type ApiClient = Readonly<{
   /** Forces a season, or `auto`. */
   season(season: SeasonChoice): Promise<Result<void>>;
   /** Forces a house mode, or `auto`. */
-  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  houseMode(request: HouseModeRequest): Promise<Result<void>>;
   houseChildLock(policy: ChildLockPolicy): Promise<Result<void>>;
   /** Holds every write, as the `stop_writing` button does. */
   stopWriting(): Promise<Result<void>>;
@@ -77,6 +84,8 @@ export type ApiClient = Readonly<{
   entities(filter: EntityFilter): Promise<Result<EntitiesView>>;
   /** Home Assistant's areas (admin). */
   areas(): Promise<Result<AreasView>>;
+  /** Home Assistant's services that can take a push, such as `notify.phone` (admin). */
+  notifyServices(): Promise<Result<NotifyServices>>;
   /** Puts an unassigned valve in an area, or in a new one by name (admin). */
   addRoom(request: AddRoomRequest): Promise<Result<void>>;
   /** Puts an unassigned valve in a room's area (admin). */
@@ -168,6 +177,8 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     resume: (roomId) => call<undefined>("DELETE", `rooms/${encodeURIComponent(roomId)}/override`),
     setVacation: (from, until) => call<undefined>("POST", "house/vacation", { from, until }),
     clearVacation: () => call<undefined>("DELETE", "house/vacation"),
+    ignoreEvent: ({ title, from }) =>
+      call<undefined>("POST", "house/vacation/event/ignore", { title, from }),
     resetThermostats: () => call<undefined>("POST", "thermostats/reset"),
     heatNetworkArmed: (networkId, armed) =>
       call<undefined>("POST", `heat-networks/${encodeURIComponent(networkId)}/armed`, { armed }),
@@ -177,11 +188,12 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
     heat: (roomId) => call<undefined>("POST", roomPath(roomId, "heat"), {}),
     roomChoice: (roomId, choice) => call<undefined>("POST", roomPath(roomId, "choice"), choice),
     season: (season) => call<undefined>("POST", "season", { season }),
-    houseMode: (mode) => call<undefined>("POST", "house/mode", { mode }),
+    houseMode: (request) => call<undefined>("POST", "house/mode", request),
     houseChildLock: (policy) => call<undefined>("POST", "house/child-lock", { policy }),
     stopWriting: () => call<undefined>("POST", "stop-writing", {}),
     entities: (filter) => call<EntitiesView>("GET", entitiesPath(filter)),
     areas: () => call<AreasView>("GET", "ha/areas"),
+    notifyServices: () => call<NotifyServices>("GET", "ha/notify-services"),
     addRoom: (request) => call<undefined>("POST", "rooms", request),
     addValve: (roomId, valveId) => call<undefined>("POST", roomPath(roomId, "valves"), { valveId }),
     resync: (roomId) => call<undefined>("POST", "resync", roomId === undefined ? {} : { roomId }),

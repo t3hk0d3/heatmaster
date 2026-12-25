@@ -29,6 +29,7 @@ import {
   findProfile,
   forgetValve as coreForgetValve,
   houseModeCommand as coreHouseModeCommand,
+  ignoreEventCommand as coreIgnoreEventCommand,
   importDue,
   importSensors,
   isThermostatWrite,
@@ -39,6 +40,7 @@ import {
   memberships,
   newState,
   nextChangeEndAt,
+  pausedUntil,
   planChange,
   planNotices,
   preview as previewWrites,
@@ -52,6 +54,7 @@ import {
   roomLimits,
   sameMembership,
   seasonCommand as coreSeasonCommand,
+  seasonsAndModesToRaw,
   sensorId,
   scheduleToRaw,
   storedToRaw,
@@ -87,6 +90,8 @@ import type {
   DeviceView,
   Effect,
   Event,
+  EventKey,
+  ForcedUntil,
   Group,
   HaChange,
   HaEdit,
@@ -95,6 +100,7 @@ import type {
   HeatRequestReason,
   HouseChoice,
   HouseInput,
+  HouseState,
   HouseStatus,
   Inbox,
   Ledger,
@@ -112,6 +118,7 @@ import type {
   PlannedVacation,
   Presets,
   Problem,
+  RawSeasonsAndModes,
   Room,
   RoomChoice,
   RoomHouseModes,
@@ -342,6 +349,13 @@ export type Snapshot = Readonly<{
   defaultScheduleId: string | undefined;
   /** The house's presets; undefined while the config is unreadable. */
   presets: Presets | undefined;
+  /** The settings of the seasons and the house modes; undefined while the config is unreadable. */
+  seasonsAndModes: RawSeasonsAndModes | undefined;
+  /**
+   * Home Assistant's names of the entities and zones that `seasonsAndModes` names, by ref; one it
+   * does not name is left out.
+   */
+  settingNames: Readonly<Record<string, string>>;
   /** The house's season as the last tick found it; undefined before it or with no config. */
   season: SeasonStatus | undefined;
   /**
@@ -394,16 +408,24 @@ export type HeatmasterRuntime = Readonly<{
   seasonCommand(choice: SeasonChoice): Promise<void>;
   /**
    * Forces a house mode or, with `auto`, lets presence and the planned range decide
-   * (`houseModeCommand`), and saves it; then a tick. `ChangeRefused` propagates; a failed save
-   * rejects and leaves the mode as it was (R20).
+   * (`houseModeCommand`), and saves it; then a tick. `until` is how long the mode lasts; left
+   * out, the same mode keeps what it has and another takes the setting. `ChangeRefused` propagates;
+   * a failed save rejects and leaves the mode as it was (R20).
    */
-  houseModeCommand(choice: HouseChoice): Promise<void>;
+  houseModeCommand(choice: HouseChoice, until?: ForcedUntil): Promise<void>;
   /**
    * Sets or, with undefined, clears the planned vacation range (`vacationCommand`), and saves it;
    * then a tick. `ChangeRefused` propagates (`vacation_range_invalid`); a failed save rejects and
    * leaves the range as it was (R20).
    */
   vacationCommand(range: PlannedVacation | undefined): Promise<void>;
+  /**
+   * Dismisses the event taken from the calendar, named by its title and start
+   * (`ignoreEventCommand`), and saves it; then a tick. One that is dismissed already changes nothing.
+   * `ChangeRefused` propagates (`vacation_event_changed`); a failed save rejects and leaves the event
+   * as it was (R20).
+   */
+  ignoreEventCommand(event: EventKey): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
   roomChoice(roomId: string, choice: RoomChoice): Promise<void>;
   /** Saves the house's child-lock policy (`withHouseChildLock`); then a tick. */
@@ -415,6 +437,11 @@ export type HeatmasterRuntime = Readonly<{
   entities(filter: HaEntityFilter): readonly EntityView[];
   /** Home Assistant's areas, sorted by name. Throws `ha_link_missing` as `entities` does. */
   areas(): readonly AreaView[];
+  /**
+   * Home Assistant's services for a phone push, as `notify.<name>`, sorted. Throws
+   * `ha_link_missing` as `entities` does.
+   */
+  notifyServices(): readonly string[];
   /**
    * Puts the device of an unassigned valve in the room's area (a Home Assistant registry write);
    * the valve joins through the registry event as usual. Refuses with `ha_link_missing`, then
@@ -760,9 +787,27 @@ function entitiesOf(refs: readonly string[]): string[] {
   return refs.map(entityOf).filter((entity) => entity !== undefined);
 }
 
+/** The refs of the entities and zones that the seasons and the house modes name. */
+function settingRefs({ seasons, houseModes }: Config["settings"]): readonly string[] {
+  const { presence, vacation } = houseModes;
+  return [
+    seasons.outdoor.source,
+    ...presence.trackers,
+    ...presence.homeZones,
+    ...presence.nearZones,
+    ...presence.keepHome,
+    vacation.calendar,
+  ].filter((ref) => ref !== undefined);
+}
+
 // ---- diagnostics redaction (H17) -----------------------------------------------------------------
 
 const REDACTED = "<redacted>";
+/** The kinds of problem that name a phone or a calendar. */
+const PRIVATE_SUBJECTS: readonly Problem["kind"][] = [
+  "notify_service_missing",
+  "vacation_calendar_missing",
+];
 
 /**
  * A tracker or keep-home ref as `ha:<domain>.<redacted>`, a push service (`notify.<name>`, no
@@ -806,16 +851,99 @@ function redactRefs(value: unknown, refs: ReadonlySet<string>): unknown {
   return value;
 }
 
-/** The house status without when the house became empty, the latest change or the range. */
+/** The config file's content without the text looked for in the titles of the calendar (H16). */
+function configDiagnostics(stored: StoredConfig | undefined): unknown {
+  if (stored === undefined) return undefined;
+  const config = configToRaw(stored.config);
+  const { settings } = config;
+  const modes = settings?.house_modes;
+  if (modes?.vacation === undefined) return storedToRaw(stored);
+  const vacation = { ...modes.vacation, calendar_match: REDACTED };
+  const house_modes = { ...modes, vacation };
+  return {
+    ...storedToRaw(stored),
+    config: { ...config, settings: { ...settings, house_modes } },
+  };
+}
+
+/** An instant that tells when nobody is home. */
+function hidden(at: number | undefined): string | undefined {
+  return at === undefined ? undefined : REDACTED;
+}
+
+/**
+ * The house status without when somebody left, arrived or came near, which the start of its mode
+ * and the moment it was forced tell as well, and without what is planned.
+ */
 function houseDiagnostics(house: HouseStatus | undefined): unknown {
   if (house === undefined) return undefined;
-  const hidden = (at: number | undefined): string | undefined =>
-    at === undefined ? undefined : REDACTED;
   return {
     ...house,
-    verdict: { ...house.verdict, latestChangeAt: hidden(house.verdict.latestChangeAt) },
+    since: hidden(house.since),
+    forced:
+      house.forced === undefined ? undefined : { ...house.forced, at: hidden(house.forced.at) },
+    verdict: {
+      ...house.verdict,
+      latestChangeAt: hidden(house.verdict.latestChangeAt),
+      lastLeftAt: hidden(house.verdict.lastLeftAt),
+    },
     emptySince: hidden(house.emptySince),
+    awayEndsAt: hidden(house.awayEndsAt),
+    pausedUntil: hidden(house.pausedUntil),
+    warmUntil: hidden(house.warmUntil),
     planned: house.planned === undefined ? undefined : REDACTED,
+    calendar: house.calendar === undefined ? undefined : REDACTED,
+  };
+}
+
+/**
+ * The first instant that may be the start or the end of an absence, or of a pause or a wait in one;
+ * undefined when none is known. It is taken down to the minute, as a room changes on whole minutes.
+ * The end of an absence that runs is always after its start, also when its event was moved to later.
+ * `house` is the last good tick's status; `saved` is the state the end of an override made now comes
+ * from, and may hold an absence that no tick has seen yet; `savedPauseEnd` is when its pause ends.
+ */
+function firstAbsenceEdge(
+  house: HouseStatus | undefined,
+  saved: HouseState | undefined,
+  savedPauseEnd: number | undefined,
+): number | undefined {
+  const edges = [
+    house?.planned?.from,
+    house?.calendar?.event.from,
+    house?.pausedUntil,
+    house?.awayEndsAt,
+    saved?.planned?.from,
+    saved?.calendar?.event?.from,
+    savedPauseEnd,
+  ].filter((at) => at !== undefined);
+  if (edges.length === 0) return undefined;
+  return Math.floor(Math.min(...edges) / MINUTE_MS) * MINUTE_MS;
+}
+
+/**
+ * A room without since when the house's mode holds it. From `edge`, the first of an absence, on, its
+ * next change, and the end of an override that lasts until then, may tell of the absence: they are
+ * hidden too. What comes before is the schedule's.
+ */
+function roomDiagnostics(room: RoomSnapshot, edge: number | undefined): unknown {
+  const change = (at: number | undefined): number | string | undefined =>
+    at !== undefined && edge !== undefined && at >= edge ? hidden(at) : at;
+  const { status } = room;
+  if (status === undefined) return { ...room, nextChangeEndAt: change(room.nextChangeEndAt) };
+  const { thermostat, house: hold } = status;
+  return {
+    ...room,
+    nextChangeEndAt: change(room.nextChangeEndAt),
+    status: {
+      ...status,
+      nextChangeAt: change(status.nextChangeAt),
+      thermostat:
+        thermostat === undefined || thermostat.kind === "schedule"
+          ? thermostat
+          : { ...thermostat, endsAt: change(thermostat.endsAt) },
+      house: hold === undefined ? undefined : { ...hold, since: hidden(hold.since) },
+    },
   };
 }
 
@@ -1461,6 +1589,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     if (stopping) return;
     switch (event.kind) {
       case "link_up": {
+        // At once: the link reads the calendar next, and Home Assistant's zone is known only now.
+        followCalendar();
         const at = connection;
         void withLock(() => linkUp(at));
         break;
@@ -1527,6 +1657,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           : withUnsavedNotices(clampThermostatState(thermostats, nowMs)),
       outdoor: ha?.outdoor(),
       presence: ha?.presence(),
+      calendar: ha?.calendar(),
       heatOutputs: ha?.heatOutputs() ?? new Map(),
       noticeOutcomes: [...noticeOutcomes],
       notifyServices: ha?.notifyServices(),
@@ -1615,8 +1746,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       const { seasons, houseModes } = (config ?? EMPTY_CONFIG).settings;
       const { source, windowMs } = seasons.outdoor;
       ha.watchOutdoor(source === undefined ? undefined : entityOf(source), windowMs);
-      const { trackers, keepHome, homeZones } = houseModes.presence;
-      ha.watchPresence(entitiesOf(trackers), entitiesOf(keepHome), entitiesOf(homeZones));
+      const { trackers, keepHome, homeZones, nearZones } = houseModes.presence;
+      ha.watchPresence(
+        entitiesOf(trackers),
+        entitiesOf(keepHome),
+        entitiesOf(homeZones),
+        entitiesOf(nearZones),
+      );
       const outputs = new Set<string>();
       for (const network of config?.heatNetworks ?? []) {
         for (const output of network.outputs) outputs.add(entityIdOf(output.entity));
@@ -1624,6 +1760,20 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       ha.watchHeatOutputs(outputs);
     }
     placeAgainIfChanged();
+  }
+
+  /**
+   * Tells the link which calendar to read, in which zone, and up to the end of the range by hand,
+   * which replaces the events it overlaps however far ahead they are (H13). The link asks nothing
+   * while none of it changed.
+   */
+  function followCalendar(): void {
+    const { calendar } = (readableStored()?.config ?? EMPTY_CONFIG).settings.houseModes.vacation;
+    ha?.watchCalendar(
+      calendar === undefined ? undefined : entityOf(calendar),
+      zone(),
+      thermostats?.house.planned?.until,
+    );
   }
 
   // ---- events ---------------------------------------------------------------------------------
@@ -1930,6 +2080,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     if (!started || stopping) return;
     const nowMs = clock.nowMs();
     checkJump(nowMs);
+    followCalendar();
     const world = buildWorld(nowMs);
     const folding = unsavedNotices !== undefined && world.thermostats !== undefined;
     const given = tick(world);
@@ -2318,6 +2469,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       const name = ha?.entityName(entity);
       if (name !== undefined) entityNames[entity] = name;
     }
+    const settings = readable?.config.settings;
+    const settingNames: Record<string, string> = {};
+    for (const ref of settings === undefined ? [] : settingRefs(settings)) {
+      const entity = entityOf(ref);
+      const name = entity === undefined ? undefined : ha?.entityName(entity);
+      if (name !== undefined) settingNames[ref] = name;
+    }
 
     return {
       revision: readable?.revision ?? 0,
@@ -2352,9 +2510,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       })),
       defaultScheduleId: config.defaultScheduleId,
       presets: readable?.config.presets,
+      seasonsAndModes: settings && seasonsAndModesToRaw(settings),
+      settingNames,
       season: lastTick?.season,
       houseMode: lastTick?.house,
-      childLock: readable?.config.settings.childLock,
+      childLock: settings?.childLock,
       heat: lastTick?.heat,
     };
   }
@@ -2431,10 +2591,15 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     } catch (error) {
       previewed = { error: String(error) };
     }
+    const saved = thermostats?.house;
+    const modes = stored?.config.settings.houseModes;
+    const now = Temporal.Instant.fromEpochMilliseconds(nowMs).toZonedDateTimeISO(zone());
+    const savedPauseEnd = saved && modes && pausedUntil(saved, modes, now);
+    const edge = firstAbsenceEdge(snapshot.houseMode, saved, savedPauseEnd);
     const result = {
       revision: snapshot.revision,
       configState,
-      config: stored === undefined ? undefined : storedToRaw(stored),
+      config: configDiagnostics(stored),
       ledger: ledger === undefined ? undefined : ledgerToRaw(ledger),
       memberships: snapshot.memberships,
       devices,
@@ -2442,7 +2607,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       memory: memoryDiagnostics(nowMs),
       house: snapshot.house,
       houseFrozenReason: snapshot.houseFrozenReason,
-      rooms: snapshot.rooms,
+      rooms: snapshot.rooms.map((room) => roomDiagnostics(room, edge)),
       unusedEntries: snapshot.unusedEntries,
       problems: snapshot.problems,
       preview: previewed,
@@ -2458,16 +2623,20 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       houseMode: houseDiagnostics(snapshot.houseMode),
     };
     // Who is tracked and who is home stays private (H17): in the config, the problems' subjects
-    // and the verdict alike; so do the phones notices are pushed to (plan 4b).
+    // and the verdict alike; so do the phones notices are pushed to (plan 4b), and the calendar
+    // that plans a Vacation (H16).
     // The last tick's verdict may still name a ref that a config apply has since removed.
-    const presence = stored?.config.settings.houseModes.presence;
+    const { presence, vacation } = stored?.config.settings.houseModes ?? {};
     const refs = new Set([
       ...(presence?.trackers ?? []),
       ...(presence?.keepHome ?? []),
       ...(snapshot.houseMode?.verdict.home ?? []),
+      ...(snapshot.houseMode?.verdict.trackers ?? []).map((tracker) => tracker.ref),
+      ...(snapshot.houseMode?.verdict.keepHome ?? []).map((entity) => entity.ref),
       ...(stored?.config.settings.notifications.push ?? []),
+      ...(vacation?.calendar === undefined ? [] : [vacation.calendar]),
       ...snapshot.problems
-        .filter((problem) => problem.kind === "notify_service_missing")
+        .filter(({ kind }) => PRIVATE_SUBJECTS.includes(kind))
         .map((problem) => problem.subject.id),
     ]);
     const notices = noticeDiagnostics(thermostats?.notices ?? unsavedNotices, refs);
@@ -2530,10 +2699,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           reason: state.reason,
         });
       }
-      if (state.dropped.length > 0) {
-        // The next state save writes the file without them.
-        log.warn("state.json notices dropped", { paths: state.dropped });
-      }
+      // The next state save writes the file without what was dropped.
+      const ofHouse = state.dropped.filter((path) => path === "house.calendar");
+      const ofNotices = state.dropped.filter((path) => path !== "house.calendar");
+      if (ofHouse.length > 0) log.warn("state.json calendar dropped", { paths: ofHouse });
+      if (ofNotices.length > 0) log.warn("state.json notices dropped", { paths: ofNotices });
       started = true;
       stopping = false;
       // The first tick below sees every event that arrives before it begins: none needs a debounce.
@@ -2754,11 +2924,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       });
     },
 
-    houseModeCommand(choice) {
+    houseModeCommand(choice, until) {
       if (!started || stopping) return Promise.reject(notStarted());
       return withLock(async () => {
         requireStarted();
-        const effects = coreHouseModeCommand(buildWorld(clock.nowMs()), choice);
+        const effects = coreHouseModeCommand(buildWorld(clock.nowMs()), choice, until);
         await carryOut(effects, false);
       });
     },
@@ -2768,6 +2938,15 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       return withLock(async () => {
         requireStarted();
         const effects = coreVacationCommand(buildWorld(clock.nowMs()), range);
+        await carryOut(effects, false);
+      });
+    },
+
+    ignoreEventCommand(event) {
+      if (!started || stopping) return Promise.reject(notStarted());
+      return withLock(async () => {
+        requireStarted();
+        const effects = coreIgnoreEventCommand(buildWorld(clock.nowMs()), event);
         await carryOut(effects, false);
       });
     },
@@ -2799,6 +2978,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
     areas() {
       return requireHaUp().areas();
+    },
+
+    notifyServices() {
+      return [...(requireHaUp().notifyServices() ?? [])].sort();
     },
 
     async addValve(roomId, valveId) {

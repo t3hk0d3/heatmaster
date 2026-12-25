@@ -31,6 +31,7 @@ import {
   renderProblems,
   renderRooms,
   renderUnused,
+  problemText,
   valveActions,
 } from "./render.ts";
 import {
@@ -1449,7 +1450,7 @@ describe("render", () => {
       });
     });
     describe("With summer forced until 2026-12-01", () => {
-      it('shows "Summer (forced until Dec 1) · heating off"', () => {
+      it('shows "Summer (set by hand until Dec 1) · heating off"', () => {
         expect(
           lineOf(
             seasonOf({
@@ -1460,7 +1461,7 @@ describe("render", () => {
               reason: "summer",
             }),
           ),
-        ).toBe("Summer (forced until Dec 1) · heating off");
+        ).toBe("Summer (set by hand until Dec 1) · heating off");
       });
     });
     describe("With autumn_spring and the gate closed since 14:20 today, outdoor 13.1 °C", () => {
@@ -1565,10 +1566,33 @@ describe("render", () => {
         ).toBe("Vacation until 27 Dec 18:00 (planned)");
       });
     });
+    describe("a Vacation's end", () => {
+      const vacation = (over: Partial<HouseView>) =>
+        lineOf(houseView({ mode: "vacation", reason: "planned", ...over }));
+      describe("With a range or an event past its end", () => {
+        it("says “until someone comes home”, never a date that is over", () => {
+          const over = { from: AT_0940 - 1000, until: AT_0940 };
+          const vacationEnd = "arrival";
+          expect(vacation({ vacationEnd, planned: over })).toBe(
+            "Vacation until someone comes home (planned)",
+          );
+          const calendar = { title: "Vacation in Rome", ...over, startedAt: over.from };
+          expect(vacation({ vacationEnd, calendar })).toBe(
+            "Vacation until someone comes home (planned)",
+          );
+        });
+      });
+      describe("With an event before its end", () => {
+        it("names the event's end", () => {
+          const calendar = { title: "Vacation in Rome", from: 0, until: UNTIL, startedAt: 1 };
+          expect(vacation({ calendar })).toBe("Vacation until 27 Dec 18:00 (planned)");
+        });
+      });
+    });
     describe("With away forced", () => {
-      it('shows "Away (forced)"', () => {
+      it('shows "Away (set by hand)"', () => {
         expect(lineOf(houseView({ mode: "away", forced: true, reason: "forced" }))).toBe(
-          "Away (forced)",
+          "Away (set by hand)",
         );
       });
     });
@@ -1614,6 +1638,13 @@ describe("render", () => {
         );
       });
     });
+    describe("With the house warm because somebody is near", () => {
+      it('shows "Home since 09:40 (near home)"', () => {
+        expect(lineOf(houseView({ reason: "near_home", since: AT_0940 }))).toBe(
+          "Home since 09:40 (near home)",
+        );
+      });
+    });
     describe("With russian and every reason", () => {
       it("shows each reason in Russian", () => {
         const all: readonly HouseView["reason"][] = [
@@ -1625,6 +1656,7 @@ describe("render", () => {
           "forced",
           "planned",
           "after_away",
+          "near_home",
         ];
         const reasons = all.map((reason) =>
           lineOf(houseView({ mode: "away", reason, since: 0 }), "ru"),
@@ -1634,10 +1666,11 @@ describe("render", () => {
           "Нет дома (по присутствию)",
           "Нет дома (включено удержание дома)",
           "Нет дома (нет связи с Home Assistant)",
-          "Нет дома (трекеры не сообщают)",
-          "Нет дома (принудительно)",
+          "Нет дома (от трекеров нет данных)",
+          "Нет дома (задан вручную)",
           "Нет дома (по плану)",
           "Нет дома (после долгого отсутствия)",
+          "Нет дома (рядом с домом)",
         ]);
       });
     });
@@ -1674,6 +1707,7 @@ describe("render", () => {
   });
 
   describe("renderRooms house line", () => {
+    const NOW = Date.UTC(2026, 11, 20, 12, 0);
     const UNTIL = Date.UTC(2026, 11, 27, 17, 0);
     const lineOf = (
       hold: HouseHoldView | undefined,
@@ -1687,6 +1721,7 @@ describe("render", () => {
         }),
         language,
         translator(language),
+        NOW,
       ).querySelector(".room-house")?.textContent;
     describe("With a room in away at 16 °C", () => {
       it('shows "Away: 16.0 °C"', () => {
@@ -1710,6 +1745,30 @@ describe("render", () => {
             }),
           ),
         ).toBe("Vacation until 27 Dec 18:00: 7.0 °C");
+      });
+    });
+    describe("a Vacation's end", () => {
+      const hold = houseHoldView({ mode: "vacation", celsius: 7 });
+      const vacation = (over: Partial<HouseView>) =>
+        lineOf(hold, houseView({ mode: "vacation", reason: "planned", ...over }));
+      describe("With a range or an event past its end", () => {
+        it("says “until someone comes home”, never a date that is over", () => {
+          const over = { from: 0, until: NOW - 1000 };
+          const vacationEnd = "arrival";
+          expect(vacation({ vacationEnd, planned: over })).toBe(
+            "Vacation until someone comes home: 7.0 °C",
+          );
+          const calendar = { title: "Vacation in Rome", ...over, startedAt: 1 };
+          expect(vacation({ vacationEnd, calendar })).toBe(
+            "Vacation until someone comes home: 7.0 °C",
+          );
+        });
+      });
+      describe("With an event before its end", () => {
+        it("names the event's end", () => {
+          const calendar = { title: "Vacation in Rome", from: 0, until: UNTIL, startedAt: 1 };
+          expect(vacation({ calendar })).toBe("Vacation until 27 Dec 18:00: 7.0 °C");
+        });
       });
     });
     describe("With an override heating through away", () => {
@@ -2142,6 +2201,23 @@ describe("render", () => {
     describe("With a counted room not calling", () => {
       it("shows no heat line", () => {
         expect(lineOf(heatRequestView())).toBeUndefined();
+      });
+    });
+  });
+
+  describe("problemText", () => {
+    describe("With a zone missing in Home Assistant", () => {
+      const missing = (data: Readonly<Record<string, string>>): string =>
+        problemText(problemView({ kind: "zone_missing", name: "Office", data }), stateView(), t);
+      it("says of a home zone that it does not count", () => {
+        expect(missing({})).toBe(
+          DICTIONARIES.en["problem.zone_missing"].replace("{name}", "Office"),
+        );
+      });
+      it("says of a near-home zone that none of them works", () => {
+        expect(missing({ zone: "near_home" })).toBe(
+          DICTIONARIES.en["problem.zone_missing.near_home"].replace("{name}", "Office"),
+        );
       });
     });
   });

@@ -5,7 +5,9 @@ import {
   FRESH_STORED,
   capture,
   findProfile,
+  problemZoneMissing,
   scheduleToRaw,
+  seasonsAndModesToRaw,
   validateConfig,
 } from "@heatmaster/core";
 import type {
@@ -165,6 +167,8 @@ function snapshot(over: Partial<Snapshot> = {}): Snapshot {
     schedules: [],
     defaultScheduleId: undefined,
     presets: undefined,
+    seasonsAndModes: undefined,
+    settingNames: {},
     season: undefined,
     houseMode: undefined,
     childLock: undefined,
@@ -216,6 +220,7 @@ const FORCED_SUMMER: SeasonStatus = {
   outdoor: {
     source: "ha:weather.home",
     celsius: 13.1,
+    lowest: 9.4,
     samples: 12,
     method: "average",
     windowMs: 6 * 60 * 60 * 1000,
@@ -236,8 +241,20 @@ const PLANNED_VACATION: HouseStatus = {
     home: [],
     reporting: 2,
     latestChangeAt: Date.UTC(2026, 11, 18, 12, 0, 0),
+    trackers: [],
+    keepHome: [],
+    entered: false,
+    homeReported: false,
+    silentAtHome: false,
+    lastLeftAt: Date.UTC(2026, 11, 18, 12, 0, 0),
   },
   emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
+  awayEndsAt: undefined,
+  pausedUntil: undefined,
+  warmUntil: undefined,
+  vacationEnd: "date",
+  calendar: undefined,
+  calendarRead: undefined,
 };
 
 function viewOf(over: Partial<Snapshot>) {
@@ -439,6 +456,7 @@ describe("views", () => {
           outdoor: {
             source: "ha:weather.home",
             celsius: 13.1,
+            lowest: 9.4,
             samples: 12,
             method: "average",
             windowMs: 6 * 60 * 60 * 1000,
@@ -449,7 +467,7 @@ describe("views", () => {
     });
 
     describe("With no force, no next change, no gate tracked, no aggregate and no reading", () => {
-      it("leaves forcedUntil, nextChange, gate and the outdoor celsius, source and state out", () => {
+      it("leaves forcedUntil, nextChange, gate and the outdoor celsius, lowest, source and state out", () => {
         const view = viewOf({
           season: {
             ...FORCED_SUMMER,
@@ -460,6 +478,7 @@ describe("views", () => {
               ...FORCED_SUMMER.outdoor,
               source: undefined,
               celsius: undefined,
+              lowest: undefined,
               state: undefined,
             },
           },
@@ -496,6 +515,9 @@ describe("views", () => {
           tracked: true,
           home: [],
           emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
+          trackers: [],
+          keepHome: [],
+          vacationEnd: "date",
         });
       });
     });
@@ -1250,6 +1272,7 @@ describe("views", () => {
       outdoor_source_missing: true,
       tracker_missing: true,
       zone_missing: true,
+      vacation_calendar_missing: true,
       frost_floor: true,
       heat_fail_safe: true,
       heat_output_max_on: true,
@@ -1314,6 +1337,25 @@ describe("views", () => {
         const message = noticeText(valveProblem({ battery: "8" }), named("en")).message;
         expect(message).toContain("8");
         expect(message).not.toContain("{battery}");
+      });
+    });
+
+    describe("With a near-home zone missing", () => {
+      it("says that no near-home zone works, in either language", () => {
+        for (const language of ["en", "ru"] as const) {
+          const zone = "ha:zone.office";
+          const text = noticeText(problemZoneMissing(zone, "near_home"), named(language));
+          const words = TEXTS[language].nearZoneMissing;
+          expect(text.title).toBe(`Heatmaster: ${words.title}`);
+          expect(text.message).toMatch(new RegExp(`: ${words.description}$`));
+        }
+      });
+    });
+
+    describe("With a home zone missing", () => {
+      it("says that it does not count", () => {
+        const text = noticeText(problemZoneMissing("ha:zone.home", "home"), named("en"));
+        expect(text.message).toContain(TEXTS.en.notices.zone_missing.description);
       });
     });
 
@@ -1556,6 +1598,185 @@ describe("views", () => {
         expect(view.schedules).toEqual([]);
         expect(Object.hasOwn(view, "defaultScheduleId")).toBe(false);
         expect(Object.hasOwn(view, "presets")).toBe(false);
+      });
+    });
+  });
+
+  describe("stateView (seasons and modes)", () => {
+    describe("With every setting set", () => {
+      const seasons = {
+        starts: [
+          { from: "10-01", season: "winter" },
+          { from: "05-01", season: "summer" },
+        ],
+        outdoor: {
+          source: "ha:sensor.outside",
+          method: "min",
+          window_h: 12,
+          threshold_c: 12.5,
+          hysteresis_c: 1.5,
+          fallback: "off",
+        },
+      } as const;
+      const season_off = {
+        action: "off",
+        target: "eco",
+        manual_change: "ignore",
+      } as const;
+      const house_modes = {
+        presence: {
+          trackers: ["ha:person.igor"],
+          home_zones: ["ha:zone.home"],
+          near_zones: ["ha:zone.near_home"],
+          keep_home: ["ha:input_boolean.guests"],
+          unreporting: "home",
+        },
+        away: {
+          delay_min: 45,
+          quiet_hours: { from: "23:00", to: "06:00" },
+          target: "eco",
+          notify: true,
+          end_delay_min: 10,
+        },
+        vacation: {
+          after_away_h: 48,
+          target: 9,
+          end: "arrival",
+          calendar: "ha:calendar.family",
+          calendar_match: "Trip",
+        },
+        forced_until: "cleared",
+      } as const;
+
+      it("sends the three parts as the config document holds them", () => {
+        const { settings } = validateConfig({ settings: { seasons, season_off, house_modes } });
+        const names = { "ha:person.igor": "Igor" };
+        const view = viewOf({
+          seasonsAndModes: seasonsAndModesToRaw(settings),
+          settingNames: names,
+        });
+        expect(view.seasonsAndModes).toEqual({ seasons, season_off, house_modes });
+        expect(view.settingNames).toEqual(names);
+      });
+    });
+
+    describe("With an unreadable config", () => {
+      it("leaves them out", () => {
+        const view = viewOf({ configState: "unreadable", revision: 0 });
+        expect(Object.hasOwn(view, "seasonsAndModes")).toBe(false);
+        expect(view.settingNames).toEqual({});
+      });
+    });
+  });
+
+  describe("stateView (house mode)", () => {
+    const { verdict } = PLANNED_VACATION;
+    const houseOf = (over: Partial<HouseStatus>): StateView["houseMode"] =>
+      viewOf({ houseMode: { ...PLANNED_VACATION, ...over } }).houseMode;
+    const event = {
+      title: "Vacation in Rome",
+      from: Date.UTC(2026, 11, 24, 23, 0, 0),
+      until: Date.UTC(2026, 11, 27, 23, 0, 0),
+    };
+
+    describe("With trackers at home, near, away, silent and missing", () => {
+      it("sends each status and whether it counts as home", () => {
+        const trackers = [
+          { ref: "ha:person.a", status: "home", countsHome: true },
+          { ref: "ha:person.b", status: "near", countsHome: false },
+          { ref: "ha:person.c", status: "away", countsHome: false },
+          { ref: "ha:person.d", status: "not_reporting", countsHome: true },
+          { ref: "ha:person.e", status: "missing", countsHome: undefined },
+        ] as const;
+        const sent = houseOf({ verdict: { ...verdict, trackers } })?.trackers;
+        expect(sent).toStrictEqual([
+          ...trackers.slice(0, 4),
+          { ref: "ha:person.e", status: "missing" },
+        ]);
+      });
+    });
+
+    describe("With keep-home entities on, off and not known", () => {
+      it("sends each and whether it is on", () => {
+        const keepHome = [
+          { ref: "ha:switch.a", on: true },
+          { ref: "ha:switch.b", on: false },
+          { ref: "ha:switch.c", on: undefined },
+        ];
+        expect(houseOf({ verdict: { ...verdict, keepHome } })?.keepHome).toStrictEqual([
+          { ref: "ha:switch.a", on: true },
+          { ref: "ha:switch.b", on: false },
+          { ref: "ha:switch.c" },
+        ]);
+      });
+    });
+
+    describe("With a house that stays warm after a Vacation", () => {
+      it("sends until when, and leaves it out otherwise", () => {
+        const at = Date.UTC(2026, 11, 18, 14, 0, 0);
+        expect(houseOf({ warmUntil: at })?.warmUntil).toBe(at);
+        expect(Object.hasOwn(houseOf({}) ?? {}, "warmUntil")).toBe(false);
+      });
+    });
+
+    describe("With an arrival waiting, or a pause", () => {
+      it("sends when it ends", () => {
+        const at = Date.UTC(2026, 11, 18, 14, 0, 0);
+        const waiting = houseOf({ awayEndsAt: at });
+        expect(waiting?.awayEndsAt).toBe(at);
+        expect(Object.hasOwn(waiting ?? {}, "pausedUntil")).toBe(false);
+        const paused = houseOf({ pausedUntil: at });
+        expect(paused?.pausedUntil).toBe(at);
+        expect(Object.hasOwn(paused ?? {}, "awayEndsAt")).toBe(false);
+      });
+    });
+
+    describe("With an event taken", () => {
+      it("sends its title, dates and whether its Vacation began, beside a range by hand", () => {
+        const waiting = { event, startedAt: undefined, until: event.until };
+        const { planned } = PLANNED_VACATION;
+        expect(houseOf({ calendar: waiting })).toMatchObject({ planned });
+        expect(houseOf({ calendar: waiting })?.calendar).toStrictEqual(event);
+        const startedAt = event.from + 60_000;
+        const began = houseOf({ calendar: { ...waiting, startedAt }, vacationEnd: "arrival" });
+        expect(began?.calendar).toStrictEqual({ ...event, startedAt });
+        expect(began?.vacationEnd).toBe("arrival");
+      });
+    });
+
+    describe("With a calendar set", () => {
+      it("says whether it was read, beside the event taken", () => {
+        const calendar = { event, startedAt: undefined, until: event.until };
+        for (const calendarRead of ["read", "unread", "unavailable"] as const) {
+          expect(houseOf({ calendarRead })).toMatchObject({ calendarRead });
+          expect(houseOf({ calendarRead, calendar })?.calendar).toStrictEqual(event);
+        }
+      });
+    });
+
+    describe("With no calendar set", () => {
+      it("leaves out whether one was read", () => {
+        expect(Object.hasOwn(houseOf({}) ?? {}, "calendarRead")).toBe(false);
+      });
+    });
+
+    describe("With another event that takes over at its end", () => {
+      it("sends the end of that one", () => {
+        const until = event.until + 3 * 24 * 60 * 60 * 1000;
+        const calendar = { event, startedAt: undefined, until };
+        expect(houseOf({ calendar })?.calendar).toStrictEqual({ ...event, until });
+      });
+    });
+  });
+
+  describe("stateView (outdoor)", () => {
+    describe("With the method average", () => {
+      it("sends the average and the lowest value", () => {
+        expect(viewOf({ season: FORCED_SUMMER }).season?.outdoor).toMatchObject({
+          method: "average",
+          celsius: 13.1,
+          lowest: 9.4,
+        });
       });
     });
   });

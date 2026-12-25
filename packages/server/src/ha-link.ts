@@ -1,17 +1,20 @@
 /**
  * The optional Home Assistant link: the house's settings, the registries, the states of the room
  * sensors, the window contacts, the outdoor source and the presence entities (trackers, keep-home
- * entities, home zones), and the recorder history (`history/history_during_period`) of the outdoor
- * source and of the trackers, the states of the heat outputs, over Home Assistant's websocket and,
- * for liveness, its REST API. Its only writes are the five label commands of `writeLabels`
+ * entities, home and near-home zones), and the recorder history
+ * (`history/history_during_period`) of the outdoor source and of the trackers, the states of the
+ * heat outputs, over Home Assistant's websocket and, for liveness, its REST API. Its only writes
+ * are the five label commands of `writeLabels`
  * (`LABEL_COMMANDS`) and the service calls `persistent_notification.create` and
  * `persistent_notification.dismiss` (`notify`, `dismiss`), `notify.<name>` (`push`, `clearPush`),
  * and `switch.turn_on`/`turn_off` and `input_boolean.turn_on`/`turn_off` on a heat output
  * (`switchHeatOutput`). It also reads the `notify` services Home Assistant offers
- * (`get_services`). It is never used for valves.
+ * (`get_services`) and the events of the Vacation calendar (`calendar.get_events`, a service that
+ * only answers). It is never used for valves.
  */
 
 import type {
+  CalendarReading,
   ContactInfo,
   ContactReading,
   HaArea,
@@ -35,6 +38,7 @@ import {
 } from "home-assistant-js-websocket";
 import type { Clock } from "./clock.ts";
 import { HeatmasterError } from "./errors.ts";
+import { createCalendarWatch, type CalendarQuestion } from "./ha-calendar.ts";
 
 /** `url` is Home Assistant's base address; the library adds `/api/websocket`, REST is `<url>/api`. */
 export type HaOptions = Readonly<{ url: string; token: string }> | undefined;
@@ -157,14 +161,16 @@ export type HaLink = Readonly<{
    */
   outdoor(): OutdoorReading | undefined;
   /**
-   * Sets the presence entities (entity ids without `ha:`): the trackers, the keep-home entities and
-   * the home zones. The link watches them beside the entities given to `watch`, which leaves them
+   * Sets the presence entities (entity ids without `ha:`): the trackers, the keep-home entities,
+   * the home zones and the near-home zones. Of a near-home zone only the name is read: it is no home
+   * for `lastAt`. The link watches them beside the entities given to `watch`, which leaves them
    * watched.
    */
   watchPresence(
     trackers: readonly string[],
     keepHome: readonly string[],
     zones: readonly string[],
+    nearZones: readonly string[],
   ): void;
   /**
    * The presence entities as read (H3), keyed by ref (`ha:<entity id>`); undefined while none is
@@ -191,6 +197,24 @@ export type HaLink = Readonly<{
    * `entity_invalid` for another domain, sending nothing; otherwise rejects as `notify` does.
    */
   switchHeatOutput(entityId: string, on: boolean): Promise<void>;
+  /**
+   * Sets the calendar that plans a Vacation (an entity id without `ha:`; undefined: none), the
+   * house's zone, in which an all-day event runs from midnight to midnight, and how far to read when
+   * that is more than `CALENDAR_AHEAD_MS` ahead (H13), at most `CALENDAR_MAX_AHEAD_MS`. The calendar
+   * is asked for its events (`calendar.get_events`, which changes nothing) at each load, every
+   * `CALENDAR_READ_MS`, when its entity starts to show a value, and at once when the calendar or the
+   * zone changes or `readTo` moves past what was asked for last; never while its entity shows no
+   * value (H15). Calling it again with nothing changed asks nothing.
+   */
+  watchCalendar(entityId: string | undefined, timeZone: string, readTo?: number): void;
+  /**
+   * The calendar as last read; undefined while none is watched. `state` is `unknown` while the link
+   * is not up, `missing` with neither a state nor a registry entry, `available` while the entity is
+   * `on` or `off`, else `unavailable`. The events of a failed or unanswered question are those read
+   * before it; so are they from when the entity stops showing a value, then without `readAt` until
+   * the next answer. They hold titles, which are private (H16): never log them.
+   */
+  calendar(): CalendarReading | undefined;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
   snapshot(): HaSnapshot | undefined;
   /**
@@ -658,6 +682,13 @@ export function parsePresenceHistory(
   return found;
 }
 
+function sameNames(
+  a: ReadonlyMap<string, string | undefined>,
+  b: ReadonlyMap<string, string | undefined>,
+): boolean {
+  return a.size === b.size && [...a].every(([ref, name]) => b.get(ref) === name);
+}
+
 function sameSensor(a: HaSensor | undefined, b: HaSensor | undefined): boolean {
   if (a === undefined || b === undefined) return a === b;
   return (
@@ -712,10 +743,13 @@ export function createHaLink(
   let presenceTrackers: readonly string[] = [];
   let presenceKeepHome: readonly string[] = [];
   let presenceZones: readonly string[] = [];
+  let presenceNearZones: readonly string[] = [];
   // The last reporting state of each tracker and keep-home entity and its last home-value change.
   const keptPresence = new Map<string, PresenceHistory>();
   let presenceView: ReadonlyMap<string, TrackerReading> = new Map();
+  // The names of the home zones, which say what counts as home, and of the near-home zones.
   let zoneView: ReadonlyMap<string, string | undefined> = new Map();
+  let nearZoneView: ReadonlyMap<string, string | undefined> = new Map();
   // When the link was lost, until the trackers' history since then has been read (H15).
   let presenceLostAt: number | undefined;
   // A load after a loss waits for that history; meanwhile the kept values do not move.
@@ -723,6 +757,17 @@ export function createHaLink(
   // The heat outputs (entity ids without `ha:`), kept apart from `watched`, and their readings.
   let heatOutputIds: ReadonlySet<string> = new Set();
   let heatOutputView: ReadonlyMap<string, HeatOutputReading> = new Map();
+
+  // The calendar that plans a Vacation (H15).
+  const calendar = createCalendarWatch({
+    clock,
+    stateOf: calendarState,
+    send: askCalendar,
+    changed,
+    failed(code) {
+      log.warn("reading the vacation calendar failed", { error: code });
+    },
+  });
 
   let connection: Connection | undefined;
   let loadId = 0;
@@ -849,14 +894,18 @@ export function createHaLink(
     keptPresence.set(entityId, { lastState: state, lastAt: changed ? at : before.lastAt });
   }
 
+  /** The zones' names by ref; undefined for one Home Assistant does not have. */
+  function zoneNamesOf(ids: readonly string[]): ReadonlyMap<string, string | undefined> {
+    return new Map(ids.map((id) => [`ha:${id}`, states.get(id)?.friendlyName]));
+  }
+
   /** Recomputes the presence readings and zone names; true when any of them differs. */
   function refreshPresence(): boolean {
-    const zones = new Map<string, string | undefined>(
-      presenceZones.map((id) => [`ha:${id}`, states.get(id)?.friendlyName]),
-    );
-    let differs =
-      zones.size !== zoneView.size || [...zones].some(([ref, name]) => zoneView.get(ref) !== name);
+    const zones = zoneNamesOf(presenceZones);
+    const nearZones = zoneNamesOf(presenceNearZones);
+    let differs = !sameNames(zones, zoneView) || !sameNames(nearZones, nearZoneView);
     zoneView = zones;
+    nearZoneView = nearZones;
     const next = new Map<string, TrackerReading>();
     for (const id of presenceIds()) {
       const record = states.get(id);
@@ -910,9 +959,27 @@ export function createHaLink(
     return differs;
   }
 
+  /** The calendar's state; it shows a value while an event runs (`on`) or none does (`off`). */
+  function calendarState(entityId: string): CalendarReading["state"] {
+    if (state !== "up") return "unknown";
+    const record = states.get(entityId);
+    if (record === undefined) return entities.has(entityId) ? "unavailable" : "missing";
+    return record.state === "on" || record.state === "off" ? "available" : "unavailable";
+  }
+
+  async function askCalendar(question: CalendarQuestion): Promise<unknown> {
+    const conn = connection;
+    if (conn === undefined || state !== "up") throw new HeatmasterError(LINK_DOWN);
+    try {
+      return await conn.sendMessagePromise<unknown>(question);
+    } catch (error) {
+      throw new HeatmasterError(errorCode(error));
+    }
+  }
+
   /**
-   * Recomputes every watched sensor, contact, presence entity and heat output; true when any of
-   * them differs.
+   * Recomputes every watched sensor, contact, presence entity, heat output and the calendar's
+   * state; true when any of them differs.
    */
   function refresh(): boolean {
     const next = new Map<string, HaSensor>();
@@ -934,7 +1001,8 @@ export function createHaLink(
     contactView = nextContacts;
     const presenceDiffers = refreshPresence();
     const outputsDiffer = refreshHeatOutputs();
-    return presenceDiffers || outputsDiffer || differs;
+    const calendarDiffers = calendar.refresh();
+    return presenceDiffers || outputsDiffer || calendarDiffers || differs;
   }
 
   // ---- the outdoor source --------------------------------------------------------------------
@@ -1602,6 +1670,8 @@ export function createHaLink(
         void poll();
       });
       emit({ kind: "link_up" });
+      // After the listener, which knows the house's zone only now.
+      calendar.refresh();
       for (const kind of pendingReloads) enqueue({ kind: "reload", registry: kind });
       pendingReloads.clear();
       void backfill();
@@ -1639,6 +1709,7 @@ export function createHaLink(
     if (loadedOnce) presenceLostAt ??= clock.nowMs();
     const wasUp = state === "up";
     setLinkState(loadedOnce ? "down" : "connecting");
+    calendar.refresh();
     if (wasUp) emit({ kind: "link_down" });
   }
 
@@ -1700,6 +1771,7 @@ export function createHaLink(
       if (stopped) return;
       stopped = true;
       setLinkState("down");
+      calendar.refresh();
       loadId += 1;
       cancelRetry?.();
       cancelRetry = undefined;
@@ -1735,24 +1807,30 @@ export function createHaLink(
       }
       void backfill();
     },
-    watchPresence(trackers, keepHome, zones) {
+    watchPresence(trackers, keepHome, zones, nearZones) {
       presenceTrackers = [...trackers];
       presenceKeepHome = [...keepHome];
       presenceZones = [...zones];
+      presenceNearZones = [...nearZones];
       const ids = new Set(presenceIds());
       for (const id of keptPresence.keys()) if (!ids.has(id)) keptPresence.delete(id);
       refreshPresence();
     },
     presence() {
-      if (presenceIds().length === 0 && presenceZones.length === 0) return undefined;
+      const zones = [...presenceZones, ...presenceNearZones];
+      if (presenceIds().length === 0 && zones.length === 0) return undefined;
       const up = state === "up" && !presenceBackfilling;
       return {
         up,
         lostAt: up ? undefined : presenceLostAt,
         readings: presenceView,
-        zoneNames: zoneView,
+        zoneNames: new Map([...zoneView, ...nearZoneView]),
       };
     },
+    watchCalendar(entityId, timeZone, readTo) {
+      calendar.watch(entityId, timeZone, readTo);
+    },
+    calendar: () => calendar.reading(),
     outdoor() {
       if (outdoorId === undefined) return undefined;
       trimSamples(clock.nowMs());

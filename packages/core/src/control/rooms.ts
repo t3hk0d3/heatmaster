@@ -5,7 +5,7 @@ import { trackRoom } from "../feed.ts";
 import type { HeatOutputState } from "../heat-output.ts";
 import { houseHoldStep, roomMode } from "../house-hold.ts";
 import type { HouseHoldStatus } from "../house-hold.ts";
-import { houseStep, vacationSpans } from "../house-mode.ts";
+import { awayEndsAt, houseStep, pausedUntil, vacationSpans, warmEndsAt } from "../house-mode.ts";
 import type { HouseState, VacationSpan } from "../house-mode.ts";
 import type { Membership } from "../ledger.ts";
 import { markByAge } from "../memory.ts";
@@ -69,6 +69,7 @@ import type {
   ThermostatState,
   ValveExpectation,
 } from "../thermostat.ts";
+import { calendarRead, calendarStep, vacationUntil } from "../vacation-calendar.ts";
 import { vacationWeek } from "../vacation.ts";
 import {
   pruneOpenings,
@@ -173,7 +174,7 @@ export function roomVacation(
   const setting = houseModeSetting(schedule, "vacation");
   const celsius = absenceCelsius(config, room, setting, "vacation");
   if (celsius === undefined) return undefined;
-  const spans = vacationSpans(house, nowMs);
+  const spans = vacationSpans(house, config.settings.houseModes, nowMs);
   return spans.length === 0 ? undefined : { spans, celsius };
 }
 
@@ -216,6 +217,7 @@ type SeasonView = Readonly<{
   season: Season;
   forced: ForcedSeason | undefined;
   celsius: number | undefined;
+  lowest: number | undefined;
   samples: number;
   gate: GateState | undefined;
   reason: GateReason | undefined;
@@ -231,15 +233,15 @@ export function seasonView(
   const { starts, outdoor } = config.settings.seasons;
   const forced = activeForce(state?.season.forced, nowMs);
   const season = seasonOf(world.now.toPlainDate(), starts, forced, world.now.timeZoneId);
-  const { celsius, samples } =
+  const { celsius, lowest, samples } =
     world.outdoor === undefined
-      ? { celsius: undefined, samples: 0 }
+      ? { celsius: undefined, lowest: undefined, samples: 0 }
       : aggregateOutdoor(world.outdoor, outdoor.method, outdoor.windowMs, nowMs);
   if (state === undefined) {
-    return { season, forced, celsius, samples, gate: undefined, reason: undefined };
+    return { season, forced, celsius, lowest, samples, gate: undefined, reason: undefined };
   }
   const step = gateStep(state.season.gate, celsius, outdoor, world.outdoor?.watchedAt, nowMs);
-  return { season, forced, celsius, samples, gate: step.gate, reason: step.reason };
+  return { season, forced, celsius, lowest, samples, gate: step.gate, reason: step.reason };
 }
 
 /** The state with the view's gate saved; `state` itself when it is already the saved one. */
@@ -255,9 +257,9 @@ export function withGate(
 
 /**
  * The house step of the tick (H5–H7, H14) over `state` (readable, the gate saved): the presence
- * step at now over the saved memo, then `houseStep`. Returns the state with the stepped house
- * (`state` itself when the house is unchanged), the house's status, and the Away notice to emit
- * (undefined: none).
+ * step and the calendar step at now over the saved memos, then `houseStep`. Returns the state with
+ * the stepped house (`state` itself when the house is unchanged), the house's status, and the Away
+ * notice to emit (undefined: none).
  */
 export function stepHouseMode(
   config: Config,
@@ -267,8 +269,23 @@ export function stepHouseMode(
 ): Readonly<{ state: ThermostatState; status: HouseStatus; notice: Effect | undefined }> {
   const settings = config.settings.houseModes;
   const presence = presenceStep(settings.presence, world.presence, state.house.presence, nowMs);
-  const step = houseStep(state.house, presence.verdict, presence.memo, settings, world.now);
+  const calendar = calendarStep(
+    state.house.calendar,
+    world.calendar,
+    settings.vacation,
+    state.house.planned,
+    world.now,
+  );
+  const step = houseStep(
+    state.house,
+    presence.verdict,
+    presence.memo,
+    calendar,
+    settings,
+    world.now,
+  );
   const house = step.state;
+  const { calendar: taken } = house;
   const notice: Effect | undefined =
     step.notice === "notify"
       ? { kind: "notifyAway" }
@@ -285,6 +302,19 @@ export function stepHouseMode(
       planned: house.planned,
       verdict: presence.verdict,
       emptySince: house.emptySince,
+      awayEndsAt: awayEndsAt(house, settings, world.now),
+      pausedUntil: pausedUntil(house, settings, world.now),
+      warmUntil: warmEndsAt(house, settings, world.now),
+      vacationEnd: settings.vacation.end,
+      calendar:
+        taken?.event === undefined
+          ? undefined
+          : {
+              event: taken.event,
+              startedAt: taken.startedAt,
+              until: vacationUntil(taken.event, taken),
+            },
+      calendarRead: calendarRead(settings.vacation, world.calendar),
     },
     notice,
   };
@@ -315,6 +345,7 @@ export function seasonStatus(
     outdoor: {
       source: outdoor.source,
       celsius: view.celsius,
+      lowest: view.lowest,
       samples: view.samples,
       method: outdoor.method,
       windowMs: outdoor.windowMs,

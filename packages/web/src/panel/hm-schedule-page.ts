@@ -583,7 +583,7 @@ export class HmSchedulePage extends LitElement {
   /** Why the bar is there: what keeps Save disabled, or that changes wait for it. */
   private barNote(t: Translate): string {
     const { conflict, unsaved, baseline, draft } = this.form;
-    const refused = this.refusal === undefined ? undefined : "panel.schedule.refused";
+    const refused = this.refusal === undefined ? undefined : t("panel.schedule.refused");
     // A temperature still being typed keeps Save disabled, but is not called wrong yet.
     const invalid = this.invalid ?? houseModesProblem(draft, t, this.houseTyping);
     if (invalid !== undefined) return invalid;

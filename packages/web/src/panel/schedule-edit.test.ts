@@ -481,7 +481,7 @@ describe("schedule-edit", () => {
       ] as const)("places it beside the week, season or setting it names: %s", (path, field) => {
         const placed = placeScheduleRefusal("work", config(), refusal(path), t);
         expect([...placed.fields]).toEqual([[field, ["bad — is bad"]]]);
-        expect(placed.general).toEqual([en["error.config_invalid"]]);
+        expect(placed.general).toEqual([]);
       });
       it("shows one that names no field in general", () => {
         const placed = placeScheduleRefusal("work", config(), refusal("schedules[1].id"), t);

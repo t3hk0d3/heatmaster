@@ -84,7 +84,8 @@ commit first; do not mix conventions.
 - A newer build reads everything an older build wrote and brings it up to date by itself, in
   memory. The next save writes the current shape.
 - There are no version numbers in stored files or the config document. An old shape is recognised
-  by its content.
+  by its content. The one exception is `version.json`: it names the version that ran last, only so
+  that a new version keeps the older one's files before it saves. Never read it to interpret a file.
 - A new key or section is optional. Leaving it out means its default (or "none" or "inherit" where
   that is its meaning). Readers stay strict about unknown keys, which now only appear when an older
   build meets a newer file, and that is not supported.
@@ -177,7 +178,13 @@ tick path. The core never logs.
 ## Texts
 
 Every text the web page shows has a key in both of its language files (`en`, `ru`). The API returns
-codes and data, not sentences.
+codes and data, not sentences. In Russian a Home Assistant entity is "объект", a zone "зона"
+and an area "пространство".
+
+One thing has one name in every text. A house mode or a season that a person chose is "set by hand"
+("задан вручную"), never "forced"; a room's own temperature is a "change" ("изменение"), never an
+"override". `i18n.test.ts` holds both. A date of a vacation names its year when that is not the
+current one, and a range then names it twice (`formatDateTimeIn`, `formatRangeIn`).
 
 ## Web panel
 
@@ -217,7 +224,9 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   changes or their room or schedule is gone, so none opens by itself later; one that has to say that
   its save failed stays until it is closed. The YAML editor stays open: it may hold text that is not
   applied.
-- A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`.
+- A control that goes away or is disabled with the focus on it hands it on with `takeLostFocus`, and
+  the page does not scroll. A question that a save brings up takes the focus itself, not one of its
+  answers, and is scrolled into view (`askWithFocus`).
 - An element that needs a yes before it drops a draft emits `hm-confirm`; `hm-app` asks. Discard
   (`askToDiscard`) and a copy that replaces a different week ask too. Without a yes, also where the
   browser shows no question, nothing happens.
@@ -251,8 +260,10 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   never overwrite a draft; it is only reset when its dialog opens or its save succeeds.
 - A text that is taken only when its field is left is told to the form's owner from the first key on
   (`hm-typing-text`, `TypedTexts` in `typed-texts.ts`): it counts as unsaved and holds the base, and
-  Save takes it first. Leaving the window does not leave the field. A point being dragged is told
-  the same way until it is released, but Save puts it back.
+  Save takes it first. One that the core would refuse stays in its field with the reason and blocks
+  Save. Leaving the window does not leave the field, nor does going between two fields that are
+  typed `together`, such as both quiet hours; leaving either for elsewhere takes both. A point
+  being dragged is told the same way until it is released, but Save puts it back.
 - A form over the config that is not in a dialog holds its base, draft and saving in a
   `ConfigDraft` (`config-draft.ts`); its element only renders and says how the form is read,
   compared, merged and written. A conflict keeps the draft and merges the other changes into it, a
@@ -260,12 +271,24 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   Save. Only what both changed to different values is asked about: the question names it, says that
   the form still shows this person's, and offers "Use theirs" and "Keep mine", which change nothing
   else. Save stays disabled until each is answered. A refused edit leaves the draft as it is.
+- The house's settings are edited on two pages, each one form over a table of fields
+  (`MODES_FIELDS`, `HOUSE_FIELDS`; `settings-form.ts`), held by a `SettingsDraft`. Its fields are
+  drawn by `hm-setting-rows`, never by hand: a new setting gets a field in a table, and its unit,
+  options or source of entities in `setting-controls.ts`, where a missing one fails the types or a
+  test. What needs more than a row is a control that the page gives to `SettingsDraft.rows` by the
+  field's id; it takes `resets` and then drops what is typed in it. What the page says about a field
+  or about an entity of a list goes with the rows as `notes` and `about`. The page shows
+  `SettingsDraft.bar` and `notes`, so that Save takes what is typed and Discard drops it. Its rare
+  settings are an `AdvancedPart`, which a refusal or a question about one of them opens.
+- What only an admin may change, a family member reads as text on those pages, not in a disabled
+  control. While a save runs the controls stay and are `inert`.
 - Where a choice in a form follows a value from somewhere else and the form shows that value (the
   default week, the house's presets, its Away, Vacation, child lock and longest override), the edit
   names it beside what it sets (`Followed` in `config-form.ts`), and only it: the default week for a
   season, not every week, and for a changed default week only whether each season follows it. When it
   changed, nothing is saved; the form shows the new value, says so, and the next Save goes on, with
-  no question. The form shows such a value from its base, as that is what the save is checked against.
+  no question. The form shows such a value from its base, as that is what the save is checked against,
+  unless the same form edits that value.
 - A save without an answer (`network`, or a status without Heatmaster's error) is neither saved nor
   refused. The config is read, at once and again with the next state while that fails, and compared
   with what was sent (`draft-outcome.ts`); until then the texts say that it may be in force. One
@@ -278,7 +301,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   `hm-draft-changed`, also when its element leaves the page, with whether a save of it without an
   answer may be applied or still arrive: no text then says that the changes are lost. `hm-app` asks
   before the route changes, puts the old address back when the answer is no, and lets the browser
-  warn on unload.
+  warn on unload. A season, house mode or vacation dates chosen and not saved are no form: `hm-app`
+  asks their page (`holdsUnsaved`) when it is left, and puts one question for all of it.
 - Every element that shows text takes `language` as a property and translates with
   `translator(language)`. Its own texts are keys under `panel.` in both language files; the texts
   of codes (`error.<code>`, `season.<season>`, `house.mode.<mode>`) are shared with the classic

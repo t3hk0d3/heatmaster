@@ -16,7 +16,9 @@ is off unless a schedule opts in, and a warm spell in Autumn/Spring turns heatin
 when the house needs heat and can switch one or more heat sources (see
 [Heat demand and heat networks](#heat-demand-and-heat-networks)).
 Since 0.11.0 the page is a panel for the whole household: everyone can read it and change a room's
-temperature, and administrators set the rooms up (see [The web panel](#the-web-panel)).
+temperature, and administrators set the rooms up (see [The web panel](#the-web-panel)). Since 0.13.0 a
+calendar in Home Assistant can plan a vacation (see
+[A vacation from a calendar](#a-vacation-from-a-calendar)).
 Every problem it detects is shown on its page and as Home Assistant entities. It runs as a Home
 Assistant app (add-on) or as a plain container.
 
@@ -69,9 +71,10 @@ administrator's rights from the Supervisor; only a plain container needs this ca
 ## The web panel
 
 Since 0.11.0 the page is a panel. It is the app's sidebar entry in Home Assistant, and port 8080 of a
-plain container. The earlier page is kept as the **Classic page** (`classic.html`, from the panel's
-admin menu) until the panel has all its tabs: Rooms came in 0.11.0 and Schedules in 0.12.0, and the
-others follow in 0.13 and 0.14.
+plain container. The earlier page is kept as the **Classic page** (`classic.html`, from the panel's admin
+menu) until the panel has all its tabs: Rooms came in 0.11.0, Schedules in 0.12.0, Seasons and modes and
+the House settings in 0.13.0. The heat source, and the buttons that mend a problem, are still on the
+Classic page; their tabs are next.
 
 ### Who can do what
 
@@ -85,37 +88,73 @@ There are two roles. Every request has one:
 - **Family.** Every other Home Assistant user who opens the sidebar entry. Also an administrator when
   Home Assistant cannot be reached or does not list them: the app fails closed.
 
-A family member can open the panel and see every room and schedule, and can change what a household changes day to
-day: a room's temperature (set, boost, off, resume the schedule, its room options), the house mode and
-the vacation range, the season, the house child lock, and "Stop writing" (anyone can start the hold,
-only an admin can end it). The parts that change the setup are admin-only and shown locked: room
-setup, the schedules, adding a room or a valve, the YAML editor and the config, releasing and forgetting valves,
-arming a heat network, resync, diagnostics and restoring originals. Roles are fixed in 0.11.0;
-making them configurable is planned.
+A family member can open the panel and see every room and schedule, and the settings of the Seasons and
+modes tab. They can change what a household changes day to day: a room's temperature (set, boost, off,
+resume the schedule, its room options), the house mode and the vacation range, ignoring an event of the
+vacation calendar, the season, the house child lock, and "Stop writing" (anyone can start the hold, only
+an admin can end it). The parts that change the setup are admin-only and shown locked: room setup, the
+schedules, the settings of Seasons and modes, adding a room or a valve, the YAML editor and the config,
+releasing and forgetting valves, arming a heat network, resync, diagnostics and restoring originals. The
+House settings page opens for an admin only. Roles are fixed; making them configurable is planned.
+
+Everyone who can open the panel can also see who is tracked and where they are, as "At home", "Near home"
+or "Not home", and the title and dates of the calendar event that plans the vacation.
+
+When there are problems, the header of every page shows their number, such as "Problems: 2". It opens the
+list of them all, the worst first, for everyone; one that belongs to a room leads to that room. A link
+opens the new page at its top, and Back returns to the place where you were.
 
 ### The Rooms tab
 
 - **Rooms** as cards or tiles, each with its temperature, target, state ("Following the schedule",
   "Set to 21 °C until 18:00") and its problems. A badge says what the room does or what holds it:
   "Heating", "At target" (a reading no more than 0.5 °C under the target), "Below target",
-  "Override", "Window open", "Away", "Vacation", "Season off", "Off", "No reading", "Not managed" or
-  "Problem". "Set house mode" forces Home, Away or Vacation: choose one, then save it. The planned
-  vacation has its own dates and buttons there.
+  "Changed", "Window open", "Away", "Vacation", "Season off", "Off", "No reading", "Not managed" or
+  "Problem".
+- **"Set house mode"** opens a panel with the house mode and the vacation. Choose Auto, Home, Away or
+  Vacation and how long it lasts, then press "Save mode"; the panel says before you save what ends the
+  mode. Away and Vacation cool the rooms at once. So the panel first says how many rooms go to which
+  temperature, which ones do not, and who is home now, and the button then says "Set Away now" or "Set
+  Vacation now". "Plan dates instead" leads from there to the dates of a trip.
+- **"Planned vacation"** in the same panel has its own dates, "From" and "Heat again from", with "Save
+  vacation" and "Clear vacation". It says to which temperature the rooms cool, what ends the vacation, and
+  what follows: with trackers, and unless only an arrival ends the vacation, the house is heated for at
+  least 4 hours after "Heat again from", and then goes to Away or Vacation if nobody is back (see [When a
+  planned vacation ends](#when-a-planned-vacation-ends)). If a mode set by hand leaves no such hours, it
+  says that too. While the vacation runs and nobody is home, it says beside "Clear vacation" how long the
+  house is heated once you clear it. It asks before it saves a vacation that starts now or earlier, as the
+  rooms cool down at once, and one that a mode set by hand would keep from beginning. A Home until
+  presence changes may end before the vacation begins, so with trackers the panel does not ask because of
+  it. It says that such a Home lasts through the vacation if it is still in force at its start, and how to
+  avoid that. "Close" asks when something is not saved. "From the calendar" appears when an event plans a
+  vacation: its title, its dates, what starts and ends it, and "Ignore this event". The panel also says
+  when Away is about to end after an arrival, and when someone near home interrupts Away or Vacation. See
+  [House modes](#house-modes).
 - **A notice above the rooms** says when something concerns the whole house: writes are stopped, a
   link is down, the rooms are frozen or the config cannot be read.
-- **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
-  its sensors, with those that are "left out"; its contacts; its options, with a link to its schedule; and
-  the house child lock.
+- **A note about a vacation** appears here after a planned one has ended with nobody home, and says until
+  when at least the house is heated and what follows. It appears a day before one set by hand begins, and
+  while a planned one goes on although someone is home. It also says when a Home set by hand heats the
+  house during a vacation, and from a day before that it will if it is still in force at the start. For a
+  trip from the calendar it says the second only when Home was set in an empty house. Both times it says
+  how to avoid that. It says when an Away or Vacation until Auto goes on with people home, and when a mode
+  until Auto keeps a planned vacation from beginning, however far ahead that is. Without trackers it says
+  at any distance that a Home lasts through a vacation.
+- **A room's page**, for everyone: its worst problem, and while the house mode or the season decides its
+  target, why, with a link to where that is changed ("Change house mode", "End or change the vacation" or
+  "Change season"); its valves, with their firmware and what sensor each one reads; its sensors, with
+  those that are "left out"; its contacts; its options, with a link to its schedule; and the house child
+  lock.
 - **The quick change sheet.** Pick a target or a preset, and when it ends (the next schedule change,
   a time span, a time of day, or until cancelled), or turn the room off or resume the schedule. Each
   preset shows the temperature it has in this room.
-- **Room setup** (admin): the override limits, the longest override, whether the room follows the house
+- **Room setup** (admin): the limits of a change, the longest change, whether the room follows the house
   modes, its heat network, whether it counts for the heat request, its own presets, and its sensors and
   contacts, picked from Home Assistant's entities.
 - **Add room** (admin): pick a Home Assistant area, or create one. **Add valve** (admin) puts a valve
   into a room.
-- **The admin menu** (admin): the YAML editor, releasing a valve's writes, diagnostics and the Classic
-  page.
+- **The admin menu** (the gear, admin): "House settings", "Edit config as YAML", "Download diagnostics",
+  "Release writes" while writes are stopped, and "Classic page".
 
 ### The Schedules tab
 
@@ -143,6 +182,49 @@ preset by preset for a room, and asks only about what both changed. If a value t
 changed meanwhile, such as the default week, the first Save stores nothing and shows the new value.
 **When the answer to a save is lost,** the panel says that the change may already be saved, looks it up,
 and says which it was. Room setup works the same way.
+
+### The Seasons and modes tab
+
+Since 0.13.0. The season and the house mode in the strip at the top of the page lead here too. Everyone
+can set the season or the mode by hand, plan a vacation and ignore a calendar event here. The settings are
+read-only for the family, and an administrator changes them.
+
+- **Season.** Which season it is, why, and what comes next. Choose Auto, Winter, Autumn/Spring or Summer
+  and press "Save season"; before you save, the page says until which date it will last. If the heating is
+  off in that season, it also says in how many rooms and the outdoor temperature, if there is one, and it
+  asks first when a room that is heated now would go off. Below are the season dates on a strip of the
+  year. Drag an edge, move it with the arrow keys, or set the date below the strip. "Add a change date"
+  makes another date.
+- **Autumn and spring rule.** The outdoor source, the two temperatures "Allow heating below" and "Turn off
+  again above", and how the outdoor temperature is taken. "Right now" shows the value, the number of samples
+  and what the rule says. The second temperature is stored as its distance to the first, `hysteresis_c`. See
+  [The outdoor gate](#the-outdoor-gate).
+- **Out of season,** under Advanced: what a room does while the season keeps the heating off.
+- **House mode.** The same controls as under "Set house mode" on the Rooms tab. The setting "By default, a
+  mode set by hand lasts" is what the choice beside the mode starts with. It does not change a mode that is
+  set already.
+- **Who counts as home.** The trackers, each with where it is and what it counts as now, and the entities
+  that keep the house occupied. Then the home zones, the near-home zones and what a tracker that stops
+  reporting counts as.
+- **Away** and **Vacation.** Their delays and temperatures, the quiet hours, how a planned vacation ends,
+  and the vacation calendar with the event it found, or a warning when no event has the text in its title.
+
+### House settings
+
+Since 0.13.0, for administrators: the gear, then "House settings". The settings are the keys under
+`settings` and the house's `presets` in the config, in these groups: "Presets", "Changes by hand",
+"Windows (house defaults)", "Notifications", "House" and "Advanced". Changing them here or in the YAML
+editor is the same.
+
+- **A changed preset** changes every schedule and room that uses it, except rooms with a temperature of
+  their own for it.
+- **Push critical problems to** lists Home Assistant's notify services, so you need not type their names.
+- **"Stop writing" and "Release writes"** are here too. They act at once and are not part of what you save.
+- **The heat source** is not here yet: its networks, outputs and arming are on the Classic page and in the
+  config editor.
+
+Both pages keep your changes until you press Save, and ask before you leave with some unsaved. Two
+administrators who edit at once are handled as on the Schedules tab.
 
 ### Room settings added in 0.11.0
 
@@ -394,16 +476,22 @@ are kept in `state.json` in `/data`. A missing file means every room is on its s
 valve is taken over. Since 0.4.0 the file also holds each room's open window (see
 [Open windows](#open-windows)), and since 0.5.0 the forced season, the outdoor gate and each room's
 season hold (see [Seasons](#seasons)), and since 0.6.0 the house mode, the forced mode and the
-vacation range (see [House modes](#house-modes)). A change made on a valve is saved
+vacation range (see [House modes](#house-modes)). Since 0.13.0 it can also hold the calendar event that
+plans a vacation, with its title (see
+[What is saved, and who sees it](#what-is-saved-and-who-sees-it)). A change made on a valve is saved
 before any valve is written for it, so a failed save is tried again with the same report on the next
 tick, and meanwhile no mode or setpoint is written; schedules, temperature pushes and frost
 protection go on.
 
-If `state.json` cannot be read, Heatmaster writes **no mode or setpoint to any valve** and judges
-nothing, and a problem says so. It does not overwrite the file. The page then offers **Start over**
-(`POST /api/thermostats/reset`): the unreadable file is set aside, an empty state is saved, every
-room goes back to its schedule and every valve is taken over. Start over is refused while the file
-can be read.
+If `state.json` cannot be read, Heatmaster writes **no mode or setpoint to any valve** and judges nothing,
+and a problem says so. It does not overwrite the file. The page then offers **Start over**
+(`POST /api/thermostats/reset`): the unreadable file is set aside, an empty state is saved, every room
+goes back to its schedule and every valve is taken over. Start over is refused while the file can be read.
+
+Since 0.13.0 a damaged calendar part does not make the file unreadable. That part alone is dropped, the
+rest is kept, and the log shows the warning `state.json calendar dropped` at the start. Home Assistant
+gives the events again. What is lost is which events were ignored, or ended because someone came home, so
+one that still runs can start a Vacation again once the house is empty. Ignore it again then.
 
 ## Open windows
 
@@ -513,8 +601,9 @@ valve's mode there is not measured yet, and Heatmaster would take such a change 
 ### Settings
 
 Every setting has a house default (`settings.window`) and an optional value per room (the room's
-`window`); the room's value wins. They are edited in the config editor; the ones marked HA are also
-entities.
+`window`); the room's value wins. The house defaults are edited on the panel's House settings page or in
+the config editor. A room's own values are edited in the config editor, the most used ones also on the
+room's page in the panel. The ones marked HA are also entities.
 
 | Key                       | Values                                    | Default            | HA     |
 | ------------------------- | ----------------------------------------- | ------------------ | ------ |
@@ -665,8 +754,8 @@ schedules:
 ```
 
 Here the rooms on `main` heat in Summer to the 15 to 18 °C week; the rooms on `away` are held off in
-Summer (see [Heating off](#heating-off-summer-and-the-closed-gate)). The season weeks are edited in the
-config editor, as the page has no week editor yet.
+Summer (see [Heating off](#heating-off-summer-and-the-closed-gate)). The season weeks are edited on the
+panel's Schedules tab or in the config editor.
 
 ### Days are written ahead
 
@@ -696,7 +785,8 @@ the valve in `auto` moves to the new point at once.
 
 The select "Season" in Home Assistant (`Auto`, `Winter`, `Autumn/Spring`, `Summer`) or
 `POST /api/season` with `{"season": "auto"|"winter"|"autumn_spring"|"summer"}` (answers 204) forces a
-season. A forced season lasts until the next start date after the moment of forcing; `auto` clears it.
+season. In the panel it is on the Seasons and modes tab: choose a season, then press "Save season". A forced
+season lasts until the next start date after the moment of forcing; `auto` clears it.
 Forcing the season the dates already give is accepted and does nothing until that boundary. The force
 and its end are saved in `state.json`. A running override is handled as when a schedule changes.
 
@@ -807,17 +897,18 @@ off` while it is held and the attribute `season_hold`: the season's name (`summe
 an `off` setting, `warm` for a closed gate, `resumed`, `ignored` or none. There is no `set_season`
 service: the select does it, and any Home Assistant user can change it.
 
-The page header shows the season, the gate and the outdoor value; a room's status line gives the hold:
-"Summer: heating off", "Warm outside (13.1 °C): heating off", "Summer: heating on by request",
-"Summer: heating off, the change was dropped", "Summer: heating off, the change waits until heating
-is back".
+The panel shows and edits the season settings on [the Seasons and modes tab](#the-seasons-and-modes-tab).
+The Classic page's header shows the season, the gate and the outdoor value; a room's status line gives the
+hold: "Summer: heating off", "Warm outside (13.1 °C): heating off", "Summer: heating on by request",
+"Summer: heating off, the change was dropped", "Summer: heating off, the change waits until heating is
+back".
 
 ### Config and state
 
 The config stays at document version 3; the season keys are optional additions and a config without
 them behaves as above (Summer off, no outdoor source). `state.json` moves to **version 3**: it also
 holds the forced season and its end, the gate's state and each room's hold. See [`state.json` and
-Start over](#statejson-and-start-over).
+Start over](#statejson-and-start-over). 0.13.0 adds no season key: what is new is that the panel edits them.
 
 Known limits of seasons:
 
@@ -845,22 +936,64 @@ until you list trackers or set a vacation range.
 - `home_zones`: `ha:zone.<id>`, default `[ha:zone.home]`. Home Assistant gives a person in a zone other
   than Home that zone's **friendly name** as its state, not its entity id, so zones are matched by name.
   Renaming a zone in Home Assistant breaks the match until the new name is the zone's name here too.
+- `near_zones`: `ha:zone.<id>`, none by default. Zones around the home that start the heating early, see
+  [Near-home zones](#near-home-zones).
 - `keep_home`: `input_boolean`, `binary_sensor` or `switch` entities. While any is `on` the house is
   occupied. Keep-home wins: it also stops a planned Vacation from holding (a guest or a sitter), while
   trackers do not.
+- `unreporting`: what a tracker that stops reporting counts as, see
+  [Trackers that go silent](#trackers-that-go-silent).
 
 The house is **occupied** while any tracker or keep-home entity counts as home, and empty otherwise. A
-tracker that is `unavailable`, `unknown` or missing is ignored, and presence is decided by the trackers
-that report (a missing one also raises the problem `tracker_missing`, and a missing zone `zone_missing`).
-When no tracker reports and no keep-home entity is on, or the link to Home Assistant is lost, the last
-verdict holds for 10 minutes and after that the house counts as occupied (a cold house is worse than a
-warm one). After a Home Assistant restart Heatmaster reads arrivals and departures from Home Assistant's
-history, so the length of an absence is not reset.
+tracker that Home Assistant does not have is left out, and presence is decided by the others; it raises
+the problem `tracker_missing`, and a missing zone `zone_missing`. When no tracker reports and no keep-home
+entity is on, or the link to Home Assistant is lost, the last verdict holds for 10 minutes and after that
+the house counts as occupied (a cold house is worse than a warm one). After a Home Assistant restart
+Heatmaster reads arrivals and departures from Home Assistant's history, so the length of an absence is not
+reset.
+
+#### Trackers that go silent
+
+A tracker is silent while Home Assistant shows it as `unavailable` or `unknown`: a phone with an empty
+battery, or an integration that is down. `presence.unreporting` says what it counts as:
+
+- `ignore` (the default): it is left out at once, and the trackers that report decide. This is how it was
+  before 0.13.0.
+- `home` or `away`: what it last reported counts for 10 more minutes. After that it counts as home or as
+  away, until it reports again.
+
+A silent tracker that comes to count as home by this setting is not an arrival: it ends no vacation and no
+forced mode. When every tracker is silent, the last verdict holds for 10 minutes and then the house counts
+as occupied. With `away` that is so too, as an empty house must be reported by someone.
+
+#### Near-home zones
+
+Someone who drives home can start the heating before the front door. List zones of Home Assistant around the
+home in `presence.near_zones`. When nobody is home and a tracker comes into one of them from farther away,
+the house is Home for a while, with the reason `near_home`, and the rooms go back to their schedule.
+
+- **How long.** One Away delay (`away.delay_min`), but at least 10 minutes. If nobody has come home by then,
+  the house goes back to the mode it had, also inside the quiet hours.
+- **What it interrupts:** Away, a Vacation after Away, a Vacation from the calendar, a vacation set by
+  hand unless `vacation.end` is `date`, and a mode forced while the house was empty that lasts until
+  presence changes.
+- **What it does not interrupt:** a mode forced until it is set back to `auto`, a mode forced while
+  someone was home, and a vacation set by hand while `vacation.end` is `date`.
+- **What is no entry:** leaving home through the zone, and moving inside it. Only a `person`,
+  `device_tracker` or `group` can enter a zone.
+- Someone who only passes through a zone heats the house for that time too, so keep the zones small.
+- Zones are matched by their friendly name, as home zones are. While Home Assistant lacks one of the
+  near-home zones none of them works, and the problem `zone_missing` says so.
 
 ### Away
 
 The house becomes **Away** when it has been empty for `away.delay_min` (0 to 240, default 30). It ends
-the moment someone is home (no delay).
+the moment someone is home, unless `away.end_delay_min` says otherwise.
+
+- `away.end_delay_min` (0 to 30, default 0): how many minutes Away goes on after an arrival. It keeps the
+  heating low for someone who only fetches something. If the house is empty again before the time is up,
+  Away goes on as if nobody had come. Only an Away that began by itself waits like this, and only for a
+  tracker: a keep-home entity, a mode set by hand or someone coming near home ends it at once.
 
 - `away.quiet_hours` (`from` and `to`, `HH:MM`, none by default): Away does not start inside them; if
   the house is still empty when they end, Away starts then (the delay already counted).
@@ -871,21 +1004,25 @@ the moment someone is home (no delay).
 
 Away is held by mode: each valve of a room in Away is set to `heat` at the target (paced, and never
 taken for a person's change), and at the end it gets what the thermostat says then, so the heat comes
-back within a minute of an arrival.
+back within a minute of the end of Away.
 
 ### Vacation
 
-The house is in **Vacation** in two ways:
+The house is in **Vacation** in three ways:
 
 - **A planned range**, `YYYY-MM-DD HH:MM` to `YYYY-MM-DD HH:MM` in the house time zone. Between the two
-  times the house is in Vacation whatever the trackers say (a phone left at home does not matter) and an
-  arrival does not end it. A start in the past starts now, or keeps the running range's start (so
-  moving only the end of a running range leaves today's days alone); the end must be after the start
-  and after now. There is one range at a time. A forced Home suspends it (see below). When the range
-  ends, or a running range is cleared or replaced by a later one, the mode is what presence says then,
-  with the Away delay counted from the end.
+  times the house is in Vacation whatever the trackers say (a phone left at home does not matter), and by
+  default it ends when someone comes home, or at its end (see [When a planned vacation
+  ends](#when-a-planned-vacation-ends)). A start in the past starts now, or keeps the running range's
+  start (so moving only the end of a running range leaves today's days alone); the end must be after the
+  start and after now. There is one range at a time. A forced Home suspends it (see [Forcing a
+  mode](#forcing-a-mode)). When an arrival ends the range, or a running range is cleared or replaced by a
+  later one, the mode is what presence says then, with the Away delay counted from that moment. When it
+  ends on its date and nobody is home, the house is heated for [four more
+  hours](#when-a-planned-vacation-ends).
 - **After Away**: Away that has lasted `vacation.after_away_h` hours (1 to 336, default 24, or `off`)
   becomes Vacation. It ends when someone is home.
+- **From a calendar** in Home Assistant, see [A vacation from a calendar](#a-vacation-from-a-calendar).
 
 `vacation.target` is a preset name or degrees, default `frost`; it is flat all day.
 
@@ -909,6 +1046,93 @@ written.
 - A knob turned on a valve in Vacation is a setpoint change in `auto`; it is adopted as an override
   subject to `house_mode_change`.
 
+#### When a planned vacation ends
+
+`vacation.end` says what ends a range set by hand:
+
+- `either` (the default): its end, or an arrival before it, whichever comes first.
+- `date`: its end, and nothing else. If you are back early, clear it. This is how it was before 0.13.0.
+- `arrival`: an arrival. While the trackers say that the house is empty, the vacation goes on past its
+  end. If someone is home at the end, or the trackers cannot say, it ends there or within 10 minutes of
+  it. As its end is not known, it is written to the valves day by day, like a Vacation after Away.
+
+An arrival is a tracker that comes home after nobody was home for at least `away.delay_min`. After a
+shorter absence the vacation ends once someone has been home for half an hour. People who are still at
+home when the vacation starts end nothing. Without trackers nobody's arrival can be seen, so the vacation
+ends at its end whatever the setting.
+
+**Four warm hours after the end.** When a planned vacation, set by hand or from the calendar, ends on its
+date and nobody is home yet, the house is Home for 4 hours: the rooms follow their schedules, so that it
+is warm for those on their way back. Then it goes to Away. There is no setting for it.
+
+- The hours count from the end of the vacation, also when Heatmaster was stopped at that moment. The quiet
+  hours can make them longer, as no Away starts in them. A Vacation after Away waits for the end of the
+  four hours too.
+- Someone who comes home ends them, and so does the next planned vacation. Away or Vacation set by hand
+  ends them for good. After a Home set by hand they go on, if they are not over by then.
+- There are none after a range that is cleared, an event that is ignored or deleted, or a vacation that an
+  arrival ended, and none with `vacation.end: arrival`.
+- There are none for a calendar event whose Vacation had not begun when Heatmaster stopped, if it starts
+  again only after the event. The house is then in Away, or in Vacation after Away if it has been empty
+  for that long.
+
+### A vacation from a calendar
+
+Since 0.13.0 an event in a Home Assistant calendar can plan the vacation. Set `vacation.calendar` to the
+calendar, and give the trip a title that contains `vacation.calendar_match`, "Vacation" unless changed.
+When you choose the first calendar in the panel, it fills in that word in the house's language, «Отпуск»
+in Russian. Upper and lower case do not matter.
+
+**Which event counts.** An event with that text in its title that is running or starts within the next 14
+days. Of several, the one that starts first. Events that overlap or touch are one vacation without a break.
+An all-day event runs from 00:00 of its first day to 00:00 after its last day, in the house's time zone.
+
+**When it starts.** The event must have begun, and the house must have been empty for `away.delay_min`. So
+the rooms stay warm while you are still packing. Unlike Away it can start inside the quiet hours. It does
+not start while a keep-home entity is on, or while no tracker reports. Without any tracker it runs from
+the start to the end of the event.
+
+**When it ends.** At the end of the event, or as soon as a tracker reports somebody home, whatever
+`vacation.end` is and however short the absence was. With `vacation.end: arrival` it goes on past the end
+of the event until someone comes home, as a range by hand does.
+
+**The first day is different.** You may come back for something you forgot. On the day the event begins, and for
+at least 12 hours after its start, coming home only pauses the vacation: it starts again once the house has
+been empty for `away.delay_min`. After that, coming home ends it for good. The rest of that event then
+starts no vacation, nor does another one that had begun by then, unless that one was on its own first day.
+
+**Ignoring an event.** "Ignore this event" in the panel is for a trip that is called off or an event that
+was not meant. It starts no vacation, and one that runs ends now. Another matching event can take its
+place. The panel cannot undo it, but an event with another title or another start counts as a new one. The
+route is `POST /api/house/vacation/event/ignore` (see [Forcing a mode](#forcing-a-mode)).
+
+**Dates by hand win.** A vacation set by hand replaces for good every event that it overlaps, also after
+you clear it. Events it does not touch still count. With `vacation.end: date` such a range does not end
+when you are back early.
+
+**How it is read.** Heatmaster asks Home Assistant for the events of the next 14 days with the service
+`calendar.get_events`, which only reads. It asks when Home Assistant loads, when the calendar comes back
+after it was unavailable, when the calendar or the time zone changes in the settings, and every 30
+minutes. So a new or changed event may take half an hour to show. A range by hand that ends later than
+that is covered too, up to two years ahead. An event that is gone from the calendar is dropped only when
+two readings at least 10 minutes apart lack it, as a calendar can answer with an empty list while it
+loads. If the calendar cannot be read, the event taken last still counts. A calendar that Home Assistant
+does not have raises the problem `vacation_calendar_missing`.
+
+#### What is saved, and who sees it
+
+Of an event Heatmaster keeps the title, the start and the end, and nothing else: no description, place or
+guests.
+
+- **`state.json`** holds the event that plans the vacation, the one that follows it, and those that were
+  ignored or replaced, until they are over. So the plan survives a restart, also while Home Assistant is
+  down.
+- **The panel** shows the title and dates to everyone who can open it, the family included.
+- **Home Assistant's entities** get no title. `vacation_from`, `vacation_until` and the "Vacation" text
+  hold only the range set by hand.
+- **The log and the diagnostics** contain no title. The diagnostics also hide the dates, the text looked for
+  and the calendar's entity id.
+
 ### What each schedule does
 
 Each schedule says, for Away and for Vacation, what its rooms do, in `house_modes` on the schedule:
@@ -929,6 +1153,9 @@ settings:
     vacation:
       after_away_h: 24
       target: frost
+      end: either
+      calendar: ha:calendar.family
+      calendar_match: Vacation
 schedules:
   - id: main
     name: Main
@@ -966,15 +1193,74 @@ follows its own schedule whatever the house is (see [The web panel](#the-web-pan
 
 ### Forcing a mode
 
-The select "House mode" and `POST /api/house/mode` with `{"mode": "auto"|"home"|"away"|"vacation"}` force
-a mode; `auto` clears it. A forced mode lasts until the next presence change (an arrival, or the house
-becoming empty) by default, or until it is set back to `auto`: `settings.house_modes.forced_until` is
-`change` (the default) or `cleared`. A forced Vacation has no dates and is written as it goes. A forced
-Home during a planned range suspends the range until it is set back to `auto` or the range ends;
-presence changes do not end it there. The forced mode and its rule are saved in `state.json`.
+The panel, the select "House mode" and `POST /api/house/mode` with
+`{"mode": "auto"|"home"|"away"|"vacation"}` force a mode; `auto` clears it. The panel calls such a mode
+"set by hand". A forced Vacation has no dates and is written as it goes. The forced mode and how long it
+lasts are saved in `state.json`.
+
+**How long it lasts.** Since 0.13.0 whoever sets the mode chooses that, the family too. In the panel the
+choice "The mode lasts" is beside the mode; in the API it is `until`, for example
+`{"mode": "home", "until": "cleared"}`:
+
+- `change`: the next presence change ends it. Home ends when the last tracker leaves, Away and Vacation
+  when someone comes home. The panel names this choice for the mode and for who is home, for example
+  "Until everyone with a phone has left" or "Until someone with a phone comes home". In the settings it is
+  "Until someone comes or all leave". Without trackers nobody is seen to come or go, so an Away or a
+  Vacation lasts until `auto`. A Home ends there with the first planned vacation, or with the next one if
+  that has begun by then. So without trackers the panel offers this choice only for a Home, and only when
+  a vacation is planned.
+- `cleared`, "Until it is set back to Auto": nobody who comes or goes ends it. Only `auto` does, or
+  another mode, also when an automation sets it. Beside Home the panel adds "(someone stays without a
+  phone)" if there are trackers.
+
+Without `until`, as from Home Assistant's select or an automation, the same mode sent again keeps how long
+it lasts, and another mode takes the setting `settings.house_modes.forced_until`: `change` (the default)
+or `cleared`. `until` together with `auto` is refused (400 `body_invalid`).
+
+**Home during a vacation.** A forced Home suspends a planned vacation, set by hand or from the calendar,
+and the house is heated even when it is empty. With `cleared` it stays after the end of the vacation too.
+With `change` it ends together with the vacation, whether it was set during the vacation or before it and
+still lasted when the vacation began.
+
+**If you leave late,** set the mode back to Auto before you go. A range set by hand begins at its start,
+also while you are home. A Home with `change` that is still in force then lasts through the whole range,
+so the house is heated even when it is empty. The panel says so, and how to avoid it. If everyone leaves
+before the start, the Home ends then and the vacation begins on time. A trip from the calendar does not
+have this: it waits for an empty house, and a Home that was set with somebody home ends when everyone
+leaves. But a Home that was set in the empty house, for example from afar, does hold the trip back, until
+someone comes home or the trip ends.
+
+A Home with `change` does not end together with the vacation in three cases:
+
+- **On the first day of a calendar event** someone who comes home only pauses the vacation, but ends a
+  Home that was set in the empty house. Say a guest without a phone is there and you look in: once you
+  have been gone for the Away delay (30 minutes by default), the house is in Vacation with the guest in
+  it. On a later day you end the vacation too, and the house goes to Away then. Choose `cleared` for a
+  guest.
+- **When you clear the range, or ignore or delete the event,** the Home stays until the next presence
+  change. If somebody was home when it was set and everyone has left since, it ends at once.
+- **With `either` or `arrival`,** if somebody was home when Home was set and an arrival ends the vacation,
+  the Home stays until everyone with a phone has left.
+
+**When somebody stays without a phone,** such as a guest or a grandparent, the house sees nobody once the
+last phone has left, so a Home with `change` ends and the rooms cool down. There are two ways out:
+
+- Set Home until it is set back to Auto, and set it back once the guest has left. Until then no planned
+  vacation and no trip from the calendar begins, and the house is heated even when it is empty. The Rooms
+  tab says so, and the panel asks before it saves a vacation that would not begin.
+- Switch on a [keep-home entity](#presence), such as a guest mode switch. The house then stays Home, also
+  through a vacation and after it, until the entity is off.
 
 The vacation range is set with `POST /api/house/vacation` and `{"from": "<ISO instant>", "until": "<ISO
 instant>"}`, cleared with `DELETE /api/house/vacation`.
+
+Since 0.13.0 `POST /api/house/vacation/event/ignore` ignores the calendar event that counts now. The body
+names it, as the state gives it in `houseMode.calendar`:
+`{"title": "<title>", "from": <epoch milliseconds>}`. The answer is 204, also when the event was ignored
+already. When another event counts by now, or none, nothing is ignored and the answer is 409
+`vacation_event_changed`. The family role may use it, like the other routes here. For administrators
+`GET /api/ha/notify-services` lists Home Assistant's notify services as `{"services": [...]}`; without a
+Home Assistant link it answers 409 `ha_link_missing`.
 
 ### In Home Assistant and on the page
 
@@ -983,9 +1269,10 @@ The "Heatmaster" device gets:
 - **`select.heatmaster_house_mode`** ("House mode" / "Режим дома"): `Auto`, `Home`, `Away`, `Vacation`
   (`Авто`, `Дома`, `Нет дома`, `Отпуск`). `Auto` unless forced; choosing a mode forces it.
 - **`sensor.heatmaster_house_mode`** ("House mode"): `home`, `away` or `vacation`. Attributes: `since`,
-  `reason` (`presence`, `forced`, `planned`, `after_away`, `keep_home`, `link_lost`, `no_report`,
-  `untracked`), `forced`, `forced_until`, `vacation_from`, `vacation_until`. `since` is empty until
-  the mode first changes after an install or an upgrade.
+  `reason` (`presence`, `forced`, `planned`, `after_away`, `keep_home`, `near_home`, `link_lost`,
+  `no_report`, `untracked`), `forced`, `forced_until`, `vacation_from`, `vacation_until` (the range set by
+  hand). A calendar vacation has the reason `planned` too. `since` is empty until the mode first changes
+  after an install or an upgrade.
 - **`binary_sensor.heatmaster_occupied`** ("Occupied" / "Присутствие"): `on` while the house is occupied.
   Attributes: `home` (the trackers counted home), `empty_since`, `tracked`.
 - **`text.heatmaster_vacation`** ("Vacation" / "Отпуск"): the whole range in one entity,
@@ -997,10 +1284,12 @@ Each room's device gets the select "Change while away" / "Ручное изме�
 heating`, `Ignore`), a config change like "Override ends". The room's `climate` entity has the
 attribute `house_mode`: `away` or `vacation` for a hold, `resumed`, `ignored` or none.
 
-The panel sets the mode and the vacation range under "Set house mode". The header of the Classic page
-shows the house mode, how long, why and who is home, and a vacation range control (date fields, Set
-and Clear); it has no mode buttons. A room's status line there gives the hold: "Away: 17 °C", "Vacation until 20 Dec 18:00: 7 °C", "Away: heating on by request",
-"Away: heating stays low, the change was dropped".
+The panel sets the mode and the vacation under "Set house mode" on the Rooms tab and on
+[the Seasons and modes tab](#the-seasons-and-modes-tab), where the settings are too. The header of the
+Classic page shows the house mode, how long, why and who is home, and a vacation range control (date fields,
+Set and Clear); it has no mode buttons and cannot ignore a calendar event. A room's status line there gives
+the hold: "Away: 17 °C", "Vacation until 20 Dec 18:00: 7 °C", "Vacation until someone comes home: 7 °C",
+"Away: heating on by request", "Away: heating stays low, the change was dropped".
 
 ### Config and state
 
@@ -1009,7 +1298,26 @@ takes its default (no trackers, so behaviour is unchanged until you list some). 
 **version 4**: it also holds the mode and since when, when the house became empty, the forced mode
 and its rule, and the planned range; which slots carry Vacation days is not saved, but worked out
 again from them. See [`state.json` and Start over](#statejson-and-start-over). Diagnostics redact
-the tracker and keep-home refs, presence and the vacation range.
+the tracker and keep-home refs, presence, the vacation range and the calendar, and the times that tell
+when somebody left or came.
+
+New in 0.13.0, all optional, under `settings.house_modes`. With the defaults the house behaves as before,
+except that an arrival ends a vacation set by hand (`vacation.end`):
+
+| Key                       | Values                                                 | Default    |
+| ------------------------- | ------------------------------------------------------ | ---------- |
+| `presence.near_zones`     | a list of `ha:zone.<id>`, at most 32, none a home zone | `[]`       |
+| `presence.unreporting`    | `ignore`, `home`, `away`                               | `ignore`   |
+| `away.end_delay_min`      | whole minutes, 0 to 30                                 | 0          |
+| `vacation.end`            | `date`, `arrival`, `either`                            | `either`   |
+| `vacation.calendar`       | `ha:calendar.<id>`                                     | none       |
+| `vacation.calendar_match` | 1 to 64 characters                                     | `Vacation` |
+
+The saved config shows them with their defaults, except `vacation.calendar`, which is left out while there
+is none. With trackers `state.json` holds a new key while nobody is home: since when that is so. The
+others come only when they are needed: until when the house stays warm after a vacation, a return after a
+short absence, an arrival that waits, an interrupted mode, the calendar event, which trackers are far from
+home, and what each tracker last reported.
 
 Known limits of house modes:
 
@@ -1017,7 +1325,37 @@ Known limits of house modes:
   minutes per write.
 - Zones are matched by friendly name; a renamed zone stops matching, and `zone_missing` only catches a
   zone whose entity is gone.
-- There is no calendar trigger for Vacation, and no preheating before the end of a range.
+- There is no preheating before the end of a range or of a calendar event.
+- **A range set by hand begins at its start, even with people at home,** and the rooms cool down. If you
+  leave later than planned, move the start. A vacation from a calendar waits until the house is empty.
+- **After the end of a vacation the house is heated for 4 hours** when nobody is back by then, and then it
+  goes to Away. For a warm house set the end some hours before you expect to be home, but not more than
+  about 4.
+- **One phone left at home hides every later arrival.** The house counts as occupied, so nobody can
+  arrive: with `either` or `arrival` a range set by hand then ends at its end, and a calendar vacation
+  does not start.
+- **A short outing on the day you leave can end a range by hand,** if the range has begun already: coming
+  back is an arrival. With the default this can happen in every house with trackers; only
+  `vacation.end: date` rules it out. The house is then Away, not in Vacation, once you have left. Let the
+  range start after you leave, or use the calendar.
+- **After a stop of more than 10 minutes** a tracker that went silent just before it counts as `unreporting`
+  says at once, as its 10 minutes ran out meanwhile.
+
+Known limits of a vacation from a calendar:
+
+- **Enter a trip as one event.** With one event per day every day is a first day, so coming home never
+  ends the vacation for good.
+- **A trip that is called off:** delete its event or ignore it. Otherwise the vacation starts when everyone
+  is out for the Away delay, and starts again every time on the first day.
+- **While the calendar cannot be read** only the event taken and the one that follows it without a break are
+  known. A later trip is not, until the calendar answers again.
+- **A forced Home with `change` ends with the range it suspends,** also when a calendar event starts at
+  the very minute the range ends. Between two events that touch it stays, and also when a range begins at
+  the minute an event ends. One with `cleared` stays in any case.
+- **All-day events when the zones differ.** The house's time zone decides when the day begins, but Home
+  Assistant picks the events in its own. Leave `timezone` unset, or set the same one in both.
+- **In the hour that is repeated in autumn** a vacation that starts may show the normal temperature on the
+  valves for some minutes.
 
 ## Child lock
 
@@ -1471,6 +1809,8 @@ are not pushed again. A restart of Heatmaster itself shows nothing again.
   season hold, no temperature, or a heat network of its valves with outputs that is decided off). As for
   heat demand, only a valve that reports and whose own reading is plausible counts as running.
 - **`notify_service_missing`** (`warning`). A phone service in `push` that Home Assistant does not offer.
+- **`vacation_calendar_missing`** (`warning`, 0.13.0). The calendar in `vacation.calendar` does not exist in
+  Home Assistant, so it plans no vacation.
 - **`feed_lost`** is now an `error`, after 10 minutes (it was a warning after 60). The valve has gone
   back to its own sensor. As soon as a valve's feed is newly lost, Heatmaster pushes the room
   temperature to it at once, or as soon as the feed's minimum spacing allows.
@@ -1826,6 +2166,32 @@ leave` to keep it as it is.
   app's backup restored.** Take a backup before upgrading.
 - New problem: `contact_battery_low`.
 
+## Upgrading to 0.13.0
+
+- **A planned vacation set by hand now also ends when someone comes home,** and not only on its date.
+  `vacation.end` is `either` in every config that does not have the key, also for a range that runs during
+  the update. If everybody was home all the time, the range goes on until the next arrival. Choose
+  `vacation.end: date` to keep it as it was.
+- **After a planned vacation that ends on its date the house is heated for 4 hours** when nobody is home,
+  and then goes to Away. 0.12.0 went to Away after the Away delay. See [When a planned vacation
+  ends](#when-a-planned-vacation-ends).
+- **With `forced_until: cleared`** a Home that is forced before or during a vacation no longer ends with
+  that vacation. It stays until it is set back to `auto`.
+- **The same mode sent again keeps how long it lasts,** also from the select or an automation. 0.12.0 took
+  `forced_until` as it was at that moment. You notice this only if you change `forced_until` while a mode
+  is forced.
+- **Else nothing changes in the heating until you set something new.** The other new settings start with
+  values that keep the house as it was: no near-home zones, no calendar, silent trackers left out and no
+  delay at the end of Away. Without trackers the first two points change nothing either.
+- **The panel has two new pages,** [Seasons and modes](#the-seasons-and-modes-tab) and
+  [House settings](#house-settings). The Classic page stays for the heat source and for mending problems.
+- **Diagnostics hide more:** the calendar, and the times that tell when nobody was home.
+- **Take a backup before upgrading.** Restoring it is the way back to 0.12.0. The first save of the config
+  writes the new keys, whoever or whatever makes it (the panel, a select in Home Assistant, a label).
+  0.12.0 does not know them, so it cannot read the config and freezes every valve. With trackers the same
+  happens with a `state.json` that was saved while nobody was home. 0.13.0 also keeps a copy of the older
+  config, see [Rollback](#rollback).
+
 ## Pending valves
 
 A valve that is in a room but fails a join check is listed under "Valves waiting to join a room"
@@ -1866,8 +2232,34 @@ Zigbee2MQTT's "group to edit" stays 3.
 
 ## Rollback
 
-Going back to an older build is not supported since 0.10.0: the older build refuses the files the newer one
-wrote (restore the app's backup if you must). This section is about leaving Heatmaster.
+Going back to an older build is not supported since 0.10.0: the older build refuses the files the newer
+one wrote. If you must, restore the app's backup from before the update. Home Assistant does not offer an
+older version of an app to install, so the backup is what brings it back.
+
+**The files of the version before.** Since 0.13.0 the first start of a new version copies them before
+anything is saved: `config.json` to `config.before-<new version>.json` in `/data` and in the public folder
+(`/config`), and `state.json` to `state.before-<new version>.json` in `/data` only, as it can hold
+calendar titles and when nobody was home. `/data/version.json` says which version ran last. A copy that
+exists is never replaced, and none is deleted. So when you go back and then update to the same version
+again, there is no new copy: take a backup before that too. If a copy fails, the start goes on and the log
+has one warning.
+
+**If 0.12.0 runs again without its backup,** for example in a plain container, it cannot read the config.
+It takes the copy back like this:
+
+1. Open `config.before-0.13.0.json` in the public folder, beside `originals.json`.
+2. Copy the object after `"config":` inside `"data"`, from its `{` to the matching `}`. The whole file, or
+   all of `data`, is refused.
+3. Open the Classic page as an administrator and replace the text under "Configuration (YAML)" with it.
+4. Tick "Overwrite the unreadable configuration", press "Preview", then "Apply". The valves are controlled
+   again.
+5. If the room states cannot be read either, press "Start over" beside that problem. Until then rooms
+   cannot be changed and there is no house mode.
+
+Lost are all config changes made on 0.13.0 and, with "Start over", what was set by hand in rooms, a forced
+mode and a planned vacation.
+
+The rest of this section is about leaving Heatmaster.
 
 Give the valves back by putting the label `heatmaster_ignore` on each of their areas in Home
 Assistant, with writes released. Wait until no valve is listed as releasing, and until the rooms
@@ -1876,9 +2268,10 @@ come from Home Assistant, not from the config.)
 
 ## What uninstall deletes and keeps
 
-- `/data` (the config, the saved originals and `pacing.json`) is
-  deleted.
-- The public folder (`/config`) with `originals.json` and its four older copies stays.
+- `/data` (the config, the saved originals, `pacing.json`, `version.json` and the copies of older files)
+  is deleted.
+- The public folder (`/config`) stays, with `originals.json`, its four older copies and
+  `config.before-<version>.json`.
 - The devices in Home Assistant stay until they are deleted there.
 - The labels `heatmaster_schedule_*` and `heatmaster_temp_sensor` stay on their areas and sensors
   until you remove them in Home Assistant.
@@ -1887,11 +2280,12 @@ come from Home Assistant, not from the config.)
 
 ## When a file cannot be read
 
-An unreadable config freezes every valve; apply a config with the overwrite switch, and the old
-file is kept beside the new one. A config in the shape of 0.1 or 0.2 is unreadable too, see
-[Upgrading from 0.1](#upgrading-from-01). A `state.json` with a bad notice entry still loads (the entry is
-dropped); with any other bad section it is unreadable, and "Start over" sets it aside. A file written by a
-newer build than the one that reads it is not supported.
+An unreadable config freezes every valve; apply a config with the overwrite switch, and the old file is
+kept beside the new one. A config in the shape of 0.1 or 0.2 is unreadable too, see [Upgrading from
+0.1](#upgrading-from-01). A `state.json` with a bad notice entry still loads (the entry is dropped), and
+since 0.13.0 so does one with a damaged calendar part (see [`state.json` and Start
+over](#statejson-and-start-over)). With any other bad section it is unreadable, and "Start over" sets it
+aside. A file written by a newer build than the one that reads it is not supported.
 
 **While the config cannot be saved** (a full or read-only disk), every tick that must save a room
 change (a valve joins or leaves a room, a release is ordered or ends) stops after the failed save:
@@ -1937,7 +2331,8 @@ releasing needs the page, because it needs a look at what each valve will get ba
 
 The panel has the same button for everyone. It asks first, because it stops the writes to every valve
 in the house and only an administrator can start them again. While writes are stopped, changes are
-saved but not sent, and the panel says so above the rooms.
+saved but not sent, and the panel says so above the rooms. An administrator starts them again with "Release
+writes": in that notice, in the admin menu, or on the House settings page.
 
 ## Time zone
 

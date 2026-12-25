@@ -12,15 +12,31 @@ import { find, settled } from "./dom.ts";
  * A location hash held in memory, telling its listeners of every change; `silent`: of none, as
  * just after the browser's hash is set, whose event comes later.
  */
-export function fakeHash(initial: string, silent = false): HashPort {
-  let value = initial;
+export function fakeHash(initial: string, silent = false): HashPort & Readonly<{ back(): void }> {
+  // The browser's history: the last entry is the open one.
+  const entries = [{ value: initial, shown: false }];
+  const open = () => entries.at(-1) ?? { value: "", shown: false };
   const listeners = new Set<() => void>();
+  const tell = (): void => {
+    if (silent) return;
+    for (const listener of listeners) listener();
+  };
   return {
-    get: () => value,
+    get: () => open().value,
     set: (hash) => {
-      value = hash;
-      if (silent) return;
-      for (const listener of listeners) listener();
+      // The browser makes no entry for the address that is open.
+      if (hash === open().value) return;
+      entries.push({ value: hash, shown: false });
+      tell();
+    },
+    back: () => {
+      entries.pop();
+      tell();
+    },
+    takeNew: () => {
+      const { shown } = open();
+      open().shown = true;
+      return !shown;
     },
     onChange: (listener) => {
       listeners.add(listener);

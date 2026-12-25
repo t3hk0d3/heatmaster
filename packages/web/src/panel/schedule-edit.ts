@@ -1,6 +1,14 @@
 import type { AbsenceMode, ApiError, RawSchedule, Season, Weekday } from "@heatmaster/core";
 import type { Translate } from "../i18n.ts";
-import { houseValue, isRecord, listOf, placeIssues, sameValue, typed } from "./config-form.ts";
+import {
+  houseValue,
+  isRecord,
+  listOf,
+  placeIssues,
+  sameValue,
+  typed,
+  withKey,
+} from "./config-form.ts";
 import type { ConfigEdit, Followed, PlacedRefusal, RawDocument } from "./config-form.ts";
 import { SEASONS, isAbsenceMode, isSeason, seasonDefault } from "./schedule-form.ts";
 import type { HouseModeForm, ScheduleForm, SeasonForm } from "./schedule-form.ts";
@@ -124,12 +132,6 @@ export function schedulePartValue(
 ): unknown {
   if (day === undefined) return rawField(form, field);
   return dayPlan(isSeason(field) ? seasonWeek(form, field) : form.week, day);
-}
-
-/** The object with the key set, or without it for undefined. */
-function withKey(object: RawDocument, key: string, value: unknown): RawDocument {
-  const rest = Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
-  return value === undefined ? rest : { ...rest, [key]: value };
 }
 
 /** Sets a field; a `seasons` or `house_modes` left empty goes, as the server writes it. */

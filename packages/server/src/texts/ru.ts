@@ -146,9 +146,13 @@ export const ru: ServerTexts = {
       title: "Нет домашней зоны",
       description: "Домашней зоны нет в Home Assistant, поэтому она не учитывается",
     },
+    vacation_calendar_missing: {
+      title: "Нет календаря отпуска",
+      description: "Календаря отпуска нет в Home Assistant, поэтому отпуск по нему не планируется",
+    },
     frost_floor: {
-      title: "Ниже порога замерзания",
-      description: "Комната ниже порога замерзания, поэтому она запрашивает тепло",
+      title: "Ниже порога защиты от замерзания",
+      description: "Комната ниже порога защиты от замерзания, поэтому она запрашивает тепло",
     },
     heat_fail_safe: {
       title: "Запрос тепла в аварийном режиме",
@@ -201,6 +205,11 @@ export const ru: ServerTexts = {
       title: "Клапан сбивается с расписания",
       description: "Клапан показывает {shown} °C, а по его неделе должно быть {expected} °C",
     },
+  },
+  nearZoneMissing: {
+    title: "Нет зоны рядом с домом",
+    description:
+      "Этой зоны рядом с домом нет в Home Assistant. Пока её не вернут или не удалят из настроек, не работает ни одна зона рядом с домом",
   },
   entities: {
     temperature: "Температура",

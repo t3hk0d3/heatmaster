@@ -25,6 +25,8 @@ import type {
   Language,
   AreaRoom,
   Binding,
+  CalendarEvent,
+  CalendarReading,
   Effect,
   HaArea,
   HaSnapshot,
@@ -36,6 +38,7 @@ import type {
   StoredConfig,
   ThermostatCommand,
   ThermostatState,
+  VacationEnd,
   ValveRecord,
   World,
 } from "@heatmaster/core";
@@ -1055,7 +1058,14 @@ const SITTER_REF = "ha:input_boolean.sitter";
  * sitter's switch), with the Away notice on when `notify`.
  */
 function houseSeed(
-  options: Readonly<{ notify?: boolean; language?: Language; keepHome?: boolean }> = {},
+  options: Readonly<{
+    notify?: boolean;
+    language?: Language;
+    keepHome?: boolean;
+    nearZones?: readonly string[];
+    away?: Readonly<Record<string, number>>;
+    vacation?: Readonly<{ end: VacationEnd; calendar?: string; calendar_match?: string }>;
+  }> = {},
 ): Seed {
   const config = raw();
   const document = {
@@ -1067,8 +1077,10 @@ function houseSeed(
         presence: {
           trackers: [IGOR_REF, YULIA_REF],
           ...(options.keepHome === true ? { keep_home: [SITTER_REF] } : {}),
+          ...(options.nearZones === undefined ? {} : { near_zones: options.nearZones }),
         },
-        away: { notify: options.notify ?? false },
+        away: { notify: options.notify ?? false, ...options.away },
+        ...(options.vacation === undefined ? {} : { vacation: options.vacation }),
       },
     },
   } as RawConfig;
@@ -1089,6 +1101,17 @@ function presenceOf(
     ),
     zoneNames: new Map([["ha:zone.home", "Home"]]),
   };
+}
+
+const CALENDAR_REF = "ha:calendar.family";
+
+/** The family's calendar as the link reads it: these events, read at `readAt`. */
+function calendarOf(
+  events: readonly CalendarEvent[],
+  readAt: number | undefined,
+  state: CalendarReading["state"] = "available",
+): CalendarReading {
+  return { ref: CALENDAR_REF, state, readAt, events };
 }
 
 /** The `house` of state.json, as written. */
@@ -2122,6 +2145,38 @@ describe("runtime", () => {
         await rig.advance(10 * MINUTE);
         expect(sends(rig, A).some((send) => send.kind === "publish")).toBe(true);
         expect(firstThermostatWrite(rig, A)).toBe(-1);
+      });
+    });
+
+    describe("With a state.json holding a malformed calendar part", () => {
+      const TITLE = "Vacation Rome";
+      const event = { title: TITLE, from: T - HOUR, until: T - 2 * HOUR };
+      const calendar = { ref: "ha:calendar.family", match: "Vacation", event };
+      const damaged = async (): Promise<Rig> => {
+        const raw = thermostatStateToRaw(EMPTY_THERMOSTAT_STATE) as { house: object };
+        const stateFile = JSON.stringify({ ...raw, house: { ...raw.house, calendar } });
+        return boot({ seed: { ...managedSeed([A]), stateFile } });
+      };
+
+      it('logs "state.json calendar dropped" at warn once, without the title', async () => {
+        const rig = await damaged();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.logged.filter((line) => line.message.startsWith("state.json"))).toEqual([
+          {
+            level: "warn",
+            message: "state.json calendar dropped",
+            data: { paths: ["house.calendar"] },
+          },
+        ]);
+        expect(JSON.stringify(rig.logged)).not.toContain(TITLE);
+      });
+
+      it("raises no state_unreadable, and a mode is saved without the calendar part", async () => {
+        const rig = await damaged();
+        expect(problemKinds(rig.rt.snapshot())).not.toContain("state_unreadable");
+        await rig.rt.houseModeCommand("away");
+        expect(savedHouse(rig).mode).toBe("away");
+        expect(savedHouse(rig)).not.toHaveProperty("calendar");
       });
     });
 
@@ -3790,7 +3845,37 @@ describe("runtime", () => {
           trackers: ["person.igor", "person.yulia"],
           keepHome: ["input_boolean.sitter"],
           zones: ["zone.home"],
+          nearZones: [],
         });
+      });
+    });
+
+    describe("With a config adding a near-home zone", () => {
+      it("watches it, apart from the home zones", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        await rig.rt.apply(houseSeed({ nearZones: ["ha:zone.near_home"] }).config, APPLY);
+        expect(ha.presenceWatches().at(-1)).toMatchObject({
+          zones: ["zone.home"],
+          nearZones: ["zone.near_home"],
+        });
+      });
+    });
+
+    describe("With a config naming a calendar, then none", () => {
+      it("watches it in the house's zone, then none", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        expect(ha.calendarWatches().at(-1)?.entityId).toBeUndefined();
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        await rig.rt.apply(seed.config, APPLY);
+        expect(ha.calendarWatches().at(-1)).toEqual({
+          entityId: "calendar.family",
+          timeZone: ZONE,
+          readTo: undefined,
+        });
+        await rig.rt.apply(houseSeed().config, APPLY);
+        expect(ha.calendarWatches().at(-1)?.entityId).toBeUndefined();
       });
     });
 
@@ -4706,6 +4791,60 @@ describe("runtime", () => {
         expect(rig.rt.snapshot().configState).toBe("unreadable");
         expect(rig.rt.snapshot().childLock).toBeUndefined();
       });
+      it("gives no seasons and modes, and no names of what they set", async () => {
+        const ha = createStubHaLink();
+        ha.setEntityName("zone.home", "Home");
+        const rig = await boot({ seed: { config: "unreadable" }, ha });
+        expect(rig.rt.snapshot().seasonsAndModes).toBeUndefined();
+        expect(rig.rt.snapshot().settingNames).toEqual({});
+      });
+    });
+
+    describe("With seasons and house modes that name entities and zones", () => {
+      it("gives their settings, and the names Home Assistant has for them", async () => {
+        const near = "ha:zone.near_home";
+        const base = houseSeed({
+          keepHome: true,
+          nearZones: [near],
+          vacation: { end: "date", calendar: CALENDAR_REF },
+        });
+        const { settings } = outdoorSeed().config as RawConfig;
+        const document = base.config as RawConfig;
+        const config = {
+          ...document,
+          settings: { ...document.settings, seasons: settings?.seasons },
+        };
+        housesOf.set(config as RawConfig, DEFAULT_HOUSE);
+        const ha = createStubHaLink();
+        for (const [entity, name] of [
+          ["weather.home", "Forecast"],
+          ["person.igor", "Igor"],
+          ["input_boolean.sitter", "Sitter"],
+          ["zone.home", "Home"],
+          ["zone.near_home", "Near Home"],
+          ["calendar.family", "Family"],
+          ["person.other", "Other"],
+        ] as const) {
+          ha.setEntityName(entity, name);
+        }
+        const rig = await boot({ seed: { ...base, config: config as RawConfig }, ha });
+        const snapshot = rig.rt.snapshot();
+        const written = rig.rt.exportConfig().config.settings as Record<string, unknown>;
+        expect(snapshot.seasonsAndModes).toEqual({
+          seasons: written.seasons,
+          season_off: written.season_off,
+          house_modes: written.house_modes,
+        });
+        // Yulia's tracker has no name in Home Assistant, and nobody set `person.other`.
+        expect(snapshot.settingNames).toEqual({
+          [OUTDOOR_SOURCE]: "Forecast",
+          [IGOR_REF]: "Igor",
+          [SITTER_REF]: "Sitter",
+          "ha:zone.home": "Home",
+          [near]: "Near Home",
+          [CALENDAR_REF]: "Family",
+        });
+      });
     });
 
     describe("With a valve whose device has no area", () => {
@@ -4922,13 +5061,543 @@ describe("runtime", () => {
         expect(empty.houseMode).toMatchObject({
           emptySince: "<redacted>",
           planned: "<redacted>",
-          verdict: { occupied: false, home: [], latestChangeAt: "<redacted>" },
+          verdict: {
+            occupied: false,
+            home: [],
+            latestChangeAt: "<redacted>",
+            lastLeftAt: "<redacted>",
+          },
         });
         expect(occupied.houseMode).toMatchObject({
           mode: "home",
           planned: "<redacted>",
           verdict: { occupied: true, home: ["ha:person.<redacted>"] },
         });
+      });
+    });
+
+    describe("With somebody back after a short absence while a range runs", () => {
+      it("does not tell when", async () => {
+        const ha = createStubHaLink();
+        const show = (igor: string, at: number): void => {
+          ha.setPresence(presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at));
+        };
+        show("not_home", T);
+        const rig = await boot({ seed: houseSeed({ vacation: { end: "either" } }), ha });
+        await rig.rt.vacationCommand({ from: T, until: T + 7 * 24 * HOUR });
+        await rig.advance(5 * MINUTE);
+        show("home", rig.clock.nowMs());
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        const { returned_at } = savedHouse(rig);
+        expect(returned_at).toBeGreaterThanOrEqual(T + 5 * MINUTE);
+        expect(JSON.stringify(rig.rt.diagnostics().houseMode)).not.toContain(String(returned_at));
+      });
+    });
+
+    describe("With an event taken from the calendar", () => {
+      it("redacts it in the house status", async () => {
+        const calendar = "ha:calendar.family";
+        const event = { title: "Vacation of Igor", from: T + HOUR, until: T + 24 * HOUR };
+        const memo = {
+          ref: calendar,
+          match: "Vacation",
+          event,
+          startedAt: undefined,
+          missedAt: undefined,
+          next: undefined,
+          arrivedAt: undefined,
+          dismissed: [],
+        };
+        const house = { ...EMPTY_THERMOSTAT_STATE.house, calendar: memo };
+        const seed = houseSeed({ vacation: { end: "date", calendar } });
+        const rig = await boot({
+          seed: { ...seed, state: { ...EMPTY_THERMOSTAT_STATE, house } },
+          ha: createStubHaLink(),
+        });
+        const { houseMode } = rig.rt.diagnostics();
+        expect(houseMode).toMatchObject({ calendar: "<redacted>", calendarRead: "unread" });
+        expect(JSON.stringify(houseMode)).not.toContain(event.title);
+      });
+    });
+
+    describe("With an arrival that waits for the end delay, or a pause after somebody came near", () => {
+      it("redacts when it ends", async () => {
+        const near = "ha:zone.near_home";
+        const ha = createStubHaLink();
+        const show = (igor: string): void => {
+          const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, T - HOUR);
+          const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+          ha.setPresence({ ...presence, zoneNames });
+        };
+        const seen = async (igor: string): Promise<unknown> => {
+          show("not_home");
+          const away = { delay_min: 0, end_delay_min: 15 };
+          const rig = await boot({ seed: houseSeed({ nearZones: [near], away }), ha });
+          show(igor);
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          return rig.rt.diagnostics().houseMode;
+        };
+        expect(await seen("home")).toMatchObject({ mode: "away", awayEndsAt: "<redacted>" });
+        expect(await seen("Near Home")).toMatchObject({
+          reason: "near_home",
+          pausedUntil: "<redacted>",
+        });
+      });
+    });
+
+    describe("With a house that stays warm after a Vacation that ended on its date", () => {
+      it("redacts until when", async () => {
+        const ha = createStubHaLink();
+        const gone = { [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" };
+        ha.setPresence(presenceOf(gone, T - 40 * HOUR));
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "vacation" as const,
+          reason: "planned" as const,
+          emptySince: T - 40 * HOUR,
+          planned: { from: T - 40 * HOUR, until: T - HOUR },
+        };
+        const state = { ...EMPTY_THERMOSTAT_STATE, house };
+        const rig = await boot({ seed: { ...houseSeed(), state }, ha });
+        expect(rig.rt.snapshot().houseMode).toMatchObject({
+          mode: "home",
+          warmUntil: T + 3 * HOUR,
+        });
+        const { houseMode } = rig.rt.diagnostics();
+        expect(houseMode).toMatchObject({ mode: "home", warmUntil: "<redacted>" });
+        expect(JSON.stringify(rig.rt.diagnostics())).not.toContain(String(T + 3 * HOUR));
+      });
+    });
+
+    describe("With an event taken, one dismissed, an arrival waiting and a pause", () => {
+      it("holds no title, no dates of an event, and none of the instants of an absence", async () => {
+        const DAY_MS = 24 * HOUR;
+        const event = { title: "Vacation Igor", from: T - 22 * HOUR, until: T + 3 * DAY_MS };
+        const ignored = { title: "Vacation Yulia", from: T - 23 * HOUR, until: T + 4 * DAY_MS };
+        const next = { title: "Vacation Rome", from: T + 2 * DAY_MS, until: T + 5 * DAY_MS };
+        // Every instant of its own, so that one found tells what leaked.
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "vacation" as const,
+          reason: "planned" as const,
+          since: T - 19 * HOUR,
+          emptySince: T - 20 * HOUR,
+          goneSince: T - 21 * HOUR,
+          calendar: {
+            ref: CALENDAR_REF,
+            match: "Vacation",
+            event,
+            startedAt: T - 18 * HOUR,
+            missedAt: undefined,
+            next,
+            arrivedAt: T - 90 * HOUR,
+            dismissed: [ignored],
+          },
+        };
+        const near = "ha:zone.near_home";
+        const instants = [
+          ...[event, ignored, next].flatMap(({ from, until }) => [from, until]),
+          ...[house.since, house.emptySince, house.goneSince],
+          ...[house.calendar.startedAt, house.calendar.arrivedAt],
+        ];
+        const derived: number[] = [];
+        /** The diagnostics after Igor went to `place`, from a Vacation (or Away) that ran. */
+        const seen = async (
+          place: string,
+          saved: typeof EMPTY_THERMOSTAT_STATE.house,
+          events: readonly CalendarEvent[] = [event, ignored, next],
+        ): Promise<Readonly<Record<string, unknown>>> => {
+          const ha = createStubHaLink();
+          const show = (igor: string, at: number): void => {
+            const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at);
+            const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+            ha.setPresence({ ...presence, zoneNames });
+          };
+          show("not_home", T - 20 * HOUR);
+          ha.setCalendar(calendarOf(events, T));
+          const seed = houseSeed({
+            nearZones: [near],
+            away: { end_delay_min: 15 },
+            vacation: { end: "either", calendar: CALENDAR_REF },
+          });
+          const rig = await boot({
+            seed: { ...seed, state: { ...EMPTY_THERMOSTAT_STATE, house: saved } },
+            ha,
+          });
+          await hear(rig, [A]);
+          await rig.rt.roomCommand(
+            "living",
+            { kind: "set_preset", preset: "boost", end: undefined },
+            API,
+          );
+          await rig.advance(MINUTE);
+          // Not at a tick, when a valve may be written.
+          const moved = rig.clock.nowMs() - 500;
+          show(place, moved);
+          instants.push(moved);
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          const shown = rig.rt.snapshot().houseMode;
+          for (const at of [shown?.since, shown?.awayEndsAt, shown?.pausedUntil]) {
+            if (at !== undefined) derived.push(at);
+          }
+          return rig.rt.diagnostics();
+        };
+        const away = { ...house, mode: "away" as const, reason: "presence" as const };
+        const none = { ...house.calendar, event: undefined, next: undefined, startedAt: undefined };
+        const results = [
+          await seen("not_home", house),
+          await seen("Near Home", house),
+          await seen("home", { ...away, calendar: none }, [ignored]),
+        ];
+        expect(results.map(({ houseMode }) => houseMode)).toEqual([
+          expect.objectContaining({ mode: "vacation", calendar: "<redacted>" }),
+          expect.objectContaining({ reason: "near_home", pausedUntil: "<redacted>" }),
+          expect.objectContaining({ mode: "away", awayEndsAt: "<redacted>" }),
+        ]);
+        for (const result of results) {
+          const text = JSON.stringify(result);
+          expect(text).not.toMatch(/Igor|Yulia|Rome/i);
+          for (const at of instants) expect(text).not.toContain(String(at));
+          // When a valve was written stays: that is what the diagnostics are for.
+          const rest = JSON.stringify({ ...result, memory: undefined, devices: undefined });
+          for (const at of derived) expect(rest).not.toContain(String(at));
+        }
+      });
+    });
+
+    describe("With a forced Vacation, with and without a pause over it", () => {
+      it("does not tell when it was forced, but its mode, rule and whether somebody was home", async () => {
+        const near = "ha:zone.near_home";
+        const ha = createStubHaLink();
+        const show = (igor: string, at: number): void => {
+          const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at);
+          const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+          ha.setPresence({ ...presence, zoneNames });
+        };
+        show("not_home", T - HOUR);
+        const rig = await boot({ seed: houseSeed({ nearZones: [near] }), ha });
+        await rig.advance(5 * MINUTE + 7);
+        const at = rig.clock.nowMs();
+        await rig.rt.houseModeCommand("vacation");
+        expect(rig.rt.snapshot().houseMode?.forced?.at).toBe(at);
+        const plain = rig.rt.diagnostics();
+        await rig.advance(MINUTE);
+        show("Near Home", rig.clock.nowMs());
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        const paused = rig.rt.diagnostics();
+
+        const forced = { mode: "vacation", rule: "change", occupied: false, at: "<redacted>" };
+        expect(plain.houseMode).toMatchObject({ mode: "vacation", reason: "forced", forced });
+        expect(paused.houseMode).toMatchObject({ mode: "home", reason: "near_home", forced });
+        for (const result of [plain, paused]) {
+          const rest = JSON.stringify({ ...result, memory: undefined, devices: undefined });
+          expect(rest).not.toContain(String(at));
+        }
+      });
+    });
+
+    describe("With an absence ahead, or one that runs", () => {
+      const DAY_MS = 24 * HOUR;
+      /** The next schedule step after T, 10:00 in Amsterdam: tonight's midnight. */
+      const TONIGHT = T + 14 * HOUR;
+
+      type Told = Readonly<{
+        mode: unknown;
+        next: unknown;
+        nextEnd: unknown;
+        overrideEnd: unknown;
+      }>;
+      /**
+       * What the diagnostics tell of the living room, with an override until the next change, while
+       * somebody is home (or `away`: nobody for an hour) and `events` are in the calendar. After the
+       * override was made, `range` is planned by hand, and the calendar has the `moved` events.
+       */
+      async function told(
+        options: Readonly<{
+          away?: boolean;
+          events?: readonly CalendarEvent[];
+          moved?: readonly CalendarEvent[];
+          range?: Readonly<{ from: number; until: number }>;
+        }>,
+      ): Promise<Told> {
+        const ha = createStubHaLink();
+        const igor = options.away === true ? "not_home" : "home";
+        ha.setPresence(presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, T - HOUR));
+        ha.setCalendar(calendarOf(options.events ?? [], T));
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        const rig = await boot({ seed, ha });
+        await hear(rig, [A]);
+        if (options.away === true) await rig.advance(HOUR);
+        await rig.rt.roomCommand("living", setTarget(22), API);
+        if (options.range !== undefined) await rig.rt.vacationCommand(options.range);
+        if (options.moved !== undefined) {
+          await rig.advance(MINUTE);
+          ha.setCalendar(calendarOf(options.moved, rig.clock.nowMs()));
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          const { event, startedAt } = rig.rt.snapshot().houseMode?.calendar ?? {};
+          expect(event).toEqual(options.moved[0]);
+          expect(startedAt).toEqual(expect.any(Number));
+        }
+        const room = (rig.rt.diagnostics().rooms as Record<string, unknown>[])[0];
+        const status = room?.status as Record<string, unknown>;
+        return {
+          mode: rig.rt.snapshot().houseMode?.mode,
+          next: status.nextChangeAt,
+          nextEnd: room?.nextChangeEndAt,
+          overrideEnd: (status.thermostat as Record<string, unknown>).endsAt,
+        };
+      }
+
+      it("tells tonight's schedule step with an event 10 days ahead", async () => {
+        const event = { title: "Vacation", from: T + 10 * DAY_MS, until: T + 17 * DAY_MS };
+        expect(await told({ events: [event] })).toMatchObject({ next: TONIGHT, nextEnd: TONIGHT });
+      });
+
+      it("tells the end of an override before the event", async () => {
+        const event = { title: "Vacation", from: T + 10 * DAY_MS, until: T + 17 * DAY_MS };
+        expect(await told({ events: [event] })).toMatchObject({ overrideEnd: TONIGHT });
+      });
+
+      it("hides the edge of the absence itself, and all after it", async () => {
+        const range = { from: T + 5 * HOUR, until: T + 3 * DAY_MS };
+        expect(await told({ range })).toMatchObject({ next: "<redacted>", nextEnd: "<redacted>" });
+      });
+
+      it("hides a step in the minute in which an absence begins", async () => {
+        const event = { title: "Vacation", from: TONIGHT + 30_000, until: T + 3 * DAY_MS };
+        expect(await told({ events: [event] })).toMatchObject({
+          next: "<redacted>",
+          nextEnd: "<redacted>",
+        });
+      });
+
+      it("hides the end of an absence that runs", async () => {
+        const event = { title: "Vacation", from: T - HOUR, until: T + 3 * DAY_MS };
+        const range = { from: T, until: T + 2 * DAY_MS };
+        for (const options of [{ away: true, events: [event] }, { range }]) {
+          expect(await told(options)).toEqual({
+            mode: "vacation",
+            next: "<redacted>",
+            nextEnd: "<redacted>",
+            overrideEnd: "<redacted>",
+          });
+        }
+      });
+
+      it("hides the end of an absence that runs when its event was moved to later", async () => {
+        const event = { title: "Vacation", from: T - HOUR, until: T + 3 * DAY_MS };
+        const moved = { ...event, from: T + 2 * DAY_MS };
+        expect(await told({ away: true, events: [event], moved: [moved] })).toMatchObject({
+          mode: "vacation",
+          next: "<redacted>",
+        });
+      });
+
+      it("counts from the earlier of a range by hand and an event", async () => {
+        const event = { title: "Vacation", from: T + 10 * DAY_MS, until: T + 17 * DAY_MS };
+        const range = { from: T + 5 * HOUR, until: T + 3 * DAY_MS };
+        expect(await told({ events: [event], range })).toMatchObject({
+          next: "<redacted>",
+          nextEnd: "<redacted>",
+        });
+      });
+
+      it("hides the end of a pause, and what comes after the end of a wait", async () => {
+        const near = "ha:zone.near_home";
+        /** The house status and the living room's next change after Igor went to `place`. */
+        const after = async (
+          place: string,
+          forced: boolean,
+        ): Promise<Readonly<{ house: Snapshot["houseMode"]; at: unknown; shown: unknown }>> => {
+          const ha = createStubHaLink();
+          const show = (igor: string, at: number): void => {
+            const presence = presenceOf({ [IGOR_REF]: igor, [YULIA_REF]: "not_home" }, at);
+            const zoneNames = new Map([...presence.zoneNames, [near, "Near Home"]]);
+            ha.setPresence({ ...presence, zoneNames });
+          };
+          show("not_home", T - HOUR);
+          const away = { delay_min: 0, end_delay_min: 15 };
+          const rig = await boot({ seed: houseSeed({ nearZones: [near], away }), ha });
+          await hear(rig, [A]);
+          if (forced) await rig.rt.houseModeCommand("vacation");
+          await rig.advance(MINUTE);
+          show(place, rig.clock.nowMs());
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+          const { houseMode: house, rooms } = rig.rt.snapshot();
+          const room = (rig.rt.diagnostics().rooms as Record<string, unknown>[])[0];
+          const shown = (room?.status as Record<string, unknown>).nextChangeAt;
+          return { house, at: rooms[0]?.status?.nextChangeAt, shown };
+        };
+
+        const paused = await after("Near Home", true);
+        const end = paused.house?.pausedUntil ?? Number.NaN;
+        // The pause ends on a whole minute for the room: this is its end, not a schedule step.
+        expect(paused.at).toBe(Math.ceil(end / MINUTE) * MINUTE);
+        expect(paused.shown).toBe("<redacted>");
+
+        const waits = await after("home", false);
+        expect(waits.house).toMatchObject({
+          mode: "away",
+          awayEndsAt: expect.any(Number) as number,
+        });
+        expect(waits.at).toEqual(expect.any(Number));
+        expect(waits.shown).toBe("<redacted>");
+      });
+
+      it("hides the end of the event that takes the place of the one that runs", async () => {
+        const event = { title: "Vacation", from: T - HOUR, until: T + DAY_MS };
+        const next = { title: "Vacation", from: T + DAY_MS, until: T + 3 * DAY_MS };
+        expect(await told({ away: true, events: [event, next] })).toMatchObject({
+          mode: "vacation",
+          next: "<redacted>",
+          nextEnd: "<redacted>",
+        });
+      });
+    });
+
+    describe("With an absence in the saved state that the last good tick did not see", () => {
+      /** The end of an override made now, as the diagnostics and as the snapshot tell it. */
+      const ends = (rig: Rig): Readonly<{ shown: unknown; real: unknown }> => ({
+        shown: (rig.rt.diagnostics().rooms as Record<string, unknown>[])[0]?.nextChangeEndAt,
+        real: rig.rt.snapshot().rooms[0]?.nextChangeEndAt,
+      });
+
+      it("hides the start of a range whose tick failed", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "home", [YULIA_REF]: "home" }, T - HOUR));
+        const rig = await boot({ seed: houseSeed(), ha });
+        await hear(rig, [A]);
+        const range = { from: T + 5 * HOUR, until: T + 72 * HOUR };
+        tickFault.message = "broken";
+        await rig.rt.vacationCommand(range).catch(() => undefined);
+        expect(rig.rt.snapshot().houseMode?.planned).toBeUndefined();
+        expect(ends(rig)).toEqual({ shown: "<redacted>", real: range.from });
+      });
+
+      it("hides the end of an event when no tick could save its state", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(
+          presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - 3 * HOUR),
+        );
+        const event = { title: "Vacation", from: T - 2 * HOUR, until: T + 5 * HOUR };
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "vacation" as const,
+          reason: "planned" as const,
+          since: T - HOUR,
+          emptySince: T - 3 * HOUR,
+          calendar: {
+            ref: CALENDAR_REF,
+            match: "Vacation",
+            event,
+            startedAt: T - HOUR,
+            missedAt: undefined,
+            next: undefined,
+            arrivedAt: undefined,
+            dismissed: [],
+          },
+        };
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        const state = { ...EMPTY_THERMOSTAT_STATE, house };
+        const rig = await boot({ seed: { ...seed, state }, ha, start: false });
+        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        await rig.rt.start();
+        expect(rig.rt.snapshot().houseMode).toBeUndefined();
+        expect(ends(rig)).toEqual({ shown: "<redacted>", real: event.until });
+      });
+
+      it("hides the end of a pause when no tick could save its state", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(
+          presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - 72 * HOUR),
+        );
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "home" as const,
+          reason: "near_home" as const,
+          since: T - MINUTE,
+          emptySince: T - 72 * HOUR,
+          paused: { at: T - MINUTE, mode: "vacation" as const, reason: "after_away" as const },
+        };
+        const state = { ...EMPTY_THERMOSTAT_STATE, house };
+        const rig = await boot({ seed: { ...houseSeed(), state }, ha, start: false });
+        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        await rig.rt.start();
+        expect(rig.rt.snapshot().houseMode).toBeUndefined();
+        expect(ends(rig)).toEqual({ shown: "<redacted>", real: T + 29 * MINUTE });
+      });
+    });
+
+    describe("With a calendar and a match text in the config", () => {
+      it("redacts both", async () => {
+        const ha = createStubHaLink();
+        ha.setCalendar(calendarOf([], undefined, "missing"));
+        const vacation = {
+          end: "date" as const,
+          calendar: CALENDAR_REF,
+          calendar_match: "Grandma's",
+        };
+        const rig = await boot({ seed: houseSeed({ vacation }), ha });
+        const result = rig.rt.diagnostics();
+        expect(result.config).toMatchObject({
+          config: {
+            settings: {
+              house_modes: {
+                vacation: { calendar: "ha:calendar.<redacted>", calendar_match: "<redacted>" },
+              },
+            },
+          },
+        });
+        expect(result.problems).toContainEqual(
+          expect.objectContaining({
+            kind: "vacation_calendar_missing",
+            subject: { kind: "sensor", id: "ha:calendar.<redacted>" },
+          }),
+        );
+        expect(JSON.stringify(result)).not.toMatch(/calendar\.family|Grandma/);
+      });
+
+      it("redacts the calendar in a problem that outlives its setting", async () => {
+        const ha = createStubHaLink();
+        ha.setCalendar(calendarOf([], undefined, "missing"));
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        const rig = await boot({ seed, ha });
+        // The tick after the apply fails, so the problems are those of the tick before.
+        tickFault.message = "broken";
+        await rig.rt.apply(houseSeed().config, APPLY).catch(() => undefined);
+        const result = rig.rt.diagnostics();
+        expect(result.problems).toContainEqual(
+          expect.objectContaining({ kind: "vacation_calendar_missing" }),
+        );
+        expect(JSON.stringify(result)).not.toContain("calendar.family");
+      });
+    });
+
+    describe("With the trackers taken out of the config and the verdict still of the tick before", () => {
+      it("redacts them in the verdict, and the keep-home entities", async () => {
+        const ha = createStubHaLink();
+        ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
+        const rig = await boot({ seed: houseSeed({ keepHome: true }), ha });
+        // A tick whose state save fails keeps the verdict of the tick before.
+        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        await rig.rt.apply(managedSeed([A]).config, APPLY);
+        const result = rig.rt.diagnostics();
+        expect(result.houseMode).toMatchObject({
+          verdict: {
+            trackers: [
+              { ref: "ha:person.<redacted>", status: "away" },
+              { ref: "ha:person.<redacted>", status: "away" },
+            ],
+            keepHome: [{ ref: "ha:input_boolean.<redacted>" }],
+          },
+        });
+        expect(JSON.stringify(result)).not.toMatch(/igor|yulia|sitter/);
       });
     });
   });
@@ -6772,6 +7441,125 @@ describe("runtime", () => {
     });
   });
 
+  describe("tick (calendar)", () => {
+    const DAY_MS = 24 * HOUR;
+    const SKI: CalendarEvent = { title: "Vacation", from: T + DAY_MS, until: T + 5 * DAY_MS };
+    const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+
+    describe("With a new reading", () => {
+      it("ticks, and the state has the event", async () => {
+        const ha = createStubHaLink();
+        ha.setCalendar(calendarOf([], undefined));
+        const rig = await boot({ seed, ha });
+        expect(rig.rt.snapshot().houseMode?.calendar).toBeUndefined();
+        const before = rig.snapshots.length;
+        ha.setCalendar(calendarOf([SKI], T));
+        ha.emit({ kind: "changed" });
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        expect(rig.snapshots.length).toBe(before + 1);
+        expect(rig.rt.snapshot().houseMode?.calendar).toEqual({
+          event: SKI,
+          startedAt: undefined,
+          until: SKI.until,
+        });
+      });
+    });
+
+    describe("With a calendar saved, read, and unavailable after that", () => {
+      it("says so in the house mode, with the event taken kept", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed: houseSeed(), ha });
+        const read = (): unknown => rig.rt.snapshot().houseMode?.calendarRead;
+        const show = async (reading: CalendarReading): Promise<void> => {
+          ha.setCalendar(reading);
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+        };
+        expect(read()).toBeUndefined();
+        ha.setCalendar(calendarOf([], undefined));
+        await rig.rt.apply(seed.config, APPLY);
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        expect(read()).toBe("unread");
+        await show(calendarOf([SKI], T));
+        expect(read()).toBe("read");
+        await show(calendarOf([SKI], undefined, "unavailable"));
+        expect(rig.rt.snapshot().houseMode).toMatchObject({
+          calendarRead: "unavailable",
+          calendar: { event: SKI },
+        });
+      });
+    });
+
+    describe("With a range by hand saved, made longer and cleared", () => {
+      it("has the calendar read up to its end", async () => {
+        const ha = createStubHaLink();
+        const rig = await boot({ seed, ha });
+        const readTo = (): number | undefined => ha.calendarWatches().at(-1)?.readTo;
+        expect(readTo()).toBeUndefined();
+        await rig.rt.vacationCommand({ from: T + 40 * DAY_MS, until: T + 50 * DAY_MS });
+        expect(readTo()).toBe(T + 50 * DAY_MS);
+        await rig.rt.vacationCommand({ from: T + 40 * DAY_MS, until: T + 60 * DAY_MS });
+        expect(readTo()).toBe(T + 60 * DAY_MS);
+        await rig.rt.vacationCommand(undefined);
+        expect(readTo()).toBeUndefined();
+      });
+
+      it("has it read so again after a restart", async () => {
+        const rig = await boot({ seed, ha: createStubHaLink() });
+        await rig.rt.vacationCommand({ from: T + 40 * DAY_MS, until: T + 50 * DAY_MS });
+        const ha = createStubHaLink();
+        await boot({ after: rig, ha, house: DEFAULT_HOUSE });
+        expect(ha.calendarWatches()[0]?.readTo).toBe(T + 50 * DAY_MS);
+      });
+    });
+
+    describe("With no timezone in the config and Home Assistant's known at its first load", () => {
+      it("has the calendar read in that zone as soon as the link is up", async () => {
+        const ha = createStubHaLink();
+        ha.setState("connecting");
+        const document = { ...(seed.config as RawConfig) };
+        const settings = { ...document.settings };
+        delete settings.timezone;
+        const config: RawConfig = { ...document, settings };
+        housesOf.set(config, DEFAULT_HOUSE);
+        await boot({ seed: { ...seed, config }, ha });
+        expect(ha.calendarWatches().at(-1)?.timeZone).toBe("UTC");
+        ha.setHouse({ timeZone: ZONE, language: "en" });
+        ha.setState("up");
+        ha.emit({ kind: "link_up" });
+        expect(ha.calendarWatches().at(-1)?.timeZone).toBe(ZONE);
+      });
+    });
+
+    describe("With a calendar that answers with nothing while Home Assistant starts, twice, during a Vacation", () => {
+      it("goes on with the Vacation", async () => {
+        const ha = createStubHaLink();
+        const event = { ...SKI, from: T - DAY_MS };
+        const lost = T - 2 * HOUR;
+        ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, lost));
+        ha.setCalendar(calendarOf([event], T));
+        const rig = await boot({ seed, ha });
+        await rig.advance(HOUR);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "vacation", reason: "planned" });
+        const show = async (reading: CalendarReading): Promise<void> => {
+          ha.setCalendar(reading);
+          ha.emit({ kind: "changed" });
+          await rig.advance(EVENT_DEBOUNCE_MS);
+        };
+        for (let restart = 0; restart < 2; restart += 1) {
+          await show(calendarOf([event], undefined, "unknown"));
+          await show(calendarOf([event], undefined));
+          await show(calendarOf([], rig.clock.nowMs()));
+          await rig.advance(20 * MINUTE);
+        }
+        expect(rig.rt.snapshot().houseMode).toMatchObject({
+          mode: "vacation",
+          calendar: { event },
+        });
+      });
+    });
+  });
+
   describe("snapshot (rooms)", () => {
     const WINDOW = "binary_sensor.bedroom_window";
     const DOOR = "binary_sensor.hall_door";
@@ -7127,6 +7915,31 @@ describe("runtime", () => {
       it("throws ha_link_missing", async () => {
         const rig = await boot({ seed: managedSeed([A]), ha: null });
         expect(() => rig.rt.entities({ domain: undefined, deviceClass: undefined })).toThrow(
+          expect.objectContaining({ code: "ha_link_missing" }),
+        );
+      });
+    });
+  });
+
+  describe("notifyServices", () => {
+    describe("With the HA link up", () => {
+      it("lists the push services, sorted", async () => {
+        const ha = createStubHaLink();
+        ha.setNotifyServices(new Set(["notify.tablet", "notify.phone"]));
+        const rig = await boot({ seed: managedSeed([A]), ha });
+        expect(rig.rt.notifyServices()).toEqual(["notify.phone", "notify.tablet"]);
+      });
+      it("lists none when Home Assistant has none", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        expect(rig.rt.notifyServices()).toEqual([]);
+      });
+    });
+
+    describe("With the HA link down", () => {
+      it("throws ha_link_missing", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        rig.ha?.setState("down");
+        expect(() => rig.rt.notifyServices()).toThrow(
           expect.objectContaining({ code: "ha_link_missing" }),
         );
       });
@@ -8021,7 +8834,13 @@ describe("runtime", () => {
         const rig = await boot({ seed: managedSeed([A]) });
         const at = rig.clock.nowMs();
         await rig.rt.houseModeCommand("away");
-        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", at });
+        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", at, rule: "change" });
+      });
+
+      it("saves the rule given with it", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await rig.rt.houseModeCommand("away", "cleared");
+        expect(savedHouse(rig).forced).toMatchObject({ mode: "away", rule: "cleared" });
       });
 
       it("ticks", async () => {
@@ -8068,6 +8887,50 @@ describe("runtime", () => {
           rig.rt.vacationCommand({ from: T + HOUR, until: T + HOUR }),
         );
         expect(codeOf(error)).toBe("vacation_range_invalid");
+      });
+    });
+  });
+
+  describe("ignoreEventCommand", () => {
+    describe("With an event taken", () => {
+      it("dismisses it, and saves that", async () => {
+        const event = { title: "Vacation in Rome", from: T + 24 * HOUR, until: T + 72 * HOUR };
+        const ha = createStubHaLink();
+        ha.setCalendar(calendarOf([event], T));
+        const vacation = { end: "date" as const, calendar: CALENDAR_REF };
+        const rig = await boot({ seed: houseSeed({ vacation }), ha });
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(event);
+        await rig.rt.ignoreEventCommand({ title: event.title, from: event.from });
+        expect(rig.rt.snapshot().houseMode?.calendar).toBeUndefined();
+        expect(savedHouse(rig).calendar).toMatchObject({ dismissed: [event] });
+      });
+    });
+
+    describe("With two events, and the first one ignored twice", () => {
+      const first = { title: "Vacation in Rome", from: T + 24 * HOUR, until: T + 72 * HOUR };
+      const second = { title: "Vacation in Oslo", from: T + 96 * HOUR, until: T + 120 * HOUR };
+      const twoEvents = async (): Promise<Rig> => {
+        const ha = createStubHaLink();
+        ha.setCalendar(calendarOf([first, second], T));
+        const vacation = { end: "date" as const, calendar: CALENDAR_REF };
+        return boot({ seed: houseSeed({ vacation }), ha });
+      };
+      it("changes nothing the second time: the other event stays taken", async () => {
+        const rig = await twoEvents();
+        await rig.rt.ignoreEventCommand(first);
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(second);
+        const saved = savedHouse(rig);
+        await rig.rt.ignoreEventCommand(first);
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(second);
+        expect(savedHouse(rig)).toEqual(saved);
+      });
+      it("refuses vacation_event_changed for one that is not taken, and dismisses nothing", async () => {
+        const rig = await twoEvents();
+        const saved = savedHouse(rig);
+        const error = await rejectionOf(rig.rt.ignoreEventCommand(second));
+        expect(codeOf(error)).toBe("vacation_event_changed");
+        expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(first);
+        expect(savedHouse(rig)).toEqual(saved);
       });
     });
   });

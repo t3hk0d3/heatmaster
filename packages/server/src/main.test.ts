@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +11,7 @@ import { startFakeZ2m, type FakeZ2m, type Received } from "../test/fake-z2m.ts";
 import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
 import { startRawBroker } from "../test/raw-broker.ts";
 import {
+  HOUSE_MODE_COMMAND_TOPIC,
   PRESS_TOPIC,
   roomCommandTopic,
   roomConfigTopic,
@@ -25,6 +26,8 @@ import type { DeviceSnapshot } from "./runtime.ts";
 import { stateView } from "./views.ts";
 
 const stopOrder: string[] = [];
+/** Called when `start` builds the runtime, which is before anything loads or saves a store. */
+const runtimeBuilt = vi.fn();
 
 vi.mock("./discovery.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("./discovery.ts")>();
@@ -47,6 +50,7 @@ vi.mock("./runtime.ts", async (importOriginal) => {
   return {
     ...original,
     createRuntime: (...args: Parameters<typeof original.createRuntime>) => {
+      runtimeBuilt();
       const runtime = original.createRuntime(...args);
       return {
         ...runtime,
@@ -486,6 +490,66 @@ describe("main (runtime)", () => {
       });
     });
 
+    describe("With the config.json and state.json of an older version", () => {
+      const CONFIG_COPY = `config.before-${VERSION}.json`;
+      const STATE_COPY = `state.before-${VERSION}.json`;
+      /** Written close together, as no build does, so that any save shows. */
+      const CONFIG = JSON.stringify({
+        data: {
+          revision: 3,
+          releasing: {},
+          sensor_import: [],
+          ha_changes: [],
+          config: houseConfig(),
+        },
+      });
+      const STATE = JSON.stringify({ rooms: {} });
+      const olderFiles = (): Options => {
+        const options = optionsFor(0);
+        writeFileSync(path.join(options.dataDir, "config.json"), CONFIG);
+        writeFileSync(path.join(options.dataDir, "state.json"), STATE);
+        return options;
+      };
+      const textOf = (dir: string, name: string): string =>
+        readFileSync(path.join(dir, name), "utf8");
+
+      it("has kept a copy of both before the runtime is built", async () => {
+        const options = { ...olderFiles(), port: await freePort() };
+        let seen: unknown;
+        runtimeBuilt.mockImplementationOnce(() => {
+          seen = [
+            textOf(options.publicDir, CONFIG_COPY),
+            textOf(options.dataDir, STATE_COPY),
+            JSON.parse(textOf(options.dataDir, "version.json")),
+          ];
+        });
+        const running = await start(options, createManualClock(T), false);
+        live.push(() => running.stop());
+        expect(seen).toEqual([CONFIG, STATE, { heatmaster: VERSION }]);
+      });
+
+      it("the copies stay as they are after both files were saved", async () => {
+        const options = { ...olderFiles(), port: await freePort() };
+        const running = await start(options, createManualClock(T), false);
+        live.push(() => running.stop());
+        await running.runtime.setHold(true);
+        await running.runtime.houseModeCommand("away");
+        expect(textOf(options.dataDir, "config.json")).not.toBe(CONFIG);
+        expect(textOf(options.dataDir, "state.json")).not.toBe(STATE);
+        expect(textOf(options.publicDir, CONFIG_COPY)).toBe(CONFIG);
+        expect(textOf(options.dataDir, STATE_COPY)).toBe(STATE);
+      });
+
+      it("starts also when the copies cannot be written", async () => {
+        const options = { ...olderFiles(), port: await freePort() };
+        rmSync(options.publicDir, { recursive: true });
+        writeFileSync(options.publicDir, "no folder");
+        const running = await start(options, createManualClock(T), false);
+        live.push(() => running.stop());
+        expect(running.runtime.snapshot().tickedAt).toBe(T);
+      });
+    });
+
     describe("While start has not resolved yet (the raw broker with withholdConnack on)", () => {
       it("GET /api/health answers 503 with code not_ready", async () => {
         const broker = await startRawBroker();
@@ -551,6 +615,22 @@ describe("main (runtime)", () => {
         expect(await state.json()).toEqual(
           JSON.parse(JSON.stringify(stateView(running.runtime.snapshot()))),
         );
+      });
+
+      it("POST /api/house/mode reaches the runtime with its until", async () => {
+        const port = await freePort();
+        const running = await start(optionsFor(port), createManualClock(T), false);
+        live.push(() => running.stop());
+        const response = await fetch(`http://127.0.0.1:${String(port)}/api/house/mode`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-heatmaster-listener": "password" },
+          body: JSON.stringify({ mode: "home", until: "cleared" }),
+        });
+        expect(response.status).toBe(204);
+        expect(running.runtime.snapshot().houseMode?.forced).toMatchObject({
+          mode: "home",
+          rule: "cleared",
+        });
       });
 
       it("POST /api/valves/:id/accept-originals reaches the runtime", async () => {
@@ -1175,7 +1255,9 @@ const HOUSE_MODES: Shape = {
       fields: {
         trackers: { listOf: "leaf" },
         home_zones: { listOf: "leaf" },
+        near_zones: { listOf: "leaf" },
         keep_home: { listOf: "leaf" },
+        unreporting: "leaf",
       },
     },
     away: {
@@ -1184,9 +1266,18 @@ const HOUSE_MODES: Shape = {
         quiet_hours: { fields: { from: "leaf", to: "leaf" } },
         target: "leaf",
         notify: "leaf",
+        end_delay_min: "leaf",
       },
     },
-    vacation: { fields: { after_away_h: "leaf", target: "leaf" } },
+    vacation: {
+      fields: {
+        after_away_h: "leaf",
+        target: "leaf",
+        end: "leaf",
+        calendar: "leaf",
+        calendar_match: "leaf",
+      },
+    },
     forced_until: "leaf",
   },
 };
@@ -1473,6 +1564,25 @@ describe("main (discovery)", () => {
             target: 21,
             origin: { source: "climate" },
           });
+        }, WAIT);
+      });
+    });
+
+    describe("With Home forced until cleared, and modes chosen on the house mode's select", () => {
+      it("Home again keeps that rule, and Away takes the setting's", async () => {
+        const { fake, running } = await restarted(false);
+        await running.runtime.houseModeCommand("home", "cleared");
+        const forced = () => running.runtime.snapshot().houseMode?.forced;
+        const before = forced();
+        expect(before).toMatchObject({ mode: "home", rule: "cleared" });
+        fake.inject(HOUSE_MODE_COMMAND_TOPIC, "Home");
+        await vi.waitFor(() => {
+          expect(forced()).not.toBe(before);
+        }, WAIT);
+        expect(forced()).toMatchObject({ mode: "home", rule: "cleared" });
+        fake.inject(HOUSE_MODE_COMMAND_TOPIC, "Away");
+        await vi.waitFor(() => {
+          expect(forced()).toMatchObject({ mode: "away", rule: "change" });
         }, WAIT);
       });
     });

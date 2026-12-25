@@ -62,6 +62,26 @@ describe("i18n", () => {
   });
 
   describe("dictionaries", () => {
+    describe("One word for one thing", () => {
+      const shown = (language: "en" | "ru") => Object.entries(DICTIONARIES[language]);
+      it("a mode or season is set by hand, never forced", () => {
+        const { en, ru } = DICTIONARIES;
+        expect(shown("en").filter(([, text]) => /\bforced\b/i.test(text))).toEqual([]);
+        expect(shown("ru").filter(([, text]) => /принудительн/i.test(text))).toEqual([]);
+        expect(en["panel.strip.forced"]).toBe("set by hand");
+        expect(ru["panel.strip.forced"]).toBe("задан вручную");
+      });
+      it("a room's change is a change in the panel, never an override", () => {
+        const panel = /^(panel|error)\./;
+        const words = { en: /overrid/i, ru: /ручн(ая|ой|ую) настройк/i };
+        for (const language of ["en", "ru"] as const) {
+          const others = shown(language).filter(
+            ([key, text]) => panel.test(key) && words[language].test(text),
+          );
+          expect(others).toEqual([]);
+        }
+      });
+    });
     describe("Server codes that carry a data field", () => {
       it("io_failed, mqtt_refused and topic_invalid have a text in both languages", () => {
         for (const language of ["en", "ru"] as const) {
@@ -121,6 +141,8 @@ describe("i18n", () => {
             "outdoor_source_missing",
             "tracker_missing",
             "zone_missing",
+            "zone_missing.near_home",
+            "vacation_calendar_missing",
             "frost_floor",
             "heat_fail_safe",
             "heat_output_max_on",
@@ -146,6 +168,7 @@ describe("i18n", () => {
           "error.contact_unknown",
           "error.contact_not_binary",
           "error.vacation_range_invalid",
+          "error.vacation_event_changed",
           "error.heat_network_unknown",
           "error.heat_network_no_outputs",
           "error.heat_network_armed",
@@ -274,6 +297,7 @@ describe("i18n", () => {
           "house.reason.forced",
           "house.reason.planned",
           "house.reason.after_away",
+          "house.reason.near_home",
           "house.vacation.title",
           "house.vacation.from",
           "house.vacation.until",

@@ -6,14 +6,16 @@ import { formatTemperature } from "../render.ts";
 import {
   configView,
   fail,
+  houseView,
   ok,
   roomView,
   scheduleView,
+  seasonView,
   stateView,
   unassignedView,
 } from "../../test/builders.ts";
 import type { ClientMocks } from "../../test/builders.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
 import type { PanelOptions } from "../../test/panel.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import { WORK, mountSchedulePanel } from "../../test/schedule-panel.ts";
@@ -21,8 +23,10 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
+import { deepActive, pageTitle } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
+import type { SettingsForm } from "./settings-form.ts";
 import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
@@ -208,6 +212,11 @@ describe("hm-app", () => {
         en["panel.saved.vacation_cleared"],
       ],
       [
+        "Event ignored",
+        (app) => act(app, "hm-ignore-event", { event: { title: "Vacation in Rome", from: 0 } }),
+        en["panel.saved.event_ignored"],
+      ],
+      [
         "Resync",
         (app) => act(app, "hm-resync-room", { roomId: "living" }),
         "Living room: resync of its valves",
@@ -241,6 +250,23 @@ describe("hm-app", () => {
         expect(shown(app)).toContain("Saved");
         expect(shown(app)).toContain(what);
         expect(shown(app)).not.toMatch(/applied/i);
+      });
+    });
+
+    describe("Vacation, whose dates the server decides", () => {
+      it("names them once the state shows them", async () => {
+        const { app, push } = await setup({ state: house });
+        await act(app, "hm-set-vacation", {
+          from: "2026-12-20T09:00:00.000Z",
+          until: "2026-12-27T15:00:00.000Z",
+        });
+        expect(shown(app)).not.toContain("Dec");
+        const planned = { from: Date.UTC(2026, 11, 20, 9), until: Date.UTC(2026, 11, 27, 15) };
+        await push({ ...house, houseMode: houseView({ planned }) });
+        expect(shown(app)).toContain("20 Dec 10:00 – 27 Dec 16:00");
+        // A later state changes a notice that is right no more.
+        await push(house);
+        expect(shown(app)).toContain("20 Dec 10:00 – 27 Dec 16:00");
       });
     });
 
@@ -422,6 +448,293 @@ describe("hm-app", () => {
     });
   });
 
+  describe("a saved notice that warns of a vacation", () => {
+    const LONG = 60 * 60 * 1000;
+    const planned = { from: Date.UTC(2026, 11, 20, 9), until: Date.UTC(2026, 11, 27, 15) };
+    const forced = { mode: "home", reason: "forced", forced: true, forcedRule: "cleared" } as const;
+    const held = (over: Parameters<typeof houseView>[0] = {}) => ({
+      ...living,
+      timeZone: "Europe/Amsterdam",
+      houseMode: houseView({ ...forced, ...over }),
+    });
+    const kept = (app: HTMLElement) => maybe(app, ".kept");
+    /** Dates saved under a Home until Auto. */
+    const warned = async (options: PanelOptions = {}) => {
+      const panel = await setup({ state: held(), ...options });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      emit(panel.app, "hm-set-vacation", {
+        from: "2026-12-20T09:00:00.000Z",
+        until: "2026-12-27T15:00:00.000Z",
+      });
+      await settled(panel.app);
+      return panel;
+    };
+    const send = async <K extends keyof PanelEvents>(
+      app: HTMLElement,
+      name: K,
+      detail: PanelEvents[K],
+    ): Promise<void> => {
+      emit(app, name, detail);
+      await settled(app);
+    };
+
+    it("stays, however long it takes to read", async () => {
+      const { app } = await warned();
+      vi.advanceTimersByTime(LONG);
+      await settled(app);
+      expect(deepText(find(app, ".kept"))).toContain(
+        en["panel.house.blocked"].replace("{mode}", en["house.mode.home"]),
+      );
+    });
+    it("is not among the notices that lie over the page", async () => {
+      const { app } = await warned();
+      expect(find(app, ".kept").closest(".messages")).toBeNull();
+      expect(deepText(find(app, ".saved-region"))).toBe("");
+    });
+    it.each([["#/rooms"], ["#/seasons"]])(
+      "is read out by a region that was there (%s)",
+      async (hash) => {
+        const { app } = await setup({ state: held(), hash });
+        const region = find(app, ".kept-region");
+        expect(region.getAttribute("role")).toBe("status");
+        await send(app, "hm-set-vacation", {
+          from: "2026-12-20T09:00:00.000Z",
+          until: "2026-12-27T15:00:00.000Z",
+        });
+        expect(region.contains(find(app, ".kept"))).toBe(true);
+      },
+    );
+    it("stands on Seasons and modes below the house mode that it is about", async () => {
+      const { app } = await warned({ hash: "#/seasons" });
+      const slot = find(app, "hm-seasons", 'slot[name="kept"]') as HTMLSlotElement;
+      expect(slot.assignedElements()).toEqual([find(app, ".kept-region")]);
+      expect(slot.previousElementSibling?.localName).toBe("hm-house-mode");
+    });
+    it("comes into view, and leaves the focus where it is", async () => {
+      const { app } = await setup({ state: held() });
+      const button = find(app, "hm-rooms", "button.house-mode");
+      button.focus();
+      const scrolled = await scrolledBy(() =>
+        send(app, "hm-set-vacation", {
+          from: "2026-12-20T09:00:00.000Z",
+          until: "2026-12-27T15:00:00.000Z",
+        }),
+      );
+      expect(scrolled).toEqual([[find(app, ".kept"), { block: "nearest" }]]);
+      expect(deepActive(document)).toBe(button);
+    });
+    it("names the dates once the state shows them, and does not scroll to it again", async () => {
+      const { app, push } = await setup({ state: held() });
+      await send(app, "hm-set-vacation", {
+        from: "2026-12-20T09:00:00.000Z",
+        until: "2026-12-27T15:00:00.000Z",
+      });
+      expect(await scrolledBy(() => push(held({ planned })))).toEqual([]);
+      expect(deepText(find(app, ".kept"))).toContain("20 Dec 10:00 – 27 Dec 16:00");
+    });
+    it("goes with its close button, which has a name", async () => {
+      const { app } = await warned();
+      const close = find(app, ".kept button");
+      expect(close.getAttribute("aria-label")).toBe(en["panel.saved.close"]);
+      close.click();
+      await settled(app);
+      expect(kept(app)).toBeUndefined();
+    });
+    it("leaves the focus at its place when it is closed", async () => {
+      const { app } = await warned();
+      const close = find(app, ".kept button");
+      close.focus();
+      close.click();
+      await settled(app);
+      expect(deepActive(document)).toBe(find(app, ".kept-region"));
+    });
+    it("goes when the page changes", async () => {
+      const { app, hash } = await warned();
+      hash.set("#/seasons");
+      await settled(app);
+      expect(kept(app)).toBeUndefined();
+    });
+    it("stays through an edit, another notice and a refusal of something else", async () => {
+      const { app } = await warned({
+        client: { resync: vi.fn(() => Promise.resolve(fail("network"))) },
+      });
+      await send(app, "hm-form-edited", {});
+      await send(app, "hm-resume-room", { roomId: "living" });
+      expect(deepText(find(app, ".saved-region"))).toContain("Living");
+      await send(app, "hm-resync-room", { roomId: "living" });
+      expect(kept(app)).toBeDefined();
+    });
+    it("goes with the next change of the house mode or the dates", async () => {
+      const { app } = await warned();
+      await send(app, "hm-set-house-mode", { mode: "auto" });
+      expect(kept(app)).toBeUndefined();
+      expect(deepText(find(app, ".saved-region"))).toContain(en["panel.house.auto"]);
+    });
+    it.each([
+      ["the mode set by hand is over", { ...held({ planned }), houseMode: houseView({ planned }) }],
+      ["the dates are cleared elsewhere", held()],
+    ] as const)("goes once %s, as it is true no more", async (_, after) => {
+      const { app, push } = await warned();
+      await push(held({ planned }));
+      expect(kept(app)).toBeDefined();
+      await push(after);
+      expect(kept(app)).toBeUndefined();
+    });
+    describe("With the house changed elsewhere", () => {
+      const RUNS = { from: Date.UTC(2026, 11, 16, 9), until: Date.UTC(2026, 11, 27, 15) };
+      const says = (app: HTMLElement): string => deepText(find(app, ".kept"));
+      const auto = (over: Parameters<typeof houseView>[0] = {}) => ({
+        ...held(),
+        houseMode: houseView({ planned, ...over }),
+      });
+      /** Dates that the state shows, saved under a Home until Auto. */
+      const dates = async (options: PanelOptions = {}) => {
+        const panel = await warned(options);
+        await panel.push(held({ planned }));
+        return panel;
+      };
+      /** A Home that the state shows, saved while `house` is what the house does. */
+      const home = async (
+        until: "change" | "cleared",
+        house: Parameters<typeof houseView>[0],
+        options: PanelOptions = {},
+      ) => {
+        const panel = await setup({ state: auto(house), ...options });
+        await send(panel.app, "hm-set-house-mode", { mode: "home", until });
+        const shows = { planned, ...house, forcedRule: until };
+        await panel.push(held(shows));
+        expect(kept(panel.app)).toBeDefined();
+        return panel;
+      };
+
+      it("names the other mode that keeps the dates from beginning", async () => {
+        const { app, push } = await dates();
+        await push(held({ planned, mode: "away" }));
+        expect(says(app)).toContain(
+          en["panel.house.blocked"].replace("{mode}", en["house.mode.away"]),
+        );
+      });
+      it("goes under a Vacation, which keeps no dates from beginning", async () => {
+        const { app, push } = await dates();
+        await push(held({ planned, mode: "vacation" }));
+        expect(kept(app)).toBeUndefined();
+      });
+      it("says what the other length of the mode does to the dates", async () => {
+        const { app, push } = await dates();
+        await push(held({ planned, forcedRule: "change" }));
+        expect(says(app)).toContain(en["panel.house.over_if"]);
+        expect(says(app)).not.toContain(en["panel.saved.blocked"].replace("{what}", "").trim());
+      });
+      it("names the other end until which a Home heats the house", async () => {
+        const { app, push } = await home("change", { planned: RUNS, vacationEnd: "date" });
+        expect(says(app)).toContain("27 Dec 16:00");
+        const cut = { ...RUNS, until: Date.UTC(2026, 11, 18, 15) };
+        await push(held({ planned: cut, vacationEnd: "date", forcedRule: "change" }));
+        expect(says(app)).toContain("18 Dec 16:00");
+        expect(says(app)).not.toContain("27 Dec");
+      });
+      it.each([
+        ["another mode", { mode: "away" }],
+        ["another length", { forcedRule: "change" }],
+      ] as const)("goes with %s than the one it says is saved", async (_, other) => {
+        const { app, push } = await home("cleared", {});
+        await push(held({ planned, ...other }));
+        expect(kept(app)).toBeUndefined();
+      });
+      it("goes with the trip that a Home held back", async () => {
+        const trip = { title: "Trip", ...planned };
+        const state = { ...held(), houseMode: houseView({ calendar: trip }) };
+        const { app, push } = await setup({ state });
+        await send(app, "hm-set-house-mode", { mode: "home", until: "cleared" });
+        await push(held({ calendar: trip }));
+        expect(kept(app)).toBeDefined();
+        await push(held());
+        expect(kept(app)).toBeUndefined();
+      });
+      it("stays through a pause, which hides the mode that it interrupts", async () => {
+        const { app, push } = await dates();
+        const before = says(app);
+        await push(held({ planned, reason: "near_home" }));
+        expect(says(app)).toBe(before);
+      });
+      it("speaks the language chosen since", async () => {
+        const { app } = await dates();
+        find(app, "hm-header", 'button[data-language="ru"]').click();
+        await settled(app);
+        const { ru } = DICTIONARIES;
+        expect(says(app)).toContain(
+          ru["panel.house.blocked"].replace("{mode}", ru["house.mode.home"]),
+        );
+      });
+      it("does not say that nothing was sent when only a later link is down", async () => {
+        const { app, push } = await dates();
+        await push({ ...held({ planned }), links: { z2m: false } });
+        expect(says(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+      it("no longer says that nothing was sent once writes are released", async () => {
+        const { app, push } = await warned({ state: { ...held(), held: true } });
+        await push({ ...held({ planned }), held: true });
+        expect(says(app)).toContain(en["panel.saved.unsent"]);
+        await push(held({ planned }));
+        expect(says(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+      it("is not read out again by a state that changes nothing in it", async () => {
+        const { app, push } = await dates();
+        const observer = new MutationObserver(() => undefined);
+        observer.observe(find(app, ".kept-region"), {
+          attributes: true,
+          characterData: true,
+          childList: true,
+          subtree: true,
+        });
+        await push({ ...held({ planned }), rooms: [] });
+        expect(observer.takeRecords()).toEqual([]);
+        observer.disconnect();
+      });
+      it("stays when a call for the house mode is refused", async () => {
+        const { app } = await dates({
+          client: { houseMode: vi.fn(() => Promise.resolve(fail("network"))) },
+        });
+        await send(app, "hm-set-house-mode", { mode: "auto" });
+        expect(kept(app)).toBeDefined();
+      });
+      describe("Before a state has shown the change", () => {
+        const saved = async () => {
+          const panel = await setup({ state: auto() });
+          await send(panel.app, "hm-set-house-mode", { mode: "home", until: "cleared" });
+          return panel;
+        };
+        it("stays with a state from before it", async () => {
+          const { app, push } = await saved();
+          await push(auto());
+          expect(kept(app)).toBeDefined();
+        });
+        it("goes when the first state after a lost connection does not show it", async () => {
+          const { app, push, status } = await saved();
+          await status("lost");
+          await status("live");
+          expect(kept(app)).toBeDefined();
+          await push(auto());
+          expect(kept(app)).toBeUndefined();
+        });
+        it("stays when that state shows it", async () => {
+          const { app, push, status } = await saved();
+          await status("lost");
+          await status("live");
+          await push(held({ planned }));
+          expect(kept(app)).toBeDefined();
+        });
+      });
+    });
+    it("is shown for a Home saved before a vacation too", async () => {
+      const { app } = await setup({
+        state: { ...living, houseMode: houseView({ planned }) },
+      });
+      await send(app, "hm-set-house-mode", { mode: "home", until: "cleared" });
+      expect(deepText(find(app, ".kept"))).toContain(en["panel.house.lasts_blocks_home"]);
+    });
+  });
+
   describe("after an action is refused", () => {
     it("no saved notice", async () => {
       const { app } = await setup({
@@ -466,16 +779,16 @@ describe("hm-app", () => {
         .mockResolvedValueOnce(fail("network"))
         .mockResolvedValue(ok(undefined));
       const { app } = await setup({ state: living, client: { houseMode } });
-      const press = async (selector: string): Promise<void> => {
-        find(app, "hm-rooms", selector).click();
+      const press = async (...selector: readonly string[]): Promise<void> => {
+        find(app, "hm-rooms", ...selector).click();
         await settled(app);
       };
       await press("button.house-mode");
-      await press('button[data-mode="away"]');
-      await press("button.mode-save");
+      await press("hm-house-mode", 'button[data-mode="away"]');
+      await press("hm-house-mode", "button.mode-save");
       const toggle = find(app, "hm-rooms", "button.house-mode") as HTMLButtonElement;
       expect(toggle.disabled).toBe(false);
-      await press("button.mode-save");
+      await press("hm-house-mode", "button.mode-save");
       expect(houseMode).toHaveBeenCalledTimes(2);
       expect(maybe(app, "hm-rooms", ".house")).toBeUndefined();
     });
@@ -603,11 +916,18 @@ describe("hm-app", () => {
     const tabs = (app: Element) =>
       findAll(app, "nav a").map((a) => [deepText(a), a.getAttribute("aria-current")]);
 
+    it("shows Seasons and modes to everyone, and marks it", async () => {
+      const { app } = await setup({ state: house, hash: "#/seasons" });
+      expect(tabs(app).at(-1)).toEqual([en["panel.tabs.seasons"], "page"]);
+      const title = find(app, "hm-seasons", "h2[data-page-title]");
+      expect(deepText(title)).toBe(en["panel.tabs.seasons"]);
+    });
     it("shows Rooms and Schedules, and marks the current one also on a schedule's page", async () => {
       const { app, hash } = await setup({ state: house, hash: "#/schedules" });
       const marked = [
         [en["panel.tabs.rooms"], null],
         [en["panel.tabs.schedules"], "page"],
+        [en["panel.tabs.seasons"], null],
       ];
       expect(tabs(app)).toEqual(marked);
       expect(maybe(app, "hm-schedules")).toBeDefined();
@@ -648,6 +968,215 @@ describe("hm-app", () => {
       });
       expect(maybe(app, "hm-schedules")).toBeDefined();
       expect(maybe(app, ".not-found")).toBeUndefined();
+    });
+  });
+
+  describe("a new page", () => {
+    /** The panel on the Rooms tab, scrolled down; `scrolls`: where it was scrolled to since. */
+    const scrolled = async (hash = "", confirm = () => false) => {
+      const scrolls: unknown[][] = [];
+      vi.spyOn(window, "scrollTo").mockImplementation((...to: unknown[]) => {
+        scrolls.push(to);
+      });
+      const state = { ...living, season: seasonView(), houseMode: houseView() };
+      const panel = await setup({ state, hash, confirm });
+      const go = async (move: () => void): Promise<void> => {
+        move();
+        await settled(panel.app);
+      };
+      return { ...panel, scrolls, go, focused: () => deepActive(document) };
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    it("opens at its top", async () => {
+      const { go, hash, scrolls } = await scrolled();
+      await go(() => {
+        hash.set("#/rooms/living");
+      });
+      expect(scrolls).toEqual([[0, 0]]);
+    });
+    it("gives the focus to its heading", async () => {
+      const { app, focused, go, hash } = await scrolled();
+      await go(() => {
+        hash.set("#/rooms/living");
+      });
+      expect(focused()).toBe(find(app, "hm-room-page", "h2"));
+    });
+    it("is what another tab is too", async () => {
+      const { app, focused, go, hash, scrolls } = await scrolled();
+      await go(() => {
+        hash.set("#/schedules");
+      });
+      expect(scrolls).toEqual([[0, 0]]);
+      expect(focused()).toBe(find(app, "hm-schedules", "h2"));
+    });
+    it("keeps the old position when the person goes back", async () => {
+      const { go, hash, scrolls } = await scrolled();
+      await go(() => {
+        hash.set("#/rooms/living");
+      });
+      scrolls.length = 0;
+      await go(() => {
+        hash.back();
+      });
+      expect(scrolls).toEqual([]);
+    });
+    it("is not the first one, which the browser puts where it was", async () => {
+      const { focused, scrolls } = await scrolled("#/rooms/living");
+      expect(scrolls).toEqual([]);
+      expect(focused()).toBeUndefined();
+    });
+    it("lands on the block that the link leads to", async () => {
+      const { app, focused, go, hash, scrolls } = await scrolled();
+      const seen = await scrolledBy(() =>
+        go(() => {
+          hash.set("#/seasons/house");
+        }),
+      );
+      const heading = find(app, "hm-seasons", ".mode h3");
+      expect(seen).toEqual([[heading, { block: "start" }]]);
+      expect(focused()).toBe(heading);
+      expect(scrolls).toEqual([]);
+    });
+    it("lands on the planned vacation, inside the house mode", async () => {
+      const { app, focused, go, hash } = await scrolled();
+      const seen = await scrolledBy(() =>
+        go(() => {
+          hash.set("#/seasons/vacation");
+        }),
+      );
+      const heading = find(app, "hm-seasons", "hm-house-mode", ".vacation-title");
+      expect(seen).toEqual([[heading, { block: "start" }]]);
+      expect(focused()).toBe(heading);
+    });
+    describe('With "All rooms" on a room\'s page', () => {
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const fromList = async (y: number) => {
+        const panel = await scrolled();
+        vi.spyOn(window, "scrollY", "get").mockReturnValue(y);
+        await panel.go(() => {
+          panel.hash.set("#/rooms/living");
+        });
+        panel.scrolls.length = 0;
+        const back = find(panel.app, "hm-room-page", "a.back");
+        /** As the browser does: the click, then the address of the link. */
+        const follow = async (init: MouseEventInit = {}): Promise<void> => {
+          back.addEventListener("click", (event) => {
+            event.preventDefault();
+          });
+          await panel.go(() => {
+            back.dispatchEvent(
+              new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, ...init }),
+            );
+            if (init.ctrlKey !== true) panel.hash.set("#/rooms");
+          });
+          await frame();
+        };
+        return { ...panel, follow };
+      };
+      it("returns to the place in the list", async () => {
+        const { follow, scrolls } = await fromList(640);
+        await follow();
+        expect(scrolls).toEqual([[0, 640]]);
+      });
+      it("gives the focus to the list's heading all the same", async () => {
+        const { focused, follow } = await fromList(640);
+        await follow();
+        const title = pageTitle(document);
+        expect(title).toBeDefined();
+        expect(focused()).toBe(title);
+      });
+      it("knows the place too after the browser's Back led from the list to the room", async () => {
+        const { app, follow, go, hash, scrolls } = await fromList(640);
+        await follow();
+        // The browser has scrolled to the place on the room's page by the time it tells.
+        vi.spyOn(window, "scrollY", "get").mockReturnValue(0);
+        await go(() => {
+          hash.back();
+        });
+        scrolls.length = 0;
+        const back = find(app, "hm-room-page", "a.back");
+        back.addEventListener("click", (event) => {
+          event.preventDefault();
+        });
+        await go(() => {
+          back.click();
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 640]]);
+      });
+      it("leaves the Rooms tab opening at its top afterwards", async () => {
+        const { follow, go, hash, scrolls } = await fromList(640);
+        await follow();
+        for (const next of ["#/schedules", "#/rooms"]) {
+          scrolls.length = 0;
+          await go(() => {
+            hash.set(next);
+          });
+          await frame();
+          expect(scrolls).toEqual([[0, 0]]);
+        }
+      });
+      it("leaves the Rooms tab opening at its top", async () => {
+        const { go, hash, scrolls } = await fromList(640);
+        await go(() => {
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 0]]);
+      });
+      it("keeps no place when it was opened in another tab of the browser", async () => {
+        const { follow, go, hash, scrolls } = await fromList(640);
+        await follow({ ctrlKey: true });
+        await go(() => {
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 0]]);
+      });
+      it("opens the list at its top when that was not open before", async () => {
+        const { app, go, hash, scrolls } = await scrolled("#/rooms/living");
+        const back = find(app, "hm-room-page", "a.back");
+        back.addEventListener("click", (event) => {
+          event.preventDefault();
+        });
+        await go(() => {
+          back.click();
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 0]]);
+      });
+    });
+    it("does not go to the block again when the person stays on its page", async () => {
+      const { app, go, hash, focused } = await scrolled("#/seasons/house");
+      find(app, "hm-seasons", "hm-season-force", 'button[data-season="summer"]').click();
+      await settled(app);
+      const summer = find(app, "hm-seasons", "hm-season-force", 'button[data-season="summer"]');
+      summer.focus();
+      const seen = await scrolledBy(() =>
+        go(() => {
+          hash.set("#/rooms");
+        }),
+      );
+      expect(hash.get()).toBe("#/seasons/house");
+      expect(seen).toEqual([]);
+      expect(focused()).toBe(summer);
+    });
+    it("asks nothing on the way to a block of the same page", async () => {
+      const confirm = vi.fn(() => true);
+      const { app, hash } = await setup({
+        confirm,
+        hash: "#/seasons",
+        state: { ...living, season: seasonView(), houseMode: houseView() },
+      });
+      find(app, "hm-seasons", "hm-house-mode", 'button[data-mode="away"]').click();
+      await settled(app);
+      hash.set("#/seasons/house");
+      await settled(app);
+      expect(confirm).not.toHaveBeenCalled();
     });
   });
 
@@ -1031,6 +1560,433 @@ describe("hm-app", () => {
       });
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toContain(`Living: ${en["panel.setup.title"]}`);
+    });
+  });
+
+  describe("House settings", () => {
+    describe("As an admin, from the menu", () => {
+      it("opens the page", async () => {
+        const { app, hash, client } = await setup({ me: { role: "admin" }, state: living });
+        find(app, "hm-header", "hm-admin-menu", "button.gear").click();
+        await settled(app);
+        const link = find(app, "hm-header", "hm-admin-menu", "a.settings");
+        // The test's hash is not the page's: a click on the link would change nothing.
+        hash.set(link.getAttribute("href") ?? "");
+        await settled(app);
+        const title = find(app, "hm-house-settings", "h2[data-page-title]");
+        expect(deepText(title)).toBe(en["panel.settings.title"]);
+        expect(maybe(app, "hm-house-settings", ".admins-only")).toBeUndefined();
+        expect(client.config).toHaveBeenCalledOnce();
+      });
+    });
+    describe("As a family member, by its address", () => {
+      it("says that only admins can open it, and reads no config", async () => {
+        const { app, client } = await setup({ state: living, hash: "#/settings" });
+        const note = find(app, "hm-house-settings", ".admins-only");
+        expect(deepText(note)).toBe(en["panel.settings.admins_only"]);
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("Seasons and modes", () => {
+    describe("As a family member", () => {
+      it("opens, and reads no config", async () => {
+        const { app, client } = await setup({ state: living, hash: "#/seasons" });
+        expect(maybe(app, "hm-seasons")).toBeDefined();
+        expect(client.config).not.toHaveBeenCalled();
+      });
+    });
+    describe("With a refusal that the tab shows beside its control", () => {
+      const refused = () => Promise.resolve(fail("network"));
+      const calls = [
+        ["hm-set-season", { season: "summer" }, "hm-season-force"],
+        ["hm-set-house-mode", { mode: "away" }, "hm-house-mode"],
+        ["hm-clear-vacation", {}, "hm-house-mode"],
+      ] as const;
+      const open = (hash: string) =>
+        setup({
+          state: living,
+          hash,
+          client: {
+            season: vi.fn(refused),
+            houseMode: vi.fn(refused),
+            clearVacation: vi.fn(refused),
+          },
+        });
+      it.each(calls)("leaves it out of the toast (%s)", async (name, detail, element) => {
+        const { app } = await open("#/seasons");
+        emit(app, name, detail);
+        await settled(app);
+        expect(deepText(find(app, "hm-seasons", element, "[role=alert]"))).toBe(
+          en["error.network"],
+        );
+        expect(maybe(app, ".toast")).toBeUndefined();
+      });
+      it.each(calls)("shows it in the toast on another tab (%s)", async (name, detail) => {
+        const { app } = await open("#/schedules");
+        emit(app, name, detail);
+        await settled(app);
+        expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+      });
+      it("takes it neither to another tab nor back", async () => {
+        const { app, hash } = await open("#/seasons");
+        emit(app, "hm-set-season", { season: "summer" });
+        await settled(app);
+        hash.set("#/schedules");
+        await settled(app);
+        expect(maybe(app, ".toast")).toBeUndefined();
+        emit(app, "hm-set-season", { season: "summer" });
+        await settled(app);
+        hash.set("#/seasons");
+        await settled(app);
+        expect(maybe(app, "hm-seasons", "hm-season-force", "[role=alert]")).toBeUndefined();
+      });
+    });
+    describe("With a second season while the first call is out", () => {
+      it("sends it only after the answer", async () => {
+        const answers: (() => void)[] = [];
+        const season = vi.fn<ApiClient["season"]>(
+          () =>
+            new Promise((resolve) => {
+              answers.push(() => {
+                resolve(ok(undefined));
+              });
+            }),
+        );
+        const { app } = await setup({ state: living, hash: "#/seasons", client: { season } });
+        emit(app, "hm-set-season", { season: "summer" });
+        emit(app, "hm-set-season", { season: "winter" });
+        await settled(app);
+        expect(season.mock.calls).toEqual([["summer"]]);
+        answers[0]?.();
+        await settled(app);
+        emit(app, "hm-set-season", { season: "winter" });
+        await settled(app);
+        expect(season.mock.calls).toEqual([["summer"], ["winter"]]);
+      });
+    });
+  });
+
+  describe("leaving", () => {
+    describe("With unsaved changes on either page", () => {
+      const PAGES = [
+        ["#/seasons", "hm-seasons", { "settings.house_modes.away.delay_min": "45" }],
+        ["#/settings", "hm-house-settings", { "presets.eco": "16.5" }],
+      ] as const;
+      const edited = async (yes: boolean, address: string, page: string, values: SettingsForm) => {
+        const confirm = vi.fn(() => yes);
+        const panel = await setup({
+          me: { role: "admin" },
+          state: living,
+          hash: address,
+          confirm,
+          client: { config: vi.fn(() => Promise.resolve(ok(configView()))) },
+        });
+        emit(find(panel.app, page), "hm-edit-settings", { values });
+        await settled(panel.app);
+        panel.hash.set("#/rooms");
+        await settled(panel.app);
+        return { ...panel, confirm };
+      };
+      it.each(PAGES)("asks first, as room setup does (%s)", async (address, page, values) => {
+        const { app, hash, confirm } = await edited(false, address, page, values);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.settings.leave_question"]);
+        expect(hash.get()).toBe(address);
+        expect(maybe(app, page)).toBeDefined();
+      });
+      it.each(PAGES)("leaves once that is confirmed (%s)", async (address, page, values) => {
+        const { app, hash } = await edited(true, address, page, values);
+        expect(hash.get()).toBe("#/rooms");
+        expect(maybe(app, page)).toBeUndefined();
+      });
+    });
+    describe("With something chosen or typed and not saved", () => {
+      const SEASON = ["hm-season-force", 'button[data-season="summer"]'];
+      const MODE = ["hm-house-mode", 'button[data-mode="away"]'];
+      const FROM = ["hm-house-mode", "input.vacation-from"];
+      const press = (page: HTMLElement, path: string[]) => {
+        find(page, ...path).click();
+      };
+      const typeDate = (page: HTMLElement) => {
+        const input = find(page, ...FROM) as HTMLInputElement;
+        input.value = "2027-01-05T10:00";
+        input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      };
+      /** As Chromium shows a date typed only in part: no value, and no `input` event. */
+      const typePart = (page: HTMLElement) => {
+        const input = find(page, ...FROM);
+        Object.defineProperty(input, "validity", { value: { badInput: true } });
+      };
+      type Input = Readonly<[string, string, string, (page: HTMLElement) => void]>;
+      const inputs: readonly Input[] = [
+        [
+          "a season",
+          "#/seasons",
+          "hm-seasons",
+          (page) => {
+            press(page, SEASON);
+          },
+        ],
+        [
+          "a house mode",
+          "#/seasons",
+          "hm-seasons",
+          (page) => {
+            press(page, MODE);
+          },
+        ],
+        ["a date", "#/seasons", "hm-seasons", typeDate],
+        ["half a date", "#/seasons", "hm-seasons", typePart],
+        [
+          "a house mode in the panel",
+          "#/rooms",
+          "hm-rooms",
+          (page) => {
+            press(page, MODE);
+          },
+        ],
+        ["a date in the panel", "#/rooms", "hm-rooms", typeDate],
+        ["half a date in the panel", "#/rooms", "hm-rooms", typePart],
+      ];
+      const start = async (
+        hash: string,
+        tag: string,
+        yes = false,
+        client: Partial<ClientMocks> = {},
+      ) => {
+        const confirm = vi.fn(() => yes);
+        const state = stateView({
+          rooms: living.rooms,
+          season: seasonView(),
+          houseMode: houseView(),
+        });
+        const admin = { role: "admin" } as const;
+        const panel = await setup({ me: admin, state, hash, confirm, client });
+        if (tag === "hm-rooms") emit(panel.app, "hm-open-house-panel", {});
+        await settled(panel.app);
+        return { ...panel, confirm, page: find(panel.app, tag) };
+      };
+      const unload = (): boolean => {
+        const event = new Event("beforeunload", { cancelable: true });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+
+      it.each(inputs)("asks once, and stays on no (%s)", async (_, address, tag, enter) => {
+        const { app, hash, confirm, page } = await start(address, tag);
+        expect(unload()).toBe(false);
+        enter(page);
+        await settled(app);
+        expect(unload()).toBe(true);
+        expect(maybe(page, ".bar")).toBeUndefined();
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.house.leave_question"]);
+        expect(hash.get()).toBe(address);
+        expect(find(app, tag)).toBe(page);
+      });
+      it("leaves on yes, and asks nothing on the next page", async () => {
+        const { app, hash, confirm, page } = await start("#/seasons", "hm-seasons", true);
+        press(page, SEASON);
+        press(page, MODE);
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        hash.set("#/schedules");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
+        expect(unload()).toBe(false);
+      });
+      it("asks one question for it and changed settings", async () => {
+        const { app, hash, confirm, page } = await start("#/seasons", "hm-seasons");
+        press(page, SEASON);
+        emit(page, "hm-edit-settings", { values: { "settings.house_modes.away.delay_min": "45" } });
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.house.leave_question"]);
+      });
+      it("asks nothing once it was sent, but for what was chosen after", async () => {
+        const never = () => new Promise<never>(() => undefined);
+        const { app, hash, confirm, page } = await start("#/seasons", "hm-seasons", false, {
+          season: vi.fn(never),
+          houseMode: vi.fn(never),
+        });
+        press(page, SEASON);
+        press(page, MODE);
+        await settled(app);
+        press(page, ["hm-season-force", ".save"]);
+        press(page, ["hm-house-mode", ".mode-save"]);
+        await settled(app);
+        expect(unload()).toBe(false);
+        press(page, ["hm-season-force", 'button[data-season="winter"]']);
+        await settled(app);
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).toHaveBeenCalledOnce();
+      });
+    });
+    describe("Without a change", () => {
+      it("asks nothing", async () => {
+        const confirm = vi.fn(() => true);
+        const { app, hash } = await setup({
+          me: { role: "admin" },
+          state: living,
+          hash: "#/seasons",
+          confirm,
+        });
+        hash.set("#/rooms");
+        await settled(app);
+        expect(confirm).not.toHaveBeenCalled();
+      });
+    });
+  });
+
+  describe("dates that begin now by the clock, not yet by the last state", () => {
+    it.each([
+      ["#/rooms", ["hm-rooms"]],
+      ["#/seasons", ["hm-seasons"]],
+    ] as const)("are asked about on %s", async (hash, page) => {
+      const confirm = vi.fn(() => false);
+      let nowMs = Date.UTC(2026, 11, 17, 12);
+      const { app } = await setup({
+        state: { ...living, timeZone: "UTC", houseMode: houseView() },
+        hash,
+        confirm,
+        clock: () => nowMs,
+      });
+      if (hash === "#/rooms") {
+        find(app, "hm-rooms", "button.house-mode").click();
+        await settled(app);
+      }
+      for (const [name, value] of [
+        ["from", "2026-12-17T12:10"],
+        ["until", "2026-12-20T12:00"],
+      ] as const) {
+        const field = find(app, ...page, "hm-house-mode", `input.vacation-${name}`);
+        (field as HTMLInputElement).value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      }
+      await settled(app);
+      nowMs += 11 * 60_000;
+      find(app, ...page, "hm-house-mode", "button.vacation-set").click();
+      await settled(app);
+      expect(confirm).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining(en["panel.house.now_starts"]),
+      );
+    });
+  });
+
+  describe("after a settings page's save", () => {
+    it.each([
+      ["modes_form", "panel.tabs.seasons"],
+      ["house_form", "panel.settings.title"],
+    ] as const)("shows the saved notice (%s)", async (key, title) => {
+      const { app } = await setup({ state: living });
+      emit(app, "hm-save-config", {
+        key,
+        base: { revision: 3, config: {} },
+        edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+        done: vi.fn(),
+      });
+      await settled(app);
+      expect(deepText(find(app, ".saved-region"))).toContain(en[title]);
+    });
+    const saveSettings = (app: HTMLElement) => {
+      emit(app, "hm-save-config", {
+        key: "modes_form",
+        base: { revision: 3, config: {} },
+        edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+        done: vi.fn(),
+      });
+      return settled(app);
+    };
+    it("says nothing of a mode with none picked beside the settings", async () => {
+      const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
+      await saveSettings(app);
+      expect(deepText(find(app, ".saved-region"))).not.toContain(en["panel.saved.choice_open"]);
+    });
+    it("says that a mode picked beside the settings is not saved with them", async () => {
+      const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
+      find(app, "hm-seasons", "hm-house-mode", 'button[data-mode="home"]').click();
+      await settled(app);
+      await saveSettings(app);
+      expect(deepText(find(app, ".saved-region"))).toContain(en["panel.saved.choice_open"]);
+    });
+    it("takes the notice away with the next edit of that page", async () => {
+      const { app } = await setup({ me: { role: "admin" }, state: living, hash: "#/seasons" });
+      emit(app, "hm-save-config", {
+        key: "modes_form",
+        base: { revision: 3, config: {} },
+        edit: { paths: [["settings"]], change: (config) => ({ ...config, settings: {} }) },
+        done: vi.fn(),
+      });
+      await settled(app);
+      emit(app, "hm-form-edited", {});
+      await settled(app);
+      expect(maybe(app, ".saved")).toBeUndefined();
+    });
+  });
+
+  describe("hm-set-season and hm-load-notify-services", () => {
+    it("force the season, with the saved notice, and read the services", async () => {
+      const { app, client } = await setup({ state: living });
+      emit(app, "hm-set-season", { season: "summer" });
+      emit(app, "hm-load-notify-services", {});
+      await settled(app);
+      expect(client.season).toHaveBeenCalledExactlyOnceWith("summer");
+      expect(client.notifyServices).toHaveBeenCalledOnce();
+      expect(deepText(find(app, ".saved-region"))).toContain("Season: Summer");
+    });
+  });
+
+  describe("the form bar", () => {
+    const room = "#/rooms/living";
+    const padding = () => document.documentElement.style.getPropertyValue("scroll-padding-bottom");
+    const withBar = async () => {
+      const panel = await setup({ state: living, hash: room });
+      emit(find(panel.app, "hm-room-page"), "hm-form-bar", { height: 90 });
+      await settled(panel.app);
+      return panel;
+    };
+    describe("With the Save bar shown", () => {
+      it("a control reached with Tab is not covered by it", async () => {
+        await withBar();
+        expect(padding()).toBe("98px");
+      });
+    });
+    describe("Once the bar goes", () => {
+      it("leaves no room for it", async () => {
+        const { app } = await withBar();
+        emit(find(app, "hm-room-page"), "hm-form-bar", { height: undefined });
+        await settled(app);
+        expect(padding()).toBe("");
+      });
+    });
+    describe("Once its page is left, or its room is gone", () => {
+      it.each([
+        [
+          "left",
+          ({ hash }: Awaited<ReturnType<typeof withBar>>) => {
+            hash.set("#/schedules");
+            return Promise.resolve();
+          },
+        ],
+        ["gone", ({ push }: Awaited<ReturnType<typeof withBar>>) => push(stateView())],
+      ] as const)("leaves no room for it (%s)", async (_, act) => {
+        const panel = await withBar();
+        await act(panel);
+        await settled(panel.app);
+        expect(padding()).toBe("");
+      });
+    });
+    describe("Once the panel is taken off the page", () => {
+      it("leaves no room for it", async () => {
+        const { app } = await withBar();
+        app.remove();
+        expect(padding()).toBe("");
+      });
     });
   });
 

@@ -68,7 +68,7 @@ export function isRecord(value: unknown): value is Readonly<Record<string, unkno
 }
 
 /** The value at the path; undefined when a key or a list's item is missing. */
-function valueAt(raw: RawDocument, path: readonly string[]): unknown {
+export function valueAt(raw: RawDocument, path: readonly string[]): unknown {
   let current: unknown = raw;
   for (const key of path) {
     if (Array.isArray(current)) current = listOf(current).find((item) => item.id === key);
@@ -76,6 +76,12 @@ function valueAt(raw: RawDocument, path: readonly string[]): unknown {
     else return undefined;
   }
   return current;
+}
+
+/** The object with the key set, or without it for undefined. */
+export function withKey(object: RawDocument, key: string, value: unknown): RawDocument {
+  const rest = Object.fromEntries(Object.entries(object).filter(([name]) => name !== key));
+  return value === undefined ? rest : { ...rest, [key]: value };
 }
 
 export function sameValue(a: unknown, b: unknown): boolean {
@@ -93,12 +99,11 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return false;
 }
 
-/** A value of the house that a choice follows; `name`: what the form calls it. */
-export const houseValue = (
-  name: TextKey,
-  path: readonly string[],
-  unset?: "shown_as_none",
-): Followed => ({
+/**
+ * A value of the house that a choice follows; `name`: what the form calls it, `unset`: what a form
+ * shows while the document does not set it.
+ */
+export const houseValue = (name: TextKey, path: readonly string[], unset?: unknown): Followed => ({
   value: (raw) => valueAt(raw, path) ?? unset,
   news: (_now, t) => t("panel.followed.house", { what: t(name) }),
 });
@@ -242,7 +247,8 @@ function entryOf(config: RawDocument, roomId: string): RawDocument {
   return isRecord(entry) ? entry : {};
 }
 
-function text(value: unknown): string {
+/** A number or a text of the document as a field shows it; empty for anything else. */
+export function text(value: unknown): string {
   return typeof value === "number" || typeof value === "string" ? String(value) : "";
 }
 
@@ -443,23 +449,26 @@ export type PlacedRefusal<Field = SetupField> = Readonly<{
 }>;
 
 /**
- * Places a refusal's text under the form and each of its config issues (`code — message`) where
- * `place` says: beside a field, or under the form after a label.
+ * Places a refusal's text under the form and each of its config issues where `place` says: beside a
+ * field, or under the form after a label. An issue shows as `code — message`, or as `say` has it.
+ * The refusal's text introduces what follows it, so it goes when every issue is beside a field.
  */
 export function placeIssues<Field>(
   error: ApiError,
   t: Translate,
   place: (path: string) => Readonly<{ field: Field }> | Readonly<{ label: string }>,
+  say: (path: string, code: string) => string | undefined = () => undefined,
 ): PlacedRefusal<Field> {
   const fields = new Map<Field, readonly string[]>();
   const general = [errorText(error, t)];
   for (const issue of listOf(error.data.issues)) {
-    const line = `${text(issue.code)} — ${text(issue.message)}`;
-    const placed = place(text(issue.path));
+    const [path, code] = [text(issue.path), text(issue.code)];
+    const line = say(path, code) ?? `${code} — ${text(issue.message)}`;
+    const placed = place(path);
     if ("field" in placed) fields.set(placed.field, [...(fields.get(placed.field) ?? []), line]);
     else general.push(`${placed.label}: ${line}`);
   }
-  return { fields, general };
+  return { fields, general: fields.size > 0 && general.length === 1 ? [] : general };
 }
 
 /** The field of the room's entry that an issue path names. */

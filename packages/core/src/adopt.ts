@@ -14,6 +14,7 @@ import {
 } from "./thermostat-rules.ts";
 import type { HeatOutputState } from "./heat-output.ts";
 import type { NoticeEntry, NoticeState } from "./notices.ts";
+import { WARM_AFTER_VACATION_MS } from "./house-mode.ts";
 import type { HouseState } from "./house-mode.ts";
 import type {
   RoomLimits,
@@ -507,22 +508,35 @@ function clampHolds(
 }
 
 /**
- * The house state with its `since`, `emptySince`, `notifiedAt`, the force's `at` and the presence
- * memo's `unknownSince` and `lostAt` not after `nowMs`; itself if so. The planned range is ahead by
- * design and is kept.
+ * The house state with its `since`, `emptySince`, `notifiedAt`, `goneSince`, `arrivedAt`,
+ * `returnedAt`, the force's and the pause's `at`, the presence memo's `unknownSince`, `lostAt` and
+ * trackers' `silentSince`, and the calendar memo's `startedAt`, `missedAt` and `arrivedAt` not after
+ * `nowMs`, and `warmUntil` not more than `WARM_AFTER_VACATION_MS` after it; itself if so. The planned
+ * range and the calendar's events are ahead by design and are
+ * kept.
  */
 function clampHouse(house: HouseState, nowMs: number): HouseState {
-  const { since, emptySince, notifiedAt, forced, presence } = house;
+  const { since, emptySince, notifiedAt, goneSince, arrivedAt, returnedAt } = house;
+  const { forced, paused, warmUntil, presence, calendar } = house;
   const late = (at: number | undefined): boolean => at !== undefined && at > nowMs;
   const instants = [
     since,
     emptySince,
     notifiedAt,
+    goneSince,
+    arrivedAt,
+    returnedAt,
     forced?.at,
+    paused?.at,
     presence?.unknownSince,
     presence?.lostAt,
+    ...[...(presence?.trackers.values() ?? [])].map((tracker) => tracker.silentSince),
+    calendar?.startedAt,
+    calendar?.missedAt,
+    calendar?.arrivedAt,
   ];
-  if (!instants.some(late)) return house;
+  const warmest = nowMs + WARM_AFTER_VACATION_MS;
+  if (!instants.some(late) && (warmUntil ?? 0) <= warmest) return house;
   const notAfter = (at: number | undefined): number | undefined =>
     at === undefined ? undefined : Math.min(at, nowMs);
   return {
@@ -530,7 +544,12 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
     since: Math.min(since, nowMs),
     emptySince: notAfter(emptySince),
     notifiedAt: notAfter(notifiedAt),
+    goneSince: notAfter(goneSince),
+    arrivedAt: notAfter(arrivedAt),
+    returnedAt: notAfter(returnedAt),
     forced: forced === undefined ? undefined : { ...forced, at: Math.min(forced.at, nowMs) },
+    paused: paused === undefined ? undefined : { ...paused, at: Math.min(paused.at, nowMs) },
+    warmUntil: warmUntil === undefined ? undefined : Math.min(warmUntil, warmest),
     presence:
       presence === undefined
         ? undefined
@@ -538,6 +557,21 @@ function clampHouse(house: HouseState, nowMs: number): HouseState {
             ...presence,
             unknownSince: notAfter(presence.unknownSince),
             lostAt: notAfter(presence.lostAt),
+            trackers: new Map(
+              [...presence.trackers].map(([ref, tracker]) => [
+                ref,
+                { ...tracker, silentSince: notAfter(tracker.silentSince) },
+              ]),
+            ),
+          },
+    calendar:
+      calendar === undefined
+        ? undefined
+        : {
+            ...calendar,
+            startedAt: notAfter(calendar.startedAt),
+            missedAt: notAfter(calendar.missedAt),
+            arrivedAt: notAfter(calendar.arrivedAt),
           },
   };
 }

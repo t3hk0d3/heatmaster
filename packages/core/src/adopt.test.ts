@@ -5,6 +5,8 @@ import {
   BUILDER_VALVE,
   makeExpectation,
   makeOpening,
+  makeCalendarMemo,
+  makePresenceMemo,
   makeSpec,
   makeThermostat,
 } from "../test/builders.ts";
@@ -12,6 +14,7 @@ import { adopt, clampThermostatState, withWeek, withWritten } from "./adopt.ts";
 import type { AdoptInput, Adoption, JudgedValve } from "./adopt.ts";
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, DEFAULT_SETTINGS } from "./model.ts";
 import type { Room } from "./model.ts";
+import type { TrackerMemo } from "./presence.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import type { ValveMode } from "./settings.ts";
 import type { AdapterContext } from "./thermostat-adapter.ts";
@@ -27,6 +30,7 @@ import type {
   ThermostatWanted,
   ValveExpectation,
 } from "./thermostat.ts";
+import type { CalendarMemo } from "./vacation-calendar.ts";
 
 const V = BUILDER_VALVE;
 const V2 = "z2m:0x00124b0000000002";
@@ -1638,6 +1642,12 @@ describe("adopt", () => {
           forced: { mode: "away", at: nowMs + DAY_MS, rule: "cleared", occupied: false },
           planned,
           notifiedAt: nowMs + DAY_MS,
+          goneSince: undefined,
+          arrivedAt: undefined,
+          returnedAt: undefined,
+          paused: undefined,
+          warmUntil: undefined,
+          calendar: undefined,
         },
         houseHolds: new Map([
           [BUILDER_ROOM, { since: nowMs + DAY_MS, droppedAt: nowMs + DAY_MS }],
@@ -1669,14 +1679,102 @@ describe("adopt", () => {
           ...EMPTY_THERMOSTAT_STATE,
           house: {
             ...EMPTY_THERMOSTAT_STATE.house,
-            presence: { occupied: false, unknownSince: nowMs + DAY_MS, lostAt: nowMs + DAY_MS },
+            presence: makePresenceMemo({ unknownSince: nowMs + DAY_MS, lostAt: nowMs + DAY_MS }),
           },
         };
-        expect(clampThermostatState(state, nowMs).house.presence).toEqual({
-          occupied: false,
-          unknownSince: nowMs,
-          lostAt: nowMs,
-        });
+        expect(clampThermostatState(state, nowMs).house.presence).toEqual(
+          makePresenceMemo({ unknownSince: nowMs, lostAt: nowMs }),
+        );
+      });
+    });
+    describe("With a silent tracker's instant now in the future", () => {
+      it("moves it to now", () => {
+        const earlier = { home: undefined, silentSince: nowMs - MINUTE_MS };
+        const reporting = { home: true, silentSince: undefined };
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          house: {
+            ...EMPTY_THERMOSTAT_STATE.house,
+            presence: makePresenceMemo({
+              far: ["ha:person.yulia"],
+              trackers: new Map<string, TrackerMemo>([
+                ["ha:person.igor", { home: true, silentSince: nowMs + DAY_MS }],
+                ["ha:person.yulia", reporting],
+                ["ha:person.guest", earlier],
+              ]),
+            }),
+          },
+        };
+        expect(clampThermostatState(state, nowMs).house.presence).toEqual(
+          makePresenceMemo({
+            far: ["ha:person.yulia"],
+            trackers: new Map<string, TrackerMemo>([
+              ["ha:person.igor", { home: true, silentSince: nowMs }],
+              ["ha:person.yulia", reporting],
+              ["ha:person.guest", earlier],
+            ]),
+          }),
+        );
+      });
+    });
+    describe("With an arrival, a return, a pause or `goneSince` now in the future", () => {
+      it("moves it to now", () => {
+        const late = nowMs + DAY_MS;
+        const early = nowMs - MINUTE_MS;
+        const clamped = (
+          at: number,
+          changed: Partial<ThermostatState["house"]>,
+        ): ThermostatState["house"] => {
+          const house = { ...EMPTY_THERMOSTAT_STATE.house, since: at, ...changed };
+          return clampThermostatState({ ...EMPTY_THERMOSTAT_STATE, house }, nowMs).house;
+        };
+        const paused = { at: late, mode: "away", reason: "presence" } as const;
+        expect(clamped(early, { arrivedAt: late }).arrivedAt).toBe(nowMs);
+        expect(clamped(early, { returnedAt: late }).returnedAt).toBe(nowMs);
+        expect(clamped(early, { goneSince: late }).goneSince).toBe(nowMs);
+        expect(clamped(early, { paused }).paused).toEqual({ ...paused, at: nowMs });
+        // One of them earlier than now is kept beside one that is not.
+        const kept = {
+          arrivedAt: early,
+          returnedAt: early,
+          goneSince: early,
+          paused: { ...paused, at: early },
+        };
+        expect(clamped(late, kept)).toMatchObject({ since: nowMs, ...kept });
+      });
+    });
+    describe("With the end of the warm hours after a Vacation", () => {
+      const clamped = (warmUntil: number): number | undefined => {
+        const house = { ...EMPTY_THERMOSTAT_STATE.house, warmUntil };
+        return clampThermostatState({ ...EMPTY_THERMOSTAT_STATE, house }, nowMs).house.warmUntil;
+      };
+      it("keeps one up to four hours from now", () => {
+        expect(clamped(nowMs + 240 * MINUTE_MS)).toBe(nowMs + 240 * MINUTE_MS);
+      });
+      it("moves a later one to four hours from now", () => {
+        expect(clamped(nowMs + 240 * MINUTE_MS + 1)).toBe(nowMs + 240 * MINUTE_MS);
+      });
+    });
+    describe("With instants of the calendar memo now in the future", () => {
+      it("moves startedAt, missedAt and arrivedAt to now", () => {
+        const late = nowMs + DAY_MS;
+        const early = nowMs - MINUTE_MS;
+        const event = { title: "Vacation", from: late, until: late + DAY_MS };
+        const memo = makeCalendarMemo({ event, dismissed: [event] });
+        const clamped = (calendar: CalendarMemo): CalendarMemo | undefined =>
+          clampThermostatState(
+            { ...EMPTY_THERMOSTAT_STATE, house: { ...EMPTY_THERMOSTAT_STATE.house, calendar } },
+            nowMs,
+          ).house.calendar;
+        for (const key of ["startedAt", "missedAt", "arrivedAt"] as const) {
+          const others = { startedAt: early, missedAt: early, arrivedAt: early };
+          expect(clamped({ ...memo, ...others, [key]: late })).toEqual({
+            ...memo,
+            ...others,
+            [key]: nowMs,
+          });
+        }
+        expect(clamped(memo)).toBe(memo);
       });
     });
     describe("With an entry since after now", () => {

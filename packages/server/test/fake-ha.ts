@@ -28,6 +28,15 @@ export type FakeAreaEntry = Readonly<{
 
 export type FakeLabelEntry = Readonly<{ label_id: string; name: string }>;
 
+/** An event as `calendar.get_events` gives it: dates for an all-day event, else instants. */
+export type FakeCalendarEvent = Readonly<{
+  start: string;
+  end: string;
+  summary: string;
+  description?: string;
+  location?: string;
+}>;
+
 /** A user of `config/auth/list`; undefined `is_active` is left out of the answer. */
 export type FakeUser = Readonly<{
   id: string;
@@ -72,6 +81,17 @@ export type FakeHa = Readonly<{
    * `service_removed` for each removed one, as Home Assistant does.
    */
   setNotifyServices(names: readonly string[]): void;
+  /**
+   * Sets what the calendar holds. `calendar.get_events` answers with those that overlap the time
+   * asked for; for a calendar never set it answers without it, as for an entity Home Assistant does
+   * not have.
+   */
+  setCalendar(entityId: string, events: readonly FakeCalendarEvent[]): void;
+  /**
+   * While on, `calendar.get_events` is received but answered only when it goes off, in order, with
+   * the events as they were when it arrived.
+   */
+  holdCalendar(on: boolean): void;
   /** The type of every message received after the handshake began, in order (`auth` included). */
   commands(): readonly string[];
   /** The method and path of every REST request, as "GET /api/states/x". */
@@ -193,6 +213,9 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   const devices = new Map<string, FakeDeviceEntry>();
   const areas = new Map<string, FakeAreaEntry>();
   const labels = new Map<string, FakeLabelEntry>();
+  const calendars = new Map<string, readonly FakeCalendarEvent[]>();
+  const heldCalendar: (() => void)[] = [];
+  let holdingCalendar = false;
   let users: readonly FakeUser[] = [];
   const registryWritten: Readonly<Record<string, unknown>>[] = [];
   let notifyServices: readonly string[] = ["persistent_notification"];
@@ -400,6 +423,37 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     return answer;
   }
 
+  /** A date from its midnight in Home Assistant's zone, or an instant, as epoch milliseconds. */
+  function eventInstant(value: string): number {
+    return value.includes("T")
+      ? Date.parse(value)
+      : Temporal.PlainDate.from(value).toZonedDateTime({ timeZone: config.time_zone })
+          .epochMilliseconds;
+  }
+
+  /**
+   * `calendar.get_events` as Home Assistant carries it out: only with a response asked for, with a
+   * start and exactly one of an end and a duration (here: an end, both with an offset).
+   */
+  function calendarEvents(message: Readonly<Record<string, unknown>>): Answer {
+    const invalid = { code: "service_validation_error", message: "Validation error" };
+    const data = (message.service_data ?? {}) as Readonly<Record<string, unknown>>;
+    const target = (message.target ?? {}) as Readonly<Record<string, unknown>>;
+    if (message.return_response !== true) return invalid;
+    if (Object.keys(data).sort().join() !== "end_date_time,start_date_time") return invalid;
+    const [from, to] = [String(data.start_date_time), String(data.end_date_time)];
+    if (![from, to].every((at) => /(Z|[+-]\d\d:\d\d)$/.test(at)) || !(from < to)) return invalid;
+    const events = calendars.get(String(target.entity_id));
+    if (events === undefined) return { result: { context: {}, response: {} } };
+    const overlapping = events.filter(
+      (event) =>
+        eventInstant(event.start) < Date.parse(to) && eventInstant(event.end) > Date.parse(from),
+    );
+    return {
+      result: { context: {}, response: { [String(target.entity_id)]: { events: overlapping } } },
+    };
+  }
+
   function answer(socket: WebSocket, message: Readonly<Record<string, unknown>>): void {
     const type = String(message.type);
     const id = Number(message.id);
@@ -462,6 +516,16 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       devices.set(deviceId, entry);
       emit("device_registry_updated", { action: "update", device_id: deviceId });
       result(socket, id, { ...entry });
+      return;
+    }
+    if (type === "call_service" && message.domain === "calendar") {
+      const outcome = calendarEvents(message);
+      const reply = (): void => {
+        if ("result" in outcome) result(socket, id, outcome.result);
+        else send(socket, { id, type: "result", success: false, error: { ...outcome } });
+      };
+      if (holdingCalendar) heldCalendar.push(reply);
+      else reply();
       return;
     }
     if (type === "call_service") {
@@ -693,6 +757,14 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       for (const name of before) {
         if (!names.includes(name)) emit("service_removed", { domain: "notify", service: name });
       }
+    },
+    setCalendar(entityId, events) {
+      calendars.set(entityId, [...events]);
+    },
+    holdCalendar(on) {
+      holdingCalendar = on;
+      if (on) return;
+      for (const reply of heldCalendar.splice(0)) reply();
     },
     commands: () => received,
     services: () => serviceCalls,

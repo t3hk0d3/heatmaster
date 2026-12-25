@@ -36,6 +36,8 @@ export {
   OVERRIDE_DURATION_RANGE_MS,
   OVERRIDE_UNTIL_MAX_MS,
   PRESET_NAMES,
+  UNREPORTINGS,
+  VACATION_ENDS,
   VALVE_DETECTIONS,
   WEEKDAYS,
   WINDOW_ACTIONS,
@@ -88,6 +90,8 @@ export type {
   SetPoint,
   TemperatureDetection,
   TemperaturePatch,
+  Unreporting,
+  VacationEnd,
   VacationSettings,
   ValveDetection,
   ValveEntry,
@@ -142,7 +146,8 @@ export type {
   RawWeekBlock,
 } from "./config/schedules.ts";
 export type { RawOutdoor, RawSeasonOff, RawSeasons, RawSeasonStart } from "./config/seasons.ts";
-export type { RawSettings } from "./config/settings.ts";
+export { seasonsAndModesToRaw } from "./config/settings.ts";
+export type { RawSeasonsAndModes, RawSettings } from "./config/settings.ts";
 export type { RawValveEntry } from "./config/valves.ts";
 export type { RawWindow, RawWindowTemperature } from "./config/window.ts";
 export { PRESENCE_HOLD_MS, presenceProblems, presenceStep, trackerHome } from "./presence.ts";
@@ -151,17 +156,40 @@ export type {
   PresenceMemo,
   PresenceReason,
   PresenceVerdict,
+  TrackerMemo,
   TrackerReading,
+  TrackerStatus,
 } from "./presence.ts";
-export { HOUSE_REASONS, INITIAL_HOUSE_STATE, houseStep, vacationSpans } from "./house-mode.ts";
+export {
+  HOUSE_REASONS,
+  INITIAL_HOUSE_STATE,
+  WARM_AFTER_VACATION_MS,
+  houseStep,
+  pausedUntil,
+  vacationSpans,
+} from "./house-mode.ts";
 export type {
   ForcedMode,
   HouseChoice,
+  HousePause,
   HouseReason,
   HouseState,
   PlannedVacation,
   VacationSpan,
 } from "./house-mode.ts";
+export {
+  CALENDAR_AHEAD_MS,
+  CALENDAR_MISS_MS,
+  calendarProblems,
+  calendarStep,
+} from "./vacation-calendar.ts";
+export type {
+  CalendarEvent,
+  CalendarMemo,
+  CalendarRead,
+  CalendarReading,
+  EventKey,
+} from "./vacation-calendar.ts";
 export {
   activeForce,
   forcedUntil,
@@ -171,6 +199,7 @@ export {
   seasonSetting,
   seasonSince,
   seasonWeek,
+  startOfDay,
 } from "./season.ts";
 export type { ForcedSeason } from "./season.ts";
 export { aggregate, freshness } from "./temperature.ts";
@@ -343,6 +372,7 @@ export {
   problemConfigUnreadable,
   problemFeedLost,
   problemContactBatteryLow,
+  problemVacationCalendarMissing,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
@@ -503,6 +533,7 @@ export {
   ended,
   endsAt,
   houseModeCommand,
+  ignoreEventCommand,
   newOverrideEndsAt,
   nextChangeEndAt,
   overrideEndsAt,
@@ -640,9 +671,12 @@ export type {
   HeatRequestView,
   HouseChildLockRequest,
   HouseHoldView,
+  HouseModeRequest,
   HouseView,
+  IgnoreEventRequest,
   JoiningView,
   MeView,
+  NotifyServicesView,
   OffRequest,
   OriginalView,
   OriginView,

@@ -126,15 +126,28 @@ export const en = {
   "panel.editor.discard_question": "Discard your changes to the text? They have not been applied.",
   "panel.editor.close": "Close",
   "panel.editor.revision": "Revision {revision}",
-  "panel.strip.title": "The house at a glance",
   "panel.strip.season": "Season",
   "panel.strip.auto": "auto",
-  "panel.strip.forced": "forced",
+  "panel.strip.forced": "set by hand",
   "panel.strip.heating_allowed": "Heating allowed",
   "panel.strip.heating_off": "Heating off",
   "panel.strip.house": "House mode",
-  "panel.strip.forced_rule.change": "Forced until presence changes",
-  "panel.strip.forced_rule.cleared": "Forced until cleared",
+  "panel.strip.forced_rule.home": "Set by hand, until everyone with a phone has left",
+  "panel.strip.forced_rule.home_soon": "Set by hand, at least until everyone with a phone has left",
+  "panel.strip.forced_rule.left": "Set by hand, at least until everyone with a phone has left",
+  "panel.strip.forced_rule.empty": "Set by hand, until someone with a phone comes home",
+  "panel.strip.forced_rule.empty_or":
+    "Set by hand, until someone with a phone comes home or this is switched on: {names}",
+  "panel.strip.forced_rule.empty_soon":
+    "Set by hand, at least until someone with a phone comes home",
+  "panel.strip.forced_rule.absence": "Set by hand, until everyone has left and someone is back",
+  "panel.strip.forced_rule.cleared": "Set by hand, until it is set back to Auto",
+  "panel.strip.forced_rule.vacation": "Set by hand, until the planned vacation ends",
+  "panel.strip.forced_rule.after": "Set by hand, at least until the planned vacation ends",
+  "panel.strip.forced_rule.event":
+    "Set by hand, until someone with a phone comes home or the planned vacation ends",
+  "panel.strip.near_home": "Someone is near home",
+  "panel.strip.warm": "Heated at least until {at} for the return, then {mode} if nobody is home",
   "panel.strip.demand": "Heat demand",
   "panel.strip.networks_on": "On: {names}",
   "panel.strip.output": "Heat sources",
@@ -232,6 +245,8 @@ export const en = {
     "It is not known whether your last save went through. What was not saved is lost.",
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
+  "panel.saved.blocked": "Saved, but it will not begin yet · {what}",
+  "panel.saved.close": "Close this message",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
   "panel.saved.off": "turned off",
   "panel.saved.resume": "back to the schedule",
@@ -244,7 +259,11 @@ export const en = {
   "panel.saved.schedule.assign": "rooms of schedule “{name}”",
   "panel.saved.schedule.default": "“{name}” as the default schedule",
   "panel.saved.schedule.delete": "schedule “{name}” deleted",
-  "panel.saved.vacation_cleared": "No vacation planned",
+  "panel.saved.vacation_cleared": "vacation dates cleared",
+  "panel.saved.event_ignored": "calendar event ignored",
+  "panel.saved.modes": "settings of Seasons and modes",
+  "panel.saved.choice_open":
+    "The season, mode or vacation dates you chose there are not saved yet.",
   "panel.saved.stop": "Writing is stopped for the whole house",
   "panel.saved.release": "Writing is allowed again",
   "panel.toast.dismiss": "Dismiss",
@@ -275,21 +294,217 @@ export const en = {
   "panel.rooms.add_hint": "Rooms are Home Assistant areas that hold a valve.",
   "panel.admins_only": "Admins only",
   "panel.house.set": "Set house mode",
+  "panel.house.close": "Close",
   "panel.house.auto": "Auto",
   "panel.house.now": "now",
   "panel.house.save": "Save mode",
+  "panel.house.save_now": "Set {mode} now",
+  "panel.house.plan_instead": "Plan dates instead",
+  "panel.house.leave_question":
+    "Leave this page without saving? What you chose or typed here is lost.",
+  "panel.house.close_question": "Close without saving? What you chose or typed here is lost.",
   "panel.house.hint": "Choose a mode for the whole house, then save it.",
   "panel.house.hint_mode":
     "Save sets the whole house to {mode} now. A room that does not follow the house mode keeps its week.",
+  "panel.house.hint_now":
+    "“{button}” applies to the whole house at once. A room that does not follow the house mode keeps its week.",
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
+  "panel.house.goes_all": "All rooms go to {celsius} now.",
+  "panel.house.goes_one": "1 of {total} rooms goes to {celsius} now. Not: {names}.",
+  "panel.house.goes_some": "{n} of {total} rooms go to {celsius} now. Not: {names}.",
+  "panel.house.goes_more": "{names} and {n} more",
+  "panel.house.home_now": "Home now: {names}.",
+  "panel.house.lasts": "The mode lasts",
+  "panel.house.until.home": "Until everyone with a phone has left",
+  "panel.house.until.empty": "Until someone with a phone comes home",
+  "panel.house.until.absence": "Until everyone has left and someone is back",
+  "panel.house.until.vacation": "Until the planned vacation ends",
+  "panel.house.until.cleared_home": "Until it is set back to Auto (someone stays without a phone)",
+  "panel.house.lasts_home": "Home ends when everyone with a phone has left.",
+  "panel.house.lasts_home_soon":
+    "Home ends when everyone with a phone has left; if the planned vacation has begun by then, Home lasts until that ends, and the house is heated even when it is empty.",
+  "panel.house.lasts_empty": "{mode} ends when someone with a phone comes home.",
+  "panel.house.lasts_empty_or":
+    "{mode} ends when someone with a phone comes home or when this is switched on: {names}.",
+  "panel.house.lasts_empty_soon":
+    "Home ends when someone with a phone comes home; if the planned vacation has begun by then, Home lasts until that ends, and the house is heated even when it is empty.",
+  "panel.house.lasts_absence":
+    "{mode} ends once everyone with a phone has left and then someone comes back.",
+  "panel.house.lasts_left": "{mode} lasts at least until everyone with a phone has left.",
+  "panel.house.lasts_vacation":
+    "Home lasts until the planned vacation ends, {until} at the latest, and the house is heated until then, even when it is empty.",
+  "panel.house.lasts_vacation_over":
+    "Home lasts until someone comes home and the planned vacation ends with that, and the house is heated until then, even when it is empty.",
+  "panel.house.lasts_vacation_home":
+    "Home lasts through the planned vacation, which ends {until} at the latest, and after that until everyone with a phone has left; the house is heated all that time, even when it is empty.",
+  "panel.house.lasts_vacation_home_open":
+    "Home lasts through the planned vacation, and after that until everyone with a phone has left; the house is heated all that time, even when it is empty.",
+  "panel.house.lasts_event":
+    "Home ends when someone with a phone comes home, {until} at the latest; the house is heated until then, even when it is empty.",
+  "panel.house.lasts_event_open":
+    "Home ends when someone with a phone comes home; the house is heated until then, even when it is empty.",
+  "panel.house.lasts_untracked":
+    "No trackers are set, so the house cannot see anyone come or go: {mode} lasts until it is set back to Auto.",
+  "panel.house.lasts_cleared_home":
+    "Home stays until it is set back to Auto, also when everyone with a phone has left.",
+  "panel.house.lasts_cleared":
+    "{mode} stays until it is set back to Auto, also when someone comes home.",
+  "panel.house.lasts_blocks_home":
+    "Until then the planned vacation has no effect, and the house is heated even when it is empty.",
+  "panel.house.lasts_blocks": "Until then the planned vacation has no effect.",
+  "panel.house.then_vacation":
+    "After that the planned vacation goes on until {until}, even with people at home.",
+  "panel.house.then_vacation_from":
+    "After that the planned vacation applies from {from} to {until}, even with people at home.",
+  "panel.house.lasts_unseen":
+    "No tracker reports now, and while that lasts, {mode} does not end by itself.",
+  "panel.house.then_vacation_open": "After that the planned vacation applies, once it has begun.",
+  "panel.house.lasts_kept": "The house counts as occupied while this is on: {names}.",
+  "panel.house.lasts_stays":
+    "If somebody stays without a phone, make the other choice; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
+  "panel.house.lasts_stays_or":
+    "If somebody stays without a phone, make the other choice or switch this on: {names}; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
+  "panel.house.begins": "A vacation planned here begins at its start, even with people at home.",
+  "panel.house.cools_all":
+    "From the start the rooms cool to {celsius}, even if someone is still home.",
+  "panel.house.cools_some":
+    "From the start the rooms that follow the house mode cool to {celsius}, even if someone is still home.",
+  "panel.house.warming": "Warming up takes hours: let the heating start well before you return.",
+  "panel.house.after_stays":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it stays at {celsius}.",
+  "panel.house.after_cools":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it cools to {celsius} again.",
+  "panel.house.after_goes":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it goes to {mode}.",
+  "panel.house.after_either":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it goes to Away or Vacation.",
+  "panel.house.outlasts":
+    "As long as it lasts, the house does not warm up for the return, also not after the end of this vacation. To have it heated for at least {warm} after that end, set the mode back to Auto.",
+  "panel.house.clear_note":
+    "Nobody is home now. Once the vacation is cleared, the house is heated only until {at} and then goes to {mode}. To come home to a warm house, set Home.",
   "panel.house.vacation_hint":
-    "The house goes to Vacation by itself in this time, unless a mode is set by hand or something keeps the house at Home.",
+    "Only a mode set by hand, or something that keeps the house at Home, comes before a vacation planned here.",
+  "panel.house.vacation_hint_calendar": "A trip from the calendar waits until the house is empty.",
   "panel.house.vacation_save": "Save vacation",
   "panel.house.vacation_clear": "Clear vacation",
   "panel.house.vacation_range": "Planned vacation",
+  "panel.house.away_ends": "Someone came home. Away lasts until {at}, then the house goes to Home.",
+  "panel.house.away_ends_vacation":
+    "Someone came home. Away lasts until {at}, then the planned vacation begins.",
+  "panel.house.near":
+    "Someone is near home, so the rooms are heated as usual until {at}. If nobody has come home by then, the heating goes down again.",
+  "panel.house.near_vacation":
+    "Someone is near home, so the rooms are heated as usual until {at}. Then the planned vacation begins.",
+  "panel.house.near_open": "Someone is near home, so the rooms are heated as usual.",
+  "panel.house.warm":
+    "The planned vacation is over. The house is heated at least until {at} for the return. If nobody is home by then, it goes to {mode}.",
+  "panel.house.range_incomplete":
+    "A date is not complete. Enter the day, month, year and time of both.",
+  "panel.house.range_date":
+    "A vacation set here lasts until its end. Coming home earlier does not end it: clear it then.",
+  "panel.house.range_either":
+    "A vacation set here ends when someone comes home, at the latest at its end. After a short absence it ends half an hour later.",
+  "panel.house.range_arrival":
+    "A vacation set here lasts until someone comes home. While the house is empty, it goes on past its end. After a short absence it ends half an hour later.",
+  "panel.house.range_untracked":
+    "No trackers are set, so the house cannot see anyone come home. A vacation set here lasts until its end: clear it if you are back earlier.",
+  "panel.house.range_unseen":
+    "No tracker reports now, so the house cannot see anyone come home. While that lasts, a vacation set here goes on until its end: clear it if you are back earlier.",
+  "panel.house.range_home":
+    "Home now: {names}. The vacation still goes on. Clear it if it should end now.",
+  "panel.house.others_unseen":
+    "While that is so, the house does not notice anyone else coming back.",
+  "panel.house.arrival_hidden":
+    "If a phone stays at home during the vacation, the house does not notice anyone else coming back. Home now: {names}.",
+  "panel.house.now_starts": "This vacation starts now, even with people at home.",
+  "panel.house.now_forced":
+    "This vacation starts now, but while a mode is set by hand, the house stays in that mode.",
+  "panel.house.now_kept":
+    "This vacation starts now, but the house stays at Home while this is on: {names}.",
+  "panel.house.now_date": "It lasts until {until}.",
+  "panel.house.now_either": "It lasts until {until}, or until someone comes home before that.",
+  "panel.house.now_arrival":
+    "It lasts until someone comes home, and in an empty house also past {until}.",
+  "panel.house.now_question": "Save it?",
+  "panel.house.coming": "A vacation is planned from {at}.",
+  "panel.house.coming_home": "It begins even with people at home.",
+  "panel.house.coming_unless": "It will not begin while {mode}, set by hand, still lasts.",
+  "panel.house.coming_kept": "It will not begin while this is on: {names}.",
+  "panel.house.rooms_over":
+    "Home is set by hand and lasts through the planned vacation, so the house is heated even when it is empty.",
+  "panel.house.rooms_over_event":
+    "Home is set by hand, so the house is heated even when it is empty, although the planned vacation has begun.",
+  "panel.house.rooms_held":
+    "Home now: {names}. {mode} is set by hand and lasts until the mode is set back to Auto: press “Set house mode”, choose “Auto” and save.",
+  "panel.house.rooms_home":
+    "Home now: {names}. The planned vacation still goes on. To end it, clear it under “Set house mode”.",
+  "panel.house.blocked":
+    "{mode} is set by hand, so the planned vacation will not begin until the mode is set back to Auto.",
+  "panel.house.blocked_held":
+    "{mode} is set by hand, so the planned vacation is on hold until the mode is set back to Auto.",
+  "panel.house.heated": "Until then the house is heated, even when it is empty.",
+  "panel.house.ask_blocked":
+    "{mode} is set by hand, so this vacation will not begin until the mode is set back to Auto.",
+  "panel.house.ask_anyway": "Save it anyway?",
+  "panel.house.over_if":
+    "If Home, set by hand, is still in force when this vacation begins, it lasts through the vacation, and the house is heated even when it is empty.",
+  "panel.house.over_this":
+    "Home, set by hand, lasts through this vacation, so the house is heated even when it is empty.",
+  "panel.house.auto_before": "To avoid that, set the mode back to Auto before you leave.",
+  "panel.house.auto_now": "To avoid that, set the mode back to Auto.",
+  "panel.house.range_blocked": "This vacation will not begin until the mode is set back to Auto.",
+  "panel.house.range_over":
+    "The end of the vacation has passed. It lasts until someone comes home, or until you clear it.",
+  "panel.house.range_over_unseen":
+    "The end of the vacation has passed, and no tracker reports now. The vacation ends soon, unless a tracker reports that nobody is home. Clear it to end it now.",
+  "panel.house.hold_forced": "This vacation has begun, but it is on hold: a mode is set by hand.",
+  "panel.house.hold_blocked":
+    "This vacation has begun, but it is on hold until the mode is set back to Auto.",
+  "panel.house.stays_forced":
+    "The house stays in Vacation because it was set by hand, until that ends.",
+  "panel.house.hold_keep_home":
+    "This vacation has begun, but it is on hold: something keeps the house at Home.",
+  "panel.house.hold_near": "This vacation has begun, but it is on hold: someone is near home.",
+  "panel.house.event": "From the calendar",
+  "panel.house.event_dates": "Vacation dates: {from} – {until}",
+  "panel.house.event_starts":
+    "This vacation starts once the event has begun and nobody has been home for a while.",
+  "panel.house.event_waits_keep_home":
+    "The event has begun, but something keeps the house at Home, so its vacation waits.",
+  "panel.house.event_starts_unseen":
+    "No tracker reports now, so the house cannot see whether anyone is home. This vacation does not start until one does.",
+  "panel.house.event_started": "This vacation has begun.",
+  "panel.house.event_ends":
+    "It ends when someone comes home, at the latest at the end shown above.",
+  "panel.house.event_ends_arrival":
+    "It lasts until someone comes home, also past the end shown above.",
+  "panel.house.event_unseen":
+    "No tracker reports now, so the house cannot see anyone come home. While that lasts, this vacation goes on until the end shown above: ignore the event if someone is back.",
+  "panel.house.event_first_day":
+    "If someone comes home on the first day, it starts again once the house is empty.",
+  "panel.house.event_untracked":
+    "No trackers are set, so this vacation lasts from the start to the end shown above.",
+  "panel.house.event_over": "The dates are over. This vacation lasts until someone comes home.",
+  "panel.house.event_over_unseen":
+    "The dates are over, and no tracker reports now. This vacation ends soon, unless a tracker reports that nobody is home. Ignore the event to end it now.",
+  "panel.house.event_only":
+    "This button ignores only this event; other events of the calendar can still start a vacation.",
+  "panel.house.event_next":
+    "Another event took the place of the one you ignored. You can ignore it too.",
+  "panel.house.event_replaced":
+    "These dates overlap the vacation from the calendar. Once saved, they replace for good every event they overlap.",
+  "panel.house.event_ignore": "Ignore this event",
+  "panel.house.event_ignore_question":
+    "Ignore the event “{title}”? Vacation dates: {from} – {until}. It will start no vacation, but another event of the calendar may. This cannot be undone here.",
+  "panel.house.event_ignore_question_started":
+    "Ignore the event “{title}”? Vacation dates: {from} – {until}. Its vacation ends now, but another event of the calendar may start it again. This cannot be undone here.",
+  "panel.house.event_changed":
+    "The event from the calendar changed in the meantime, so nothing was ignored.",
+  "panel.house.event_changed_now": "This is the event that counts now.",
+  "panel.house.event_changed_none": "No event plans a vacation now.",
   "panel.badge.heating": "Heating",
-  "panel.badge.override": "Override",
+  "panel.badge.override": "Changed",
   "panel.badge.window": "Window open",
   "panel.badge.problem": "Problem",
   "panel.badge.at_target": "At target",
@@ -312,6 +527,7 @@ export const en = {
   "panel.line.until_next_change": "until the next change",
   "panel.line.until_cancel": "until you cancel",
   "panel.line.next_change": "{target} from {at}",
+  "panel.line.next_vacation": "Vacation: {change}",
   "panel.line.origin.valve": "set on the valve knob",
   "panel.line.origin.climate": "set in Home Assistant",
   "panel.line.origin.api": "set in the panel",
@@ -342,6 +558,8 @@ export const en = {
   "panel.quick.summary": "Save sets {what} until {end}",
   "panel.quick.summary_next": "Save sets {what} until the next change",
   "panel.quick.summary_open": "Save sets {what} until you cancel",
+  "panel.quick.summary_runs":
+    "{what} is set already, until {end}. Save does not change that end: to move it, choose an end.",
   "panel.quick.waits.window": "An open window holds this room now.",
   "panel.quick.waits.season": "{prefix}: heating is off in this room now.",
   "panel.quick.waits.house": "House mode {mode} holds this room at {celsius} now.",
@@ -358,6 +576,8 @@ export const en = {
   "panel.quick.waits.meanwhile_low": "its heating is turned down",
   "panel.unsent.held":
     "Writing is stopped: the change is saved, but not sent to the valves until an admin starts it again.",
+  "panel.unsent.held.fault": "Writing is stopped, and only an admin can start it again.",
+  "panel.unsent.link_down.fault": "The valves cannot be reached now.",
   "panel.unsent.link_down":
     "The valves cannot be reached now: the change is saved and sent once they can.",
   "panel.quick.off": "Turn off",
@@ -369,6 +589,17 @@ export const en = {
   "panel.preset.boost": "Boost",
   "panel.room.back": "All rooms",
   "panel.room.change": "Change…",
+  "panel.room.change_house": "Change house mode",
+  "panel.room.change_vacation": "End or change the vacation",
+  "panel.room.change_season": "Change season",
+  "panel.why.house_forced": "The house is in {mode}, set by hand.",
+  "panel.why.house_planned": "The house is in {mode}, as planned.",
+  "panel.why.house_after_away": "The house is in {mode}, as nobody has been home for a long time.",
+  "panel.why.house_empty": "The house is in {mode}, as nobody is home.",
+  "panel.why.house": "The house is in {mode}.",
+  "panel.why.season_forced": "The season is {season}, set by hand.",
+  "panel.why.season_dates": "The season is {season}, by its dates.",
+  "panel.why.season_warm": "It is warm outside, so the season keeps heating off.",
   "panel.percent": "{n} %",
   "panel.age.now": "just now",
   "panel.age.minutes": "{n} min ago",
@@ -430,8 +661,8 @@ export const en = {
   "panel.choice.window_limit.none": "No limit",
   "panel.choice.window_manual_change": "Change while open",
   "panel.setup.title": "Room setup",
-  "panel.setup.limits": "Override limits",
-  "panel.setup.longest": "Longest override",
+  "panel.setup.limits": "Limits of a change",
+  "panel.setup.longest": "Longest change",
   "panel.setup.hours": "{n} h",
   "panel.setup.no_limit": "No limit",
   "panel.setup.house_modes": "Follows house mode",
@@ -584,6 +815,303 @@ export const en = {
   "panel.days.copy.title": "Copy {days} to other days",
   "panel.days.copy.hint": "The chosen days take these slots in place of their own.",
   "panel.days.copy.do": "Copy",
+  "panel.seasons.strip": "Seasons across the year",
+  "panel.seasons.today": "Today: {date}",
+  "panel.seasons.hint":
+    "Drag an edge to move its date, or use the arrow keys on it; on a touch screen, tap it first. Every date can also be set below.",
+  "panel.seasons.edge": "Start of {season}, after {before}",
+  "panel.seasons.edge.only": "Start of {season}, which lasts all year",
+  "panel.seasons.start": "{season} from {date}",
+  "panel.seasons.season": "Season",
+  "panel.seasons.day": "Day",
+  "panel.seasons.month": "Month",
+  "panel.seasons.no_day": "This month has no such day. Type a day from 1 to {last}.",
+  "panel.seasons.leap_day":
+    "No season can start on 29 February, as most years do not have it. Type a day from 1 to {last}.",
+  "panel.seasons.out_of_order":
+    "Choose a date from {min} to {max}, so that the seasons stay in order.",
+  "panel.seasons.remove": "Remove the change of season on {date}",
+  "panel.seasons.remove.last": "The only date cannot be removed.",
+  "panel.seasons.add": "Add a change date",
+  "panel.seasons.add.full": "Season dates: {n} at most.",
+  "panel.seasons.group.rule": "Autumn and spring rule",
+  "panel.seasons.group.presence": "Who counts as home",
+  "panel.seasons.group.zones": "Zones and silent trackers",
+  "panel.seasons.advanced_holds":
+    "Here is what rooms do out of season, when no heating is allowed.",
+  "panel.seasons.forced_default":
+    "The choice above starts with this each time a mode is picked. A mode that is set already keeps its own.",
+  "panel.seasons.unread": "The settings of this page cannot be read now, so they are not shown.",
+  "panel.force.now_dates": "It is {season} now, by its dates. Next comes {next} on {date}.",
+  "panel.force.now_always": "It is {season} now, by its dates. No other season has a date.",
+  "panel.force.now_forced":
+    "{season} is set by hand until {date}. From that day the dates decide again. Choose Auto to end it sooner.",
+  "panel.force.now_forced_open": "{season} is set by hand. Choose Auto to end it.",
+  "panel.force.unknown": "The season is not known now.",
+  "panel.force.date_year": "{date} {year}",
+  "panel.force.hint": "Choose a season for the whole house, then save it.",
+  "panel.force.hint_season":
+    "Save sets {season} for the whole house now. It lasts until {date}; from that day the dates decide again.",
+  "panel.force.hint_season_open":
+    "Save sets {season} for the whole house now. It lasts until the next season date; from that day the dates decide again.",
+  "panel.force.hint_auto": "Save lets the dates decide the season again now.",
+  "panel.force.off_house":
+    "In {season} the heating is off in the whole house, at least until {date}.",
+  "panel.force.off_house_open":
+    "In {season} the heating is off in the whole house, at least until the next season date.",
+  "panel.force.off_rooms":
+    "In {season} the heating is off in {n} of {total} rooms, at least until {date}.",
+  "panel.force.off_rooms_open":
+    "In {season} the heating is off in {n} of {total} rooms, at least until the next season date.",
+  "panel.force.off_warm":
+    "It is warm outside, so in {season} the heating is off until it gets colder.",
+  "panel.force.off_changes":
+    "A room that its own change heats now stays heated until that change ends.",
+  "panel.force.outdoors_average": "Outdoors it was {celsius} on average over the last {window}.",
+  "panel.force.outdoors_min": "The lowest outdoors over the last {window} was {celsius}.",
+  "panel.force.ask": "Save it anyway?",
+  "panel.force.save": "Save season",
+  "panel.outdoor.now": "Right now",
+  "panel.outdoor.average":
+    "This is the average outdoors over the last {window}. The lowest was {lowest}. Samples: {n}.",
+  "panel.outdoor.min": "This is the lowest outdoors over the last {window}. Samples: {n}.",
+  "panel.outdoor.unknown": "What the rule says now is not known.",
+  "panel.outdoor.season_dates": "It has been {season} since {since}.",
+  "panel.outdoor.season_forced": "{season} has been set by hand since {since}.",
+  "panel.outdoor.season_always": "By the dates it is {season} all year.",
+  "panel.outdoor.winter":
+    "Heating is therefore allowed. The outdoor temperature counts only in Autumn/Spring.",
+  "panel.outdoor.summer":
+    "Heating is therefore off, except on schedules that heat in Summer. The outdoor temperature counts only in Autumn/Spring.",
+  "panel.outdoor.cold": "The rule has allowed heating since {since}, as it is cold enough outside.",
+  "panel.outdoor.warm": "The rule has kept heating off since {since}, as it is warm outside.",
+  "panel.outdoor.allowed": "The rule has allowed heating since {since}.",
+  "panel.outdoor.off": "The rule has kept heating off since {since}.",
+  "panel.outdoor.cold_now": "It is cold enough outside, so the rule allows heating now.",
+  "panel.outdoor.warm_now": "It is warm outside, so the rule keeps heating off now.",
+  "panel.outdoor.allowed_now": "The rule allows heating now.",
+  "panel.outdoor.off_now": "The rule keeps heating off now.",
+  "panel.outdoor.follows": "Heating is allowed.",
+  "panel.outdoor.no_source": "No outdoor source is chosen, so heating follows the season alone.",
+  "panel.outdoor.untracked":
+    "The saved state of the rule cannot be read, so heating follows the season alone.",
+  "panel.outdoor.source": "Source: {name}.",
+  "panel.outdoor.missing": "Home Assistant has no such entity, or it has no temperature.",
+  "panel.outdoor.unavailable": "It gives no value now.",
+  "panel.outdoor.link_down": "The Home Assistant link is down, so no new value comes.",
+  "panel.outdoor.nothing": "It has given no value over the last {window}.",
+  "panel.outdoor.still_counts": "The values already received still count.",
+  "panel.outdoor.rule_wait":
+    "Until the source has been watched for {window}, the last verdict stays.",
+  "panel.outdoor.rule_on": "After that, heating is allowed.",
+  "panel.outdoor.rule_off": "After that, heating is off.",
+  "panel.outdoor.rule_keep": "While there is no outdoor data, the last verdict stays.",
+  "panel.outdoor.kept_on":
+    "While there is no outdoor data, heating stays allowed, as the saved setting says.",
+  "panel.outdoor.kept_off":
+    "While there is no outdoor data, heating stays off, as the saved setting says.",
+  "panel.outdoor.between": "Between the two temperatures heating stays as it was.",
+  "panel.presence.status.home": "At home.",
+  "panel.presence.status.near": "Near home.",
+  "panel.presence.status.away": "Not home.",
+  "panel.presence.status.not_reporting": "Does not report.",
+  "panel.presence.status.missing": "Not in Home Assistant.",
+  "panel.presence.counts.home": "Counts as home now.",
+  "panel.presence.counts.away": "Counts as away now.",
+  "panel.presence.counts.nothing": "Does not count now.",
+  "panel.presence.unsaved": "Not counted until you save.",
+  "panel.presence.no_trackers":
+    "Without a tracker the house always counts as occupied, so Away never starts by itself.",
+  "panel.presence.none_counts":
+    "No tracker counts now. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
+  "panel.presence.link_down":
+    "The Home Assistant link is down, so no tracker counts. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
+  "panel.presence.keep_home":
+    "While one of these is on, the house counts as occupied, even if nobody is home.",
+  "panel.presence.keep_home.on": "On now: it keeps the house occupied.",
+  "panel.presence.keep_home.off": "Off now.",
+  "panel.presence.keep_home.unknown": "Not known now.",
+  "panel.presence.zones_untracked": "No tracker is set, so nothing here has an effect.",
+  "panel.presence.home_zones":
+    "Being in one of these zones counts as home. Home Assistant's own Home zone always does.",
+  "panel.presence.missing": "Not in Home Assistant, so it does not count.",
+  "panel.presence.near_zone_missing":
+    "Not in Home Assistant. No near-home zone works until it is back or removed here.",
+  "panel.presence.near_zone_missing.family":
+    "Not in Home Assistant. No near-home zone works until it is back or an admin removes it.",
+  "panel.presence.entry":
+    "When nobody is home and someone comes into one of these zones from farther away, the rooms are heated as usual for a while.",
+  "panel.presence.entry_date":
+    "This interrupts Away and a vacation that began by itself, but not a vacation planned by hand.",
+  "panel.presence.entry_any": "This interrupts Away and any vacation.",
+  "panel.presence.entry_forced":
+    "A mode set by hand is interrupted only if it was set in an empty house to last until someone comes.",
+  "panel.presence.silent_ignore": "It is left out at once, and the other trackers decide.",
+  "panel.presence.silent_kept": "What it last reported counts for 10 more minutes.",
+  "panel.presence.silent_all":
+    "When no tracker reports at all, the house counts as occupied after 10 minutes.",
+  "panel.vacation.no_trackers":
+    "No tracker is set, so nobody's arrival can be seen: a planned vacation ends at its date.",
+  "panel.vacation.calendar_arrival":
+    "A vacation from the calendar stops when someone comes home, whatever is chosen here.",
+  "panel.vacation.calendar_missing": "Not in Home Assistant, so it plans no vacation.",
+  "panel.vacation.calendar_link_down":
+    "The Home Assistant link is down, so the calendar cannot be read now.",
+  "panel.vacation.calendar_unread":
+    "The calendar has not been read yet, so its events are not known.",
+  "panel.vacation.calendar_unavailable":
+    "The calendar is unavailable in Home Assistant now, so its events cannot be read.",
+  "panel.vacation.calendar_unsaved": "The calendar is read with these settings once you save.",
+  "panel.vacation.calendar_found": "Found: “{title}”, {from} – {until}.",
+  "panel.vacation.calendar_kept":
+    "This is from an earlier reading and still counts; the calendar gives nothing new now.",
+  "panel.vacation.calendar_none":
+    "No event of the next 14 days that counts has “{match}” in its title.",
+  "panel.vacation.calendar_reads": "The calendar is read every 30 minutes.",
+  "panel.vacation.event_word": "Vacation",
+  "panel.vacation.opt_out":
+    "Each schedule says what its rooms do in Away and Vacation; a room can opt out on its page.",
+  "panel.vacation.opt_out.family":
+    "Each schedule says what its rooms do in Away and Vacation; an admin can leave a room out.",
+  "panel.decimal_point": ".",
+  "panel.setting.season_dates": "Season dates",
+  "panel.setting.outdoor.source": "Outdoor source",
+  "panel.setting.outdoor.thresholds": "Outdoor thresholds",
+  "panel.setting.outdoor.below": "Allow heating below",
+  "panel.setting.outdoor.above": "Turn off again above",
+  "panel.setting.outdoor.window": "Outdoor temperature taken over the last",
+  "panel.setting.outdoor.method": "Outdoor temperature measured as",
+  "panel.setting.outdoor.fallback": "With no outdoor data",
+  "panel.setting.season_off.target": "Temperature out of season",
+  "panel.setting.presence.trackers": "Trackers",
+  "panel.setting.presence.home_zones": "Home zones",
+  "panel.setting.presence.near_zones": "Near-home zones",
+  "panel.setting.presence.keep_home": "Entities that keep the house occupied",
+  "panel.setting.presence.unreporting": "A tracker that stops reporting",
+  "panel.setting.away.delay": "Away starts when the house is empty for",
+  "panel.setting.away.quiet_hours": "Away never starts between",
+  "panel.setting.away.target": "Temperature in Away",
+  "panel.setting.away.notify": "Notify when Away starts by itself",
+  "panel.setting.away.end_delay": "After an arrival, Away goes on for",
+  "panel.setting.vacation.after_away": "Vacation starts after Away for",
+  "panel.setting.vacation.target": "Temperature in Vacation",
+  "panel.setting.vacation.end": "A planned vacation ends",
+  "panel.setting.vacation.calendar": "Vacation calendar",
+  "panel.setting.vacation.calendar_match": "Events whose title has",
+  "panel.setting.forced_until": "By default, a mode set by hand lasts",
+  "panel.setting.override_duration": "Set time of a change",
+  "panel.setting.window.target": "Temperature while a window is open",
+  "panel.setting.window.open_after": "A window counts as open after",
+  "panel.setting.window.close_after": "A window counts as closed after",
+  "panel.setting.window.contact_unavailable":
+    "A contact that stops reporting counts as closed after",
+  "panel.setting.window.drop": "A drop that counts as an open window",
+  "panel.setting.window.within": "The drop happens within",
+  "panel.setting.window.fixed": "Set time after a drop",
+  "panel.setting.window.still": "It stopped falling after no drop for",
+  "panel.setting.window.rejoin": "A new drop counts as the same opening within",
+  "panel.setting.window.after_limit": "After the limit",
+  "panel.setting.window.notify": "Notify when the limit is reached",
+  "panel.setting.window.valve_detection": "The valves' own window detection",
+  "panel.setting.notifications.enabled": "Notify about problems",
+  "panel.setting.notifications.delay": "Notify after a problem lasts",
+  "panel.setting.notifications.push": "Push critical problems to",
+  "panel.setting.frost_floor": "Frost floor",
+  "panel.setting.language": "Language of names and notices in Home Assistant",
+  "panel.setting.timezone": "Time zone",
+  "panel.setting.external_write_interval": "The room temperature is sent to a valve at most every",
+  "panel.setting.sensor_stale": "A sensor counts as silent after",
+  "panel.setting.heat_demand": "A room calls for heat when below its target by",
+  "panel.setting.running_debounce": "A valve counts as heating after",
+  "panel.tabs.seasons": "Seasons and modes",
+  "panel.settings.title": "House settings",
+  "panel.settings.admins_only": "Only an admin can open the house settings.",
+  "panel.settings.leave_question":
+    "Leave this page without saving? Your changes to the settings are lost.",
+  "panel.settings.refused": "Not saved. The page shows why.",
+  "panel.settings.refused_in": "Not saved. The page shows why beside: {settings}.",
+  "panel.settings.refused_in_others":
+    "Not saved. The page shows why beside: {settings} and others.",
+  "panel.settings.refused_in_below":
+    "Not saved. The page shows why beside: {settings}. There is another reason at the bottom of the page.",
+  "panel.settings.refused_in_others_below":
+    "Not saved. The page shows why beside: {settings} and others. There is another reason at the bottom of the page.",
+  "panel.settings.group.presets": "Presets",
+  "panel.settings.group.changes": "Changes by hand",
+  "panel.settings.group.windows": "Windows (house defaults)",
+  "panel.settings.group.notifications": "Notifications",
+  "panel.settings.group.house": "House",
+  "panel.settings.group.advanced": "Advanced",
+  "panel.settings.presets_follow":
+    "When you save, the schedules and rooms that use a changed preset follow it. Rooms with their own temperature for it do not.",
+  "panel.settings.windows_off":
+    "Only rooms that watch their windows themselves use the values here. The valves' own window detection applies in any case.",
+  "panel.settings.windows_off_advanced":
+    "Only rooms that watch their windows themselves use the window settings here.",
+  "panel.settings.set_time_rooms": "Rooms whose changes end after a set time use this.",
+  "panel.settings.notified":
+    "A critical problem is shown in Home Assistant and pushed. An error is only shown there, a warning only in this panel.",
+  "panel.settings.language_names":
+    "When you save, names in Home Assistant change to this language. Entity ids stay as they are.",
+  "panel.settings.timezone_missing": "Choose a time zone here: Home Assistant has not given one.",
+  "panel.settings.timezone_now": "The time zone in force is {zone}.",
+  "panel.settings.timezone_until_saved": "Until you save, the time zone in force is {zone}.",
+  "panel.settings.writes_held": "Writing to the valves is stopped for the whole house.",
+  "panel.settings.writes_running": "Writing to the valves is allowed.",
+  "panel.settings.advanced_holds":
+    "This is about silent sensors and contacts, calls for heat, and windows noticed by a falling temperature.",
+  "panel.settings.advanced_waits":
+    "A setting in here was refused or waits for your answer. Open Advanced to see it.",
+  "panel.settings.heat_source": "The heat source's settings are on the Classic page for now.",
+  "panel.push.add": "Add service",
+  "panel.push.again": "Try again",
+  "panel.push.missing": "Home Assistant does not have this service now.",
+  "panel.push.none_left": "Home Assistant has no other service to add.",
+  "panel.push.link_down": "The Home Assistant link is down, so no service can be added.",
+  "panel.push.unavailable": "Home Assistant's services cannot be listed, so none can be added.",
+  "panel.unit.seconds": "s",
+  "panel.unit.minutes": "min",
+  "panel.unit.hours": "h",
+  "panel.unit.celsius": "°C",
+  "panel.value.on": "On",
+  "panel.value.off": "Off",
+  "panel.value.none": "None",
+  "panel.value.times": "{from} to {to}",
+  "panel.value.thresholds": "Allow heating below {below}, turn off again above {above}",
+  "panel.rows.choose": "Choose…",
+  "panel.rows.temperature": "A temperature…",
+  "panel.rows.quiet_hours": "Quiet hours",
+  "panel.rows.quiet_hours.from": "Start of the quiet hours",
+  "panel.rows.quiet_hours.to": "End of the quiet hours",
+  "panel.rows.quiet_hours.none": "No quiet hours",
+  "panel.rows.add.tracker": "Add tracker",
+  "panel.rows.add.home_zone": "Add home zone",
+  "panel.rows.add.near_zone": "Add near-home zone",
+  "panel.rows.add.keep_home": "Add entity",
+  "panel.option.outdoor.method.average": "Average",
+  "panel.option.outdoor.method.min": "Lowest",
+  "panel.option.outdoor.fallback.on": "Allow heating",
+  "panel.option.outdoor.fallback.off": "No heating",
+  "panel.option.outdoor.fallback.keep": "Keep the last verdict",
+  "panel.option.outdoor.source.none": "No outdoor source",
+  "panel.option.presence.unreporting.ignore": "Is left out",
+  "panel.option.presence.unreporting.home": "Counts as home",
+  "panel.option.presence.unreporting.away": "Counts as away",
+  "panel.option.vacation.end.date": "On its end date",
+  "panel.option.vacation.end.arrival": "When someone arrives",
+  "panel.option.vacation.end.either": "By date, or when someone arrives",
+  "panel.option.vacation.after_away.none": "Never by itself",
+  "panel.option.vacation.calendar.none": "No calendar",
+  "panel.option.forced_until.change": "Until someone comes or all leave",
+  "panel.option.forced_until.cleared": "Until it is set back to Auto",
+  "panel.option.window.after_limit.heat": "Heat again",
+  "panel.option.window.after_limit.stay": "Stay down until it is closed",
+  "panel.option.window.valve_detection.off_when_watched": "Off where Heatmaster watches",
+  "panel.option.window.valve_detection.always_off": "Always off",
+  "panel.option.window.valve_detection.leave": "Leave as is",
+  "panel.option.language.en": "English",
+  "panel.option.language.ru": "Russian",
+  "panel.option.timezone.none": "From Home Assistant",
   "panel.schedule.view.presets": "Presets",
   "panel.schedule.view.advanced": "Advanced",
   "panel.schedule.summary.points": "Points a day: {n}",
@@ -708,8 +1236,8 @@ export const en = {
   "season.winter": "Winter",
   "season.autumn_spring": "Autumn/Spring",
   "season.summer": "Summer",
-  "header.season.forced": "{season} (forced until {until})",
-  "header.season.forced_open": "{season} (forced)",
+  "header.season.forced": "{season} (set by hand until {until})",
+  "header.season.forced_open": "{season} (set by hand)",
   "header.season.allowed": "heating allowed",
   "header.season.off": "heating off",
   "header.season.warm": "warm outside: heating off since {since}",
@@ -728,15 +1256,17 @@ export const en = {
   "house.header.home": "Home · {n} home",
   "house.header.since": "{mode} since {since}",
   "house.header.planned": "Vacation until {until}",
+  "house.header.planned_arrival": "Vacation until someone comes home",
   "house.header.why": "{line} ({why})",
   "house.reason.untracked": "no trackers set",
   "house.reason.presence": "by presence",
   "house.reason.keep_home": "kept home",
   "house.reason.link_lost": "Home Assistant link lost",
   "house.reason.no_report": "no tracker reports",
-  "house.reason.forced": "forced",
+  "house.reason.forced": "set by hand",
   "house.reason.planned": "planned",
   "house.reason.after_away": "after a long absence",
+  "house.reason.near_home": "near home",
   "house.vacation.title": "Vacation",
   "heat.title": "Heat sources",
   "heat.house": "House",
@@ -770,10 +1300,11 @@ export const en = {
   "heat.disarm_question":
     "Disarm {name}? Heatmaster stops switching its outputs and leaves them as they are now:\n{outputs}",
   "house.vacation.from": "From",
-  "house.vacation.until": "Until",
+  "house.vacation.until": "Heat again from",
   "house.vacation.set": "Set",
   "house.vacation.clear": "Clear",
   "room.house.until": "Vacation until {until}",
+  "room.house.until_arrival": "Vacation until someone comes home",
   "room.house.held": "{prefix}: {celsius}",
   "room.house.resumed": "{prefix}: heating on by request",
   "room.house.ignored": "{prefix}: heating stays low, the change was dropped",
@@ -1070,6 +1601,10 @@ export const en = {
     "The presence entity {name} does not exist in Home Assistant, so it does not count",
   "problem.zone_missing":
     "The home zone {name} does not exist in Home Assistant, so it does not count",
+  "problem.zone_missing.near_home":
+    "The near-home zone {name} does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
+  "problem.vacation_calendar_missing":
+    "The vacation calendar {name} does not exist in Home Assistant, so it plans no vacation",
   "problem.frost_floor": "{name} is below the frost floor, so it calls for heat",
   "problem.heat_fail_safe":
     "The inputs of heat network {name} are stale, so its demand follows the fail-safe",
@@ -1134,6 +1669,8 @@ export const en = {
   "error.state_readable": "The saved room states can be read, so there is nothing to start over.",
   "error.schedule_unknown": "Schedule {scheduleId} does not exist.",
   "error.vacation_range_invalid": "The vacation must end after it starts and after now.",
+  "error.vacation_event_changed":
+    "The event from the calendar has changed in the meantime. Nothing was ignored.",
   "error.heat_network_unknown": "Heat network {networkId} does not exist.",
   "error.heat_network_no_outputs":
     "Heat network {networkId} has no outputs, so it cannot be armed.",
@@ -1142,7 +1679,7 @@ export const en = {
   "error.limits_outside_valves":
     "The limits of room {roomId} reach past its valves' range, {min}–{max} °C.",
   "error.override_until_invalid":
-    "The end {until} must be after now and within the room's longest override.",
+    "The end {until} must be after now and within the room's longest change.",
   "error.admin_only": "Only a Home Assistant administrator can do this.",
   "error.valve_not_unassigned": "Valve {valveId} is already in a room.",
   "error.area_unknown": "Home Assistant has no area {areaId}.",
@@ -1163,4 +1700,37 @@ export const en = {
   "error.io_failed": "Heatmaster could not read or write its files. Check the disk.",
   "error.network": "Heatmaster cannot be reached.",
   "error.http": "Heatmaster did not answer (status {status}).",
+
+  // Why the configuration refuses a value of a settings form.
+  "issue.type_invalid": "This value cannot be used here.",
+  "issue.setting_out_of_range": "Type a number from {min} to {max} in steps of {step}.",
+  "issue.setting_out_of_range.whole": "Type a whole number from {min} to {max}.",
+  "issue.setting_out_of_range.below":
+    "“{below}” must be a number from {min} to {max} in steps of {step}.",
+  "issue.setting_out_of_range.difference":
+    "“{above}” must be {min} to {max} degrees higher than “{below}”, in steps of {step}.",
+  "issue.temperature_invalid": "Type a temperature from {min} to {max} in steps of {step}.",
+  "issue.window_value_unsupported": "Heatmaster does not know this choice.",
+  "issue.override_end_unsupported": "Heatmaster does not know this way to end a change.",
+  "issue.child_lock_unsupported": "Heatmaster does not know this child lock setting.",
+  "issue.language_unsupported": "The language can be English or Russian.",
+  "issue.timezone_invalid": "There is no such time zone. One looks like Europe/Amsterdam.",
+  "issue.name_invalid": "Type 1 to 64 characters, without control characters.",
+  "issue.season_starts_empty": "At least one season date is needed.",
+  "issue.season_starts_too_many": "Season dates: 24 at most.",
+  "issue.season_date_invalid": "A season date is a day of the year, but not 29 February.",
+  "issue.season_date_duplicate": "Two seasons start on the same date.",
+  "issue.season_unknown": "The season can be Winter, Autumn/Spring or Summer.",
+  "issue.outdoor_source_invalid": "The outdoor source must be a weather or sensor entity.",
+  "issue.tracker_ref_invalid":
+    "A tracker must be a person, device_tracker, group, binary_sensor or input_boolean entity.",
+  "issue.zone_ref_invalid": "Only a zone of Home Assistant can be listed here.",
+  "issue.zone_in_both": "A home zone cannot be a near-home zone too.",
+  "issue.keep_home_ref_invalid":
+    "What keeps the house occupied must be an input_boolean, binary_sensor or switch entity.",
+  "issue.presence_ref_duplicate": "The same entity is listed twice.",
+  "issue.presence_refs_too_many": "Entries: 32 at most.",
+  "issue.quiet_hours_invalid": "Type two different times, such as 23:00 and 06:00.",
+  "issue.calendar_ref_invalid": "The vacation calendar must be a calendar entity.",
+  "issue.notify_service_duplicate": "The same service is listed twice.",
 } as const satisfies Required & Readonly<Record<string, string>>;

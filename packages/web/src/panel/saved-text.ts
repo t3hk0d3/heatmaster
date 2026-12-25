@@ -1,14 +1,18 @@
 import type {
   AddRoomRequest,
   HouseChoice,
+  HouseModeRequest,
   OverrideRequest,
   RoomChoiceRequest,
+  SeasonChoice,
   StateView,
 } from "@heatmaster/core";
-import { formatSinceIn } from "../house-time.ts";
+import { formatRangeIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
+import type { EventKey } from "../vacation.ts";
+import { holdsBack, lastsUntil, savedNote } from "./house-notes.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { roomChoices } from "./room-choices.ts";
 import { sendingBlock, transportDown } from "./sending.ts";
@@ -28,10 +32,15 @@ export type Saved =
       moved: boolean;
     }>
   | Readonly<{ kind: "house_child_lock" }>
-  | Readonly<{ kind: "house_mode"; mode: HouseChoice }>
+  | Readonly<{ kind: "season"; season: SeasonChoice }>
+  | (Readonly<{ kind: "house_mode" }> & HouseModeRequest)
   | Readonly<{ kind: "vacation"; from: string; until: string }>
+  /** `running`: the Vacation that the event planned had begun, so ignoring it ended that. */
+  | Readonly<{ kind: "event_ignored"; event: EventKey; running: boolean }>
   | Readonly<{ kind: "add_room"; request: AddRoomRequest }>
   | Readonly<{ kind: "add_valve"; roomId: string; valveId: string }>
+  /** The form of Seasons and modes, or that of House settings. */
+  | Readonly<{ kind: "modes" | "house_settings" }>
   | Readonly<{ kind: "vacation_cleared" | "stop" | "release" }>;
 
 /** The name of a house mode choice, `auto` included. */
@@ -59,6 +68,26 @@ function choiceLabel(
     state === undefined || room === undefined ? [] : roomChoices(room, state, language);
   const label = controls.find((control) => control.key === choice.kind)?.label;
   return label ?? translator(language)("panel.setup.title");
+}
+
+const MINUTE_MS = 60 * 1000;
+
+type SavedNote = ReturnType<typeof savedNote>;
+
+/**
+ * The range by hand as the server saved it, which moves a start before now to now, or keeps that of
+ * one that runs. Undefined while the state does not show it yet.
+ */
+export function savedRange(
+  sent: Readonly<{ from: string; until: string }>,
+  { state, nowMs }: PanelSnapshot,
+): Readonly<{ from: number; until: number }> | undefined {
+  const planned = state?.houseMode?.planned;
+  if (planned?.until !== Date.parse(sent.until)) return undefined;
+  const from = Date.parse(sent.from);
+  // Its clock and this one may differ a little.
+  const begun = from <= nowMs && planned.from <= nowMs + MINUTE_MS;
+  return begun || Math.abs(planned.from - from) < MINUTE_MS ? planned : undefined;
 }
 
 function what(saved: Saved, snapshot: PanelSnapshot): string {
@@ -91,12 +120,27 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
       return t(`panel.saved.schedule.${saved.action}`, { name: saved.name });
     case "house_child_lock":
       return t("panel.choice.house_child_lock");
-    case "house_mode":
-      return `${t("panel.strip.house")}: ${houseChoiceText(saved.mode, t)}`;
+    case "season": {
+      const season =
+        saved.season === "auto" ? "panel.house.auto" : (`season.${saved.season}` as const);
+      return `${t("panel.strip.season")}: ${t(season)}`;
+    }
+    case "modes":
+      return t("panel.saved.modes");
+    case "house_settings":
+      return t("panel.settings.title");
+    case "house_mode": {
+      const { mode, until } = saved;
+      const name = `${t("panel.strip.house")}: ${houseChoiceText(mode, t)}`;
+      if (state === undefined || mode === "auto" || until === undefined) return name;
+      const end = lastsUntil({ mode, until }, state, snapshot, t);
+      return end === undefined ? name : `${name}. ${end}`;
+    }
     case "vacation": {
-      const at = (iso: string): string =>
-        formatSinceIn(Date.parse(iso), snapshot.nowMs, state?.timeZone ?? "UTC", language);
-      return `${t("panel.house.vacation_range")}: ${at(saved.from)} – ${at(saved.until)}`;
+      const range = savedRange(saved, snapshot);
+      if (state === undefined || range === undefined) return t("panel.house.vacation_range");
+      const { from, until } = formatRangeIn(range, snapshot.nowMs, state.timeZone, language);
+      return `${t("panel.house.vacation_range")}: ${from} – ${until}`;
     }
     case "add_room": {
       const { areaId, name, valveId } = saved.request;
@@ -110,6 +154,7 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
         room: roomName(state, saved.roomId),
       });
     case "vacation_cleared":
+    case "event_ignored":
     case "stop":
     case "release":
       return t(`panel.saved.${saved.kind}`);
@@ -117,20 +162,66 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
 }
 
 /** Whether the saved change has something to send that cannot go out now. */
-function unsent(saved: Saved, state: StateView | undefined): boolean {
+export function savedUnsent(saved: Saved, state: StateView | undefined): boolean {
   if (state === undefined || saved.kind === "stop") return false;
+  // An event that has not started a Vacation changed nothing on the valves.
+  if (saved.kind === "event_ignored" && !saved.running) return false;
   // The valves get another schedule only with their room; they hold no schedule's name.
   if (saved.kind === "schedule_action" && !saved.moved) return false;
   // The state still says "held" just after a release; only a broken link keeps it from sending.
   return saved.kind === "release" ? transportDown(state) : sendingBlock(state) !== undefined;
 }
 
+/** What the notice of saved dates adds while a mode set by hand makes a difference to them. */
+function datesNote(saved: Saved, { state, language, nowMs }: PanelSnapshot): SavedNote {
+  if (saved.kind !== "vacation" || state?.houseMode === undefined) return undefined;
+  const range = { from: Date.parse(saved.from), until: Date.parse(saved.until) };
+  return savedNote(range, state.houseMode, nowMs, translator(language));
+}
+
+/**
+ * Whether the notice warns that a planned Vacation does not begin yet, or that the house is heated
+ * over it, which takes longer to read than that something is saved.
+ */
+export function savedWarns(saved: Saved, snapshot: PanelSnapshot): boolean {
+  const house = snapshot.state?.houseMode;
+  if (house === undefined) return false;
+  if (saved.kind !== "house_mode") return datesNote(saved, snapshot) !== undefined;
+  const { mode, until } = saved;
+  return (
+    mode !== "auto" && until !== undefined && holdsBack({ mode, until }, house, snapshot.nowMs)
+  );
+}
+
+/** Whether the state shows the saved mode, or the saved dates under a mode set by hand. */
+export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
+  const house = snapshot.state?.houseMode;
+  if (!house?.forced) return false;
+  if (saved.kind === "vacation") return savedRange(saved, snapshot) !== undefined;
+  return (
+    saved.kind === "house_mode" && house.mode === saved.mode && house.forcedRule === saved.until
+  );
+}
+
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
- * reached, that nothing was sent yet. It never says that a valve has the change.
+ * reached, that nothing was sent yet. It never says that a valve has the change. `choiceOpen`: a
+ * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`: as
+ * it was found before, for a text that is made again later.
  */
-export function savedText(saved: Saved, snapshot: PanelSnapshot): string {
+export function savedText(
+  saved: Saved,
+  snapshot: PanelSnapshot,
+  choiceOpen = false,
+  unsent = savedUnsent(saved, snapshot.state),
+): string {
   const t = translator(snapshot.language);
-  const text = t("panel.saved", { what: what(saved, snapshot) });
-  return unsent(saved, snapshot.state) ? `${text}. ${t("panel.saved.unsent")}` : text;
+  // A mode set by hand can matter more to saved dates than that they are saved.
+  const note = datesNote(saved, snapshot);
+  const key = note?.blocked === true ? "panel.saved.blocked" : "panel.saved";
+  const parts = [t(key, { what: what(saved, snapshot) })];
+  if (note !== undefined) parts.push(note.text);
+  if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
+  if (unsent) parts.push(t("panel.saved.unsent"));
+  return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);
 }

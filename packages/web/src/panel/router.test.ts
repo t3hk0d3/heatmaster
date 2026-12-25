@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute, routeHash } from "./router.ts";
+import { parseRoute, routeHash, samePage } from "./router.ts";
 import type { Route } from "./router.ts";
 
 describe("router", () => {
@@ -35,6 +35,35 @@ describe("router", () => {
       it("gives that schedule", () => {
         expect(parseRoute("#/schedules/work")).toEqual({ tab: "schedule", scheduleId: "work" });
       });
+    });
+  });
+
+  describe("parseRoute / routeHash", () => {
+    describe("With #/seasons and #/settings", () => {
+      it("gives their routes, and back", () => {
+        expect(parseRoute("#/seasons")).toEqual({ tab: "seasons" });
+        expect(parseRoute("#/settings")).toEqual({ tab: "settings" });
+        expect(routeHash({ tab: "seasons" })).toBe("#/seasons");
+        expect(routeHash({ tab: "settings" })).toBe("#/settings");
+      });
+    });
+  });
+
+  describe("a block of a page", () => {
+    it("has its own address, and back", () => {
+      for (const block of ["house", "vacation"] as const) {
+        const route: Route = { tab: "seasons", block };
+        expect(routeHash(route)).toBe(`#/seasons/${block}`);
+        expect(parseRoute(`#/seasons/${block}`)).toEqual(route);
+      }
+    });
+    it("is on the same page as the page itself", () => {
+      expect(samePage({ tab: "seasons", block: "house" }, { tab: "seasons" })).toBe(true);
+    });
+    it("is not on another page", () => {
+      expect(samePage({ tab: "seasons" }, { tab: "settings" })).toBe(false);
+      const [a, b] = ["a", "b"].map((roomId): Route => ({ tab: "room", roomId }));
+      expect(a !== undefined && b !== undefined && samePage(a, b)).toBe(false);
     });
   });
 

@@ -243,24 +243,51 @@ export type ChildLockSource = "room" | "schedule" | "house";
 /** The quiet hours of Away: from `from` to `to` in the house zone; `from > to` wraps midnight. */
 export type QuietHours = Readonly<{ from: Temporal.PlainTime; to: Temporal.PlainTime }>;
 
-/** Who counts as home: `ha:<entity id>` refs, in the document's order. */
+/** What a tracker that has not reported for `PRESENCE_HOLD_MS` counts as; `ignore`: left out at once. */
+export type Unreporting = "ignore" | "home" | "away";
+
+export const UNREPORTINGS: readonly Unreporting[] = ["ignore", "home", "away"];
+
+/**
+ * Who counts as home: `ha:<entity id>` refs, in the document's order. A tracker in a near zone is
+ * not home; coming into one from farther away is an entry (H1).
+ */
 export type PresenceSettings = Readonly<{
   trackers: readonly string[];
   homeZones: readonly string[];
+  nearZones: readonly string[];
   keepHome: readonly string[];
+  unreporting: Unreporting;
 }>;
 
+/** `endDelayMs`: how long Away goes on after an arrival (H6); 0: it ends at once. */
 export type AwaySettings = Readonly<{
   delayMs: number;
   quietHours: QuietHours | undefined;
   target: WindowTarget;
   notify: boolean;
+  endDelayMs: number;
 }>;
 
-/** `afterAwayMs` undefined: Away never turns into Vacation by itself. */
+/**
+ * When a planned vacation ends (H7): at its end date, when somebody arrives (also after the end
+ * date), or at the first of the two.
+ */
+export type VacationEnd = "date" | "arrival" | "either";
+
+export const VACATION_ENDS: readonly VacationEnd[] = ["date", "arrival", "either"];
+
+/**
+ * `afterAwayMs` undefined: Away never turns into Vacation by itself. `calendar` is the Home Assistant
+ * calendar whose events plan a Vacation, `ha:calendar.<id>`, undefined for none; `calendarMatch` the
+ * text that the title of such an event contains, ignoring case.
+ */
 export type VacationSettings = Readonly<{
   afterAwayMs: number | undefined;
   target: WindowTarget;
+  end: VacationEnd;
+  calendar: string | undefined;
+  calendarMatch: string;
 }>;
 
 /** How long a forced house mode lasts: until presence changes, or until it is cleared. */
@@ -529,16 +556,26 @@ export const DEFAULT_SEASON_OFF: SeasonOffSettings = {
 };
 
 export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
-  presence: { trackers: [], homeZones: ["ha:zone.home"], keepHome: [] },
+  presence: {
+    trackers: [],
+    homeZones: ["ha:zone.home"],
+    nearZones: [],
+    keepHome: [],
+    unreporting: "ignore",
+  },
   away: {
     delayMs: 30 * 60 * 1000,
     quietHours: undefined,
     target: { kind: "preset", preset: "eco" },
     notify: false,
+    endDelayMs: 0,
   },
   vacation: {
     afterAwayMs: 24 * 60 * 60 * 1000,
     target: { kind: "preset", preset: "frost" },
+    end: "either",
+    calendar: undefined,
+    calendarMatch: "Vacation",
   },
   forcedUntil: "change",
 };

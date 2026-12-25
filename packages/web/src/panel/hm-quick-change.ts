@@ -19,8 +19,8 @@ import {
 import type { EndPick, ResolvedEnd } from "./end-choice.ts";
 import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
-import { waitingNote } from "./room-line.ts";
-import { sendingBlock } from "./sending.ts";
+import { savesNothing, waitingNote } from "./room-line.ts";
+import { savesChanges, sendingBlock } from "./sending.ts";
 import { base } from "./theme.ts";
 import { degreesText } from "./week.ts";
 
@@ -307,19 +307,23 @@ export class HmQuickChange extends LitElement {
   };
 
   /**
-   * A target always names its end, so the end shown is the one saved. A preset names it only when
-   * the person picked one, so Boost keeps its own duration and the others the room's default.
+   * What Save sends. A target always names its end, so the end shown is the one saved. A preset
+   * names it only when the person picked one, so Boost keeps its own duration and the others the
+   * room's default.
    */
+  private request(pick: EndPick): OverrideRequest {
+    if (this.preset === undefined) return { target: this.target, end: endRequest(pick) };
+    return this.endChanged
+      ? { preset: this.preset, end: endRequest(pick) }
+      : { preset: this.preset };
+  }
+
   private save(room: RoomView): void {
     if (this.busy) return;
     this.now = this.clock();
     const pick = this.pick(this.now);
     if (pick === undefined || resolvedEnd(pick, room, this.now).kind === "too_late") return;
-    let request: OverrideRequest;
-    if (this.preset === undefined) request = { target: this.target, end: endRequest(pick) };
-    else if (this.endChanged) request = { preset: this.preset, end: endRequest(pick) };
-    else request = { preset: this.preset };
-    emit(this, "hm-override-room", { roomId: room.roomId, request });
+    emit(this, "hm-override-room", { roomId: room.roomId, request: this.request(pick) });
   }
 
   /**
@@ -367,12 +371,25 @@ export class HmQuickChange extends LitElement {
     });
   }
 
-  /** What Save does: the target or preset and its resolved end (an off's end is not cut). */
-  private summary(pick: EndPick, end: ResolvedEnd, t: Translate): string {
+  /**
+   * What Save does: the target or preset and its resolved end (an off's end is not cut). A preset
+   * that runs already, sent without an end, keeps the one it has.
+   */
+  private summary(room: RoomView, pick: EndPick, end: ResolvedEnd, t: Translate): string {
     const what =
       this.preset === undefined
         ? formatTemperature(this.target, this.language)
         : t(`panel.preset.${this.preset}`);
+    const runsUntil = room.thermostat?.endsAt;
+    const request = this.request(pick);
+    if (
+      runsUntil !== undefined &&
+      request.end === undefined &&
+      savesNothing(request, room, this.now)
+    ) {
+      const until = formatSinceIn(runsUntil, this.now, this.timeZone, this.language);
+      return t("panel.quick.summary_runs", { what, end: until });
+    }
     if (end.kind === "at") {
       const at = formatSinceIn(end.at, this.now, this.timeZone, this.language);
       return t("panel.quick.summary", { what, end: at });
@@ -430,20 +447,27 @@ export class HmQuickChange extends LitElement {
         ${t("panel.quick.too_late", { hours: this.hoursText(end.limitMs / HOUR_MS) })}
       </p>`;
     }
-    return html`<p class="summary">${this.summary(pick, end, t)}</p>`;
+    return html`<p class="summary">${this.summary(room, pick, end, t)}</p>`;
   }
 
   /** What keeps a saved change from heating now: a hold on the room, or nothing being sent. */
-  private notes(room: RoomView, t: Translate): TemplateResult | typeof nothing {
+  private notes(
+    room: RoomView,
+    pick: EndPick | undefined,
+    t: Translate,
+  ): TemplateResult | typeof nothing {
     const state = this.state;
     if (state === undefined) return nothing;
-    const waits = waitingNote(room, state, this.language, this.now);
+    const request = pick === undefined ? undefined : this.request(pick);
+    const waits = waitingNote(room, state, this.language, this.now, request);
     const unsent = sendingBlock(state);
     return html`${waits === undefined ? nothing : html`<p class="caution waits">${waits}</p>`}
     ${
       unsent === undefined
         ? nothing
-        : html`<p class="caution unsent">${t(`panel.unsent.${unsent}`)}</p>`
+        : html`<p class="caution unsent">
+            ${t(savesChanges(state) ? `panel.unsent.${unsent}` : `panel.unsent.${unsent}.fault`)}
+          </p>`
     }`;
   }
 
@@ -557,7 +581,7 @@ export class HmQuickChange extends LitElement {
                 </button>`,
             )}
           </div>
-          ${this.endFields(room, t)} ${this.endNote(room, pick, t)} ${this.notes(room, t)}
+          ${this.endFields(room, t)} ${this.endNote(room, pick, t)} ${this.notes(room, pick, t)}
           ${
             this.error === undefined
               ? nothing

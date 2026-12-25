@@ -2,6 +2,7 @@ import { fc, test as fcTest } from "@fast-check/vitest";
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  BUILDER_CALENDAR,
   BUILDER_DAY,
   BUILDER_NOW,
   BUILDER_ROOM,
@@ -23,7 +24,10 @@ import {
   makeOriginals,
   makeOutdoorReading,
   makeOutdoorSettings,
+  makeCalendarMemo,
+  makeCalendarReading,
   makePresenceInput,
+  makePresenceMemo,
   makeSpec,
   makeState,
   makeThermostat,
@@ -73,6 +77,7 @@ import type {
   HeatRequestMode,
   HeatTimingPatch,
   HouseMode,
+  HouseModeSettings,
   ManualChange,
   OutdoorSettings,
   Room,
@@ -119,6 +124,7 @@ import {
   problemHeatOutputMaxOn,
   problemHeatOutputNotArmed,
   problemTrackerMissing,
+  problemVacationCalendarMissing,
   problemValveNoHeatNetwork,
   problemValveTemperatureImplausible,
 } from "../status.ts";
@@ -138,6 +144,7 @@ import type {
   ThermostatWanted,
   ValveExpectation,
 } from "../thermostat.ts";
+import type { CalendarReading } from "../vacation-calendar.ts";
 import type { ContactReading, WindowOpening } from "../window.ts";
 import type { OutdoorReading } from "../outdoor.ts";
 import {
@@ -778,6 +785,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           thermostats: EMPTY_THERMOSTAT_STATE,
           outdoor: undefined,
           presence: undefined,
+          calendar: undefined,
           heatOutputs: new Map(),
           noticeOutcomes: [],
           notifyServices: undefined,
@@ -6953,6 +6961,7 @@ describe("control", () => {
           outdoor: {
             source: BUILDER_OUTDOOR_SOURCE,
             celsius: 8,
+            lowest: 8,
             samples: 1,
             method: "average",
             windowMs: 24 * HOUR_MS,
@@ -6997,6 +7006,7 @@ describe("control", () => {
         ...DEFAULT_HOUSE_MODES,
         presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: [IGOR, YULIA] },
         away: { ...DEFAULT_HOUSE_MODES.away, ...away },
+        vacation: { ...DEFAULT_HOUSE_MODES.vacation, end: "date" as const },
       };
       const leftAt = NOW_MS - 30 * MINUTE_MS;
       return makeWorld({
@@ -7014,7 +7024,7 @@ describe("control", () => {
             since: NOW_MS - 2 * HOUR_MS,
             reason: "presence",
             emptySince: leftAt,
-            presence: { occupied: false, unknownSince: undefined, lostAt: undefined },
+            presence: makePresenceMemo(),
           }),
         },
       });
@@ -7057,6 +7067,75 @@ describe("control", () => {
         const readings = new Map([[IGOR, makeTrackerReading("not_home")]]);
         const result = tick({ ...world, presence: makePresenceInput({ readings }) });
         expect(result.problems).toContainEqual(problemTrackerMissing(YULIA));
+      });
+    });
+
+    /** `houseWorld` with `BUILDER_CALENDAR` set, and what the link read of it. */
+    const calendarWorld = (calendar: Partial<CalendarReading>): World => {
+      const world = houseWorld();
+      const stored = storedOf(world);
+      const { settings } = stored.config;
+      const { vacation } = settings.houseModes;
+      const houseModes = {
+        ...settings.houseModes,
+        vacation: { ...vacation, calendar: BUILDER_CALENDAR },
+      };
+      const config = { ...stored.config, settings: { ...settings, houseModes } };
+      return { ...world, stored: { ...stored, config }, calendar: makeCalendarReading(calendar) };
+    };
+
+    describe("With the calendar missing in Home Assistant", () => {
+      it("reports vacation_calendar_missing, not while frozen or with the link down", () => {
+        const missing = calendarWorld({ state: "missing", readAt: undefined });
+        const problem = problemVacationCalendarMissing(BUILDER_CALENDAR);
+        expect(tick(missing).problems).toContainEqual(problem);
+        const { membership } = storedOf(missing);
+        const house: HouseInput = { kind: "frozen", membership, reason: "link_down" };
+        const frozen = { ...missing, house };
+        expect(tick(frozen).problems).not.toContainEqual(problem);
+        const down = calendarWorld({ state: "unknown", readAt: undefined });
+        expect(tick(down).problems).not.toContainEqual(problem);
+      });
+    });
+
+    describe("With an event that runs, read in this tick", () => {
+      const event = { title: "Vacation", from: NOW_MS - HOUR_MS, until: NOW_MS + 90 * HOUR_MS };
+      const result = tick(calendarWorld({ events: [event] }));
+      it("starts its Vacation, and the status and the saved state have it", () => {
+        expect(result.house).toMatchObject({
+          mode: "vacation",
+          reason: "planned",
+          planned: undefined,
+          vacationEnd: "date",
+          calendar: { event, startedAt: NOW_MS, until: event.until },
+        });
+        expect(saved(result).map((state) => state.house.calendar)).toEqual([
+          makeCalendarMemo({ event, startedAt: NOW_MS }),
+        ]);
+      });
+      it("with another event that takes over at its end, the status has the end of that one", () => {
+        const until = event.until + 48 * HOUR_MS;
+        const next = { title: "Vacation in Rome", from: event.until, until };
+        expect(tick(calendarWorld({ events: [event, next] })).house?.calendar).toEqual({
+          event,
+          startedAt: NOW_MS,
+          until,
+        });
+      });
+      it("the title is in no effect but the save, and in no problem", () => {
+        const rest = result.effects.filter((effect) => effect.kind !== "saveThermostats");
+        expect(JSON.stringify([rest, result.problems])).not.toContain("Vacation");
+      });
+    });
+
+    describe("With a calendar set and no event in it", () => {
+      it("the status has none", () => {
+        expect(tick(calendarWorld({})).house).toMatchObject({ calendar: undefined });
+      });
+      it("the status says whether it was read", () => {
+        expect(tick(calendarWorld({})).house?.calendarRead).toBe("read");
+        expect(tick(calendarWorld({ readAt: undefined })).house?.calendarRead).toBe("unread");
+        expect(tick(houseWorld()).house?.calendarRead).toBeUndefined();
       });
     });
   });
@@ -7311,7 +7390,7 @@ describe("control", () => {
       since,
       reason: mode === "vacation" ? "after_away" : "presence",
       emptySince,
-      presence: { occupied: false, unknownSince: undefined, lostAt: undefined },
+      presence: makePresenceMemo(),
     });
   }
 
@@ -7403,6 +7482,82 @@ describe("control", () => {
     const third = tick(later(heard, 29 * SECOND_MS));
     return [first, second, third];
   }
+
+  describe("tick — when Away or a pause ends", () => {
+    const at = "2026-12-15T11:00";
+    /** Igor in `state` at 11:00, the house Away since 10:00, with these Away settings. */
+    const awayWith = (state: string, away: Partial<HouseModeSettings["away"]>): World => {
+      const world = withIgor(awayPair(at), state, msOf(at));
+      const stored = storedOf(world);
+      const { settings } = stored.config;
+      const houseModes: HouseModeSettings = {
+        ...settings.houseModes,
+        presence: { ...settings.houseModes.presence, nearZones: ["ha:zone.near_home"] },
+        away: { ...settings.houseModes.away, ...away },
+      };
+      const config = { ...stored.config, settings: { ...settings, houseModes } };
+      const presence = makePresenceInput({
+        readings: world.presence?.readings ?? new Map(),
+        zoneNames: new Map([
+          ["ha:zone.home", "Home"],
+          ["ha:zone.near_home", "Near Home"],
+        ]),
+      });
+      return { ...world, stored: { ...stored, config }, presence };
+    };
+
+    describe("With an arrival and an end delay of 15 minutes", () => {
+      it("the status says when Away ends, and the valves stay at the Away temperature", () => {
+        const result = tick(awayWith("home", { endDelayMs: 15 * MINUTE_MS }));
+        expect(result.house).toMatchObject({
+          mode: "away",
+          awayEndsAt: msOf(at) + 15 * MINUTE_MS,
+          pausedUntil: undefined,
+        });
+        expect(publishes(valveEffects(result))).toEqual([]);
+      });
+    });
+
+    describe("With a planned Vacation that ended on its date an hour ago, nobody home", () => {
+      it("the status says until when the house stays warm", () => {
+        const planned = { from: msOf(at) - 48 * HOUR_MS, until: msOf(at) - HOUR_MS };
+        const world = awayWith("not_home", {});
+        const house = world.thermostats?.house ?? makeHouseState();
+        const result = tick(
+          withHouse(world, {
+            ...house,
+            mode: "vacation",
+            reason: "planned",
+            emptySince: planned.from,
+            planned,
+          }),
+        );
+        expect(result.house).toMatchObject({
+          mode: "home",
+          reason: "presence",
+          warmUntil: msOf(at) + 3 * HOUR_MS,
+        });
+      });
+    });
+
+    describe("With somebody who comes near home", () => {
+      it("the status says when the pause ends, and the valves go back to the week", () => {
+        const world = awayWith("Near Home", {});
+        const house = world.thermostats?.house ?? makeHouseState();
+        const far = { ...house, presence: makePresenceMemo({ far: [IGOR] }) };
+        const result = tick(withHouse(world, far));
+        expect(result.house).toMatchObject({
+          mode: "home",
+          reason: "near_home",
+          awayEndsAt: undefined,
+          pausedUntil: msOf(at) + 30 * MINUTE_MS,
+        });
+        expect(publishes(valveEffects(result, V))).toEqual([
+          expect.objectContaining({ system_mode: "auto" }),
+        ]);
+      });
+    });
+  });
 
   describe("tick — the Away hold", () => {
     describe("With the house going away and a room following away (eco 16)", () => {

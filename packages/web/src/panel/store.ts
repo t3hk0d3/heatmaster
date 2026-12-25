@@ -6,12 +6,13 @@ import type {
   ChildLockPolicy,
   ConfigView,
   EntityView,
-  HouseChoice,
+  HouseModeRequest,
   MeView,
   OffRequest,
   OverrideRequest,
   PlanView,
   RoomChoiceRequest,
+  SeasonChoice,
   StateView,
 } from "@heatmaster/core";
 import type { EntityFilter, Result } from "../api.ts";
@@ -19,6 +20,7 @@ import type { AppDeps } from "../app.ts";
 import type { ConnectionStatus } from "../events.ts";
 import { LANGUAGE_KEY, pickLanguage } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
+import type { EventKey } from "../vacation.ts";
 import { saveEdit } from "./config-form.ts";
 import type { ConfigBase, EditOutcome, SavedEdit } from "./config-form.ts";
 
@@ -47,12 +49,18 @@ export type ActionKey =
   | "config_apply"
   | "house_mode"
   | "vacation"
+  | "vacation_event"
   | "quick_change"
   | "house_child_lock"
   | "add_room"
   | "add_valve"
   | "resync"
   | "schedule_action"
+  | "season"
+  /** The form of the Seasons and modes tab. */
+  | "modes_form"
+  /** The form of the House settings page. */
+  | "house_form"
   | RoomChoiceKey
   | RoomSetupKey
   | ScheduleKey;
@@ -106,12 +114,14 @@ export const DIALOG_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
 
 /**
  * Whether the key's error is shown where the action was made (its dialog, or beside its control or
- * form on the room or schedule page), so the toast leaves it out.
+ * form on its page), so the toast leaves it out.
  */
 export function shownInPlace(key: ActionKey): boolean {
   return (
     DIALOG_KEYS.has(key) ||
     key === "house_child_lock" ||
+    key === "modes_form" ||
+    key === "house_form" ||
     key.startsWith("room_choice:") ||
     key.startsWith("room_setup:") ||
     key.startsWith("schedule:")
@@ -124,7 +134,8 @@ export function shownInPlace(key: ActionKey): boolean {
  * `errors` holds each action's last error, the latest last. `nowMs` is the time of the last change.
  * `roomsView` is the stored choice, cards when none is stored or storage cannot be read.
  * `entities` holds the entity lists the pickers asked for, by `entityListKey`; `areas` Home
- * Assistant's areas once Add room asked for them.
+ * Assistant's areas once Add room asked for them, `notifyServices` its `notify` services once House
+ * settings did.
  */
 export type PanelSnapshot = Readonly<{
   state: StateView | undefined;
@@ -137,6 +148,7 @@ export type PanelSnapshot = Readonly<{
   errors: ReadonlyMap<ActionKey, ApiError>;
   entities: ReadonlyMap<string, Loaded<readonly EntityView[]>>;
   areas: Loaded<readonly AreaView[]> | undefined;
+  notifyServices: Loaded<readonly string[]> | undefined;
 }>;
 
 /**
@@ -158,12 +170,16 @@ export type PanelStore = Readonly<{
   stopWriting(): Promise<Result<void>>;
   releaseWrites(): Promise<Result<void>>;
   dismissError(key: ActionKey): void;
-  /** Forces a house mode, or `auto` (`house_mode`). */
-  houseMode(mode: HouseChoice): Promise<Result<void>>;
+  /** Forces a season, or `auto` (`season`). */
+  season(season: SeasonChoice): Promise<Result<void>>;
+  /** Forces a house mode for as long as `until` says, or `auto` (`house_mode`). */
+  houseMode(request: HouseModeRequest): Promise<Result<void>>;
   /** Plans a vacation between two ISO instants (`vacation`). */
   setVacation(from: string, until: string): Promise<Result<void>>;
   /** Clears the planned vacation (`vacation`). */
   clearVacation(): Promise<Result<void>>;
+  /** Ignores the calendar's event that the person sees (`vacation_event`). */
+  ignoreEvent(event: EventKey): Promise<Result<void>>;
   /** Sets a room's target or preset, with its end (`quick_change`). */
   override(roomId: string, request: OverrideRequest): Promise<Result<void>>;
   /** Turns a room off, with its end (`quick_change`). */
@@ -186,6 +202,8 @@ export type PanelStore = Readonly<{
   loadEntities(filter: EntityFilter): void;
   /** Reads Home Assistant's areas into `areas`. */
   loadAreas(): void;
+  /** Reads Home Assistant's `notify` services into `notifyServices`. */
+  loadNotifyServices(): void;
   /** Puts an unassigned valve in an area, or in a new one (`add_room`). */
   addRoom(request: AddRoomRequest): Promise<Result<void>>;
   /** Puts an unassigned valve in a room's area (`add_valve`). */
@@ -216,6 +234,13 @@ function keep(storage: StoreDeps["storage"], key: string, value: string): void {
 export const HOUSE_PANEL_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
   "house_mode",
   "vacation",
+  "vacation_event",
+]);
+
+/** The keys the Seasons and modes tab shows beside their controls: the house mode's and the season. */
+export const SEASONS_PAGE_KEYS: ReadonlySet<ActionKey> = new Set<ActionKey>([
+  ...HOUSE_PANEL_KEYS,
+  "season",
 ]);
 
 /**
@@ -244,6 +269,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     errors: new Map(),
     entities: new Map(),
     areas: undefined,
+    notifyServices: undefined,
   };
   let events: Readonly<{ close(): void }> | undefined;
   let stopped = false;
@@ -344,9 +370,11 @@ export function createStore(deps: StoreDeps): PanelStore {
     dismissError(key) {
       if (snapshot.errors.has(key)) change({ errors: withError(key, undefined) });
     },
-    houseMode: (mode) => act("house_mode", () => client.houseMode(mode)),
+    season: (season) => act("season", () => client.season(season)),
+    houseMode: (request) => act("house_mode", () => client.houseMode(request)),
     setVacation: (from, until) => act("vacation", () => client.setVacation(from, until)),
     clearVacation: () => act("vacation", () => client.clearVacation()),
+    ignoreEvent: (event) => act("vacation_event", () => client.ignoreEvent(event)),
     override: (roomId, request) => act("quick_change", () => client.override(roomId, request)),
     off: (roomId, request) => act("quick_change", () => client.off(roomId, request)),
     resume: (roomId) => act("quick_change", () => client.resume(roomId)),
@@ -385,6 +413,18 @@ export function createStore(deps: StoreDeps): PanelStore {
         },
         (loaded) => {
           change({ areas: loaded });
+        },
+      );
+    },
+    loadNotifyServices() {
+      read(
+        "notify_services",
+        async () => {
+          const result = await client.notifyServices();
+          return result.ok ? { ok: true, value: result.value.services } : result;
+        },
+        (loaded) => {
+          change({ notifyServices: loaded });
         },
       );
     },

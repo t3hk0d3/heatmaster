@@ -1,5 +1,78 @@
 # Changelog
 
+## 0.13.0
+
+**Two things change by themselves in a house with trackers that plans vacations by hand:**
+
+- **A vacation with dates now also ends when someone comes home,** and not only on its end date. This holds for one
+  that runs during the update too. To keep it as it was, choose the end date alone on the Seasons and modes tab, or
+  set `vacation.end: date`.
+- **When a planned vacation ends on its date and nobody is home yet, the house is heated for 4 hours** and then goes
+  to Away. Before, it went to Away after 30 minutes, or your own Away delay. So you can set the end up to about 4
+  hours before you are back.
+
+With `forced_until: cleared`, a Home set by hand before or during a vacation no longer ends with that vacation, but
+stays until you set it back to Auto. Else nothing changes in how your house is heated until you set something new.
+
+**Take a backup before you update.** It is the way back to 0.12.0, as Home Assistant does not offer older versions of
+an app. The first save of the config writes new keys, 0.12.0 refuses them, and then it freezes every valve. In case
+you have no backup, 0.13.0 keeps the older config as `config.before-0.13.0.json` beside `originals.json`; the README
+says under "Rollback" how 0.12.0 takes it back.
+
+The config gained six optional keys. The entities and routes work as before, with one difference: the same mode sent
+again keeps how long it lasts, where 0.12.0 took `forced_until` anew. The API's state only gained fields. `state.json`
+can hold new keys, which 0.12.0 refuses too.
+
+- **A Seasons and modes tab in the panel.** It has the season and its dates, the outdoor rule for autumn and spring
+  with what it says right now, the house mode, who counts as home, Away and Vacation. Everyone can set the season or
+  the mode by hand and plan a vacation; only administrators change the settings. Before a season that turns the
+  heating off in a heated room, it says in how many rooms, and asks.
+- **A House settings page,** for administrators, behind the gear: presets, changes by hand, windows, notifications,
+  child lock, frost floor, language, time zone and the technical settings. The heat source stays on the Classic page
+  for now.
+- **A vacation from a calendar.** Choose a Home Assistant calendar (`vacation.calendar`), and an event whose title
+  contains "Vacation" (`vacation.calendar_match`; the panel fills in the word in the house's language) puts the house
+  in Vacation once everyone has left. Coming home ends it; on the first day it starts again when you leave again.
+  Everyone who can open the panel sees the title and dates of the event, and can ignore it. Titles go into
+  `state.json`, but not into the log, the diagnostics or Home Assistant's entities.
+- **You choose how long a mode set by hand lasts,** the family too: until someone comes or everyone has left, or until
+  it is set back to Auto (`until` in `POST /api/house/mode`). Take the second when somebody stays without a phone, and
+  set it back afterwards: until then no planned vacation begins.
+- **How a planned vacation ends** is your choice (`vacation.end`): when someone arrives or on its date, whichever
+  comes first (the default), only on its date, as before, or only when someone arrives.
+- **Near-home zones** (`presence.near_zones`). When someone comes into one while the house is empty, the rooms are
+  heated as usual for one Away delay, at least 10 minutes.
+- **Trackers that stop reporting** (`presence.unreporting`) can count as home or as away after 10 minutes, instead of
+  being left out at once.
+- **Away can go on for some minutes after an arrival** (`away.end_delay_min`, 0 to 30), for someone who only fetches
+  something.
+- **"Set house mode" says more:** to which temperature the rooms go in Away and Vacation and who is home now, what
+  ends the mode or the vacation, what follows, and whose phone at home hides that others come back. The end of a
+  planned vacation is now called "Heat again from". It asks before it saves a vacation that starts now or earlier, or
+  one that a mode set by hand keeps from beginning. The Rooms tab says that too, and announces a vacation set by hand
+  a day ahead. A message after saving that warns of such a vacation, or of a house that is heated through it, stays
+  until you close it or go to another page.
+- **Why a room has its target, and what is wrong.** A room's page says when the house mode or the season decides its
+  target, and leads to where you change that. "Problems" in the header opens a list of all problems, for everyone.
+- **New routes:** `POST /api/house/vacation/event/ignore` for everyone, and `GET /api/ha/notify-services` for
+  administrators. New problem: `vacation_calendar_missing`.
+
+Fixes:
+
+- Leaving the Rooms tab or closing "Set house mode" with a mode or vacation dates not saved asks first. A vacation
+  date that is typed only in part says so, and one of another year shows its year.
+- The quick change no longer says that it replaces a change when saving would change nothing, and it says until when a
+  preset is already set.
+- The panel no longer promises to send a change later when the saved valve records cannot be read.
+- Fields and questions are no longer hidden behind the bar with Save.
+- A link opens the new page at its top, not where the page before was scrolled to.
+- A year typed as "26" in a vacation date is refused. Before, it counted as 1926, so a vacation with such a start
+  began at once.
+- One name for one thing in the panel: a mode or season is "set by hand", not "forced", and a room's own temperature
+  is a "change", not an "override".
+- In room setup a sensor or contact that you just picked shows its name, not its entity id.
+- Diagnostics no longer show when the house became empty through the start of a mode or of a room's hold.
+
 ## 0.12.0
 
 The config and what is written to the valves are unchanged. The API's state only gained fields: each schedule's

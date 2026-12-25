@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { DICTIONARIES } from "../i18n.ts";
 import { stateView } from "../../test/builders.ts";
 import { find, findAll, maybe, settled } from "../../test/dom.ts";
 import "./hm-admin-menu.ts";
@@ -21,6 +22,20 @@ async function openMenu(): Promise<HmAdminMenu> {
 }
 
 describe("hm-admin-menu", () => {
+  describe("House settings", () => {
+    it("is first, and links to #/settings", async () => {
+      const first = findAll(await openMenu(), ".menu > *")[0];
+      expect(first?.getAttribute("href")).toBe("#/settings");
+      expect(first?.textContent.trim()).toBe(DICTIONARIES.en["panel.settings.title"]);
+    });
+    it("closes the menu once chosen", async () => {
+      const menu = await openMenu();
+      find(menu, "a.settings").click();
+      await settled(menu);
+      expect(maybe(menu, ".menu")).toBeUndefined();
+    });
+  });
+
   describe("Download diagnostics", () => {
     // Ruling F11: a plain link with `download`, not a client call.
     it("links to api/diagnostics with the download attribute", async () => {

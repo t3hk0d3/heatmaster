@@ -7,7 +7,7 @@ import type { HeatHeldOff, HeatRequestReason } from "./heat-demand.ts";
 import type { HeatNetworkSource } from "./heat-network.ts";
 import type { HeatOutputReading, HeatOutputReason } from "./heat-output.ts";
 import type { UnplacedReason } from "./house.ts";
-import type { HouseReason } from "./house-mode.ts";
+import type { HouseChoice, HouseReason } from "./house-mode.ts";
 import type { PendingReason } from "./join.ts";
 import type { Language } from "./model.ts";
 import type { ConfigState, HaChangeKind, Membership } from "./ledger.ts";
@@ -27,14 +27,17 @@ import type {
   RoomHouseModes,
   Season,
   SeasonOffAction,
+  VacationEnd,
   ValveDetection,
   WindowAction,
   WindowEnd,
   WindowTarget,
 } from "./model.ts";
 import type { RawSchedule } from "./config/schedules.ts";
+import type { RawSeasonsAndModes } from "./config/settings.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason } from "./outdoor.ts";
+import type { TrackerStatus } from "./presence.ts";
 import type { Evidence, LockState, SettingKey, ValveMode } from "./settings.ts";
 import type {
   FixAction,
@@ -46,6 +49,7 @@ import type {
   WindowNote,
 } from "./status.ts";
 import type { RoomChoice } from "./thermostat.ts";
+import type { CalendarRead } from "./vacation-calendar.ts";
 
 /** `message` is English, for logs and `curl`. The web page shows its own text for the `code`. */
 export type ApiError = Readonly<{
@@ -143,6 +147,23 @@ export type HouseHoldView = Readonly<{
  * ending by `forcedRule`; `planned` is the planned vacation range. `occupied`, `tracked` and `home`
  * (the tracker and keep-home refs counted home) are the presence verdict; `emptySince` is when the
  * house last became empty by trackers. Instants are epoch milliseconds.
+ *
+ * `trackers` are all trackers in the config's order, where each is, and whether it counts as home
+ * (`countsHome` left out: it counts for nothing now). `keepHome` are the keep-home entities and whether
+ * each is on (left out: not known). `awayEndsAt`: Away goes on until then after somebody arrived;
+ * `pausedUntil`: the house is Home until then because somebody came near, left out when the Vacation
+ * that this pauses is over before. Both say the start of a range by hand that comes sooner and ends
+ * them: `awayEndsAt` with any `vacationEnd`, `pausedUntil` only with `date`. A lost link ends the wait
+ * for `awayEndsAt` at once (H6), and can keep the house Home past `pausedUntil`. `warmUntil`: the empty
+ * house is Home until then because a planned Vacation ended on its date; also the start of a Vacation
+ * that is known to come sooner. The quiet hours can keep it Home for longer. `vacationEnd`: when a range
+ * by hand ends.
+ *
+ * `calendar`: the event of the calendar that plans a Vacation, beside `planned`; `startedAt` is when
+ * its Vacation began, left out while it waits for an empty house. `until` is the end of the last event
+ * known that goes on from it, as they are one Vacation. The title goes nowhere else (H16).
+ * `calendarRead`: whether the calendar set was read, left out when none is set. The event may be from
+ * an earlier reading than the last, which counts on while the calendar is `unread` or `unavailable`.
  */
 export type HouseView = Readonly<{
   mode: HouseMode;
@@ -155,6 +176,14 @@ export type HouseView = Readonly<{
   tracked: boolean;
   home: readonly string[];
   emptySince?: number;
+  trackers: readonly Readonly<{ ref: string; status: TrackerStatus; countsHome?: boolean }>[];
+  keepHome: readonly Readonly<{ ref: string; on?: boolean }>[];
+  awayEndsAt?: number;
+  pausedUntil?: number;
+  warmUntil?: number;
+  vacationEnd: VacationEnd;
+  calendar?: Readonly<{ title: string; from: number; until: number; startedAt?: number }>;
+  calendarRead?: CalendarRead;
 }>;
 
 /** A room's merged season-off settings as JSON. */
@@ -170,6 +199,7 @@ export type SeasonOffSettingsView = Readonly<{
  * are the house-wide verdict. `gate` is left out while no gate is tracked (the state file is
  * unreadable). `outdoor` is the aggregate over `windowMs` with the count of the samples that count:
  * `source` is the source's ref, left out when none is set; `celsius` left out: no aggregate;
+ * `lowest` is the lowest value in the window whatever the `method`, left out with no value;
  * `state` left out: no reading of the source. Instants are epoch milliseconds.
  */
 export type SeasonView = Readonly<{
@@ -184,6 +214,7 @@ export type SeasonView = Readonly<{
   outdoor: Readonly<{
     source?: string;
     celsius?: number;
+    lowest?: number;
     samples: number;
     method: OutdoorMethod;
     windowMs: number;
@@ -452,6 +483,16 @@ export type StateView = Readonly<{
    * unreadable. Not `house`, which is the membership's kind.
    */
   houseMode?: HouseView;
+  /**
+   * The settings of the seasons and the house modes as the config document holds them, for who may
+   * not read the config (H19); left out while the config is unreadable.
+   */
+  seasonsAndModes?: RawSeasonsAndModes;
+  /**
+   * Home Assistant's name of each entity and zone that `seasonsAndModes` names, by its ref
+   * (`ha:<entity id>`); one it does not know is left out.
+   */
+  settingNames: Readonly<Record<string, string>>;
   /** The house's child-lock policy; left out while the config is unreadable. */
   childLock?: ChildLockPolicy;
   /** Left out before the first tick and while the config or the state is unreadable. */
@@ -484,6 +525,14 @@ export type RoomChoiceRequest =
   | Readonly<{ kind: "window_limit"; limitMs?: number }>
   | Readonly<{ kind: "child_lock"; policy: ChildLockPolicy | "default" }>;
 
+/**
+ * Body of `POST /api/house/mode`. `until` is how long the mode lasts: until the next presence change,
+ * or until it is cleared. Left out, the same mode sent again keeps what it has, and for another one
+ * `settings.house_modes.forced_until` decides. It is refused with the mode `auto`, which forces
+ * nothing (H24).
+ */
+export type HouseModeRequest = Readonly<{ mode: HouseChoice; until?: ForcedUntil }>;
+
 /** Body of `POST /api/house/child-lock`. */
 export type HouseChildLockRequest = Readonly<{ policy: ChildLockPolicy }>;
 
@@ -500,6 +549,9 @@ export type EntityView = Readonly<{
 /** `GET /api/ha/entities`: sorted by name. */
 export type EntitiesView = Readonly<{ entities: readonly EntityView[] }>;
 
+/** `GET /api/ha/notify-services`: Home Assistant's services of the `notify` domain, sorted. */
+export type NotifyServicesView = Readonly<{ services: readonly string[] }>;
+
 /** One Home Assistant area; `ignored` says it carries the label `heatmaster_ignore`. */
 export type AreaView = Readonly<{ areaId: string; name: string; ignored: boolean }>;
 
@@ -513,6 +565,12 @@ export type AreasView = Readonly<{ areas: readonly AreaView[] }>;
 export type AddRoomRequest =
   | Readonly<{ valveId: string; areaId: string; name?: never }>
   | Readonly<{ valveId: string; name: string; areaId?: never }>;
+
+/**
+ * Body of `POST /api/house/vacation/event/ignore`: the event shown, by `title` and `from` of
+ * `HouseView.calendar`.
+ */
+export type IgnoreEventRequest = Readonly<{ title: string; from: number }>;
 
 /** Body of `POST /api/rooms/:id/valves`: the unassigned valve. */
 export type AddValveRequest = Readonly<{ valveId: string }>;

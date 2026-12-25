@@ -10,12 +10,13 @@ import { LitElement, css, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { formatTemperature } from "../render.ts";
+import { formatTemperature, problemText } from "../render.ts";
 import "./hm-room-choices.ts";
 import "./hm-room-setup.ts";
 import "./hm-room-valves.ts";
 import { emit } from "./panel-events.ts";
-import { lineText, roomLine } from "./room-line.ts";
+import { lineText, roomLine, worstProblem } from "./room-line.ts";
+import { roomReason } from "./room-reason.ts";
 import { routeHash } from "./router.ts";
 import { roomSetupKey } from "./store.ts";
 import type { ActionKey, Loaded } from "./store.ts";
@@ -75,6 +76,12 @@ export class HmRoomPage extends LitElement {
         flex-basis: 100%;
         margin: 0;
       }
+      .problem-text {
+        color: var(--hm-text-danger);
+      }
+      .why .tap {
+        display: inline-flex;
+      }
       hm-room-valves,
       hm-room-choices {
         padding: var(--hm-space-3) var(--hm-space-4);
@@ -109,10 +116,20 @@ export class HmRoomPage extends LitElement {
     emit(this, "hm-quick-change", { roomId: this.roomId });
   };
 
+  /** The link opens the list; with a key held the browser opens it somewhere else. */
+  private readonly back = (event: MouseEvent): void => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    emit(this, "hm-back-to-rooms", {});
+  };
+
   private header(room: RoomView, state: StateView, t: Translate): TemplateResult {
     const line = roomLine(room, state, this.language, this.nowMs);
+    const worst = worstProblem(room, state);
+    const why = roomReason(room, state, this, t);
     return html`<div class="head">
-      <a class="back tap" href=${routeHash({ tab: "rooms" })}>← ${t("panel.room.back")}</a>
+      <a class="back tap" href=${routeHash({ tab: "rooms" })} @click=${this.back}
+        >← ${t("panel.room.back")}</a
+      >
       <h2 class="name" data-page-title tabindex="-1">${room.name}</h2>
       <span class="badge ${line.badge}">${t(`panel.badge.${line.badge}`)}</span>
       <span class="now">
@@ -137,9 +154,21 @@ export class HmRoomPage extends LitElement {
       </span>
       <p class="line muted">${lineText(line)}</p>
       ${
+        why === undefined
+          ? nothing
+          : html`<p class="line why">
+              ${why.text} <a class="tap" href=${routeHash(why.route)}>${t(why.link)}</a>
+            </p>`
+      }
+      ${
         line.delivery === undefined
           ? nothing
           : html`<p class="line delivery muted">${line.delivery}</p>`
+      }
+      ${
+        worst === undefined
+          ? nothing
+          : html`<p class="line problem-text">${problemText(worst, state, t)}</p>`
       }
     </div>`;
   }

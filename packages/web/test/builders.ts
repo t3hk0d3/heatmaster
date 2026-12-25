@@ -42,6 +42,7 @@ export function stateView(over: Partial<StateView> = {}): StateView {
     problems: [],
     haChanges: [],
     schedules: [],
+    settingNames: {},
     ...over,
   };
 }
@@ -62,6 +63,9 @@ export function houseView(over: Partial<HouseView> = {}): HouseView {
     occupied: true,
     tracked: true,
     home: [],
+    trackers: [],
+    keepHome: [],
+    vacationEnd: "date",
     ...over,
   };
 }
@@ -265,6 +269,7 @@ export function fakeClient(over: Partial<ClientMocks> = {}): ClientMocks {
     resume: vi.fn<ApiClient["resume"]>(done),
     setVacation: vi.fn<ApiClient["setVacation"]>(done),
     clearVacation: vi.fn<ApiClient["clearVacation"]>(done),
+    ignoreEvent: vi.fn<ApiClient["ignoreEvent"]>(done),
     resetThermostats: vi.fn<ApiClient["resetThermostats"]>(done),
     heatNetworkArmed: vi.fn<ApiClient["heatNetworkArmed"]>(done),
     override: vi.fn<ApiClient["override"]>(done),
@@ -277,6 +282,7 @@ export function fakeClient(over: Partial<ClientMocks> = {}): ClientMocks {
     stopWriting: vi.fn<ApiClient["stopWriting"]>(done),
     entities: vi.fn<ApiClient["entities"]>(() => Promise.resolve(ok({ entities: [] }))),
     areas: vi.fn<ApiClient["areas"]>(() => Promise.resolve(ok({ areas: [] }))),
+    notifyServices: vi.fn<ApiClient["notifyServices"]>(() => Promise.resolve(ok({ services: [] }))),
     addRoom: vi.fn<ApiClient["addRoom"]>(done),
     addValve: vi.fn<ApiClient["addValve"]>(done),
     resync: vi.fn<ApiClient["resync"]>(done),

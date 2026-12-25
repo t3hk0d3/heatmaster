@@ -27,6 +27,7 @@ export class HmRoomContacts extends LitElement {
     locked: { attribute: false },
     draft: { attribute: false },
     saved: { attribute: false },
+    picked: { attribute: false },
     language: { attribute: false },
   };
 
@@ -106,6 +107,8 @@ export class HmRoomContacts extends LitElement {
   declare draft: readonly SetupContact[] | undefined;
   /** The refs the saved configuration has; a row of the draft without one is marked as new. */
   declare saved: ReadonlySet<string>;
+  /** The names of entities picked and not saved, by ref. */
+  declare picked: ReadonlyMap<string, string>;
   declare language: Language;
 
   constructor() {
@@ -115,6 +118,7 @@ export class HmRoomContacts extends LitElement {
     this.locked = true;
     this.draft = undefined;
     this.saved = new Set();
+    this.picked = new Map();
     this.language = "en";
   }
 
@@ -158,13 +162,13 @@ export class HmRoomContacts extends LitElement {
     emit(this, "hm-edit-contacts", { contacts });
   }
 
-  /** A row of the draft: a contact the room does not have yet shows its entity id. */
+  /** A row of the draft: one the room does not have yet shows the name it was picked by. */
   private draftRow(
     entry: SetupContact,
     draft: readonly SetupContact[],
     t: Translate,
   ): TemplateResult {
-    const name = entry.ref.replace(/^ha:/, "");
+    const name = this.picked.get(entry.ref) ?? entry.ref.replace(/^ha:/, "");
     const live = this.contacts.find((contact) => contact.ref === entry.ref) ?? {
       ref: entry.ref,
       name,

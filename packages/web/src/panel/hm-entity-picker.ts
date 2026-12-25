@@ -13,10 +13,10 @@ import { base } from "./theme.ts";
 
 /**
  * Picks one Home Assistant entity, in a dialog: the entities that fit `filter`, with their area
- * and state, those of `areaId` first, less the `exclude`d ones, filtered by the search text on
- * name and entity id. Opening it asks the store for the list (`hm-load-entities`); the list comes
- * back through `list`. While the Home Assistant link is down it says so instead of listing
- * nothing. The search text is a draft, reset when the dialog opens.
+ * and state, those of `areaId` first, less the `exclude`d ones and those that `fits` does not take,
+ * filtered by the search text on name and entity id. Opening it asks the store for the list
+ * (`hm-load-entities`); the list comes back through `list`. While the Home Assistant link is down it
+ * says so instead of listing nothing. The search text is a draft, reset when the dialog opens.
  */
 export class HmEntityPicker extends LitElement {
   static override properties = {
@@ -25,6 +25,7 @@ export class HmEntityPicker extends LitElement {
     filter: { attribute: false },
     list: { attribute: false },
     exclude: { attribute: false },
+    fits: { attribute: false },
     areaId: { attribute: false },
     language: { attribute: false },
     search: { state: true },
@@ -72,6 +73,8 @@ export class HmEntityPicker extends LitElement {
   declare list: Loaded<readonly EntityView[]> | undefined;
   /** Entity ids not to offer (those already in use). */
   declare exclude: ReadonlySet<string>;
+  /** Which of the list to offer, for what `filter` cannot say; undefined: all. */
+  declare fits: ((entity: EntityView) => boolean) | undefined;
   /** The area whose entities are listed first; undefined: none is. */
   declare areaId: string | undefined;
   declare language: Language;
@@ -84,6 +87,7 @@ export class HmEntityPicker extends LitElement {
     this.filter = {};
     this.list = undefined;
     this.exclude = new Set();
+    this.fits = undefined;
     this.areaId = undefined;
     this.language = "en";
     this.search = "";
@@ -114,6 +118,7 @@ export class HmEntityPicker extends LitElement {
     const fits = entities.filter(
       (entity) =>
         !this.exclude.has(entity.entityId) &&
+        this.fits?.(entity) !== false &&
         (words === "" ||
           entity.name.toLowerCase().includes(words) ||
           entity.entityId.toLowerCase().includes(words)),
@@ -141,7 +146,7 @@ export class HmEntityPicker extends LitElement {
           class="entity"
           data-entity=${entity.entityId}
           @click=${() => {
-            emit(this, "hm-pick-entity", { entityId: entity.entityId });
+            emit(this, "hm-pick-entity", { entityId: entity.entityId, name: entity.name });
           }}
         >
           <span>

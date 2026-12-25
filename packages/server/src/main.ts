@@ -6,6 +6,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { buildHaLink, type HaLink, type HaLog } from "./ha-link.ts";
 import { createDiscovery, type Discovery } from "./discovery.ts";
 import { createMqttClient, DEFAULT_TUNING, type MqttClient } from "./mqtt.ts";
+import { keepFilesOfOlderVersion } from "./older-version.ts";
 import { loadOptions, OptionsError, redactOptions, type Options } from "./options.ts";
 import { createRoleResolver } from "./roles.ts";
 import { createRuntime, type HeatmasterRuntime, type RuntimeLog } from "./runtime.ts";
@@ -65,21 +66,23 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
     roomCommand: (roomId, command, origin) => current().roomCommand(roomId, command, origin),
     resetThermostats: () => current().resetThermostats(),
     seasonCommand: (choice) => current().seasonCommand(choice),
-    houseModeCommand: (choice) => current().houseModeCommand(choice),
+    houseModeCommand: (choice, until) => current().houseModeCommand(choice, until),
     vacationCommand: (range) => current().vacationCommand(range),
+    ignoreEventCommand: (event) => current().ignoreEventCommand(event),
     roomChoice: (roomId, choice) => current().roomChoice(roomId, choice),
     houseChildLock: (policy) => current().houseChildLock(policy),
     entities: (filter) => current().entities(filter),
     areas: () => current().areas(),
+    notifyServices: () => current().notifyServices(),
     addRoom: (target, valveId) => current().addRoom(target, valveId),
     addValve: (roomId, valveId) => current().addValve(roomId, valveId),
   };
 }
 
 /**
- * Starts the API, with `ready` false, then the MQTT client, the transports, the Home Assistant
- * link, the stores and the runtime; `ready` turns true when all of that has started. `logger`
- * false silences Fastify's logger (tests).
+ * Starts the API, with `ready` false, keeps the files of an older version, and starts the MQTT
+ * client, the transports, the Home Assistant link, the stores and the runtime; `ready` turns true
+ * when all of that has started. `logger` false silences Fastify's logger (tests).
  */
 export async function start(
   options: Options,
@@ -111,6 +114,8 @@ export async function start(
   );
   await startApi(app, options.port);
   const log = runtimeLog(app.log);
+  // Before the stores exist, so nothing can save yet.
+  await keepFilesOfOlderVersion(options, pkg.version, log);
   const mqtt = createMqttClient(options.mqtt, clock, DEFAULT_TUNING, log);
   late.mqtt = mqtt;
   const ha = buildHaLink(options.ha, clock, log);

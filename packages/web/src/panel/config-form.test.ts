@@ -482,6 +482,19 @@ describe("config-form", () => {
       });
     });
 
+    describe("With issues inside the room only", () => {
+      it("leaves no line under the form that would introduce nothing", () => {
+        const error = apiError("config_invalid", {
+          issues: [
+            { path: "rooms.living.contacts[0].role", code: "role_invalid", message: "bad role" },
+          ],
+        });
+        const placed = placeRefusal("living", error, t);
+        expect(placed.fields.get("contacts")).toEqual(["role_invalid — bad role"]);
+        expect(placed.general).toEqual([]);
+      });
+    });
+
     describe("With issues inside and outside the room", () => {
       it("places each beside its field and the rest under the form", () => {
         const error = apiError("config_invalid", {

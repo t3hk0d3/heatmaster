@@ -31,14 +31,15 @@ export type HeatingReason = "winter" | "summer" | GateReason;
  * The outdoor value over the window ending at `nowMs`, time-weighted. A sample is in force from its
  * instant until the next one; while the source is out, the newest ends where its state began. The
  * value in force at the window's start counts from there. With nothing in force for any time, the
- * newest sample inside the window gives the value. `samples` counts the samples that count.
+ * newest sample inside the window gives the value. `lowest` is the lowest value of them, whatever the
+ * method. `samples` counts the samples that count.
  */
 export function aggregateOutdoor(
   reading: OutdoorReading,
   method: OutdoorMethod,
   windowMs: number,
   nowMs: number,
-): Readonly<{ celsius: number | undefined; samples: number }> {
+): Readonly<{ celsius: number | undefined; lowest: number | undefined; samples: number }> {
   const start = nowMs - windowMs;
   const end = reading.state === "available" ? nowMs : (reading.since ?? nowMs);
   const { samples } = reading;
@@ -60,10 +61,14 @@ export function aggregateOutdoor(
   }
   if (counted === 0) {
     return newest === undefined
-      ? { celsius: undefined, samples: 0 }
-      : { celsius: newest, samples: 1 };
+      ? { celsius: undefined, lowest: undefined, samples: 0 }
+      : { celsius: newest, lowest: newest, samples: 1 };
   }
-  return { celsius: method === "min" ? least : weighted / total, samples: counted };
+  return {
+    celsius: method === "min" ? least : weighted / total,
+    lowest: least,
+    samples: counted,
+  };
 }
 
 const FALLBACK_STATE: Readonly<Record<"on" | "off", GateState["state"]>> = {

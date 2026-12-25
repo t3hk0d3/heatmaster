@@ -54,6 +54,33 @@ describe("hm-entity-picker", () => {
     });
   });
 
+  describe("pick", () => {
+    describe("With an entity chosen", () => {
+      it("gives its id and its name", async () => {
+        const element = await picker("");
+        const picked = vi.fn();
+        element.addEventListener("hm-pick-entity", (event) => {
+          picked(event.detail);
+        });
+        find(element, 'button.entity[data-entity="sensor.shelf_2"]').click();
+        expect(picked).toHaveBeenCalledExactlyOnceWith({
+          entityId: "sensor.shelf_2",
+          name: "Sofa",
+        });
+      });
+    });
+  });
+
+  describe("With entities that do not fit the setting", () => {
+    it("leaves them out", async () => {
+      const element = await picker("");
+      element.fits = ({ name }) => name !== "Sofa";
+      await settled(element);
+      const shown = findAll(element, "button.entity").map((row) => row.dataset.entity);
+      expect(shown).toEqual(["sensor.t1", "sensor.t3"]);
+    });
+  });
+
   describe("With a search text", () => {
     it("filters by name and entity id", async () => {
       const element = await picker("shelf");

@@ -103,6 +103,7 @@ function seasonView(status: SeasonStatus): SeasonView {
     outdoor: present<SeasonView["outdoor"]>({
       source: outdoor.source,
       celsius: outdoor.celsius,
+      lowest: outdoor.lowest,
       samples: outdoor.samples,
       method: outdoor.method,
       windowMs: outdoor.windowMs,
@@ -112,6 +113,7 @@ function seasonView(status: SeasonStatus): SeasonView {
 }
 
 function houseView(status: HouseStatus): HouseView {
+  const { verdict, calendar } = status;
   return present<HouseView>({
     mode: status.mode,
     since: status.since,
@@ -122,10 +124,31 @@ function houseView(status: HouseStatus): HouseView {
       status.planned === undefined
         ? undefined
         : { from: status.planned.from, until: status.planned.until },
-    occupied: status.verdict.occupied,
-    tracked: status.verdict.tracked,
-    home: status.verdict.home,
+    occupied: verdict.occupied,
+    tracked: verdict.tracked,
+    home: verdict.home,
     emptySince: status.emptySince,
+    trackers: verdict.trackers.map(({ ref, status: tracker, countsHome }) =>
+      present<HouseView["trackers"][number]>({ ref, status: tracker, countsHome }),
+    ),
+    keepHome: verdict.keepHome.map(({ ref, on }) =>
+      present<HouseView["keepHome"][number]>({ ref, on }),
+    ),
+    awayEndsAt: status.awayEndsAt,
+    pausedUntil: status.pausedUntil,
+    warmUntil: status.warmUntil,
+    vacationEnd: status.vacationEnd,
+    // The only place the title leaves the server by (H16).
+    calendar:
+      calendar === undefined
+        ? undefined
+        : present<NonNullable<HouseView["calendar"]>>({
+            title: calendar.event.title,
+            from: calendar.event.from,
+            until: calendar.until,
+            startedAt: calendar.startedAt,
+          }),
+    calendarRead: status.calendarRead,
   });
 }
 
@@ -309,7 +332,9 @@ export function noticeText(
   snapshot: Snapshot,
 ): Readonly<{ title: string; message: string }> {
   const devices = new Map(snapshot.devices.map((device) => [device.deviceId, device]));
-  const words = TEXTS[snapshot.language].notices[problem.kind];
+  const texts = TEXTS[snapshot.language];
+  const nearZone = problem.kind === "zone_missing" && problem.data.zone === "near_home";
+  const words = nearZone ? texts.nearZoneMissing : texts.notices[problem.kind];
   const data =
     problem.data.entities === undefined
       ? problem.data
@@ -447,6 +472,8 @@ export function stateView(snapshot: Snapshot): StateView {
     presets: snapshot.presets,
     season: snapshot.season === undefined ? undefined : seasonView(snapshot.season),
     houseMode: snapshot.houseMode === undefined ? undefined : houseView(snapshot.houseMode),
+    seasonsAndModes: snapshot.seasonsAndModes,
+    settingNames: snapshot.settingNames,
     childLock: snapshot.childLock,
     heatNetworks: snapshot.heat?.map((network) => heatNetworkView(network, snapshot.language)),
   });

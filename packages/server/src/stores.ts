@@ -81,14 +81,15 @@ export type PacingStore = Readonly<{
 /**
  * The room states and valve expectations of `state.json` (plan 3a, R10). `load` never rejects: no
  * file is an empty state, a file that cannot be read is `unreadable`, and the store then refuses
- * to `save` until `reset` has set the file aside and saved an empty state. A notice entry that
- * does not read is left out of the state, which the next `save` then writes without it.
+ * to `save` until `reset` has set the file aside and saved an empty state. A notice entry or a
+ * calendar part of the house that does not read is left out of the state, which the next `save` then
+ * writes without it.
  */
 export type ThermostatStore = Readonly<{
   /**
    * `reason` says why a file is unreadable (its JSON or its content), for the log. `dropped` lists
-   * the paths of the notice entries left out (`notices`, `notices.<problem id>`); it is empty when
-   * none was or the file is unreadable.
+   * the paths of what was left out (`house.calendar`, `notices`, `notices.<problem id>`); it is empty
+   * when nothing was or the file is unreadable.
    */
   load(): Promise<
     Readonly<{
@@ -115,19 +116,19 @@ function isFile(value: unknown): value is File {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function errnoCode(error: unknown): string | undefined {
+export function errnoCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
     ? String(error.code)
     : undefined;
 }
 
-/** Writes `text` so that a reader sees the old file or the new one, and flushes it to disk. */
-async function writeAtomic(file: string, text: string): Promise<void> {
+/** Writes `content` so that a reader sees the old file or the new one, and flushes it to disk. */
+export async function writeAtomic(file: string, content: string | Uint8Array): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp`;
   const handle = await open(temporary, "w");
   try {
-    await handle.writeFile(text, "utf8");
+    await handle.writeFile(content, "utf8");
     await handle.sync();
   } finally {
     await handle.close();
@@ -148,7 +149,7 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   }
 }
 
-function render(document: unknown): string {
+export function render(document: unknown): string {
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
@@ -158,12 +159,21 @@ type Read =
   | Readonly<{ kind: "ok"; file: File }>;
 
 /** A failure as one line of text for the log. */
-function reasonOf(error: unknown): string {
+export function reasonOf(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
+/**
+ * Why a text is not JSON, for the log. Where the parser quotes the text around the fault (in double
+ * quotes) the quote is left out, as it may hold a piece of an event's title (H16).
+ */
+function jsonFaultOf(error: unknown): string {
+  const reason = reasonOf(error);
+  return reason.includes('"') ? "SyntaxError: the text is not valid JSON" : reason;
+}
+
 /** A file that does not exist is missing; one that exists but is not a JSON object is unreadable. */
-async function readJson(file: string): Promise<Read> {
+export async function readJson(file: string): Promise<Read> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
@@ -178,7 +188,7 @@ async function readJson(file: string): Promise<Read> {
       ? { kind: "ok", file: parsed }
       : { kind: "unreadable", reason: "the file holds no JSON object" };
   } catch (error) {
-    return { kind: "unreadable", reason: reasonOf(error) };
+    return { kind: "unreadable", reason: jsonFaultOf(error) };
   }
 }
 

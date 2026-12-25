@@ -78,6 +78,8 @@ export type EntityTexts = Readonly<{
 export type ServerTexts = Readonly<{
   /** The notice texts of every problem kind. */
   notices: Readonly<Record<ProblemKind, NoticeWords>>;
+  /** Instead of `notices.zone_missing` for a near-home zone (the problem's data has `zone`). */
+  nearZoneMissing: NoticeWords;
   /** The names and options of the Home Assistant entities. */
   entities: EntityTexts;
   /** The Away notice (H14). */

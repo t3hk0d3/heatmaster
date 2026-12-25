@@ -19,6 +19,7 @@ export type ChangeRefusedCode =
   | "state_unreadable"
   | "schedule_unknown"
   | "vacation_range_invalid"
+  | "vacation_event_changed"
   | "heat_network_unknown"
   | "heat_network_no_outputs"
   | "heat_network_armed"

@@ -2429,6 +2429,11 @@ describe("scenarios", () => {
           occupied: true,
         });
       });
+      it("saves the rule given with it", () => {
+        const sim = housed();
+        expect(sim.house("home", "cleared")).toBe(true);
+        expect(sim.thermostats().house.forced).toMatchObject({ mode: "home", rule: "cleared" });
+      });
       it("clears it with auto", () => {
         const sim = housed();
         sim.house("vacation");

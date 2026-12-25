@@ -6,6 +6,7 @@ import {
   EMPTY_CONFIG,
   configToRaw,
   effectivePresets,
+  seasonsAndModesToRaw,
   sensorId,
   validateConfig,
 } from "../index.ts";
@@ -25,6 +26,7 @@ import {
 import { windowTargetCelsius } from "../model.ts";
 import type { HouseModeSetting, WindowTarget } from "../model.ts";
 import { NO_SEASON_OFF_PATCH, NO_WINDOW_PATCH, resolveRooms } from "../house.ts";
+import { calendarStep } from "../vacation-calendar.ts";
 import { MAX_CONTACTS, MAX_PRESENCE_REFS, MAX_SEASON_STARTS } from "./read.ts";
 
 function resolveRoomsOf(config: Config): readonly Room[] {
@@ -2564,7 +2566,7 @@ describe("house-mode settings in the config", () => {
     describe("With no house-mode keys", () => {
       const config = validateConfig(validRaw());
       it("gives the house no trackers, home zones [ha:zone.home], no keep-home entities", () => {
-        expect(config.settings.houseModes.presence).toEqual({
+        expect(config.settings.houseModes.presence).toMatchObject({
           trackers: [],
           homeZones: ["ha:zone.home"],
           keepHome: [],
@@ -2576,12 +2578,16 @@ describe("house-mode settings in the config", () => {
           quietHours: undefined,
           target: { kind: "preset", preset: "eco" },
           notify: false,
+          endDelayMs: 0,
         });
       });
       it("gives Vacation after_away 24 h and target frost", () => {
         expect(config.settings.houseModes.vacation).toEqual({
           afterAwayMs: 24 * 60 * 60 * 1000,
           target: { kind: "preset", preset: "frost" },
+          end: "either",
+          calendar: undefined,
+          calendarMatch: "Vacation",
         });
       });
       it("gives forced_until change and house_mode_change resume_heating", () => {
@@ -2805,6 +2811,17 @@ describe("house-mode settings in the config", () => {
       });
     });
 
+    describe("With the parts for the seasons and modes alone", () => {
+      fcTest.prop([arbConfig])("writes them as in the whole document", (config) => {
+        const { settings } = configToRaw(config);
+        expect(seasonsAndModesToRaw(config.settings)).toStrictEqual({
+          seasons: settings?.seasons,
+          season_off: settings?.season_off,
+          house_modes: settings?.house_modes,
+        });
+      });
+    });
+
     describe("With after_away undefined", () => {
       it('writes after_away_h "off"', () => {
         const config = validateConfig(withVacation({ after_away_h: "off" }));
@@ -2816,9 +2833,20 @@ describe("house-mode settings in the config", () => {
       const raw = configToRaw(validateConfig(validRaw()));
       it("writes settings.house_modes and house_mode_change in full, and no quiet_hours", () => {
         expect(raw.settings?.house_modes).toStrictEqual({
-          presence: { trackers: [], home_zones: ["ha:zone.home"], keep_home: [] },
-          away: { delay_min: 30, target: "eco", notify: false },
-          vacation: { after_away_h: 24, target: "frost" },
+          presence: {
+            trackers: [],
+            home_zones: ["ha:zone.home"],
+            near_zones: [],
+            keep_home: [],
+            unreporting: "ignore",
+          },
+          away: { delay_min: 30, target: "eco", notify: false, end_delay_min: 0 },
+          vacation: {
+            after_away_h: 24,
+            target: "frost",
+            end: "either",
+            calendar_match: "Vacation",
+          },
           forced_until: "change",
         });
         expect(raw.settings?.house_mode_change).toBe("resume_heating");
@@ -2845,6 +2873,200 @@ describe("house-mode settings in the config", () => {
         if (schedule === undefined) throw new Error("no schedule");
         expect(houseModeSetting(schedule, "away")).toEqual({ kind: "follow" });
         expect(houseModeSetting(schedule, "vacation")).toEqual({ kind: "follow" });
+      });
+    });
+  });
+
+  describe("validateConfig (presence)", () => {
+    const NEAR_ZONES = "settings.house_modes.presence.near_zones";
+
+    describe("With near_zones and unreporting set", () => {
+      it("reads them, and configToRaw writes them back", () => {
+        const set = { near_zones: ["ha:zone.near_home", "ha:zone.school"], unreporting: "away" };
+        const config = validateConfig(withPresence(set));
+        expect(config.settings.houseModes.presence).toMatchObject({
+          nearZones: ["ha:zone.near_home", "ha:zone.school"],
+          unreporting: "away",
+        });
+        expect(configToRaw(config).settings?.house_modes?.presence).toMatchObject(set);
+      });
+    });
+
+    describe("With neither", () => {
+      it("gives no near zone and `ignore`", () => {
+        const { presence } = validateConfig(withPresence({})).settings.houseModes;
+        expect([presence.nearZones, presence.unreporting]).toEqual([[], "ignore"]);
+      });
+    });
+
+    describe("With a near zone that is also a home zone, or zone.home itself", () => {
+      it("reports zone_in_both at that entry", () => {
+        const near = ["ha:zone.school", "ha:zone.near_home"];
+        expectIssue(
+          withPresence({ home_zones: ["ha:zone.near_home"], near_zones: near }),
+          "zone_in_both",
+          `${NEAR_ZONES}[1]`,
+        );
+        // Also where the home zones do not list it: the state `home` always is home.
+        expectIssue(
+          withPresence({ home_zones: ["ha:zone.near_home"], near_zones: ["ha:zone.home"] }),
+          "zone_in_both",
+          `${NEAR_ZONES}[0]`,
+        );
+      });
+    });
+
+    describe("With a near zone that is no zone, listed twice, or a 33rd one", () => {
+      it("reports the code of the home zones for each", () => {
+        const zone = "ha:zone.near_home";
+        const many = Array.from({ length: 33 }, (_, i) => `ha:zone.z${String(i)}`);
+        expectIssue(
+          withPresence({ near_zones: ["ha:person.igor"] }),
+          "zone_ref_invalid",
+          `${NEAR_ZONES}[0]`,
+        );
+        expectIssue(
+          withPresence({ near_zones: [zone, zone] }),
+          "presence_ref_duplicate",
+          `${NEAR_ZONES}[1]`,
+        );
+        expectIssue(withPresence({ near_zones: many }), "presence_refs_too_many", NEAR_ZONES);
+        expect(() =>
+          validateConfig(withPresence({ near_zones: many.slice(0, MAX_PRESENCE_REFS) })),
+        ).not.toThrow();
+      });
+    });
+
+    describe('With unreporting "warm"', () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          withPresence({ unreporting: "warm" }),
+          "window_value_unsupported",
+          "settings.house_modes.presence.unreporting",
+        );
+      });
+    });
+  });
+
+  describe("validateConfig (away, vacation)", () => {
+    describe("With end_delay_min 0, 30, 31 and 2.5", () => {
+      it("takes the first two and reports the others as delay_min does", () => {
+        const delays = [0, 30].map(
+          (minutes) =>
+            validateConfig(withAway({ end_delay_min: minutes })).settings.houseModes.away
+              .endDelayMs,
+        );
+        expect(delays).toEqual([0, 30 * 60 * 1000]);
+        for (const minutes of [31, 2.5]) {
+          expectIssue(
+            withAway({ end_delay_min: minutes }),
+            "setting_out_of_range",
+            "settings.house_modes.away.end_delay_min",
+          );
+        }
+      });
+    });
+
+    describe("With each of the three ends", () => {
+      it("reads it, and configToRaw writes it back", () => {
+        for (const end of ["date", "arrival", "either"]) {
+          const config = validateConfig(withVacation({ end }));
+          expect(config.settings.houseModes.vacation.end).toBe(end);
+          expect(configToRaw(config).settings?.house_modes?.vacation?.end).toBe(end);
+        }
+      });
+    });
+
+    describe("With neither", () => {
+      it("gives no delay and `either`", () => {
+        const { away, vacation } = validateConfig(validRaw()).settings.houseModes;
+        expect([away.endDelayMs, vacation.end]).toEqual([0, "either"]);
+      });
+    });
+
+    describe('With end "never"', () => {
+      it("throws ConfigError at the key", () => {
+        expectIssue(
+          withVacation({ end: "never" }),
+          "window_value_unsupported",
+          "settings.house_modes.vacation.end",
+        );
+      });
+    });
+  });
+
+  describe("validateConfig (vacation calendar)", () => {
+    const vacationOf = (vacation: unknown) => {
+      const config = validateConfig(withVacation(vacation));
+      const written = configToRaw(config).settings?.house_modes?.vacation;
+      return [config.settings.houseModes.vacation, written] as const;
+    };
+    describe("With a calendar and a text to look for", () => {
+      it("reads both, and configToRaw writes them back", () => {
+        const [read, written] = vacationOf({
+          calendar: "ha:calendar.family",
+          calendar_match: "Отпуск",
+        });
+        expect(read).toMatchObject({ calendar: "ha:calendar.family", calendarMatch: "Отпуск" });
+        expect(written).toMatchObject({ calendar: "ha:calendar.family", calendar_match: "Отпуск" });
+      });
+    });
+    describe("With no calendar", () => {
+      it('gives none and the text "Vacation", and writes no calendar key', () => {
+        const [read, written] = vacationOf({});
+        expect(read).toMatchObject({ calendar: undefined, calendarMatch: "Vacation" });
+        expect(written).toMatchObject({ calendar_match: "Vacation" });
+        expect(Object.keys(written ?? {})).not.toContain("calendar");
+      });
+    });
+    describe("With an entity that is no calendar", () => {
+      it("reports calendar_ref_invalid", () => {
+        for (const calendar of ["ha:person.igor", "calendar.family", "ha:calendar.", ""]) {
+          expectIssue(
+            withVacation({ calendar }),
+            "calendar_ref_invalid",
+            "settings.house_modes.vacation.calendar",
+          );
+        }
+        expectIssue(
+          withVacation({ calendar: 5 }),
+          "type_invalid",
+          "settings.house_modes.vacation.calendar",
+        );
+      });
+    });
+    describe("With spaces around the text to look for", () => {
+      it("reads it without them, so it matches an event with that title", () => {
+        const [{ calendarMatch }] = vacationOf({ calendar_match: "  Trip " });
+        expect(calendarMatch).toBe("Trip");
+        const now = Temporal.ZonedDateTime.from("2026-12-24T12:00[UTC]");
+        const from = now.epochMilliseconds;
+        const event = { title: "Trip", from, until: from + 60 * 60 * 1000 };
+        const ref = "ha:calendar.family";
+        const reading = { ref, state: "available", readAt: from, events: [event] } as const;
+        const settings = { ...DEFAULT_HOUSE_MODES.vacation, calendar: ref, calendarMatch };
+        expect(calendarStep(undefined, reading, settings, undefined, now)?.event).toEqual(event);
+      });
+      it("configToRaw writes it without them, and it reads back the same", () => {
+        const [read, written] = vacationOf({ calendar_match: "  Trip " });
+        expect(written?.calendar_match).toBe("Trip");
+        expect(vacationOf(written)[0]).toEqual(read);
+      });
+      it("counts 64 characters without them", () => {
+        const [read] = vacationOf({ calendar_match: ` ${"x".repeat(64)} ` });
+        expect(read.calendarMatch).toBe("x".repeat(64));
+      });
+    });
+    describe("With an empty text, only spaces, 65 characters or a control character", () => {
+      it("reports name_invalid", () => {
+        for (const text of ["", " ", "   ", "x".repeat(65), "a\nb"]) {
+          expectIssue(
+            withVacation({ calendar_match: text }),
+            "name_invalid",
+            "settings.house_modes.vacation.calendar_match",
+          );
+        }
+        expect(() => vacationOf({ calendar_match: "x".repeat(64) })).not.toThrow();
       });
     });
   });

@@ -6,6 +6,7 @@ import type { LabelOp } from "@heatmaster/core";
 import { LABEL_WRITES, startFakeHa, type FakeHa } from "../test/fake-ha.ts";
 import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
 import { rejectionOf } from "../test/rejection.ts";
+import { CALENDAR_MAX_AHEAD_MS, CALENDAR_READ_MS, CALENDAR_TIMEOUT_MS } from "./ha-calendar.ts";
 import {
   HA_LABEL_TIMEOUT_MS,
   HA_POLL_MS,
@@ -2258,6 +2259,614 @@ describe("ha-link", () => {
     });
   });
 
+  describe("calendar", () => {
+    const FAMILY = "calendar.family";
+    const WORK = "calendar.work";
+    const ZONE = "Europe/Amsterdam";
+    const iso = (at: number): string => new Date(at).toISOString();
+    const SKI = "Vacation in the Alps";
+    /** T is 2026-11-15, 13:00 in Amsterdam (UTC+1). */
+    const TRIP = { start: "2026-11-20", end: "2026-11-23", summary: SKI, description: "Hut 4" };
+    const TRIP_READ = {
+      title: SKI,
+      from: Date.UTC(2026, 10, 19, 23),
+      until: Date.UTC(2026, 10, 22, 23),
+    };
+    const FAR = {
+      start: "2027-01-12T08:00:00+01:00",
+      end: "2027-01-12T18:00:00+01:00",
+      summary: "Vacation day",
+    };
+    const FAR_READ = {
+      title: "Vacation day",
+      from: Date.UTC(2027, 0, 12, 7),
+      until: Date.UTC(2027, 0, 12, 17),
+    };
+    const MEETING = {
+      start: "2026-11-16T09:00:00+01:00",
+      end: "2026-11-16T10:00:00+01:00",
+      summary: "Meeting",
+    };
+
+    type Asked = Readonly<{ entityId: unknown; from: unknown; to: unknown }>;
+    /** Every question about a calendar, in order. */
+    const asked = (w: World): readonly Asked[] =>
+      w.ha.services().map((call) => {
+        const data = call.service_data as Readonly<Record<string, unknown>>;
+        return {
+          entityId: (call.target as Readonly<Record<string, unknown>>).entity_id,
+          from: data.start_date_time,
+          to: data.end_date_time,
+        };
+      });
+
+    /** The link watching the family's calendar from its start, up; the calendar is `state`. */
+    async function started(
+      options: Readonly<{
+        state?: string | null;
+        readTo?: number;
+        prepare?: (ha: FakeHa) => void;
+      }> = {},
+    ): Promise<World & { data: unknown[] }> {
+      const { state = "off" } = options;
+      const ha = await startFakeHa();
+      cleanups.push(() => ha.stop());
+      seed(ha);
+      ha.setCalendar(FAMILY, [TRIP, FAR]);
+      ha.setCalendar(WORK, [MEETING]);
+      ha.setState(WORK, "off", {}, T);
+      ha.setEntity({ entity_id: "sensor.probe", device_id: "d1" });
+      ha.setState("sensor.probe", "0", C, T);
+      if (state !== null) ha.setState(FAMILY, state, { message: SKI }, T);
+      options.prepare?.(ha);
+      const clock = createManualClock(T);
+      const warnings: string[] = [];
+      const data: unknown[] = [];
+      const link = createHaLink({ url: ha.url, token: "test-token" }, clock, {
+        warn: (message, more) => {
+          warnings.push(message);
+          data.push(more);
+        },
+      });
+      cleanups.push(() => link.stop());
+      const events: HaEvent[] = [];
+      let syncs = 0;
+      link.watch(new Set(["sensor.probe"]));
+      link.watchCalendar(FAMILY, ZONE, options.readTo);
+      link.start((event) => events.push(event));
+      await until(() => {
+        expect(link.up()).toBe(true);
+      });
+      const count = (): number => events.filter((event) => event.kind === "changed").length;
+      return {
+        ha,
+        clock,
+        link,
+        events,
+        warnings,
+        data,
+        kinds: () => events.map((event) => event.kind),
+        changedCount: () => count() - syncs,
+        async sync() {
+          syncs += 1;
+          ha.setState("sensor.probe", String(syncs), C, T + syncs);
+          await until(() => {
+            expect(link.sensor("sensor.probe")?.celsius).toBe(syncs);
+          });
+        },
+      };
+    }
+
+    async function read(w: World, readAt: number): Promise<void> {
+      await until(() => {
+        expect(w.link.calendar()?.readAt).toBe(readAt);
+      });
+    }
+
+    async function asks(w: World, count: number): Promise<void> {
+      await until(() => {
+        expect(asked(w)).toHaveLength(count);
+      });
+    }
+
+    async function lose(w: World): Promise<void> {
+      w.ha.refuseConnections(true);
+      w.ha.dropConnections();
+      await until(() => {
+        expect(w.link.state()).toBe("down");
+      });
+    }
+
+    /** The link back after `lose`: the library tries again by itself, on its own real timer. */
+    async function back(w: World): Promise<void> {
+      w.ha.refuseConnections(false);
+      await until(() => {
+        expect(w.link.up()).toBe(true);
+      });
+    }
+
+    describe("With no calendar watched", () => {
+      it("gives nothing and asks nothing", async () => {
+        const w = await world();
+        expect(w.link.calendar()).toBeUndefined();
+        w.clock.advance(CALENDAR_READ_MS);
+        await w.link.notify("n", "t", "m");
+        expect(w.ha.services().map((call) => call.domain)).toEqual(["persistent_notification"]);
+      });
+    });
+
+    describe("On load with a calendar watched", () => {
+      it("asks for the events of the next 14 days and gives them with readAt", async () => {
+        const w = await started();
+        await read(w, T);
+        expect(w.ha.services()).toEqual([
+          {
+            type: "call_service",
+            domain: "calendar",
+            service: "get_events",
+            service_data: { start_date_time: iso(T), end_date_time: iso(T + 14 * DAY_MS) },
+            target: { entity_id: FAMILY },
+            return_response: true,
+          },
+        ]);
+        expect(w.link.calendar()).toEqual({
+          ref: "ha:calendar.family",
+          state: "available",
+          readAt: T,
+          events: [TRIP_READ],
+        });
+      });
+
+      it("sends one changed for the answer", async () => {
+        const w = await started();
+        await read(w, T);
+        await w.sync();
+        expect(w.changedCount()).toBe(1);
+      });
+
+      it("asks once with the zone that the listener sets on link_up", async () => {
+        const ha = await startFakeHa();
+        cleanups.push(() => ha.stop());
+        ha.setCalendar(FAMILY, [TRIP]);
+        ha.setState(FAMILY, "off", {}, T);
+        const link = createHaLink({ url: ha.url, token: "test-token" }, createManualClock(T));
+        cleanups.push(() => link.stop());
+        link.watchCalendar(FAMILY, "UTC");
+        link.start((event) => {
+          if (event.kind === "link_up") link.watchCalendar(FAMILY, ZONE);
+        });
+        await until(() => {
+          expect(link.calendar()?.events).toEqual([TRIP_READ]);
+        });
+        expect(ha.services()).toHaveLength(1);
+      });
+    });
+
+    describe("With `readTo` later than 14 days ahead", () => {
+      it("asks up to it", async () => {
+        const readTo = T + 60 * DAY_MS;
+        const w = await started({ readTo });
+        await read(w, T);
+        expect(asked(w)).toEqual([{ entityId: FAMILY, from: iso(T), to: iso(readTo) }]);
+        expect(w.link.calendar()?.events).toEqual([TRIP_READ, FAR_READ]);
+      });
+    });
+
+    describe("With `readTo` moved past what was asked for last", () => {
+      it("asks at once", async () => {
+        const w = await started();
+        await read(w, T);
+        w.link.watchCalendar(FAMILY, ZONE, T + 60 * DAY_MS);
+        await until(() => {
+          expect(w.link.calendar()?.events).toEqual([TRIP_READ, FAR_READ]);
+        });
+        expect(asked(w).map(({ to }) => to)).toEqual([iso(T + 14 * DAY_MS), iso(T + 60 * DAY_MS)]);
+      });
+
+      it("asks nothing for the same one again, an earlier one or none", async () => {
+        const w = await started({ readTo: T + 60 * DAY_MS });
+        await read(w, T);
+        for (const readTo of [T + 60 * DAY_MS, T + 20 * DAY_MS, undefined]) {
+          w.link.watchCalendar(FAMILY, ZONE, readTo);
+        }
+        await w.sync();
+        expect(asked(w)).toHaveLength(1);
+      });
+
+      it("takes only the later answer when the earlier question is still open", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.holdCalendar(true);
+          },
+        });
+        await asks(w, 1);
+        w.link.watchCalendar(FAMILY, ZONE, T + 60 * DAY_MS);
+        await asks(w, 2);
+        w.ha.holdCalendar(false);
+        await read(w, T);
+        await w.sync();
+        expect(w.link.calendar()?.events).toEqual([TRIP_READ, FAR_READ]);
+        expect(w.changedCount()).toBe(1);
+      });
+    });
+
+    describe("With `readTo` more than two years ahead", () => {
+      const YEARS = [Date.UTC(2126, 0, 1), Date.UTC(20270, 0, 1)] as const;
+      const cap = T + CALENDAR_MAX_AHEAD_MS;
+
+      it("asks up to two years ahead", async () => {
+        expect(CALENDAR_MAX_AHEAD_MS).toBe(2 * 365 * DAY_MS);
+        for (const readTo of YEARS) {
+          const w = await started({ readTo });
+          await read(w, T);
+          expect(asked(w).map(({ to }) => to)).toEqual([iso(cap)]);
+          expect(w.link.calendar()?.events).toEqual([TRIP_READ, FAR_READ]);
+        }
+      });
+
+      it("does not ask again as time goes by, until the 30 minutes are over", async () => {
+        const w = await started({ readTo: YEARS[0] });
+        await read(w, T);
+        for (let tick = 0; tick < 5; tick += 1) {
+          w.clock.advance(MINUTE_MS);
+          for (const readTo of YEARS) w.link.watchCalendar(FAMILY, ZONE, readTo);
+        }
+        await w.sync();
+        expect(asked(w)).toHaveLength(1);
+        w.clock.advance(CALENDAR_READ_MS - 5 * MINUTE_MS);
+        await read(w, T + CALENDAR_READ_MS);
+        expect(asked(w)[1]?.to).toBe(iso(cap + CALENDAR_READ_MS));
+      });
+    });
+
+    describe("After 30 minutes", () => {
+      it("asks again", async () => {
+        const w = await started();
+        await read(w, T);
+        w.ha.setCalendar(FAMILY, []);
+        w.clock.advance(30 * MINUTE_MS - 1);
+        await w.sync();
+        expect(asked(w)).toHaveLength(1);
+        w.clock.advance(1);
+        await read(w, T + 30 * MINUTE_MS);
+        expect(asked(w)[1]).toEqual({
+          entityId: FAMILY,
+          from: iso(T + 30 * MINUTE_MS),
+          to: iso(T + 30 * MINUTE_MS + 14 * DAY_MS),
+        });
+        expect(w.link.calendar()?.events).toEqual([]);
+      });
+    });
+
+    describe("With the entity no longer showing a value", () => {
+      it.each(["unavailable", "unknown"])(
+        "gives no `readAt` until it is read again, and keeps the events: %s",
+        async (shown) => {
+          const w = await started();
+          await read(w, T);
+          w.ha.setState(FAMILY, shown, {}, T + 1);
+          await until(() => {
+            expect(w.link.calendar()).toEqual({
+              ref: "ha:calendar.family",
+              state: "unavailable",
+              readAt: undefined,
+              events: [TRIP_READ],
+            });
+          });
+          w.ha.holdCalendar(true);
+          w.ha.setState(FAMILY, "off", {}, T + 2);
+          await asks(w, 2);
+          expect(w.link.calendar()).toMatchObject({
+            state: "available",
+            readAt: undefined,
+            events: [TRIP_READ],
+          });
+          w.ha.holdCalendar(false);
+          await read(w, T);
+        },
+      );
+
+      it("does so with its state removed", async () => {
+        const w = await started();
+        await read(w, T);
+        w.ha.removeState(FAMILY);
+        await until(() => {
+          expect(w.link.calendar()).toMatchObject({
+            state: "missing",
+            readAt: undefined,
+            events: [TRIP_READ],
+          });
+        });
+      });
+
+      it("sends a changed", async () => {
+        const w = await started();
+        await read(w, T);
+        await w.sync();
+        const before = w.changedCount();
+        w.ha.setState(FAMILY, "unavailable", {}, T + 1);
+        await w.sync();
+        expect(w.changedCount()).toBe(before + 1);
+      });
+
+      it("drops the answer to a question asked before", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.holdCalendar(true);
+          },
+        });
+        await asks(w, 1);
+        w.ha.setState(FAMILY, "unavailable", {}, T + 1);
+        await until(() => {
+          expect(w.link.calendar()?.state).toBe("unavailable");
+        });
+        w.ha.holdCalendar(false);
+        await w.sync();
+        expect(w.link.calendar()).toMatchObject({ readAt: undefined, events: [] });
+      });
+
+      it("asks nothing after 30 minutes", async () => {
+        const w = await started();
+        await read(w, T);
+        w.ha.setState(FAMILY, "unavailable", {}, T + 1);
+        await until(() => {
+          expect(w.link.calendar()?.state).toBe("unavailable");
+        });
+        w.clock.advance(CALENDAR_READ_MS);
+        await w.sync();
+        expect(asked(w)).toHaveLength(1);
+      });
+    });
+
+    describe("With the calendar going from off to on", () => {
+      it("keeps the reading and asks nothing", async () => {
+        const w = await started();
+        await read(w, T);
+        w.ha.setState(FAMILY, "on", {}, T + 1);
+        await w.sync();
+        expect(w.link.calendar()).toMatchObject({ state: "available", readAt: T });
+        expect(asked(w)).toHaveLength(1);
+      });
+    });
+
+    describe("With the entity unavailable at the load and showing a value later", () => {
+      it("asks when it does, not before", async () => {
+        const w = await started({ state: "unavailable" });
+        w.clock.advance(CALENDAR_READ_MS);
+        await w.sync();
+        expect(asked(w)).toEqual([]);
+        expect(w.link.calendar()).toMatchObject({ state: "unavailable", readAt: undefined });
+        w.ha.setState(FAMILY, "on", {}, T + 1);
+        await read(w, T + CALENDAR_READ_MS);
+        expect(asked(w)).toHaveLength(1);
+      });
+    });
+
+    describe("With an error or no answer in 10 seconds", () => {
+      const later = T + CALENDAR_READ_MS;
+
+      it.each([
+        ["an error", "call_service", "service_validation_error"],
+        ["no answer", "stall:call_service", "timeout"],
+      ])(
+        "keeps the last reading, logs a warning without titles, and asks again in 30 minutes: %s",
+        async (_what, failure, code) => {
+          const w = await started();
+          await read(w, T);
+          w.ha.failNext(failure, code);
+          w.clock.advance(CALENDAR_READ_MS);
+          await asks(w, 2);
+          if (code === "timeout") {
+            w.clock.advance(CALENDAR_TIMEOUT_MS - 1);
+            await w.sync();
+            expect(w.warnings).toEqual([]);
+            w.clock.advance(1);
+          }
+          await until(() => {
+            expect(w.warnings).toEqual(["reading the vacation calendar failed"]);
+          });
+          expect(w.data).toEqual([{ error: code }]);
+          expect(w.link.calendar()).toMatchObject({ readAt: T, events: [TRIP_READ] });
+          w.clock.advance(later + CALENDAR_READ_MS - 1 - w.clock.nowMs());
+          await w.sync();
+          expect(asked(w)).toHaveLength(2);
+          w.clock.advance(1);
+          await read(w, later + CALENDAR_READ_MS);
+          expect(w.warnings).toHaveLength(1);
+        },
+      );
+
+      it("does so with an answer that holds no events of the calendar", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.setState("calendar.odd", "off", {}, T);
+          },
+        });
+        w.link.watchCalendar("calendar.odd", ZONE);
+        await until(() => {
+          expect(w.data).toEqual([{ error: "answer_invalid" }]);
+        });
+        expect(w.link.calendar()).toMatchObject({ state: "available", readAt: undefined });
+      });
+
+      it("drops an answer that comes after them", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.holdCalendar(true);
+          },
+        });
+        await asks(w, 1);
+        w.clock.advance(CALENDAR_TIMEOUT_MS);
+        await until(() => {
+          expect(w.warnings).toHaveLength(1);
+        });
+        w.ha.holdCalendar(false);
+        await w.sync();
+        expect(w.link.calendar()).toMatchObject({ readAt: undefined, events: [] });
+      });
+    });
+
+    describe("With another calendar watched", () => {
+      it("drops the old reading and asks at once", async () => {
+        const w = await started();
+        await read(w, T);
+        w.link.watchCalendar(WORK, ZONE);
+        expect(w.link.calendar()).toEqual({
+          ref: "ha:calendar.work",
+          state: "available",
+          readAt: undefined,
+          events: [],
+        });
+        await read(w, T);
+        expect(asked(w).map(({ entityId }) => entityId)).toEqual([FAMILY, WORK]);
+        expect(w.link.calendar()?.events.map(({ title }) => title)).toEqual(["Meeting"]);
+      });
+    });
+
+    describe("With none watched any more", () => {
+      it("gives nothing and asks nothing after 30 minutes", async () => {
+        const w = await started();
+        await read(w, T);
+        w.link.watchCalendar(undefined, ZONE);
+        expect(w.link.calendar()).toBeUndefined();
+        // The poll alone.
+        expect(w.clock.pending()).toBe(1);
+        w.clock.advance(CALENDAR_READ_MS);
+        await w.sync();
+        expect(asked(w)).toHaveLength(1);
+      });
+    });
+
+    describe("With another zone", () => {
+      it("drops the old reading and asks at once, and an all-day event moves with it", async () => {
+        const w = await started();
+        await read(w, T);
+        w.link.watchCalendar(FAMILY, "UTC");
+        expect(w.link.calendar()).toMatchObject({ readAt: undefined, events: [] });
+        await read(w, T);
+        expect(w.link.calendar()?.events).toEqual([
+          { title: SKI, from: Date.UTC(2026, 10, 20), until: Date.UTC(2026, 10, 23) },
+        ]);
+      });
+    });
+
+    describe("With an answer for the calendar watched before", () => {
+      it("drops it", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.holdCalendar(true);
+            ha.setState(WORK, "unavailable", {}, T);
+          },
+        });
+        await asks(w, 1);
+        w.link.watchCalendar(WORK, ZONE);
+        w.ha.holdCalendar(false);
+        await w.sync();
+        expect(w.link.calendar()).toEqual({
+          ref: "ha:calendar.work",
+          state: "unavailable",
+          readAt: undefined,
+          events: [],
+        });
+        expect(w.warnings).toEqual([]);
+      });
+    });
+
+    describe("With an entity Home Assistant does not have", () => {
+      it("says missing", async () => {
+        const w = await started({ state: null });
+        expect(w.link.calendar()).toEqual({
+          ref: "ha:calendar.family",
+          state: "missing",
+          readAt: undefined,
+          events: [],
+        });
+        await w.sync();
+        expect(asked(w)).toEqual([]);
+      });
+
+      it("says unavailable while it has a registry entry for it", async () => {
+        const w = await started({
+          state: null,
+          prepare: (ha) => {
+            ha.setEntity({ entity_id: FAMILY });
+          },
+        });
+        expect(w.link.calendar()?.state).toBe("unavailable");
+      });
+    });
+
+    describe("With the link down", () => {
+      it("says unknown and keeps the events", async () => {
+        const w = await started();
+        await read(w, T);
+        await lose(w);
+        expect(w.link.calendar()).toEqual({
+          ref: "ha:calendar.family",
+          state: "unknown",
+          readAt: undefined,
+          events: [TRIP_READ],
+        });
+      });
+
+      it("reads it again at the next load", { timeout: SLOW }, async () => {
+        const w = await started();
+        await read(w, T);
+        await lose(w);
+        w.clock.advance(MINUTE_MS);
+        await back(w);
+        await read(w, T + MINUTE_MS);
+        expect(asked(w)).toHaveLength(2);
+      });
+
+      it("logs nothing about a question it cut off, and leaves no timer", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.holdCalendar(true);
+          },
+        });
+        await asks(w, 1);
+        // The poll, the 10-second limit and the next question.
+        expect(w.clock.pending()).toBe(3);
+        await lose(w);
+        expect(w.clock.pending()).toBe(0);
+        expect(w.warnings).toEqual([]);
+      });
+    });
+
+    describe("After several losses of the link", () => {
+      it("holds one timer for the next question", { timeout: SLOW }, async () => {
+        const w = await started();
+        await read(w, T);
+        for (let round = 1; round <= 3; round += 1) {
+          w.ha.dropConnections();
+          await until(() => {
+            expect(w.kinds().filter((kind) => kind === "link_up")).toHaveLength(round + 1);
+          });
+          await read(w, T);
+        }
+        // The poll and the next question.
+        expect(w.clock.pending()).toBe(2);
+      });
+    });
+
+    describe("After stop", () => {
+      it("leaves no timer, with a question open", async () => {
+        const w = await started({
+          prepare: (ha) => {
+            ha.holdCalendar(true);
+          },
+        });
+        await asks(w, 1);
+        await w.link.stop();
+        expect(w.clock.pending()).toBe(0);
+        w.link.watchCalendar(WORK, ZONE);
+        expect(w.clock.pending()).toBe(0);
+        expect(w.warnings).toEqual([]);
+      });
+    });
+  });
+
   describe("presence", () => {
     const IGOR = "person.igor";
     const YULIA = "person.yulia";
@@ -2288,7 +2897,7 @@ describe("ha-link", () => {
           ha.setState(SITTER, "on", {}, NINE);
         },
       });
-      w.link.watchPresence(options.trackers ?? [IGOR, YULIA], [SITTER], [HOME_ZONE, NEAR_HOME]);
+      w.link.watchPresence(options.trackers ?? [IGOR, YULIA], [SITTER], [HOME_ZONE, NEAR_HOME], []);
       startOn(w);
       await until(() => {
         expect(w.link.presence()?.up).toBe(true);
@@ -2618,6 +3227,96 @@ describe("ha-link", () => {
           const w = await failedBackfill();
           expect(readingOf(w, IGOR)).toMatchObject({ lastAt: TWELVE_THIRTY });
           expect(readingOf(w, YULIA)).toMatchObject({ lastAt: TWELVE_THIRTY });
+        },
+        SLOW,
+      );
+    });
+  });
+
+  describe("presence (near-home zones)", () => {
+    const IGOR = "person.igor";
+    const NEAR = "Near Home";
+
+    /** The link watching Igor, in `state` since 10:00, with zone.near_home a near-home zone, up. */
+    async function near(igor: string): Promise<World> {
+      const w = await world({
+        start: false,
+        seed: (ha) => {
+          seed(ha);
+          ha.setState("zone.home", "0", { friendly_name: "Home" }, NINE);
+          ha.setState("zone.near_home", "0", { friendly_name: NEAR }, NINE);
+          ha.setState(IGOR, igor, { friendly_name: "Igor" }, TEN);
+        },
+      });
+      w.link.watchPresence([IGOR], [], ["zone.home"], ["zone.near_home"]);
+      startOn(w);
+      await until(() => {
+        expect(w.link.presence()?.up).toBe(true);
+      });
+      return w;
+    }
+
+    const readingOf = (w: World): unknown => w.link.presence()?.readings.get(`ha:${IGOR}`);
+
+    describe("With a near zone watched", () => {
+      it("returns its name beside the home zones' names", async () => {
+        const w = await near("home");
+        expect(w.link.presence()?.zoneNames).toEqual(
+          new Map([
+            ["ha:zone.home", "Home"],
+            ["ha:zone.near_home", NEAR],
+          ]),
+        );
+      });
+      it("reports changed when it is renamed", async () => {
+        const w = await near("home");
+        const before = w.changedCount();
+        w.ha.setState("zone.near_home", "0", { friendly_name: "Village" }, ELEVEN);
+        await until(() => {
+          expect(w.changedCount()).toBeGreaterThan(before);
+        });
+        expect(w.link.presence()?.zoneNames.get("ha:zone.near_home")).toBe("Village");
+      });
+    });
+
+    describe("With a tracker that goes from far to near", () => {
+      it("does not move lastAt", async () => {
+        const w = await near("not_home");
+        w.ha.setState(IGOR, NEAR, {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w)).toMatchObject({ state: NEAR, lastState: NEAR });
+        });
+        expect(readingOf(w)).toMatchObject({ lastAt: TEN });
+      });
+    });
+
+    describe("With a tracker that goes from home to near", () => {
+      it("moves lastAt", async () => {
+        const w = await near("home");
+        w.ha.setState(IGOR, NEAR, {}, ELEVEN);
+        await until(() => {
+          expect(readingOf(w)).toEqual({ state: NEAR, lastState: NEAR, lastAt: ELEVEN });
+        });
+      });
+    });
+
+    describe("With a tracker that went from far to near during a lost link", () => {
+      it(
+        "keeps the lastAt from before the loss",
+        async () => {
+          const w = await near("not_home");
+          w.ha.refuseConnections(true);
+          w.ha.dropConnections();
+          await until(() => {
+            expect(w.link.state()).toBe("down");
+          });
+          w.ha.setState(IGOR, NEAR, {}, T + 20 * MINUTE_MS);
+          w.clock.advance(30 * MINUTE_MS);
+          w.ha.refuseConnections(false);
+          await until(() => {
+            expect(w.link.presence()?.up).toBe(true);
+          });
+          expect(readingOf(w)).toEqual({ state: NEAR, lastState: NEAR, lastAt: TEN });
         },
         SLOW,
       );

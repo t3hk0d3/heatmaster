@@ -32,10 +32,20 @@ import {
   DEFAULT_SETTINGS,
   DEFAULT_WINDOW_SETTINGS,
   LANGUAGES,
+  UNREPORTINGS,
+  VACATION_ENDS,
 } from "../src/model.ts";
 import type { Language } from "../src/model.ts";
-import type { PresenceInput, PresenceVerdict, TrackerReading } from "../src/presence.ts";
 import type {
+  PresenceInput,
+  PresenceMemo,
+  PresenceVerdict,
+  TrackerReading,
+} from "../src/presence.ts";
+import type {
+  CalendarEvent,
+  CalendarMemo,
+  CalendarReading,
   Config,
   ContactRef,
   ContactRole,
@@ -365,20 +375,34 @@ const arbQuietHours: fc.Arbitrary<QuietHours> = fc
 
 /** Any valid house-mode settings. */
 export const arbHouseModeSettings: fc.Arbitrary<HouseModeSettings> = fc.record({
-  presence: fc.record({
-    trackers: haRefs(["person", "device_tracker", "group", "binary_sensor", "input_boolean"], 5),
-    homeZones: haRefs(["zone"], 5),
-    keepHome: haRefs(["input_boolean", "binary_sensor", "switch"], 5),
-  }),
+  presence: fc
+    .record({
+      trackers: haRefs(["person", "device_tracker", "group", "binary_sensor", "input_boolean"], 5),
+      homeZones: haRefs(["zone"], 5),
+      nearZones: haRefs(["zone"], 5),
+      keepHome: haRefs(["input_boolean", "binary_sensor", "switch"], 5),
+      unreporting: fc.constantFrom(...UNREPORTINGS),
+    })
+    // A near-home zone is neither a home zone nor `zone.home` itself.
+    .map((presence) => ({
+      ...presence,
+      nearZones: presence.nearZones.filter(
+        (ref) => ref !== "ha:zone.home" && !presence.homeZones.includes(ref),
+      ),
+    })),
   away: fc.record({
     delayMs: fc.integer({ min: 0, max: 240 }).map((n) => n * 60_000),
     quietHours: maybe(arbQuietHours),
     target: windowTarget,
     notify: fc.boolean(),
+    endDelayMs: fc.integer({ min: 0, max: 30 }).map((n) => n * 60_000),
   }),
   vacation: fc.record({
     afterAwayMs: maybe(fc.integer({ min: 1, max: 336 }).map((n) => n * 3_600_000)),
     target: windowTarget,
+    end: fc.constantFrom(...VACATION_ENDS),
+    calendar: maybe(fc.stringMatching(/^ha:calendar\.[a-z0-9_]{1,16}$/)),
+    calendarMatch: fc.stringMatching(/^[A-Za-z0-9]([A-Za-z0-9 ]{0,14}[A-Za-z0-9])?$/),
   }),
   forcedUntil: fc.constantFrom<ForcedUntil>("change", "cleared"),
 });
@@ -908,6 +932,7 @@ export function makeWorld(
     thermostats: BUILDER_THERMOSTATS,
     outdoor: undefined,
     presence: undefined,
+    calendar: undefined,
     heatOutputs: new Map(),
     noticeOutcomes: [],
     notifyServices: undefined,
@@ -1329,14 +1354,29 @@ const arbSeasonState: fc.Arbitrary<SeasonState> = fc.record({
 
 const arbHold: fc.Arbitrary<SeasonHold> = fc.record({ since: instant, droppedAt: maybe(instant) });
 
-/** Any house state the reader accepts: a planned range ends after it starts. */
+const trackerRef = fc.stringMatching(/^ha:person\.[a-z0-9_]{1,8}$/);
+
+const arbCalendarEvent: fc.Arbitrary<CalendarEvent> = fc
+  .tuple(fc.string({ maxLength: 16 }), instant, fc.integer({ min: 1, max: 60 * 24 * 60 * 60_000 }))
+  .map(([title, from, lengthMs]) => ({ title, from, until: from + lengthMs }));
+
+/** Any house state the reader accepts: a planned range and an event end after they start. */
 export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
   mode: fc.constantFrom(...HOUSE_MODES),
   since: instant,
   reason: fc.constantFrom(...HOUSE_REASONS),
   emptySince: maybe(instant),
   presence: maybe(
-    fc.record({ occupied: fc.boolean(), unknownSince: maybe(instant), lostAt: maybe(instant) }),
+    fc.record({
+      occupied: fc.boolean(),
+      unknownSince: maybe(instant),
+      lostAt: maybe(instant),
+      far: haRefs(["person", "device_tracker"], 3),
+      trackers: mapOf(
+        trackerRef,
+        fc.record({ home: maybe(fc.boolean()), silentSince: maybe(instant) }),
+      ),
+    }),
   ),
   forced: maybe(
     fc.record({
@@ -1352,6 +1392,29 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
       .map(([from, lengthMs]) => ({ from, until: from + lengthMs })),
   ),
   notifiedAt: maybe(instant),
+  goneSince: maybe(instant),
+  arrivedAt: maybe(instant),
+  returnedAt: maybe(instant),
+  paused: maybe(
+    fc.record({
+      at: instant,
+      mode: fc.constantFrom(...HOUSE_MODES),
+      reason: fc.constantFrom(...HOUSE_REASONS),
+    }),
+  ),
+  warmUntil: maybe(instant),
+  calendar: maybe(
+    fc.record({
+      ref: fc.stringMatching(/^ha:calendar\.[a-z0-9_]{1,16}$/),
+      match: fc.string({ minLength: 1, maxLength: 16 }),
+      event: maybe(arbCalendarEvent),
+      startedAt: maybe(instant),
+      missedAt: maybe(instant),
+      next: maybe(arbCalendarEvent),
+      arrivedAt: maybe(instant),
+      dismissed: fc.array(arbCalendarEvent, { maxLength: 3 }),
+    }),
+  ),
 });
 
 /**
@@ -1447,8 +1510,12 @@ export function makeHouseState(options: Partial<HouseState> = {}): HouseState {
   return { ...INITIAL_HOUSE_STATE, ...options };
 }
 
-/** An occupied verdict by two reporting trackers, none counted home, with the given fields. */
+/**
+ * An occupied verdict by two reporting trackers, none counted home, with the given fields. A tracker
+ * reports home unless they say otherwise or the verdict is not occupied by trackers.
+ */
 export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVerdict {
+  const { occupied = true, reason = "trackers" } = options;
   return {
     tracked: true,
     occupied: true,
@@ -1456,6 +1523,53 @@ export function makeVerdict(options: Partial<PresenceVerdict> = {}): PresenceVer
     home: [],
     reporting: 2,
     latestChangeAt: undefined,
+    trackers: [],
+    keepHome: [],
+    entered: false,
+    lastLeftAt: undefined,
+    homeReported: occupied && reason === "trackers",
+    silentAtHome: false,
+    ...options,
+  };
+}
+
+/** The calendar the calendar builders name. */
+export const BUILDER_CALENDAR = "ha:calendar.family";
+
+/** What is saved of `BUILDER_CALENDAR` with no event taken, with the given fields. */
+export function makeCalendarMemo(options: Partial<CalendarMemo> = {}): CalendarMemo {
+  return {
+    ref: BUILDER_CALENDAR,
+    match: "Vacation",
+    event: undefined,
+    startedAt: undefined,
+    missedAt: undefined,
+    next: undefined,
+    arrivedAt: undefined,
+    dismissed: [],
+    ...options,
+  };
+}
+
+/** `BUILDER_CALENDAR` read at `BUILDER_NOW` with no events, with the given fields. */
+export function makeCalendarReading(options: Partial<CalendarReading> = {}): CalendarReading {
+  return {
+    ref: BUILDER_CALENDAR,
+    state: "available",
+    readAt: BUILDER_NOW_MS,
+    events: [],
+    ...options,
+  };
+}
+
+/** The memo of an empty house, with nothing saved of its trackers, with the given fields. */
+export function makePresenceMemo(options: Partial<PresenceMemo> = {}): PresenceMemo {
+  return {
+    occupied: false,
+    unknownSince: undefined,
+    lostAt: undefined,
+    far: [],
+    trackers: new Map(),
     ...options,
   };
 }

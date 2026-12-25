@@ -1,5 +1,7 @@
 import type {
+  EndRequest,
   HouseHoldView,
+  OverrideRequest,
   ProblemView,
   RoomView,
   SeasonHoldView,
@@ -13,6 +15,8 @@ import { formatSinceIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit, formatTemperature } from "../render.ts";
+import { plannedEnd } from "../vacation.ts";
+import { NEXT_CHANGE_LEAD_MS, TARGET_STEP } from "./end-choice.ts";
 
 /** What a room's card and tile mark it with (see `roomLine`). */
 export type RoomBadge =
@@ -76,6 +80,19 @@ export function worstProblem(room: RoomView, state: StateView): ProblemView | un
   return worst;
 }
 
+/** The problems, the worst first; equals stay in the state's order. */
+export function worstFirst(problems: readonly ProblemView[]): readonly ProblemView[] {
+  return problems.toSorted((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+}
+
+/** The room a problem is about, or whose valve, sensor or contact it is about; undefined: none. */
+export function problemRoom(problem: ProblemView, state: StateView): RoomView | undefined {
+  return (
+    state.rooms.find((room) => concerns(problem, room)) ??
+    state.rooms.find(({ roomId }) => roomId === problem.data.roomId)
+  );
+}
+
 type Formats = Readonly<{
   t: Translate;
   language: Language;
@@ -100,13 +117,12 @@ function seasonPrefix(hold: SeasonHoldView, f: Formats): string {
 /** The house mode's name; a planned vacation names its end. */
 function housePrefix(hold: HouseHoldView, f: Formats): string {
   const house = f.state.houseMode;
-  const planned = house?.planned;
-  return hold.mode === "vacation" &&
-    house?.mode === "vacation" &&
-    house.reason === "planned" &&
-    planned !== undefined
-    ? f.t("room.house.until", { until: when(planned.until, f) })
-    : f.t(`house.mode.${hold.mode}`);
+  const end =
+    hold.mode === "vacation" && house !== undefined ? plannedEnd(house, f.nowMs) : undefined;
+  if (end === "arrival") return f.t("room.house.until_arrival");
+  return end === undefined
+    ? f.t(`house.mode.${hold.mode}`)
+    : f.t("room.house.until", { until: when(end, f) });
 }
 
 /** What an open window does to the room, as the classic page says it. */
@@ -136,7 +152,7 @@ function plainTarget(
 }
 
 /** The season's hold decides what the room does (its override does not heat through it). */
-function seasonHolds(hold: SeasonHoldView): boolean {
+export function seasonHolds(hold: SeasonHoldView): boolean {
   return hold.state === "held" || (hold.state === "ignored" && hold.holdsValves);
 }
 
@@ -145,7 +161,7 @@ function seasonHolds(hold: SeasonHoldView): boolean {
  * replaced instead), so there an `ignored` hold with an override asks what the core asks: an
  * override made before the hold, or under "heats until its end", still heats.
  */
-function houseHolds(hold: HouseHoldView, room: RoomView): boolean {
+export function houseHolds(hold: HouseHoldView, room: RoomView): boolean {
   if (hold.state !== "ignored") return hold.state === "held";
   if (hold.holdsValves) return true;
   if (hold.mode !== "vacation") return false;
@@ -174,7 +190,7 @@ function withWaiting(text: string, room: RoomView, f: Formats): string {
 type Layer = "window" | "season" | "house";
 
 /** The layer that decides what the room does now; undefined: the room's own state does. */
-function layerInForce(room: RoomView): Layer | undefined {
+export function layerInForce(room: RoomView): Layer | undefined {
   const { window, season, house } = room;
   if (window !== undefined && (window.state === "open" || window.holdsValves)) return "window";
   if (room.thermostat?.kind === "off") return undefined;
@@ -280,12 +296,23 @@ function endText(thermostat: ThermostatView, f: Formats): string | undefined {
   return undefined;
 }
 
+/** Whether the room goes down in Vacation: neither its page nor its schedule leaves it out. */
+function followsVacation(room: RoomView, state: StateView): boolean {
+  const schedule = state.schedules.find(({ id }) => id === room.scheduleId);
+  return room.houseModes !== "ignore" && schedule?.document.house_modes?.vacation !== "ignore";
+}
+
+/** The next change; one that a planned Vacation brings at its start is not the schedule's. */
 function nextChangeText(room: RoomView, f: Formats): string | undefined {
   if (room.nextChangeAt === undefined || room.nextTarget === undefined) return undefined;
-  return f.t("panel.line.next_change", {
+  const change = f.t("panel.line.next_change", {
     target: formatTemperature(room.nextTarget, f.language),
     at: when(room.nextChangeAt, f),
   });
+  const vacation = f.state.houseMode?.planned?.from === room.nextChangeAt;
+  return vacation && followsVacation(room, f.state)
+    ? f.t("panel.line.next_vacation", { change })
+    : change;
 }
 
 /** Says that a valve lacks a wanted setting; held writes and frozen rooms have the house notice. */
@@ -344,35 +371,101 @@ export function lineText(line: RoomLine): string {
 
 /**
  * Whether an open window would hold a temperature saved now. While the room is off the window
- * holds no valve, but one past its limit that keeps the heating down, or one that just dropped a
- * change, holds them as soon as the room heats again.
+ * holds no valve, but it holds them as soon as the room heats again, unless it is past its limit
+ * and heating goes on after that. One that just dropped a change says only that, so there the limit
+ * is counted from when it opened, as the core counts it.
  */
-function windowStands(window: WindowView, room: RoomView): boolean {
+function windowStands(window: WindowView, room: RoomView, nowMs: number): boolean {
   if (window.state === "open" || window.holdsValves) return true;
   if (room.thermostat?.kind !== "off") return false;
-  return (
-    window.state === "dropped" ||
-    (window.state === "limit_reached" && room.windowSettings?.afterLimit === "stay")
-  );
+  const settings = room.windowSettings;
+  if (window.state === "limit_reached") return settings?.afterLimit === "stay";
+  if (window.state !== "dropped") return false;
+  const limitMs = settings?.limitMs ?? null;
+  const past = limitMs !== null && nowMs - window.since >= limitMs;
+  return !past || settings?.afterLimit === "stay";
+}
+
+/**
+ * Whether the end asked for is the one the override in force has. An end that counts from the save
+ * (a length, or the room's longest override) is a new one each time.
+ */
+function sameEnd(
+  end: EndRequest,
+  thermostat: ThermostatView,
+  room: RoomView,
+  nowMs: number,
+): boolean {
+  if (end.rule !== thermostat.rule) return false;
+  const { endsAt, since } = thermostat;
+  const cap = room.overrideMaxMs;
+  switch (end.rule) {
+    case "manual":
+      return cap === undefined && endsAt === undefined;
+    case "timer":
+      return end.until !== undefined && Date.parse(end.until) === endsAt;
+    case "next_change": {
+      // Without a next change the core takes the room's duration instead.
+      if (endsAt === undefined || room.nextChangeAt === undefined) return false;
+      // A nearer one is passed over, also when the state is from before it came so near.
+      if (endsAt <= nowMs + NEXT_CHANGE_LEAD_MS) return false;
+      // The longest override cut it: a new one is cut later, though the state may still name this end.
+      const cut = cap !== undefined && since !== undefined && endsAt >= since + cap;
+      return !cut && endsAt === room.nextChangeEndAt;
+    }
+  }
+}
+
+/**
+ * Whether saving this changes nothing, as the core compares it: the override in force has the same
+ * temperature, preset and end rule and, when the request names its end, the same end. It then stays
+ * as it is, with its old start.
+ */
+export function savesNothing(request: OverrideRequest, room: RoomView, nowMs: number): boolean {
+  const { thermostat } = room;
+  if (thermostat?.kind !== "override" || thermostat.target === undefined) return false;
+  const { preset, end } = request;
+  if (preset !== thermostat.preset) return false;
+  const asked = preset === undefined ? request.target : room.presetTargets?.[preset];
+  // A limit may lie between two steps; the core rounds after it holds the target to the limits.
+  if (asked === undefined || roundToStep(asked) !== thermostat.target) return false;
+  if (end !== undefined) return sameEnd(end, thermostat, room, nowMs);
+  return thermostat.rule === (preset === "boost" ? "timer" : room.overrideEnd);
+}
+
+function roundToStep(celsius: number): number {
+  return Math.round(celsius / TARGET_STEP) * TARGET_STEP;
 }
 
 /**
  * The layer a temperature saved now would wait under: the first hold on the room, in the core's
  * order, whose manual change is `ignore`; undefined when it would heat. A window, season or house
  * mode with `resume_heating` lets a new change through, whatever it does to the present one.
+ * `keptSince`: the start of the override in force when saving keeps it (undefined: saving makes a
+ * new one). A season or house mode that began after that lets it heat.
  */
-function waitsUnder(room: RoomView): Layer | undefined {
+function waitsUnder(
+  room: RoomView,
+  nowMs: number,
+  keptSince: number | undefined,
+): Layer | undefined {
   const { window, season, house } = room;
   if (!room.managed) return undefined;
+  const holds = (hold: SeasonHoldView | HouseHoldView): boolean =>
+    keptSince === undefined || keptSince >= hold.since;
   if (
     window !== undefined &&
-    windowStands(window, room) &&
+    windowStands(window, room, nowMs) &&
     room.windowSettings?.manualChange === "ignore"
   ) {
     return "window";
   }
-  if (season !== undefined && room.seasonOffSettings?.manualChange === "ignore") return "season";
-  return house !== undefined && room.houseModeChange === "ignore" ? "house" : undefined;
+  if (season !== undefined && room.seasonOffSettings?.manualChange === "ignore" && holds(season)) {
+    return "season";
+  }
+  return house !== undefined && room.houseModeChange === "ignore" && holds(house)
+    ? "house"
+    : undefined;
 }
 
 /** A layer as the waiting note names it. */
@@ -415,17 +508,20 @@ function layerWords(layer: Layer, room: RoomView, f: Formats): LayerWords {
  * Why a temperature saved now would only wait, or undefined when it would heat. It says what holds
  * the room now only when that is the layer it waits for. Else (an earlier override heats through
  * that layer, another layer decides, or the room is off) it says what saving brings: the wait, what
- * the room gets meanwhile, and that an override there is now is replaced.
+ * the room gets meanwhile, and that an override there is now is replaced. `request` is what Save
+ * would send (undefined: not known): one that changes nothing keeps the override and replaces none.
  */
 export function waitingNote(
   room: RoomView,
   state: StateView,
   language: Language,
   nowMs: number,
+  request: OverrideRequest | undefined,
 ): string | undefined {
   const t = translator(language);
   const f: Formats = { t, language, state, nowMs };
-  const layer = waitsUnder(room);
+  const kept = request !== undefined && savesNothing(request, room, nowMs);
+  const layer = waitsUnder(room, nowMs, kept ? room.thermostat?.since : undefined);
   if (layer === undefined) return undefined;
   const words = layerWords(layer, room, f);
   const never = t("panel.quick.waits.never");
@@ -438,13 +534,13 @@ export function waitingNote(
           celsius: formatTemperature(words.celsius, language),
         });
   const thermostat = room.thermostat;
-  const override = thermostat?.kind === "override";
-  const change = t(override ? "panel.quick.waits.replaces" : "panel.quick.waits.later", {
+  const replaced = !kept && thermostat?.kind === "override";
+  const change = t(replaced ? "panel.quick.waits.replaces" : "panel.quick.waits.later", {
     until: words.until,
     meanwhile,
   });
   const earlier =
-    override && inForce === undefined
+    replaced && inForce === undefined
       ? `${t("panel.quick.waits.earlier", {
           target: formatTemperature(thermostat.target, language),
         })} `

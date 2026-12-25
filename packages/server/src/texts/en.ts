@@ -143,6 +143,11 @@ export const en: ServerTexts = {
       title: "Home zone missing",
       description: "The home zone does not exist in Home Assistant, so it does not count",
     },
+    vacation_calendar_missing: {
+      title: "Vacation calendar missing",
+      description:
+        "The vacation calendar does not exist in Home Assistant, so it plans no vacation",
+    },
     frost_floor: {
       title: "Below the frost floor",
       description: "The room is below the frost floor, so it calls for heat",
@@ -198,6 +203,11 @@ export const en: ServerTexts = {
       title: "Valve off its schedule",
       description: "The valve shows {shown} °C where its week has {expected} °C",
     },
+  },
+  nearZoneMissing: {
+    title: "Near-home zone missing",
+    description:
+      "The near-home zone does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
   },
   entities: {
     temperature: "Temperature",

@@ -4,8 +4,9 @@ Known follow-ups left after plans 1 and 2 (0.2.0). None blocks daily use. Each l
 
 ## Behaviour
 
-- **Un-hold after a forced hold.** Applying `hold_writes: false` does not clear the in-memory forced hold; the user needs a
-  second toggle or a restart. The file is right; the error is on the side of holding.
+- ~~**Un-hold after a forced hold.**~~ Done in 0.13.0 as far as the panel goes: "Release writes" clears the in-memory
+  forced hold, and House settings never saves `hold_writes`. Left: applying `hold_writes: false` as YAML or through the
+  API does not clear it; then "Release writes" or a restart does. The error is on the side of holding.
 - **Refused registry retried every 5 s.** A registry list that Home Assistant always refuses (not a timeout) is asked
   for again every `HA_RETRY_MS` with a warning each time; back off instead.
 - **Device list through link loss.** After the first `bridge/devices` the Zigbee2MQTT device list is kept through a
@@ -88,10 +89,11 @@ Known follow-ups left after 0.6.0.
   would need the valve to hold a flat week for the whole absence.
 - **Renamed zones.** Zones are matched by friendly name; a renamed zone stops matching, and `zone_missing` only
   catches one whose entity is gone. Match by the zone's coordinates or entity id if Home Assistant ever reports it.
-- **A calendar trigger for Vacation** (main spec 5.6). The house has no vacation calendar; add one when it does.
+- ~~**A calendar trigger for Vacation** (main spec 5.6).~~ Done in 0.13.0: `vacation.calendar`.
 - **Arrivals while Heatmaster is down** are not seen: H5's continuity runs only after a Home Assistant link loss.
   Could use the trackers' `last_changed`, or their history since the last save.
-- **Diagnostics** still show absence timing through `houseMode.since` (planned) and each room's house-hold `since`.
+- ~~**Diagnostics** still show absence timing through `houseMode.since` (planned) and each room's house-hold `since`.~~
+  Done in 0.13.0: both are redacted.
 - **`emptySince` survives removing every tracker**: listing them again while the house is empty gives an immediate
   after-Away Vacation.
 - **DST:** a planned span under 1 h inside the repeated hour can stay flat until the day's next normal point.
@@ -100,8 +102,8 @@ Known follow-ups left after 0.6.0.
   `valueInForce`/`activePoint`.
 - **Tests to tighten:** a malformed-input table for `parsePresenceHistory`; a tick-level pin for presence → house
   through a lost link (a tracker change during the outage); a tracker first seen through the history gets no `lastAt`.
-- **Diagnostics redaction:** the last tick's `tracker_missing` subjects stay unredacted for one tick; redacted keys
-  can collide.
+- **Diagnostics redaction:** ~~the last tick's `tracker_missing` subjects stay unredacted for one tick;~~ done in
+  0.13.0, as the last tick's trackers are redacted too. Left: redacted keys can collide.
 - **Page:** the Russian "Дома · дома {n}" wording; the draft flashes back after Clear; a draft goes stale after a
   change made elsewhere.
 
@@ -242,7 +244,7 @@ Known follow-ups left after 0.9.0.
 
 - **Configurable roles.** The two roles are fixed (password listener and Home Assistant administrators are admin,
   everyone else is family). Let the config say who is admin or which routes family may use.
-- **Dev-profile property counterexample on `main`:** `properties.test.ts` "an arrival reaches every valve's mode
+- **Dev-profile property counterexample on `main`:** `house-writes.test.ts` "an arrival reaches every valve's mode
   and setpoint..." fails with seed 1779643787. Predates the panel; propose it as its own fix.
 - **Core-sent Boost end and the 7-day until limit.** The page copies `BOOST_MS` and `UNTIL_MAX_MS`; send them in the
   view instead.
@@ -253,27 +255,31 @@ Known follow-ups left after 0.9.0.
 
 From the UX review of 0.11.0, not fixed in 0.11.1:
 
-- **UX-14:** the "Problems: 2" chip leads nowhere and house-level problems are not listed in the panel; some
-  texts name controls only the Classic page has.
-- **UX-15:** a failed `/api/me` shows an admin as family until a reload; read the role again.
+- **UX-14, rest:** the list of problems (0.13.0) mends nothing: its buttons are only on the Classic page, and some
+  texts name controls that only that page has. They come with the Health tab. A room without a sensor shows "—",
+  although its valve reports a temperature (review of 0.13.0).
+- **UX-15:** a failed `/api/me` shows an admin as family until a reload, without House settings, and a restart of Home
+  Assistant is enough for that; read the role again when the link is back (review of 0.13.0).
 - **UX-16:** nothing shows that a card's temperature can be tapped, and tiles have no quick change.
 - **UX-18:** "Turn off" in the quick change acts at once and does not state its end; make it a choice that Save
   applies.
-- **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled.
+- **UX-19:** the quick change does not show the change in force, and "Resume schedule" is always enabled. In Away it
+  does not say that the room goes back to Away's temperature after a change, and "Resume schedule" leads there too,
+  not to the schedule (review of 0.13.0).
 - **UX-20:** config refusals beside fields are untranslated codes, and an unmanaged room "does not exist".
 - **UX-21:** an old refusal stays after leaving the room; one beside a room choice stays until the next save.
 - **UX-24:** the house-wide child lock sits among one room's choices, and arrowing through a closed select can
   save several times.
 - **UX-25:** Add room and Add valve offer valves that must be refused, and do not say what adding one starts.
 - **UX-26:** with the connection lost, old values look live, the notice scrolls away and ages stop.
-- **UX-27:** valve rows on a phone have no labels, and the valve grid has no table roles.
+- **UX-27:** valve rows on a phone have no labels, and the valve grid has no table roles. Without a label the valve's
+  mode "heat" («нагрев») reads as if it were heating, as the badge has the same word (review of 0.13.0).
 - **UX-29:** Russian dates on another day use the wrong case ("27 май").
 - **UX-30:** Russian terms differ for one concept (зона / пространство, версия / редакция), and some are not
   idiomatic.
 - **UX-31:** the Russian header takes three rows on a phone, and badges cut short the names in tiles.
 - **UX-32:** sizes are fixed px, so a larger default text size has no effect.
-- **UX-36:** the entity picker shows raw states without a unit, offers a valve's own sensor, and the picked name
-  is not kept.
+- **UX-36:** the entity picker shows raw states without a unit, and offers a valve's own sensor.
 - **UX-37:** empty house presets in room setup show no built-in value; "Limit" and "After a set time" do not say
   how long.
 - **UX-38:** "armed" and "dry run" in the heat sources block are jargon, and an unavailable source is not counted.
@@ -308,6 +314,166 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **A room that is gone** is still named by its id in the panel's note (`panel.room_not_found`).
 - **Yes or no questions use the browser's `confirm`.** Where a frame or an app blocks it, Discard and leaving do
   nothing; then the panel should draw the question itself.
+- **The panel repeats the core's defaults** (`DEFAULTS` in `packages/web/src/panel/settings-form.ts`), as it may
+  import only types from the core. A default changed in the core is not noticed there; it only matters for a config
+  without the key, and the server writes every default.
+
+## Web panel, Seasons and modes and House settings (plan 5c, 0.13.0)
+
+The next phase is plan 5d: the tabs for the heat source and for health. Until then the Classic page stays.
+
+Never tried:
+
+- **A real touch device.** The browser runs used mouse events at phone width. The season strip's drag is the part that
+  needs it most.
+- **Safari and Firefox.** Every browser run was headless Chromium.
+- **A screen reader.** Roles, names and live texts are tested only as markup.
+- **The calendar against a real Home Assistant:** the shape of the `calendar.get_events` answer, the token's rights,
+  and what a calendar answers right after Home Assistant restarts.
+
+Open decisions of the owner, from the browser review:
+
+- **Let any single tracker's arrival end a Vacation.** Now one phone left at home hides every other arrival, as the
+  house was never empty. For now the panel names the phone.
+- **Let a Home until presence changes end when everyone leaves for a trip.** Still in force when a range set by hand
+  begins, it lasts through the range and heats the house even when it is empty. For now the panel says so, and to set
+  Auto before leaving.
+
+House modes and the calendar:
+
+- **The first day of an event** (coming home only pauses its Vacation) is one rule, `arrivalOnlyStops`. Keep it or
+  drop it after the first real trips. The panel has its own copy, in `packages/web/src/vacation.ts`: drop both, as the
+  core alone would leave wrong texts in the panel with every test green.
+- **The absence is measured to the step,** not to the arrival inside a lost link. A Vacation can go on as Away for
+  that trip.
+- **An absence wholly inside a lost link** is no arrival, so it does not end an `either` or `arrival` range.
+- **A longer end read within two minutes after an event's end** loses a forced Home. Accepted, as it is rare.
+- **Two quick reloads of the calendar integration** that both answer with an empty list, 10 to 30 minutes apart, drop
+  an event for about 20 minutes. Remember since when the entity shows a value, and wait a little before the first
+  question.
+- **All-day events are picked in Home Assistant's zone** and dated in the house's. Ask for a day more on both sides
+  when the zones differ.
+- **Only one following event is saved.** With several trips ahead and a calendar that cannot be read, the later ones
+  are not known.
+- **An event not read during a whole range by hand that overlaps it** is not replaced by that range, and may start
+  after it.
+- **A renamed zone, or a near-home zone added around a tracker,** counts as one entry. Accepted, as it heats once.
+- **One tick of Home or Away between two overlapping events** is left in two cases: dates by hand that replace the
+  first are saved while the calendar cannot be read, or `calendar_match` changes so that only the second matches. It
+  can cost two needless rounds of day writes.
+- **Ignored and replaced events** have no limit in number, and each is saved in `state.json` with a title of up to
+  1,024 characters. They go when they are over, and a usual calendar gives a handful. Save a shorter title, or set a
+  limit.
+- **People without a phone.** With the defaults the last phone that leaves cools a house with a grandparent in it:
+  `eco` after 30 minutes, `frost` a day later. Say it beside "Trackers", and think about no Vacation after Away by
+  default, or a warmer one.
+- **A calendar that never answers** raises no problem; only the log and the calendar's own line in the panel say it.
+  Give a warning after some failed readings (`ha-calendar.ts`).
+- **The child lock while Home Assistant is down.** A planned vacation cannot see the family come back then, and
+  `when_away` keeps the knobs locked. Unlock once the link has been lost for more than 10 minutes.
+- **A failed save of `state.json`** also holds the heating as it is: the house stays in Away when the family comes
+  home, and commands are refused. Keep the new state in memory, go on, and try the save again.
+- **The house mode as a list of claims.** Who wins is spread over many functions (`house-mode.ts`). One list in a
+  fixed order, each claim with its end, would also give the panel its texts. A phase of its own, after the contract
+  test.
+- **Large files:** `runtime.ts` has grown to 3,041 lines and `house-mode.ts` to 851. Split them when one is changed
+  next.
+- **One name for two things:** `arrivedAt` is the arrival that the end delay of Away counts from in `HouseState`, and
+  the arrival that ended a calendar vacation in `CalendarMemo`. Rename the second when it is touched.
+
+The copies of the older version's files (`older-version.ts`):
+
+- **An empty file can hide a copy.** After a disk that was full at the first start, the empty `config.before-…` or
+  `state.before-…` counts as the copy, though it could still be made, and the log says nothing. Warn when a start
+  finds one.
+- **A copy that succeeds** can use up the last space, and then later saves fail. It needs less free space than about
+  twice `state.json`.
+- **A public folder that hangs,** and does not fail, would hold up the start: there is no time limit.
+
+The panel:
+
+- **A dead connection looks live.** `/api/events` has no ping, so a socket left half open keeps old values and says
+  nothing. Send a message every 30 s, and open the socket again when none comes (`events.ts`).
+- **No request has a time limit.** One that hangs keeps the quick change open and the Save buttons off. Add one in
+  `createClient` (`api.ts`).
+- **Leaving through Home Assistant's sidebar** drops unsaved changes without a question, as the browser does not ask
+  for a removed frame. Keep the draft in the browser and offer it on return.
+- **Seasons and modes for the family.** The page is long and most of it is locked for them. Put the house mode and the
+  planned vacation first, and fold the settings.
+- **"Stop writing" for the family.** It stands out most in the header, its Russian name reads as "stop recording", and
+  only an administrator can undo it. Rename it, and move it away from the top.
+- **A trip planned by hand** is shown on the Rooms tab only from a day before. Say its start in the strip.
+- **Settings are saved as a whole config,** so the browser has to merge and ask. Let the server take single fields and
+  refuse each one by itself.
+- **A week with one constant temperature** can get a false "a change waits" note: `sameEnd` in `room-line.ts` takes a
+  missing `nextChangeAt` as another end. The core should send which end "until the next change" takes.
+- **A shortened longest override** is not seen by the "replaces" note, as the state names the cut end, not the saved
+  one.
+- **"Vacation until <date>"** in a room's line also stands for an `arrival` range before its end, which may last
+  longer, and while no tracker reports.
+- **The Classic page** fills its vacation fields with a range past its end, and cannot ignore a calendar event. It
+  goes with plan 5d, so this is not worth a fix.
+- **A refused setting is named in the bar only on the two new pages.** Schedules and room setup still say only that
+  something was refused.
+- **A refused entry of a list is not named:** "The same entity is listed twice" does not say which one.
+- **The time zone select** is one list of a few hundred zones, with no search.
+- **The first setup:** without a schedule a room's card says only that Heatmaster does not manage it, with no way to
+  the Schedules tab, which explains it. In a Russian Home Assistant the language still starts as English.
+- **The latest end of a Home over a vacation** ("… at the latest") is not so when the range is cleared, or the event
+  is ignored or deleted: the Home can then stay until the next presence change, and that text does not say it.
+- **Without trackers and with a keep-home entity on** a calendar event does not begin, so a Home set by hand outlasts
+  it. The panel names the event's end.
+- **A Home set within the Away delay after everyone left,** during a range with `either` or `arrival`: the panel says
+  that it can last on after the vacation, but an arrival ends both. The state shows only that the house was still at
+  Home.
+- **The panel knows one calendar event,** as the state holds one. It does not say that a Home lasts on through a
+  second event that begins before a range after the first is over.
+- **A Home set in an empty house over a trip that a range set by hand follows,** with `vacation.end: date`: the panel
+  says that it ends when someone with a phone comes home, but an arrival during the range does not end it. The latest
+  end that it names is right.
+- **What follows a vacation is not always said:** not for a calendar's event, not with `vacation.end: arrival` or
+  while no tracker reports, and not for dates that replace an event.
+- **Said twice on the Rooms tab:** the message with a warning after saving and the note about the vacation say nearly
+  the same until the message is closed.
+- **Home, End and Page Up on the season strip** scroll the page, as the strip takes only the arrow keys.
+- **From the season strip to the bar with Save** it takes 73 presses of Tab.
+- **At 320 px width** the third tab is cut off.
+- **A season date moved by someone else** takes the focus from its edge, as the strip knows an edge by its date.
+- **Repeated code:** `hm-season-strip.ts` keeps typed dates on its own beside `TypedTexts`, and `hm-setting-rows.ts`
+  has grown to 800 lines. Split them when one is changed next.
+- **Russian wording:** the button says «Не учитывать это событие», the line under it «отключает» (with UX-30).
+
+Tests:
+
+- **No test in a real browser.** Broken layout leaves every test green. Add one run in CI: open both new pages, drag
+  an edge by touch, type a date, save.
+- **The longest simulator properties** took up to 213 s of their 240 s limit on a busy machine. Watch the CI time, and
+  split them before raising the limit again.
+- **The panel repeats rules of the core** in `packages/web/src/vacation.ts` and
+  `packages/web/src/panel/house-notes.ts`. They agree today, but no test compares them, so a change in the core alone
+  makes the panel's texts wrong unnoticed. The four hours after a vacation are a copy too (`WARM_AFTER_VACATION_MS`).
+  Add a contract test that reads both.
+- **The vacation form under a Home by hand in an empty house** says above the dates that the rooms cool down, and below
+  Save that the house is heated through the vacation. The second is what happens (`rangeEffect` in `house-notes.ts`).
+- With an Away delay of 0 the note at "Clear vacation" says "heated only until" the present minute. No test looks at
+  quiet hours over midnight from after midnight (`quietEnd`).
+- **The simulator's random plans** contain no calendar, near-home zone, end delay or `unreporting`, so only unit tests
+  cover the way of these to the valves. Add plans with them.
+- **Branches of the panel without a test:** `homeThrough` in `holdsBack` (`house-notes.ts`), clearing the message that
+  stays when the panel is removed (`hm-app.ts`), and the "equal choice" half of `isSentMode` (`hm-house-mode.ts`).
+- **The message that stays, during a near-home pause:** `followKept` (`hm-app.ts`) leaves it as it is, for a mode by hand
+  that the pause hides. The core never pauses such a mode, so the line only keeps an outdated message until the pause
+  ends, after a lost link. Remove it with its test, whose state the core cannot produce.
+- **The message that stays, overridden at once:** when somebody else changes the mode before any state has shown the
+  saved one, and the link holds, the message stays until it is closed.
+- **"Is not read out again"** in `hm-app.test.ts` cannot fail: happy-dom hands the changes to the observer's callback,
+  which the test ignores. Count them there.
+- **A calendar time with a fraction** in a damaged `state.json` (`instant` in `thermostat.ts`) is accepted and then
+  breaks every step. The app never writes one. Take whole numbers only, so that the calendar part is dropped.
+- **A damaged `house.paused`** still makes the whole state unreadable, though the step finds the right mode without it.
+  Drop it alone, as the calendar part.
+- **`taken !== undefined`** in `calendarStep` (`vacation-calendar.ts`) has no test. It keeps a newly chosen calendar from
+  taking over the Vacation of the old one in the same step: change the calendar while a Vacation runs.
 
 ## Docs
 

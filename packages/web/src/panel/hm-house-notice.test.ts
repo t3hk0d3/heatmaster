@@ -117,4 +117,21 @@ describe("hm-house-notice", () => {
       });
     });
   });
+
+  describe("a link that is down", () => {
+    describe("With the saved valve records unreadable", () => {
+      it('states the fault, without "saved and sent when it is back"', async () => {
+        const records = { ledgerReadable: false } as const;
+        const down = await notice({ ...records, links: { z2m: false, ha: false } });
+        expect(text(down, "link_down")).toBe(en["panel.notice.link_down.fault"]);
+        expect(text(down, "ha_down")).toBe(en["panel.notice.ha_down.fault"]);
+        const loading = await notice({ ...records, house: "frozen" });
+        expect(text(loading, "frozen")).toBe(en["panel.notice.frozen.fault"]);
+        const faulted = await notice({ ...records, transportFaults: { z2m: "mqtt_unavailable" } });
+        expect(text(faulted, "link_down")).toBe(
+          en["panel.notice.link_fault.fault"].replace("{reason}", en["reason.mqtt_unavailable"]),
+        );
+      });
+    });
+  });
 });

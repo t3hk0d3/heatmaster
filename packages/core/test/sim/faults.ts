@@ -18,6 +18,7 @@ import type {
   AreaMembership,
   ChildLockPolicy,
   Config,
+  ForcedUntil,
   HeatNetwork,
   HouseChoice,
   Ledger,
@@ -191,7 +192,7 @@ export type Fault =
   | Readonly<{ k: "unlock"; valve: Slot }>
   | Readonly<{ k: "sensor"; room: "a" | "b"; delta: number }>
   | Readonly<{ k: "presence"; tracker: Tracker; state: "home" | "not_home" | "unavailable" }>
-  | Readonly<{ k: "house"; choice: HouseChoice }>
+  | Readonly<{ k: "house"; choice: HouseChoice; until?: ForcedUntil }>
   | Readonly<{ k: "vacation"; fromMin: number; lengthMin: number }>
   /** A network's output entity gets a fault (`OutputFault`), or loses it (`ok`). */
   | Readonly<{ k: "output"; net: HeatNet; how: OutputFault }>
@@ -238,10 +239,12 @@ export type FaultPlan = Readonly<{ initial: Initial; steps: readonly Fault[]; tu
  * followed by a wait of 10 or 40 min, so that Away starts and ends (house.writes); `lock`, every
  * fault and an unlock in Zigbee2MQTT, with more of what moves a lock, and valves that start locked
  * or not (the child lock); `heat`, every fault but a competing writer, and the heat faults
- * (`HEAT_FAULTS`), over the heat networks of `Initial.heat` (plan 4a). Only `lock` draws unlocks
- * and locked valves, so that the other plans keep every knob turn; only `heat` draws heat faults.
+ * (`HEAT_FAULTS`), over the heat networks of `Initial.heat` (plan 4a); `stay`, a vacation of a few
+ * hours, a Home until cleared set while it runs, a few faults that neither force a mode nor plan a
+ * vacation, and a wait past its end (H24). Only `lock` draws unlocks and locked valves, so that the
+ * other plans keep every knob turn; only `heat` draws heat faults.
  */
-export type Subset = "all" | "own" | "keep" | "house" | "lock" | "heat";
+export type Subset = "all" | "own" | "keep" | "house" | "lock" | "heat" | "stay";
 
 /** Faults the `house` subset leaves out: a request's fate and a competing writer. */
 const NOT_HOUSE: ReadonlySet<Fault["k"]> = new Set(["fate", "compete"]);
@@ -392,6 +395,16 @@ const lockInitial: fc.Arbitrary<Initial> = fc
   .tuple(initial, fc.tuple(childLock, childLock))
   .map(([start, childLocks]) => ({ ...start, childLocks }));
 
+/** A house mode forced by the setting's rule, as Home Assistant does, or by one sent with it (H24). */
+const forcedMode: fc.Arbitrary<Fault> = fc
+  .record({
+    choice: fc.constantFrom<HouseChoice>("home", "away", "vacation"),
+    rule: fc.constantFrom<ForcedUntil | "setting">("setting", "change", "cleared", "cleared"),
+  })
+  .map(({ choice, rule }): Fault =>
+    rule === "setting" ? { k: "house", choice } : { k: "house", choice, until: rule },
+  );
+
 /**
  * What the `lock` plans draw more of: an unlock, a rejoin, a valve changing rooms, and a forced
  * house mode, which may last until quiesce.
@@ -400,9 +413,7 @@ const lockFault: fc.Arbitrary<Fault> = fc.oneof(
   slot.map((valve): Fault => ({ k: "unlock", valve })),
   slot.map((valve): Fault => ({ k: "rejoin", valve })),
   fc.record({ valve: slot, room }).map((r): Fault => ({ k: "place", ...r })),
-  fc
-    .constantFrom<HouseChoice>("home", "away", "vacation")
-    .map((choice): Fault => ({ k: "house", choice })),
+  forcedMode,
 );
 
 /** Mostly armed: a network that is not armed sends no command. */
@@ -569,9 +580,10 @@ function faultArbitrary(crashy: boolean, heat = false): fc.Arbitrary<Fault> {
     { weight: 12, arbitrary: presenceFault },
     {
       weight: 2,
-      arbitrary: fc
-        .constantFrom<HouseChoice>("auto", "home", "away", "vacation")
-        .map((choice): Fault => ({ k: "house", choice })),
+      arbitrary: fc.oneof(
+        { weight: 1, arbitrary: fc.constant<Fault>({ k: "house", choice: "auto" }) },
+        { weight: 3, arbitrary: forcedMode },
+      ),
     },
     {
       weight: 2,
@@ -635,6 +647,30 @@ export function faultPlan(
         initial: heatInitial,
         steps: steps((fault) => fault.k !== "compete", 4, 40, true),
       });
+    case "stay": {
+      const other = faultArbitrary(crashy)
+        .filter((f) => f.k !== "house" && f.k !== "vacation")
+        .map((f): Fault[] => [f]);
+      return fc
+        .record({
+          initial,
+          fromMin: fc.constantFrom(-30, 0, 20),
+          lengthMin: fc.constantFrom(60, 120, 240),
+          between: fc
+            .array(fc.oneof(other, presenceSettled), { maxLength: 6, size: "large" })
+            .map((groups) => groups.flat()),
+        })
+        .map(({ initial: start, fromMin, lengthMin, between }): FaultPlan => ({
+          initial: start,
+          steps: [
+            { k: "vacation", fromMin, lengthMin },
+            { k: "wait", seconds: (Math.max(0, fromMin) + 10) * 60 },
+            { k: "house", choice: "home", until: "cleared" },
+            ...between,
+            { k: "wait", seconds: (fromMin + lengthMin) * 60 },
+          ],
+        }));
+    }
     case "keep":
       return fc
         .record({
@@ -1289,7 +1325,7 @@ export function createRig(start: Initial, options: ModelOptions = {}): Rig {
         return;
       case "house":
         // Forcing a house mode is state, not config (H7): a refusal leaves nothing to undo.
-        sim.house(fault.choice);
+        sim.house(fault.choice, fault.until);
         return;
       case "vacation": {
         const from = sim.now() + fault.fromMin * MINUTE_MS;

@@ -151,7 +151,7 @@ describe("store", () => {
         const { store } = setup(
           fakeClient({ houseMode: vi.fn(() => Promise.resolve(fail("store_locked"))) }),
         );
-        await store.houseMode("away");
+        await store.houseMode({ mode: "away" });
         expect(store.snapshot.errors.get("house_mode")).toEqual(apiError("store_locked"));
       });
     });
@@ -165,6 +165,20 @@ describe("store", () => {
         );
         await store.setVacation("2026-12-20T09:00:00.000Z", "2026-12-27T15:00:00.000Z");
         expect(store.snapshot.errors.get("vacation")).toEqual(apiError("vacation_range_invalid"));
+      });
+    });
+  });
+
+  describe("ignoreEvent", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under vacation_event, and does not ask again", async () => {
+        const ignoreEvent = vi.fn(() => Promise.resolve(fail("vacation_event_changed")));
+        const { store } = setup(fakeClient({ ignoreEvent }));
+        await store.ignoreEvent({ title: "Vacation in Rome", from: 1798153200000 });
+        expect(store.snapshot.errors.get("vacation_event")).toEqual(
+          apiError("vacation_event_changed"),
+        );
+        expect(ignoreEvent).toHaveBeenCalledOnce();
       });
     });
   });
@@ -297,6 +311,51 @@ describe("store", () => {
     });
   });
 
+  describe("season", () => {
+    describe("With a refusal", () => {
+      it("keeps the error under season until it succeeds", async () => {
+        const season = vi
+          .fn<ApiClient["season"]>()
+          .mockResolvedValueOnce(fail("ha_link_missing"))
+          .mockResolvedValue(ok(undefined));
+        const { store } = setup(fakeClient({ season }));
+        await store.season("winter");
+        expect(season).toHaveBeenCalledWith("winter");
+        expect(store.snapshot.errors.get("season")).toEqual(apiError("ha_link_missing"));
+        await store.season("auto");
+        expect(store.snapshot.errors.get("season")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("loadNotifyServices", () => {
+    describe("With an answer", () => {
+      it("keeps the services in the snapshot", async () => {
+        const services = ["notify.phone_one"];
+        const { store } = setup(
+          fakeClient({ notifyServices: vi.fn(() => Promise.resolve(ok({ services }))) }),
+        );
+        store.loadNotifyServices();
+        expect(store.snapshot.notifyServices).toEqual({ kind: "loading" });
+        await settle();
+        expect(store.snapshot.notifyServices).toEqual({ kind: "loaded", value: services });
+      });
+    });
+    describe("With the HA link down", () => {
+      it("keeps the failure in the snapshot", async () => {
+        const { store } = setup(
+          fakeClient({ notifyServices: vi.fn(() => Promise.resolve(fail("ha_link_missing"))) }),
+        );
+        store.loadNotifyServices();
+        await settle();
+        expect(store.snapshot.notifyServices).toEqual({
+          kind: "failed",
+          error: apiError("ha_link_missing"),
+        });
+      });
+    });
+  });
+
   describe("saveConfig", () => {
     describe("With a refusal", () => {
       it("keeps the error under its key, out of the toast", async () => {
@@ -388,6 +447,16 @@ describe("store", () => {
   });
 
   describe("lastError", () => {
+    describe("With a settings form's error set after a toast's", () => {
+      it("gives the toast's, as the page shows its own", () => {
+        const errors = new Map([
+          ["resync", apiError("network")],
+          ["modes_form", apiError("config_invalid")],
+          ["house_form", apiError("config_invalid")],
+        ] as const);
+        expect(lastError(errors)?.key).toBe("resync");
+      });
+    });
     describe("With a dialog's error set after a toast's", () => {
       it("gives the toast's error", () => {
         const errors = new Map<ActionKey, ApiError>([

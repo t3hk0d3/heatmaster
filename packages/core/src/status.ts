@@ -15,6 +15,7 @@ import type {
   OutdoorMethod,
   Room,
   Season,
+  VacationEnd,
 } from "./model.ts";
 import type { Liveness } from "./observation.ts";
 import type { HeatingReason, OutdoorReading } from "./outdoor.ts";
@@ -26,6 +27,7 @@ import type { Group, LockState, ValveMode } from "./settings.ts";
 import type { Freshness, RoomTemperature } from "./temperature.ts";
 import { overrideEndsAt } from "./thermostat-rules.ts";
 import type { GateState, RoomLimits, Thermostat } from "./thermostat.ts";
+import type { CalendarEvent, CalendarRead } from "./vacation-calendar.ts";
 
 /**
  * `area` is a Home Assistant area by its id; `label` is a Home Assistant label by its id;
@@ -79,6 +81,7 @@ export type ProblemKind =
   | "outdoor_source_missing"
   | "tracker_missing"
   | "zone_missing"
+  | "vacation_calendar_missing"
   | "frost_floor"
   | "heat_fail_safe"
   | "heat_output_max_on"
@@ -238,6 +241,7 @@ export type SeasonStatus = Readonly<{
   outdoor: Readonly<{
     source: string | undefined;
     celsius: number | undefined;
+    lowest: number | undefined;
     samples: number;
     method: OutdoorMethod;
     windowMs: number;
@@ -248,7 +252,14 @@ export type SeasonStatus = Readonly<{
 /**
  * The house's mode after the tick's house step (H5–H7): the mode, since when and why, the forced
  * mode and the planned range (each undefined when none), the presence verdict, and the instant
- * the house last became empty by trackers.
+ * the house last became empty by trackers. `awayEndsAt`: when Away ends after the arrival that
+ * waits (H6); `pausedUntil`: when the pause after a near-home entry ends (H2), undefined too when
+ * the Vacation it pauses is over before; `warmUntil`: until when the empty house is Home because a
+ * planned Vacation ended on its date. `vacationEnd`: the setting `vacation.end` of this tick.
+ * `calendar`: the event taken from the calendar, beside the range by hand (H13), since when its
+ * Vacation runs (H11), and until when it lasts by the calendar: to the end of the event that takes
+ * over from it, if any (H12). `calendarRead`: whether the calendar set was read (H15), so that no
+ * event in it can be told from nobody having looked. Each is undefined when none.
  */
 export type HouseStatus = Readonly<{
   mode: HouseMode;
@@ -258,6 +269,13 @@ export type HouseStatus = Readonly<{
   planned: PlannedVacation | undefined;
   verdict: PresenceVerdict;
   emptySince: number | undefined;
+  awayEndsAt: number | undefined;
+  pausedUntil: number | undefined;
+  warmUntil: number | undefined;
+  vacationEnd: VacationEnd;
+  calendar:
+    Readonly<{ event: CalendarEvent; startedAt: number | undefined; until: number }> | undefined;
+  calendarRead: CalendarRead | undefined;
 }>;
 
 /** The subject id of system problems, except `transport_unusable` and `link_down`. */
@@ -451,6 +469,7 @@ export const PROBLEM_FIXES: Readonly<Record<ProblemKind, FixAction | undefined>>
   outdoor_source_missing: "pick_entity",
   tracker_missing: "pick_entity",
   zone_missing: "pick_entity",
+  vacation_calendar_missing: "pick_entity",
   frost_floor: undefined,
   heat_fail_safe: undefined,
   heat_output_max_on: undefined,
@@ -741,9 +760,18 @@ export function problemTrackerMissing(ref: string): Problem {
   return problem("tracker_missing", "sensor", ref, "warning");
 }
 
-/** A home zone does not exist in Home Assistant; `ref` is its ref. */
-export function problemZoneMissing(ref: string): Problem {
-  return problem("zone_missing", "sensor", ref, "warning");
+/**
+ * A home or near-home zone does not exist in Home Assistant; `ref` is its ref. A home zone then does
+ * not count. While a near-home zone is missing none of them works, so its data says `zone: near_home`
+ * and it has a text of its own.
+ */
+export function problemZoneMissing(ref: string, zone: "home" | "near_home"): Problem {
+  return problem("zone_missing", "sensor", ref, "warning", zone === "near_home" ? { zone } : {});
+}
+
+/** The calendar that plans a Vacation does not exist in Home Assistant; `ref` is its ref. */
+export function problemVacationCalendarMissing(ref: string): Problem {
+  return problem("vacation_calendar_missing", "sensor", ref, "warning");
 }
 
 /** A room calls for heat because it, or one of its valves, is below the frost floor. */

@@ -3,8 +3,14 @@ import { membershipsOf } from "./control/control.ts";
 import { roomSpecs, roomVacation, roomWeek } from "./control/rooms.ts";
 import type { Effect, World } from "./control/world.ts";
 import type { HeatOutputState } from "./heat-output.ts";
-import { HOUSE_REASONS, INITIAL_HOUSE_STATE, plannedActive } from "./house-mode.ts";
-import type { ForcedMode, HouseChoice, HouseState, PlannedVacation } from "./house-mode.ts";
+import { HOUSE_REASONS, INITIAL_HOUSE_STATE, rangeRuns } from "./house-mode.ts";
+import type {
+  ForcedMode,
+  HouseChoice,
+  HousePause,
+  HouseState,
+  PlannedVacation,
+} from "./house-mode.ts";
 import { EMPTY_ENTRY, mayHoldEntry, withHaEdit } from "./labels.ts";
 import type { HaChangeItem, StoredConfig } from "./ledger.ts";
 import { EMPTY_NOTICES } from "./notices.ts";
@@ -23,6 +29,7 @@ import type {
   ChildLockPolicy,
   Config,
   EndRule,
+  ForcedUntil,
   ManualChange,
   PresetName,
   Room,
@@ -35,7 +42,7 @@ import type {
   WindowPatch,
 } from "./model.ts";
 import { presenceStep } from "./presence.ts";
-import type { PresenceMemo } from "./presence.ts";
+import type { PresenceMemo, TrackerMemo } from "./presence.ts";
 import { activePoint } from "./schedule.ts";
 import type { ResolvedWeek } from "./schedule.ts";
 import { activeForce, forcedUntil } from "./season.ts";
@@ -54,6 +61,8 @@ import {
   sameThermostat,
   sameWanted,
 } from "./thermostat-rules.ts";
+import { isSame } from "./vacation-calendar.ts";
+import type { CalendarEvent, CalendarMemo, EventKey } from "./vacation-calendar.ts";
 import { windowHolds } from "./window.ts";
 import type { WindowOpening } from "./window.ts";
 
@@ -428,12 +437,19 @@ export function seasonCommand(world: World, choice: SeasonChoice): readonly Effe
 
 /**
  * Forces a house mode or, with `auto`, lets presence and the planned range decide (H7). A mode
- * saves `{ mode, at: nowMs, rule: forcedUntil, occupied }` in place of any force, `occupied` from
- * the presence step at now over the saved memo; `auto` saves the house without its force. The mode
- * itself changes at the next tick. Returns `[{ kind: "saveThermostats", state }]`, or `[]` for
- * `auto` with no force. Refuses with `config_unreadable`, then `state_unreadable`.
+ * saves `{ mode, at: nowMs, rule, occupied }` in place of any force: `rule` is `until`; when none is
+ * given the same mode sent again keeps the rule it has, so that an automation that repeats it does
+ * not shorten it, and another mode takes the setting `forcedUntil` (H24). `occupied` comes from the
+ * presence step at now over the saved memo. `auto` saves the house without its force. Either ends a
+ * pause (H2). The mode itself changes at the next tick. Returns
+ * `[{ kind: "saveThermostats", state }]`, or `[]` for `auto` with no force. Refuses with
+ * `config_unreadable`, then `state_unreadable`.
  */
-export function houseModeCommand(world: World, choice: HouseChoice): readonly Effect[] {
+export function houseModeCommand(
+  world: World,
+  choice: HouseChoice,
+  until?: ForcedUntil,
+): readonly Effect[] {
   const config = world.configState === "ok" ? world.stored?.config : undefined;
   if (config === undefined) throw new ChangeRefused("config_unreadable");
   const state = world.thermostats;
@@ -446,9 +462,16 @@ export function houseModeCommand(world: World, choice: HouseChoice): readonly Ef
     const nowMs = world.now.epochMilliseconds;
     const settings = config.settings.houseModes;
     const { verdict } = presenceStep(settings.presence, world.presence, house.presence, nowMs);
-    forced = { mode: choice, at: nowMs, rule: settings.forcedUntil, occupied: verdict.occupied };
+    const kept = house.forced?.mode === choice ? house.forced.rule : undefined;
+    const rule = until ?? kept ?? settings.forcedUntil;
+    forced = { mode: choice, at: nowMs, rule, occupied: verdict.occupied };
   }
-  return [{ kind: "saveThermostats", state: { ...state, house: { ...house, forced } } }];
+  return [
+    {
+      kind: "saveThermostats",
+      state: { ...state, house: { ...house, forced, paused: undefined } },
+    },
+  ];
 }
 
 const MINUTE_MS = 60 * 1000;
@@ -463,7 +486,11 @@ function minuteUp(ms: number): number {
  * rounded up to the minute and a `from` before now is raised to now; the range is then checked.
  * While the saved range is running, a `from` at or before now keeps the saved `from` (an edit of
  * the end only does not move the start), and a clear or a later `from` ends the running range now:
- * `emptySince` is raised to now, so the Away delay counts from the range's end (spec).
+ * `emptySince` is raised to now, so the Away delay counts from the range's end (spec). A range runs
+ * as `rangeRuns` says: with `arrival` also past its end while it waits for somebody. A range saved
+ * or cleared ends a pause (H2). Only an edit of the end keeps a return after a short absence (H7).
+ * An event of the calendar is left as it is: the next tick dismisses it if the range overlaps it
+ * (`calendarStep`), and any other goes on.
  * Returns `[{ kind: "saveThermostats", state }]`, or `[]` when there is no range to clear. Refuses
  * with `config_unreadable`, then `state_unreadable`, then `vacation_range_invalid` when `until` is
  * not after `from` or not after now, or an instant is not finite.
@@ -478,7 +505,11 @@ export function vacationCommand(
   if (state === undefined) throw new ChangeRefused("state_unreadable");
   const { house } = state;
   const nowMs = world.now.epochMilliseconds;
-  const running = plannedActive(house.planned, nowMs) ? house.planned : undefined;
+  const { presence, vacation } = config.settings.houseModes;
+  const { verdict } = presenceStep(presence, world.presence, house.presence, nowMs);
+  const saved = house.planned;
+  const running =
+    saved !== undefined && rangeRuns(saved, vacation.end, verdict, nowMs) ? saved : undefined;
   const continues = running !== undefined && range !== undefined && range.from <= nowMs;
   // A running range that ends here ends now.
   const emptySince =
@@ -486,8 +517,14 @@ export function vacationCommand(
       ? Math.max(house.emptySince, nowMs)
       : house.emptySince;
   if (range === undefined) {
-    if (house.planned === undefined) return [];
-    const cleared = { ...house, planned: undefined, emptySince };
+    if (saved === undefined) return [];
+    const cleared = {
+      ...house,
+      planned: undefined,
+      emptySince,
+      returnedAt: undefined,
+      paused: undefined,
+    };
     return [{ kind: "saveThermostats", state: { ...state, house: cleared } }];
   }
   const from = continues ? running.from : Math.max(minuteUp(range.from), nowMs);
@@ -496,9 +533,50 @@ export function vacationCommand(
     throw new ChangeRefused("vacation_range_invalid");
   }
   const planned: PlannedVacation = { from, until };
-  return [
-    { kind: "saveThermostats", state: { ...state, house: { ...house, planned, emptySince } } },
-  ];
+  const returnedAt = continues ? house.returnedAt : undefined;
+  const changed = { ...house, planned, emptySince, returnedAt, paused: undefined };
+  return [{ kind: "saveThermostats", state: { ...state, house: changed } }];
+}
+
+/**
+ * Ignores `named`, the event taken from the calendar (H14): it is dismissed until it is over. A
+ * Vacation that it runs ends now, as in `vacationCommand`: `emptySince` is raised to now, and a pause
+ * ends. Returns `[{ kind: "saveThermostats", state }]`, or `[]` when it is dismissed already, so that
+ * a second call does not dismiss the event taken since. Refuses with `config_unreadable`, then
+ * `state_unreadable`, then `vacation_event_changed` when another event or none is taken.
+ */
+export function ignoreEventCommand(world: World, named: EventKey): readonly Effect[] {
+  const config = world.configState === "ok" ? world.stored?.config : undefined;
+  if (config === undefined) throw new ChangeRefused("config_unreadable");
+  const state = world.thermostats;
+  if (state === undefined) throw new ChangeRefused("state_unreadable");
+  const { house } = state;
+  const { event, startedAt } = house.calendar ?? {};
+  if (house.calendar === undefined || event === undefined || !isSame(event, named)) {
+    if (house.calendar?.dismissed.some((other) => isSame(other, named)) === true) return [];
+    // Without the title, which goes into no error (H16).
+    throw new ChangeRefused("vacation_event_changed");
+  }
+  const calendar: CalendarMemo = {
+    ...house.calendar,
+    event: undefined,
+    startedAt: undefined,
+    missedAt: undefined,
+    next: undefined,
+    dismissed: [...house.calendar.dismissed, event],
+  };
+  const ended =
+    startedAt === undefined
+      ? {}
+      : {
+          emptySince:
+            house.emptySince === undefined
+              ? undefined
+              : Math.max(house.emptySince, world.now.epochMilliseconds),
+          paused: undefined,
+        };
+  const ignored = { ...house, calendar, ...ended };
+  return [{ kind: "saveThermostats", state: { ...state, house: ignored } }];
 }
 
 type WindowChoice = Extract<RoomChoice, { kind: `window_${string}` }>;
@@ -827,6 +905,22 @@ function holdToRaw(hold: SeasonHold): Record<string, unknown> {
   return { since: hold.since, ...optional("dropped_at", hold.droppedAt) };
 }
 
+/** What is kept of the trackers by ref; undefined for none, so that no key is written. */
+function trackersToRaw(
+  trackers: ReadonlyMap<string, TrackerMemo>,
+): Record<string, unknown> | undefined {
+  if (trackers.size === 0) return undefined;
+  return Object.fromEntries(
+    [...trackers].map(([ref, tracker]) => {
+      const raw = {
+        ...optional("home", tracker.home),
+        ...optional("silent_since", tracker.silentSince),
+      };
+      return [ref, instantsRaw(raw, `the presence memo of ${ref}`, ["silent_since"])];
+    }),
+  );
+}
+
 function presenceToRaw(presence: PresenceMemo | undefined): Record<string, unknown> | undefined {
   if (presence === undefined) return undefined;
   return instantsRaw(
@@ -834,6 +928,8 @@ function presenceToRaw(presence: PresenceMemo | undefined): Record<string, unkno
       occupied: presence.occupied,
       ...optional("unknown_since", presence.unknownSince),
       ...optional("lost_at", presence.lostAt),
+      ...optional("far", presence.far.length === 0 ? undefined : [...presence.far]),
+      ...optional("trackers", trackersToRaw(presence.trackers)),
     },
     "the presence memo",
     ["unknown_since", "lost_at"],
@@ -854,6 +950,40 @@ function plannedToRaw(planned: PlannedVacation | undefined): Record<string, unkn
   return instantsRaw({ from: planned.from, until: planned.until }, "the planned vacation");
 }
 
+function pausedToRaw(paused: HousePause | undefined): Record<string, unknown> | undefined {
+  if (paused === undefined) return undefined;
+  const raw = { at: paused.at, mode: paused.mode, reason: paused.reason };
+  return instantsRaw(raw, "the pause", ["at"]);
+}
+
+function eventToRaw(event: CalendarEvent): Record<string, unknown> {
+  // The title was written by a person, so no error holds it.
+  if (!(event.until > event.from)) {
+    throw new RangeError("an event of the calendar does not end after it starts");
+  }
+  const raw = { title: event.title, from: event.from, until: event.until };
+  return instantsRaw(raw, "an event of the calendar", ["from", "until"]);
+}
+
+function calendarToRaw(calendar: CalendarMemo | undefined): Record<string, unknown> | undefined {
+  if (calendar === undefined) return undefined;
+  const { event, next, dismissed } = calendar;
+  return instantsRaw(
+    {
+      ref: calendar.ref,
+      match: calendar.match,
+      ...optional("event", event === undefined ? undefined : eventToRaw(event)),
+      ...optional("started_at", calendar.startedAt),
+      ...optional("missed_at", calendar.missedAt),
+      ...optional("next", next === undefined ? undefined : eventToRaw(next)),
+      ...optional("arrived_at", calendar.arrivedAt),
+      ...optional("dismissed", dismissed.length === 0 ? undefined : dismissed.map(eventToRaw)),
+    },
+    "the calendar memo",
+    ["started_at", "missed_at", "arrived_at"],
+  );
+}
+
 function houseToRaw(house: HouseState): Record<string, unknown> {
   return instantsRaw(
     {
@@ -865,9 +995,23 @@ function houseToRaw(house: HouseState): Record<string, unknown> {
       ...optional("forced", forcedModeToRaw(house.forced)),
       ...optional("planned", plannedToRaw(house.planned)),
       ...optional("notified_at", house.notifiedAt),
+      ...optional("gone_since", house.goneSince),
+      ...optional("arrived_at", house.arrivedAt),
+      ...optional("returned_at", house.returnedAt),
+      ...optional("paused", pausedToRaw(house.paused)),
+      ...optional("warm_until", house.warmUntil),
+      ...optional("calendar", calendarToRaw(house.calendar)),
     },
     "the house",
-    ["since", "empty_since", "notified_at"],
+    [
+      "since",
+      "empty_since",
+      "notified_at",
+      "gone_since",
+      "arrived_at",
+      "returned_at",
+      "warm_until",
+    ],
   );
 }
 
@@ -890,7 +1034,8 @@ function finiteRaw(raw: Record<string, unknown>, what: string): Record<string, u
  * `state.json` (S2, H2, D14). Keys left undefined are left out. Throws a RangeError
  * for a state holding a number that is not finite (JSON would write `null`, and the file could not
  * be read back), an opening, a forced season, the gate, a season or house hold, the house, a heat
- * output or a notice holding a negative instant, or a planned vacation that does not end after it starts.
+ * output or a notice holding a negative instant, or a planned vacation or an event of the calendar
+ * that does not end after it starts.
  */
 export function thermostatStateToRaw(state: ThermostatState): Record<string, unknown> {
   const rooms: Record<string, unknown> = {};
@@ -1137,12 +1282,25 @@ function holdFromRaw(value: unknown): SeasonHold {
   return { since: instant(obj.since), droppedAt: maybe(obj.dropped_at, instant) };
 }
 
+function trackerMemoFromRaw(value: unknown): TrackerMemo {
+  const obj = objectOf(value, [], ["home", "silent_since"]);
+  return { home: maybe(obj.home, flag), silentSince: maybe(obj.silent_since, instant) };
+}
+
+function textsFromRaw(value: unknown): readonly string[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? (value as readonly unknown[]).map(text) : malformed();
+}
+
+/** A memo of 0.12.0 has no `far` and no `trackers`: nothing is known of any tracker. */
 function presenceFromRaw(value: unknown): PresenceMemo {
-  const obj = objectOf(value, ["occupied"], ["unknown_since", "lost_at"]);
+  const obj = objectOf(value, ["occupied"], ["unknown_since", "lost_at", "far", "trackers"]);
   return {
     occupied: flag(obj.occupied),
     unknownSince: maybe(obj.unknown_since, instant),
     lostAt: maybe(obj.lost_at, instant),
+    far: textsFromRaw(obj.far),
+    trackers: mapFromRaw(obj.trackers, trackerMemoFromRaw),
   };
 }
 
@@ -1163,13 +1321,70 @@ function plannedFromRaw(value: unknown): PlannedVacation {
   return until > from ? { from, until } : malformed();
 }
 
-function houseFromRaw(value: unknown): HouseState {
+function pausedFromRaw(value: unknown): HousePause {
+  const obj = objectOf(value, ["at", "mode", "reason"]);
+  return {
+    at: instant(obj.at),
+    mode: oneOf(obj.mode, HOUSE_MODES),
+    reason: oneOf(obj.reason, HOUSE_REASONS),
+  };
+}
+
+function eventFromRaw(value: unknown): CalendarEvent {
+  const obj = objectOf(value, ["title", "from", "until"]);
+  const from = instant(obj.from);
+  const until = instant(obj.until);
+  return until > from ? { title: text(obj.title), from, until } : malformed();
+}
+
+function eventsFromRaw(value: unknown): readonly CalendarEvent[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? (value as readonly unknown[]).map(eventFromRaw) : malformed();
+}
+
+function calendarFromRaw(value: unknown): CalendarMemo {
+  const obj = objectOf(
+    value,
+    ["ref", "match"],
+    ["event", "started_at", "missed_at", "next", "arrived_at", "dismissed"],
+  );
+  return {
+    ref: text(obj.ref),
+    match: text(obj.match),
+    event: maybe(obj.event, eventFromRaw),
+    startedAt: maybe(obj.started_at, instant),
+    missedAt: maybe(obj.missed_at, instant),
+    next: maybe(obj.next, eventFromRaw),
+    arrivedAt: maybe(obj.arrived_at, instant),
+    dismissed: eventsFromRaw(obj.dismissed),
+  };
+}
+
+/**
+ * A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at`, `paused`, `warm_until` and
+ * `calendar`. A `calendar` that does not read is left out whole and listed in `dropped`: Home Assistant gives its
+ * events again, and without it no Vacation runs by an event.
+ */
+function houseFromRaw(value: unknown): Readonly<{ house: HouseState; dropped: string[] }> {
   const obj = objectOf(
     value,
     ["mode", "since", "reason"],
-    ["empty_since", "presence", "forced", "planned", "notified_at"],
+    [
+      "empty_since",
+      "presence",
+      "forced",
+      "planned",
+      "notified_at",
+      "gone_since",
+      "arrived_at",
+      "returned_at",
+      "paused",
+      "warm_until",
+      "calendar",
+    ],
   );
-  return {
+  const calendar = readOrUndefined(() => maybe(obj.calendar, calendarFromRaw));
+  const house: HouseState = {
     mode: oneOf(obj.mode, HOUSE_MODES),
     since: instant(obj.since),
     reason: oneOf(obj.reason, HOUSE_REASONS),
@@ -1178,7 +1393,15 @@ function houseFromRaw(value: unknown): HouseState {
     forced: maybe(obj.forced, forcedModeFromRaw),
     planned: maybe(obj.planned, plannedFromRaw),
     notifiedAt: maybe(obj.notified_at, instant),
+    goneSince: maybe(obj.gone_since, instant),
+    arrivedAt: maybe(obj.arrived_at, instant),
+    returnedAt: maybe(obj.returned_at, instant),
+    paused: maybe(obj.paused, pausedFromRaw),
+    warmUntil: maybe(obj.warm_until, instant),
+    calendar,
   };
+  const bad = obj.calendar !== undefined && calendar === undefined;
+  return { house, dropped: bad ? ["house.calendar"] : [] };
 }
 
 function heatOutputFromRaw(value: unknown): HeatOutputState {
@@ -1246,7 +1469,10 @@ const STATE_KEYS = [
   "notices",
 ];
 
-/** The state `readThermostatState` read, and the paths of what it dropped (`notices.<id>`). */
+/**
+ * The state `readThermostatState` read, and the paths of what it dropped: `house.calendar`, `notices`
+ * and `notices.<id>`.
+ */
 export type ThermostatStateRead = Readonly<{ state: ThermostatState; dropped: readonly string[] }>;
 
 /**
@@ -1259,13 +1485,15 @@ export type ThermostatStateRead = Readonly<{ state: ThermostatState; dropped: re
  * `notices` is read entry by entry: an entry that does not read (a missing `severity` or `since`,
  * an unknown severity, an unknown key, or an instant `since`, `shown_at`, `pushed_at` or
  * `tried_at` that is not finite or is negative) is dropped and listed as `notices.<problem id>`;
- * a `notices` that is not an object is dropped whole, listed as `notices`. `dropped` is empty when
- * nothing was.
+ * a `notices` that is not an object is dropped whole, listed as `notices`. A `calendar` of the house
+ * that does not read (a missing `ref` or `match`, an event that does not end after it starts, an
+ * unknown key, an instant that is not finite or is negative) is dropped whole, listed as
+ * `house.calendar`. `dropped` is empty when nothing was.
  *
  * Undefined for anything else not well formed: a heat output missing `on`, `since` or `pulse`, an
- * unknown season, gate state, house mode, reason or force rule, a planned vacation that does not
- * end after it starts, an unknown key, or an instant of an opening, the season, a hold, the house
- * or a heat output that is not finite or is negative.
+ * unknown season, gate state, house mode, reason or force rule, a planned vacation that does
+ * not end after it starts, an unknown key, or an instant of an opening, the
+ * season, a hold, the house or a heat output that is not finite or is negative.
  */
 export function readThermostatState(raw: unknown): ThermostatStateRead | undefined {
   return readOrUndefined(() => {
@@ -1276,20 +1504,23 @@ export function readThermostatState(raw: unknown): ThermostatStateRead | undefin
     const season =
       doc.season === undefined ? EMPTY_THERMOSTAT_STATE.season : seasonFromRaw(doc.season);
     const holds = mapFromRaw(doc.holds, holdFromRaw);
-    const house = doc.house === undefined ? INITIAL_HOUSE_STATE : houseFromRaw(doc.house);
+    const { house, dropped: ofHouse } =
+      doc.house === undefined
+        ? { house: INITIAL_HOUSE_STATE, dropped: [] }
+        : houseFromRaw(doc.house);
     const houseHolds = mapFromRaw(doc.house_holds, holdFromRaw);
     const heatOutputs = mapFromRaw(doc.heat_outputs, heatOutputFromRaw);
-    const { notices, dropped } = noticesFromRaw(doc.notices);
+    const { notices, dropped: ofNotices } = noticesFromRaw(doc.notices);
     return {
       state: { rooms, valves, windows, season, holds, house, houseHolds, heatOutputs, notices },
-      dropped,
+      dropped: [...ofHouse, ...ofNotices],
     };
   });
 }
 
 /**
- * The state `readThermostatState` reads, without what it dropped: a malformed notice entry is left
- * out, any other malformed section gives undefined.
+ * The state `readThermostatState` reads, without what it dropped: a malformed notice entry or
+ * calendar part is left out, anything else malformed gives undefined.
  */
 export function thermostatStateFromRaw(raw: unknown): ThermostatState | undefined {
   return readThermostatState(raw)?.state;
