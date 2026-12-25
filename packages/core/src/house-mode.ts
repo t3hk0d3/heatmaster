@@ -53,7 +53,9 @@ export type HousePause = Readonly<{ at: number; mode: HouseMode; reason: HouseRe
  * setting needs it. `arrivedAt`: the arrival that the end delay of Away counts from (H6); undefined
  * when none waits. `returnedAt`: when somebody came back after a short absence while a range runs
  * that an arrival ends (H7); undefined when nobody did. `paused`: the pause that lasts; undefined
- * when none does. `calendar`: the event taken from the calendar; undefined when none is set.
+ * when none does. `warmUntil`: until when an empty house stays Home because a planned Vacation ended on
+ * its date; undefined when that is over or no longer counts. `calendar`: the event taken from the
+ * calendar; undefined when none is set.
  */
 export type HouseState = Readonly<{
   mode: HouseMode;
@@ -68,6 +70,7 @@ export type HouseState = Readonly<{
   arrivedAt: number | undefined;
   returnedAt: number | undefined;
   paused: HousePause | undefined;
+  warmUntil: number | undefined;
   calendar: CalendarMemo | undefined;
 }>;
 
@@ -85,6 +88,7 @@ export const INITIAL_HOUSE_STATE: HouseState = {
   arrivedAt: undefined,
   returnedAt: undefined,
   paused: undefined,
+  warmUntil: undefined,
   calendar: undefined,
 };
 
@@ -209,9 +213,8 @@ export function awayEndsAt(
 /**
  * When the pause that lasts ends (H2), as far as it is known at `now`: by itself (`pauseEnd`), or
  * when a range by hand with `date` starts, which no pause outlasts (`mayPause`). Undefined when none
- * does, and when it pauses a planned Vacation that is over before: the house is Home then, as its
- * Away delay counts from there, and nothing is left to pause (`automaticMode`). Without a delay and
- * outside the quiet hours that is Away at once, which stays paused.
+ * does, and when it pauses a planned Vacation that is over before: the house stays Home then
+ * (`warmStep`), and nothing is left to pause.
  */
 export function pausedUntil(
   state: HouseState,
@@ -226,9 +229,26 @@ export function pausedUntil(
   const at = end === "date" ? orStart(byItself, planned, nowMs) : byItself;
   if (paused.mode !== "vacation" || paused.reason !== "planned") return at;
   const over = plannedUntil(state, settings, nowMs);
-  if (over === undefined || over >= at) return at;
-  const then = Temporal.Instant.fromEpochMilliseconds(over).toZonedDateTimeISO(now.timeZoneId);
-  return settings.away.delayMs === 0 && !inQuietHours(settings, then) ? at : undefined;
+  return over === undefined || over >= at ? at : undefined;
+}
+
+/**
+ * Until when the empty house is Home because a planned Vacation ended on its date (`warmStep`), as far
+ * as it is known at `now`: to the end of the warm hours, or to the start of a Vacation that comes
+ * sooner. Undefined when something else makes it Home, and when the Away delay is as long.
+ */
+export function warmEndsAt(
+  { mode, reason, emptySince, warmUntil, planned, calendar }: HouseState,
+  { away, vacation }: HouseModeSettings,
+  now: Temporal.ZonedDateTime,
+): number | undefined {
+  if (mode !== "home" || reason !== "presence") return undefined;
+  if (warmUntil === undefined || emptySince === undefined) return undefined;
+  const delayEnd = emptySince + away.delayMs;
+  if (delayEnd >= warmUntil) return undefined;
+  const afterAway = delayEnd + (vacation.afterAwayMs ?? Infinity);
+  const event = Math.max(calendar?.event?.from ?? Infinity, delayEnd);
+  return orStart(Math.min(warmUntil, afterAway, event), planned, now.epochMilliseconds);
 }
 
 /**
@@ -459,6 +479,35 @@ function suspendedOne(forced: ForcedMode | undefined, overAt: number | undefined
   return forced?.mode === "home" && overAt !== undefined && forced.at < overAt;
 }
 
+/** Whether somebody is known to be home, not only by the setting for silent trackers. */
+function knownHome(verdict: PresenceVerdict, memo: PresenceMemo | undefined): boolean {
+  return KNOWN.includes(verdict.reason) && verdict.occupied && !homeBySettingOnly(verdict, memo);
+}
+
+/**
+ * `warmUntil` after this step. A planned Vacation that ended on its date at `overAt`, with nobody known
+ * to be home, keeps the house Home for `WARM_AFTER_VACATION_MS` from then. A Vacation past its end is
+ * seen in more than one step, so only the first counts: after it `emptySince` is not before `overAt`,
+ * or undefined as somebody came. Trackers that count as home by the setting are nobody's arrival; with
+ * them `emptySince` is undefined all the time. Somebody home, or another planned Vacation (`runs`),
+ * ends the warm hours.
+ */
+function warmStep(
+  { emptySince, warmUntil }: HouseState,
+  verdict: PresenceVerdict,
+  memo: PresenceMemo | undefined,
+  overAt: number | undefined,
+  runs: boolean,
+  nowMs: number,
+): number | undefined {
+  if (runs || knownHome(verdict, memo)) return undefined;
+  const justOver =
+    overAt !== undefined &&
+    (emptySince === undefined ? homeBySettingOnly(verdict, memo) : emptySince < overAt);
+  const until = justOver ? latest(warmUntil, overAt + WARM_AFTER_VACATION_MS) : warmUntil;
+  return until !== undefined && nowMs < until ? until : undefined;
+}
+
 /**
  * The arrival that the end delay of Away counts from after this step (H6): the one that waits, or
  * one in this step that finds an Away by presence (during a pause the mode is Home, so none waits).
@@ -520,13 +569,15 @@ function inQuietHours(settings: HouseModeSettings, now: Temporal.ZonedDateTime):
 
 /**
  * The automatic mode (H6) over the verdict, `emptySince` already brought up to date, whether a
- * planned Vacation runs (the range by hand or an event), and the previous mode and reason.
+ * planned Vacation runs (the range by hand or an event), until when the house stays warm after one, and
+ * the previous mode and reason.
  */
 function automaticMode(
   previous: ModeFound,
   verdict: PresenceVerdict,
   emptySince: number | undefined,
   runs: boolean,
+  warmUntil: number | undefined,
   settings: HouseModeSettings,
   now: Temporal.ZonedDateTime,
 ): ModeFound {
@@ -559,8 +610,8 @@ function automaticMode(
   }
   // (5) Away stays, by presence (a dropped force does not leave reason `forced` behind).
   if (previous.mode === "away") return { mode: "away", reason: "presence" };
-  // (6) Away after its delay, outside the quiet hours.
-  if (emptySince + delayMs <= nowMs && !inQuietHours(settings, now)) {
+  // (6) Away after its delay and the warm hours after a Vacation, outside the quiet hours.
+  if (Math.max(emptySince + delayMs, warmUntil ?? 0) <= nowMs && !inQuietHours(settings, now)) {
     return { mode: "away", reason: "presence" };
   }
   // (7) Otherwise Home.
@@ -577,6 +628,8 @@ function automaticMode(
  *   who is home, except while an arrival waits for the end delay (`waitStep`);
  * - the planned range is kept or dropped (`rangeStep`), and so is the event of `given`, the memo
  *   that `calendarStep` gave (`eventStep`); once one is over, the Away delay counts from its end;
+ * - an empty house stays Home for some hours after a planned Vacation that ended on its date
+ *   (`warmStep`), until the mode is another one by itself;
  * - then the event's Vacation starts if the house has been empty for long enough (`eventStarts`);
  * - the force is kept or dropped (`forceStep`); a Home that outlasts the Vacation it suspends drops
  *   that at once (H24);
@@ -660,13 +713,16 @@ export function houseStep(
   const starts = eventStarts(calendar, verdict, emptySince, settings, nowMs);
   if (starts && calendar !== undefined) calendar = { ...calendar, startedAt: nowMs };
   const runs = running || starts;
+  const byDate = settings.vacation.end === "arrival" ? undefined : overAt;
+  let warmUntil = warmStep(state, verdict, memo, byDate, runs, nowMs);
 
   // The mode without the pause, from the one that a pause interrupted.
   const previous: ModeFound = state.paused ?? state;
   let found: ModeFound;
   if (forced !== undefined) found = { mode: forced.mode, reason: "forced" };
   else if (arrivedAt !== undefined) found = { mode: "away", reason: "presence" };
-  else found = automaticMode(previous, verdict, emptySince, runs, settings, now);
+  else found = automaticMode(previous, verdict, emptySince, runs, warmUntil, settings, now);
+  if (forced === undefined && found.mode !== "home") warmUntil = undefined;
 
   // H2: the pause after an entry.
   let paused: HousePause | undefined =
@@ -716,6 +772,7 @@ export function houseStep(
     arrivedAt === state.arrivedAt &&
     returnedAt === state.returnedAt &&
     paused === state.paused &&
+    warmUntil === state.warmUntil &&
     calendar === state.calendar;
   if (unchanged) return { state, notice };
   return {
@@ -732,6 +789,7 @@ export function houseStep(
       arrivedAt,
       returnedAt,
       paused,
+      warmUntil,
       calendar,
     },
     notice,

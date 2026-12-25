@@ -254,7 +254,8 @@ export type SeasonStatus = Readonly<{
  * mode and the planned range (each undefined when none), the presence verdict, and the instant
  * the house last became empty by trackers. `awayEndsAt`: when Away ends after the arrival that
  * waits (H6); `pausedUntil`: when the pause after a near-home entry ends (H2), undefined too when
- * the Vacation it pauses is over before. `vacationEnd`: the setting `vacation.end` of this tick.
+ * the Vacation it pauses is over before; `warmUntil`: until when the empty house is Home because a
+ * planned Vacation ended on its date. `vacationEnd`: the setting `vacation.end` of this tick.
  * `calendar`: the event taken from the calendar, beside the range by hand (H13), since when its
  * Vacation runs (H11), and until when it lasts by the calendar: to the end of the event that takes
  * over from it, if any (H12). `calendarRead`: whether the calendar set was read (H15), so that no
@@ -270,6 +271,7 @@ export type HouseStatus = Readonly<{
   emptySince: number | undefined;
   awayEndsAt: number | undefined;
   pausedUntil: number | undefined;
+  warmUntil: number | undefined;
   vacationEnd: VacationEnd;
   calendar:
     Readonly<{ event: CalendarEvent; startedAt: number | undefined; until: number }> | undefined;

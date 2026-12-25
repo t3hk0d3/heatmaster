@@ -5147,6 +5147,30 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a house that stays warm after a Vacation that ended on its date", () => {
+      it("redacts until when", async () => {
+        const ha = createStubHaLink();
+        const gone = { [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" };
+        ha.setPresence(presenceOf(gone, T - 40 * HOUR));
+        const house = {
+          ...EMPTY_THERMOSTAT_STATE.house,
+          mode: "vacation" as const,
+          reason: "planned" as const,
+          emptySince: T - 40 * HOUR,
+          planned: { from: T - 40 * HOUR, until: T - HOUR },
+        };
+        const state = { ...EMPTY_THERMOSTAT_STATE, house };
+        const rig = await boot({ seed: { ...houseSeed(), state }, ha });
+        expect(rig.rt.snapshot().houseMode).toMatchObject({
+          mode: "home",
+          warmUntil: T + 3 * HOUR,
+        });
+        const { houseMode } = rig.rt.diagnostics();
+        expect(houseMode).toMatchObject({ mode: "home", warmUntil: "<redacted>" });
+        expect(JSON.stringify(rig.rt.diagnostics())).not.toContain(String(T + 3 * HOUR));
+      });
+    });
+
     describe("With an event taken, one dismissed, an arrival waiting and a pause", () => {
       it("holds no title, no dates of an event, and none of the instants of an absence", async () => {
         const DAY_MS = 24 * HOUR;

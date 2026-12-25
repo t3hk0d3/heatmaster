@@ -1402,6 +1402,7 @@ export const arbHouseState: fc.Arbitrary<HouseState> = fc.record({
       reason: fc.constantFrom(...HOUSE_REASONS),
     }),
   ),
+  warmUntil: maybe(instant),
   calendar: maybe(
     fc.record({
       ref: fc.stringMatching(/^ha:calendar\.[a-z0-9_]{1,16}$/),

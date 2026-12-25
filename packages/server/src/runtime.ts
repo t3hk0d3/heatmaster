@@ -890,6 +890,7 @@ function houseDiagnostics(house: HouseStatus | undefined): unknown {
     emptySince: hidden(house.emptySince),
     awayEndsAt: hidden(house.awayEndsAt),
     pausedUntil: hidden(house.pausedUntil),
+    warmUntil: hidden(house.warmUntil),
     planned: house.planned === undefined ? undefined : REDACTED,
     calendar: house.calendar === undefined ? undefined : REDACTED,
   };

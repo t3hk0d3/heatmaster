@@ -136,6 +136,7 @@ function houseView(status: HouseStatus): HouseView {
     ),
     awayEndsAt: status.awayEndsAt,
     pausedUntil: status.pausedUntil,
+    warmUntil: status.warmUntil,
     vacationEnd: status.vacationEnd,
     // The only place the title leaves the server by (H16).
     calendar:

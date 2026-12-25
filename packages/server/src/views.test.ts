@@ -251,6 +251,7 @@ const PLANNED_VACATION: HouseStatus = {
   emptySince: Date.UTC(2026, 11, 18, 12, 0, 0),
   awayEndsAt: undefined,
   pausedUntil: undefined,
+  warmUntil: undefined,
   vacationEnd: "date",
   calendar: undefined,
   calendarRead: undefined,
@@ -1707,6 +1708,14 @@ describe("views", () => {
           { ref: "ha:switch.b", on: false },
           { ref: "ha:switch.c" },
         ]);
+      });
+    });
+
+    describe("With a house that stays warm after a Vacation", () => {
+      it("sends until when, and leaves it out otherwise", () => {
+        const at = Date.UTC(2026, 11, 18, 14, 0, 0);
+        expect(houseOf({ warmUntil: at })?.warmUntil).toBe(at);
+        expect(Object.hasOwn(houseOf({}) ?? {}, "warmUntil")).toBe(false);
       });
     });
 

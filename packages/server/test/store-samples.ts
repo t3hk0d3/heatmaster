@@ -283,6 +283,7 @@ export function sampleThermostats(): ThermostatState {
       arrivedAt: 1_700_000_650_000,
       returnedAt: 1_700_000_655_000,
       paused: { at: 1_700_000_660_000, mode: "vacation", reason: "after_away" },
+      warmUntil: 1_700_015_000_000,
       calendar: {
         ref: "ha:calendar.family",
         match: "Vacation",
@@ -405,6 +406,7 @@ export function stateV6Thermostats(): ThermostatState {
       arrivedAt: undefined,
       returnedAt: undefined,
       paused: undefined,
+      warmUntil: undefined,
       calendar: undefined,
     },
     houseHolds: new Map([["study", { since: 1_765_695_600_000, droppedAt: undefined }]]),

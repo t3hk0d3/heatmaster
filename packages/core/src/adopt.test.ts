@@ -1646,6 +1646,7 @@ describe("adopt", () => {
           arrivedAt: undefined,
           returnedAt: undefined,
           paused: undefined,
+          warmUntil: undefined,
           calendar: undefined,
         },
         houseHolds: new Map([
@@ -1740,6 +1741,18 @@ describe("adopt", () => {
           paused: { ...paused, at: early },
         };
         expect(clamped(late, kept)).toMatchObject({ since: nowMs, ...kept });
+      });
+    });
+    describe("With the end of the warm hours after a Vacation", () => {
+      const clamped = (warmUntil: number): number | undefined => {
+        const house = { ...EMPTY_THERMOSTAT_STATE.house, warmUntil };
+        return clampThermostatState({ ...EMPTY_THERMOSTAT_STATE, house }, nowMs).house.warmUntil;
+      };
+      it("keeps one up to four hours from now", () => {
+        expect(clamped(nowMs + 240 * MINUTE_MS)).toBe(nowMs + 240 * MINUTE_MS);
+      });
+      it("moves a later one to four hours from now", () => {
+        expect(clamped(nowMs + 240 * MINUTE_MS + 1)).toBe(nowMs + 240 * MINUTE_MS);
       });
     });
     describe("With instants of the calendar memo now in the future", () => {

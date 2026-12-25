@@ -999,10 +999,19 @@ function houseToRaw(house: HouseState): Record<string, unknown> {
       ...optional("arrived_at", house.arrivedAt),
       ...optional("returned_at", house.returnedAt),
       ...optional("paused", pausedToRaw(house.paused)),
+      ...optional("warm_until", house.warmUntil),
       ...optional("calendar", calendarToRaw(house.calendar)),
     },
     "the house",
-    ["since", "empty_since", "notified_at", "gone_since", "arrived_at", "returned_at"],
+    [
+      "since",
+      "empty_since",
+      "notified_at",
+      "gone_since",
+      "arrived_at",
+      "returned_at",
+      "warm_until",
+    ],
   );
 }
 
@@ -1352,8 +1361,8 @@ function calendarFromRaw(value: unknown): CalendarMemo {
 }
 
 /**
- * A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at`, `paused` and `calendar`. A
- * `calendar` that does not read is left out whole and listed in `dropped`: Home Assistant gives its
+ * A house of 0.12.0 has none of `gone_since`, `arrived_at`, `returned_at`, `paused`, `warm_until` and
+ * `calendar`. A `calendar` that does not read is left out whole and listed in `dropped`: Home Assistant gives its
  * events again, and without it no Vacation runs by an event.
  */
 function houseFromRaw(value: unknown): Readonly<{ house: HouseState; dropped: string[] }> {
@@ -1370,6 +1379,7 @@ function houseFromRaw(value: unknown): Readonly<{ house: HouseState; dropped: st
       "arrived_at",
       "returned_at",
       "paused",
+      "warm_until",
       "calendar",
     ],
   );
@@ -1387,6 +1397,7 @@ function houseFromRaw(value: unknown): Readonly<{ house: HouseState; dropped: st
     arrivedAt: maybe(obj.arrived_at, instant),
     returnedAt: maybe(obj.returned_at, instant),
     paused: maybe(obj.paused, pausedFromRaw),
+    warmUntil: maybe(obj.warm_until, instant),
     calendar,
   };
   const bad = obj.calendar !== undefined && calendar === undefined;

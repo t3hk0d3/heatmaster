@@ -5,7 +5,7 @@ import { trackRoom } from "../feed.ts";
 import type { HeatOutputState } from "../heat-output.ts";
 import { houseHoldStep, roomMode } from "../house-hold.ts";
 import type { HouseHoldStatus } from "../house-hold.ts";
-import { awayEndsAt, houseStep, pausedUntil, vacationSpans } from "../house-mode.ts";
+import { awayEndsAt, houseStep, pausedUntil, vacationSpans, warmEndsAt } from "../house-mode.ts";
 import type { HouseState, VacationSpan } from "../house-mode.ts";
 import type { Membership } from "../ledger.ts";
 import { markByAge } from "../memory.ts";
@@ -304,6 +304,7 @@ export function stepHouseMode(
       emptySince: house.emptySince,
       awayEndsAt: awayEndsAt(house, settings, world.now),
       pausedUntil: pausedUntil(house, settings, world.now),
+      warmUntil: warmEndsAt(house, settings, world.now),
       vacationEnd: settings.vacation.end,
       calendar:
         taken?.event === undefined

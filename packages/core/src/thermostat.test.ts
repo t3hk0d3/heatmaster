@@ -2558,6 +2558,29 @@ describe("thermostat", () => {
     });
   });
 
+  describe("thermostatStateFromRaw / thermostatStateToRaw (the warm hours after a Vacation)", () => {
+    describe("With `warmUntil`", () => {
+      it("reads back what it wrote; a file without it loads", () => {
+        const house = makeHouseState({ warmUntil: NOW_MS + 60 * MINUTE_MS });
+        const raw: unknown = JSON.parse(
+          JSON.stringify(thermostatStateToRaw({ ...EMPTY_THERMOSTAT_STATE, house })),
+        );
+        expect(raw).toMatchObject({ house: { warm_until: NOW_MS + 60 * MINUTE_MS } });
+        expect(thermostatStateFromRaw(raw)?.house).toEqual(house);
+        const old = thermostatStateFromRaw({ ...RAW_EMPTY, house: RAW_HOUSE })?.house;
+        expect(old).toStrictEqual(INITIAL_HOUSE_STATE);
+      });
+      it("is unreadable, and not written, with an instant of -1", () => {
+        const raw = { ...RAW_EMPTY, house: { ...RAW_HOUSE, warm_until: -1 } };
+        expect(thermostatStateFromRaw(raw)).toBeUndefined();
+        const house = makeHouseState({ warmUntil: -1 });
+        expect(() => thermostatStateToRaw({ ...EMPTY_THERMOSTAT_STATE, house })).toThrow(
+          RangeError,
+        );
+      });
+    });
+  });
+
   describe("thermostatStateFromRaw / thermostatStateToRaw (an arrival, a pause)", () => {
     describe("With an arrival waiting, a return, a pause and `goneSince`", () => {
       const house = makeHouseState({

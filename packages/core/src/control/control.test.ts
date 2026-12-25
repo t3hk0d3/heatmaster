@@ -7518,6 +7518,28 @@ describe("control", () => {
       });
     });
 
+    describe("With a planned Vacation that ended on its date an hour ago, nobody home", () => {
+      it("the status says until when the house stays warm", () => {
+        const planned = { from: msOf(at) - 48 * HOUR_MS, until: msOf(at) - HOUR_MS };
+        const world = awayWith("not_home", {});
+        const house = world.thermostats?.house ?? makeHouseState();
+        const result = tick(
+          withHouse(world, {
+            ...house,
+            mode: "vacation",
+            reason: "planned",
+            emptySince: planned.from,
+            planned,
+          }),
+        );
+        expect(result.house).toMatchObject({
+          mode: "home",
+          reason: "presence",
+          warmUntil: msOf(at) + 3 * HOUR_MS,
+        });
+      });
+    });
+
     describe("With somebody who comes near home", () => {
       it("the status says when the pause ends, and the valves go back to the week", () => {
         const world = awayWith("Near Home", {});
