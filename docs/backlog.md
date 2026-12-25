@@ -453,6 +453,10 @@ Tests:
   `packages/web/src/panel/house-notes.ts`. They agree today, but no test compares them, so a change in the core alone
   makes the panel's texts wrong unnoticed. The four hours after a vacation are a copy too (`WARM_AFTER_VACATION_MS`).
   Add a contract test that reads both.
+- **The vacation form under a Home by hand in an empty house** says above the dates that the rooms cool down, and below
+  Save that the house is heated through the vacation. The second is what happens (`rangeEffect` in `house-notes.ts`).
+- With an Away delay of 0 the note at "Clear vacation" says "heated only until" the present minute. No test looks at
+  quiet hours over midnight from after midnight (`quietEnd`).
 - **The simulator's random plans** contain no calendar, near-home zone, end delay or `unreporting`, so only unit tests
   cover the way of these to the valves. Add plans with them.
 - **Branches of the panel without a test:** `homeThrough` in `holdsBack` (`house-notes.ts`), clearing the message that
