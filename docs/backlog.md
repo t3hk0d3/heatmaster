@@ -255,8 +255,8 @@ Known follow-ups left after 0.9.0.
 
 From the UX review of 0.11.0, not fixed in 0.11.1:
 
-- **UX-14:** the "Problems: 2" chip leads nowhere, so on a phone one must search the cards, and house-level problems
-  are not listed in the panel; some texts name controls only the Classic page has. A room without a sensor shows "—",
+- **UX-14, rest:** the list of problems (0.13.0) mends nothing: its buttons are only on the Classic page, and some
+  texts name controls that only that page has. They come with the Health tab. A room without a sensor shows "—",
   although its valve reports a temperature (review of 0.13.0).
 - **UX-15:** a failed `/api/me` shows an admin as family until a reload, without House settings, and a restart of Home
   Assistant is enough for that; read the role again when the link is back (review of 0.13.0).
@@ -431,6 +431,8 @@ The panel:
 - **A Home set in an empty house over a trip that a range set by hand follows,** with `vacation.end: date`: the panel
   says that it ends when someone with a phone comes home, but an arrival during the range does not end it. The latest
   end that it names is right.
+- **What follows a vacation is not always said:** not for a calendar's event, not with `vacation.end: arrival` or
+  while no tracker reports, and not for dates that replace an event.
 - **Said twice on the Rooms tab:** the message with a warning after saving and the note about the vacation say nearly
   the same until the message is closed.
 - **Home, End and Page Up on the season strip** scroll the page, as the strip takes only the arrow keys.
@@ -449,7 +451,8 @@ Tests:
   split them before raising the limit again.
 - **The panel repeats rules of the core** in `packages/web/src/vacation.ts` and
   `packages/web/src/panel/house-notes.ts`. They agree today, but no test compares them, so a change in the core alone
-  makes the panel's texts wrong unnoticed. Add a contract test that reads both.
+  makes the panel's texts wrong unnoticed. The four hours after a vacation are a copy too (`WARM_AFTER_VACATION_MS`).
+  Add a contract test that reads both.
 - **The simulator's random plans** contain no calendar, near-home zone, end delay or `unreporting`, so only unit tests
   cover the way of these to the valves. Add plans with them.
 - **Branches of the panel without a test:** `homeThrough` in `holdsBack` (`house-notes.ts`), clearing the message that

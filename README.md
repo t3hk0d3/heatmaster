@@ -71,10 +71,10 @@ administrator's rights from the Supervisor; only a plain container needs this ca
 ## The web panel
 
 Since 0.11.0 the page is a panel. It is the app's sidebar entry in Home Assistant, and port 8080 of a
-plain container. The earlier page is kept as the **Classic page** (`classic.html`, from the panel's
-admin menu) until the panel has all its tabs: Rooms came in 0.11.0, Schedules in 0.12.0, Seasons and
-modes and the House settings in 0.13.0. The heat source and the problems are still on the Classic page;
-their tabs are next.
+plain container. The earlier page is kept as the **Classic page** (`classic.html`, from the panel's admin
+menu) until the panel has all its tabs: Rooms came in 0.11.0, Schedules in 0.12.0, Seasons and modes and
+the House settings in 0.13.0. The heat source, and the buttons that mend a problem, are still on the
+Classic page; their tabs are next.
 
 ### Who can do what
 
@@ -100,6 +100,10 @@ House settings page opens for an admin only. Roles are fixed; making them config
 Everyone who can open the panel can also see who is tracked and where they are, as "At home", "Near home"
 or "Not home", and the title and dates of the calendar event that plans the vacation.
 
+When there are problems, the header of every page shows their number, such as "Problems: 2". It opens the
+list of them all, the worst first, for everyone; one that belongs to a room leads to that room. A link
+opens the new page at its top, and Back returns to the place where you were.
+
 ### The Rooms tab
 
 - **Rooms** as cards or tiles, each with its temperature, target, state ("Following the schedule",
@@ -109,9 +113,17 @@ or "Not home", and the title and dates of the calendar event that plans the vaca
   "Problem".
 - **"Set house mode"** opens a panel with the house mode and the vacation. Choose Auto, Home, Away or
   Vacation and how long it lasts, then press "Save mode"; the panel says before you save what ends the
-  mode. "Planned vacation" has its own dates, with "Save vacation" and "Clear vacation", and says what
-  ends such a vacation and what follows. It asks before it saves a vacation that starts now or earlier, as
-  the rooms cool down at once, and one that a mode set by hand would keep from beginning. A Home until
+  mode. Away and Vacation cool the rooms at once. So the panel first says how many rooms go to which
+  temperature, which ones do not, and who is home now, and the button then says "Set Away now" or "Set
+  Vacation now". "Plan dates instead" leads from there to the dates of a trip.
+- **"Planned vacation"** in the same panel has its own dates, "From" and "Heat again from", with "Save
+  vacation" and "Clear vacation". It says to which temperature the rooms cool, what ends the vacation, and
+  what follows: with trackers, and unless only an arrival ends the vacation, the house is heated for at
+  least 4 hours after "Heat again from", and then goes to Away or Vacation if nobody is back (see [When a
+  planned vacation ends](#when-a-planned-vacation-ends)). If a mode set by hand leaves no such hours, it
+  says that too. While the vacation runs and nobody is home, it says beside "Clear vacation" how long the
+  house is heated once you clear it. It asks before it saves a vacation that starts now or earlier, as the
+  rooms cool down at once, and one that a mode set by hand would keep from beginning. A Home until
   presence changes may end before the vacation begins, so with trackers the panel does not ask because of
   it. It says that such a Home lasts through the vacation if it is still in force at its start, and how to
   avoid that. "Close" asks when something is not saved. "From the calendar" appears when an event plans a
@@ -120,16 +132,19 @@ or "Not home", and the title and dates of the calendar event that plans the vaca
   [House modes](#house-modes).
 - **A notice above the rooms** says when something concerns the whole house: writes are stopped, a
   link is down, the rooms are frozen or the config cannot be read.
-- **A note about a vacation** appears here a day before one set by hand begins, and while a planned one
-  goes on although someone is home. It also says when a Home set by hand heats the house during a
-  vacation, and from a day before that it will if it is still in force at the start. For a trip from the
-  calendar it says the second only when Home was set in an empty house. Both times it says how to avoid
-  that. It says when an Away or Vacation until Auto goes on with people home, and when a mode until Auto
-  keeps a planned vacation from beginning, however far ahead that is. Without trackers it says at any
-  distance that a Home lasts through a vacation.
-- **A room's page**, for everyone: its valves, with their firmware and what sensor each one reads;
-  its sensors, with those that are "left out"; its contacts; its options, with a link to its schedule; and
-  the house child lock.
+- **A note about a vacation** appears here after a planned one has ended with nobody home, and says until
+  when at least the house is heated and what follows. It appears a day before one set by hand begins, and
+  while a planned one goes on although someone is home. It also says when a Home set by hand heats the
+  house during a vacation, and from a day before that it will if it is still in force at the start. For a
+  trip from the calendar it says the second only when Home was set in an empty house. Both times it says
+  how to avoid that. It says when an Away or Vacation until Auto goes on with people home, and when a mode
+  until Auto keeps a planned vacation from beginning, however far ahead that is. Without trackers it says
+  at any distance that a Home lasts through a vacation.
+- **A room's page**, for everyone: its worst problem, and while the house mode or the season decides its
+  target, why, with a link to where that is changed ("Change house mode", "End or change the vacation" or
+  "Change season"); its valves, with their firmware and what sensor each one reads; its sensors, with
+  those that are "left out"; its contacts; its options, with a link to its schedule; and the house child
+  lock.
 - **The quick change sheet.** Pick a target or a preset, and when it ends (the next schedule change,
   a time span, a time of day, or until cancelled), or turn the room off or resume the schedule. Each
   preset shows the temperature it has in this room.
@@ -174,10 +189,12 @@ Since 0.13.0. The season and the house mode in the strip at the top of the page 
 can set the season or the mode by hand, plan a vacation and ignore a calendar event here. The settings are
 read-only for the family, and an administrator changes them.
 
-- **Season.** Which season it is, why, and what comes next. Choose Auto, Winter, Autumn/Spring or Summer and
-  press "Save season"; before you save, the page says until which date it will last. Below are the season
-  dates on a strip of the year. Drag an edge, move it with the arrow keys, or set the date below the strip.
-  "Add a change date" makes another date.
+- **Season.** Which season it is, why, and what comes next. Choose Auto, Winter, Autumn/Spring or Summer
+  and press "Save season"; before you save, the page says until which date it will last. If the heating is
+  off in that season, it also says in how many rooms and the outdoor temperature, if there is one, and it
+  asks first when a room that is heated now would go off. Below are the season dates on a strip of the
+  year. Drag an edge, move it with the arrow keys, or set the date below the strip. "Add a change date"
+  makes another date.
 - **Autumn and spring rule.** The outdoor source, the two temperatures "Allow heating below" and "Turn off
   again above", and how the outdoor temperature is taken. "Right now" shows the value, the number of samples
   and what the rule says. The second temperature is stored as its distance to the first, `hysteresis_c`. See
@@ -190,7 +207,7 @@ read-only for the family, and an administrator changes them.
   that keep the house occupied. Then the home zones, the near-home zones and what a tracker that stops
   reporting counts as.
 - **Away** and **Vacation.** Their delays and temperatures, the quiet hours, how a planned vacation ends,
-  and the vacation calendar with the event it found.
+  and the vacation calendar with the event it found, or a warning when no event has the text in its title.
 
 ### House settings
 
@@ -1063,7 +1080,8 @@ is warm for those on their way back. Then it goes to Away. There is no setting f
 
 Since 0.13.0 an event in a Home Assistant calendar can plan the vacation. Set `vacation.calendar` to the
 calendar, and give the trip a title that contains `vacation.calendar_match`, "Vacation" unless changed.
-Upper and lower case do not matter.
+When you choose the first calendar in the panel, it fills in that word in the house's language, «Отпуск»
+in Russian. Upper and lower case do not matter.
 
 **Which event counts.** An event with that text in its title that is running or starts within the next 14
 days. Of several, the one that starts first. Events that overlap or touch are one vacation without a break.
@@ -2166,7 +2184,7 @@ leave` to keep it as it is.
   values that keep the house as it was: no near-home zones, no calendar, silent trackers left out and no
   delay at the end of Away. Without trackers the first two points change nothing either.
 - **The panel has two new pages,** [Seasons and modes](#the-seasons-and-modes-tab) and
-  [House settings](#house-settings). The Classic page stays for the heat source and the problems.
+  [House settings](#house-settings). The Classic page stays for the heat source and for mending problems.
 - **Diagnostics hide more:** the calendar, and the times that tell when nobody was home.
 - **Take a backup before upgrading.** Restoring it is the way back to 0.12.0. The first save of the config
   writes the new keys, whoever or whatever makes it (the panel, a select in Home Assistant, a label).
