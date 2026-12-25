@@ -2,15 +2,26 @@
 
 ## 0.13.0
 
-**An update changes nothing in how your house is heated, unless you use `forced_until: cleared`.** Then a Home set by
-hand before or during a vacation no longer ends with that vacation, but stays until you set it back to Auto.
+**Two things change by themselves in a house with trackers that plans vacations by hand:**
 
-**Take a backup before you update.** Going back to 0.12.0 needs it: the first save of the config writes the new keys,
-0.12.0 refuses them, and then it freezes every valve.
+- **A vacation with dates now also ends when someone comes home,** and not only on its end date. This holds for one
+  that runs during the update too. To keep it as it was, choose the end date alone on the Seasons and modes tab, or
+  set `vacation.end: date`.
+- **When a planned vacation ends on its date and nobody is home yet, the house is heated for 4 hours** and then goes
+  to Away. Before, it went to Away after 30 minutes, or your own Away delay. So you can set the end up to about 4
+  hours before you are back.
 
-The config gained six optional keys, whose defaults keep the house as it was. The entities and routes work as before,
-with one difference: the same mode sent again keeps how long it lasts, where 0.12.0 took `forced_until` anew. The
-API's state only gained fields, and `state.json` gets new keys only once you use a new setting.
+With `forced_until: cleared`, a Home set by hand before or during a vacation no longer ends with that vacation, but
+stays until you set it back to Auto. Else nothing changes in how your house is heated until you set something new.
+
+**Take a backup before you update.** It is the way back to 0.12.0, as Home Assistant does not offer older versions of
+an app. The first save of the config writes new keys, 0.12.0 refuses them, and then it freezes every valve. In case
+you have no backup, 0.13.0 keeps the older config as `config.before-0.13.0.json` beside `originals.json`; the README
+says under "Rollback" how 0.12.0 takes it back.
+
+The config gained six optional keys. The entities and routes work as before, with one difference: the same mode sent
+again keeps how long it lasts, where 0.12.0 took `forced_until` anew. The API's state only gained fields. `state.json`
+can hold new keys, which 0.12.0 refuses too.
 
 - **A Seasons and modes tab in the panel.** It has the season and its dates, the outdoor rule for autumn and spring
   with what it says right now, the house mode, who counts as home, Away and Vacation. Everyone can set the season or
@@ -26,8 +37,8 @@ API's state only gained fields, and `state.json` gets new keys only once you use
 - **You choose how long a mode set by hand lasts,** the family too: until someone comes or everyone has left, or until
   it is set back to Auto (`until` in `POST /api/house/mode`). Take the second when somebody stays without a phone, and
   set it back afterwards: until then no planned vacation begins.
-- **How a planned vacation ends** is your choice (`vacation.end`): on its date, as before, when someone arrives, or
-  whichever comes first.
+- **How a planned vacation ends** is your choice (`vacation.end`): when someone arrives or on its date, whichever
+  comes first (the default), only on its date, as before, or only when someone arrives.
 - **Near-home zones** (`presence.near_zones`). When someone comes into one while the house is empty, the rooms are
   heated as usual for one Away delay, at least 10 minutes.
 - **Trackers that stop reporting** (`presence.unreporting`) can count as home or as away after 10 minutes, instead of

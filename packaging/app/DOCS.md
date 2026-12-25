@@ -74,9 +74,11 @@ days. Each schedule can follow, ignore or set its own target per mode. Nothing c
 trackers or set a range. `state.json` moves to version 4, so **a downgrade to 0.5.x needs "Start over"**
 (or the app's backup restored). From 0.13.0 a Home Assistant calendar can plan the vacation, zones near
 home can start the heating early, and you choose how a planned vacation ends and how long a mode set by
-hand lasts. The defaults keep the house as it was, except with `forced_until: cleared`: there a Home set
-by hand before or during a vacation now stays after it. Everyone who can open the page sees the title and
-dates of the calendar event. **A downgrade to 0.12.0 needs the app's backup restored.**
+hand lasts. Two things change by themselves: a vacation set by hand now also ends when someone comes home
+(`vacation.end: date` keeps it as it was), and after one that ends on its date with nobody home the house
+is heated for 4 hours before Away. With `forced_until: cleared` a Home set by hand before or during a
+vacation now stays after it. Everyone who can open the page sees the title and dates of the calendar
+event. **A downgrade to 0.12.0 needs the app's backup restored,** so take one before the update.
 
 **Child lock.** From 0.7.0 each room can hold its valves' child lock: `off` (the default, the lock is never
 touched), `always`, or `when_away` (locked while the house is Away or Vacation). Set it per room, per
