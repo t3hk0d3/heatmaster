@@ -56,10 +56,14 @@ function ms(text: string): number {
   return wall(text).epochMilliseconds;
 }
 
-/** Two trackers, the default Away delay (30 min) and Vacation after 24 h. */
+/**
+ * Two trackers, the default Away delay (30 min) and Vacation after 24 h. A range by hand ends on its
+ * `date`, unless a test says otherwise.
+ */
 const SETTINGS: HouseModeSettings = {
   ...DEFAULT_HOUSE_MODES,
   presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: [IGOR, YULIA], keepHome: [KEEP] },
+  vacation: { ...DEFAULT_HOUSE_MODES.vacation, end: "date" },
 };
 
 function withAway(away: Partial<HouseModeSettings["away"]>): HouseModeSettings {

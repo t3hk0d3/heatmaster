@@ -160,7 +160,8 @@ function withoutVersion(document: Readonly<Record<string, unknown>>): Record<str
  * house-config.v3.json as the current build writes it: no `version` in the envelope or in the
  * config document, no upgrade report (0.9.0 and before kept one; it is read and dropped), and the
  * defaults the fixture leaves out written: the notification settings, the near-home zones and the
- * rule for silent trackers, and each room's `heat_request` and `house_modes`.
+ * rule for silent trackers, the end of a vacation by hand, and each room's `heat_request` and
+ * `house_modes`.
  */
 function currentConfigFile(): Record<string, unknown> {
   type Section = Record<string, unknown>;
@@ -189,7 +190,7 @@ function currentConfigFile(): Record<string, unknown> {
       away: { ...(houseModes.away as Section), end_delay_min: 0 },
       vacation: {
         ...(houseModes.vacation as Section),
-        end: "date",
+        end: "either",
         calendar_match: "Vacation",
       },
     },

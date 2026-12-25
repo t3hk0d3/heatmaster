@@ -2585,7 +2585,7 @@ describe("house-mode settings in the config", () => {
         expect(config.settings.houseModes.vacation).toEqual({
           afterAwayMs: 24 * 60 * 60 * 1000,
           target: { kind: "preset", preset: "frost" },
-          end: "date",
+          end: "either",
           calendar: undefined,
           calendarMatch: "Vacation",
         });
@@ -2844,7 +2844,7 @@ describe("house-mode settings in the config", () => {
           vacation: {
             after_away_h: 24,
             target: "frost",
-            end: "date",
+            end: "either",
             calendar_match: "Vacation",
           },
           forced_until: "change",
@@ -2978,9 +2978,9 @@ describe("house-mode settings in the config", () => {
     });
 
     describe("With neither", () => {
-      it("gives no delay and `date`", () => {
+      it("gives no delay and `either`", () => {
         const { away, vacation } = validateConfig(validRaw()).settings.houseModes;
-        expect([away.endDelayMs, vacation.end]).toEqual([0, "date"]);
+        expect([away.endDelayMs, vacation.end]).toEqual([0, "either"]);
       });
     });
 

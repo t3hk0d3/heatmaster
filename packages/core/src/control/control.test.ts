@@ -7006,6 +7006,7 @@ describe("control", () => {
         ...DEFAULT_HOUSE_MODES,
         presence: { ...DEFAULT_HOUSE_MODES.presence, trackers: [IGOR, YULIA] },
         away: { ...DEFAULT_HOUSE_MODES.away, ...away },
+        vacation: { ...DEFAULT_HOUSE_MODES.vacation, end: "date" as const },
       };
       const leftAt = NOW_MS - 30 * MINUTE_MS;
       return makeWorld({

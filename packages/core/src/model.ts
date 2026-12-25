@@ -573,7 +573,7 @@ export const DEFAULT_HOUSE_MODES: HouseModeSettings = {
   vacation: {
     afterAwayMs: 24 * 60 * 60 * 1000,
     target: { kind: "preset", preset: "frost" },
-    end: "date",
+    end: "either",
     calendar: undefined,
     calendarMatch: "Vacation",
   },
