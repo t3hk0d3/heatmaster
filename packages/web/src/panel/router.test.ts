@@ -51,9 +51,11 @@ describe("router", () => {
 
   describe("a block of a page", () => {
     it("has its own address, and back", () => {
-      const route: Route = { tab: "seasons", block: "house" };
-      expect(routeHash(route)).toBe("#/seasons/house");
-      expect(parseRoute("#/seasons/house")).toEqual(route);
+      for (const block of ["house", "vacation"] as const) {
+        const route: Route = { tab: "seasons", block };
+        expect(routeHash(route)).toBe(`#/seasons/${block}`);
+        expect(parseRoute(`#/seasons/${block}`)).toEqual(route);
+      }
     });
     it("is on the same page as the page itself", () => {
       expect(samePage({ tab: "seasons", block: "house" }, { tab: "seasons" })).toBe(true);

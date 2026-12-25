@@ -16,17 +16,19 @@ import { errorText } from "../render.ts";
 import { calendarEvent, eventKey, rangeByHand, sameEvent, shortTitle } from "../vacation.ts";
 import type { CalendarEventView, EventKey } from "../vacation.ts";
 import {
+  clearNote,
   eventRule,
   lastsRule,
   lengthLabel,
   lengthsOf,
   modeNote,
+  rangeEffect,
   rangeQuestion,
   rangeRule,
   whoIsHome,
 } from "./house-notes.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
-import { pickedEffect, plannedEffect } from "./mode-effect.ts";
+import { pickedEffect } from "./mode-effect.ts";
 import { emit } from "./panel-events.ts";
 import { houseChoiceText } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
@@ -175,7 +177,8 @@ export class HmHouseMode extends LitElement {
         padding-top: var(--hm-space-2);
       }
       .vacation-title,
-      .vacation-effect,
+      .effect-notes,
+      .clear-note,
       .vacation-hint,
       .range-notes,
       .vacation-error {
@@ -666,7 +669,8 @@ export class HmHouseMode extends LitElement {
     if (!this.modeChanged || mode === this.baseMode?.mode) return undefined;
     const { state } = this;
     const house = state?.houseMode;
-    const hint = t("panel.house.hint_mode", { mode: houseChoiceText(mode, t) });
+    const button = t("panel.house.save_now", { mode: houseChoiceText(mode, t) });
+    const hint = t("panel.house.hint_now", { button });
     if (state === undefined || house === undefined) return hint;
     const effect = pickedEffect(mode, state, house, this, t) ?? hint;
     const names = whoIsHome(state, house);
@@ -774,7 +778,13 @@ export class HmHouseMode extends LitElement {
     if (this.rangeError === "incomplete") error = t("panel.house.range_incomplete");
     if (this.rangeError === "invalid") error = t("error.vacation_range_invalid");
     const { fields, typedRange } = this;
-    const start = typedRange?.from ?? house?.planned?.from ?? this.nowMs;
+    // The typed dates take the place of those there are.
+    const then =
+      house === undefined || typedRange === undefined ? house : { ...house, planned: typedRange };
+    const effect =
+      state === undefined || then === undefined ? undefined : rangeEffect(state, then, this, t);
+    const cleared =
+      state === undefined || house === undefined ? undefined : clearNote(state, house, this, t);
     const field = (name: "from" | "until"): TemplateResult => html`
       <label>
         ${t(`house.vacation.${name}`)}
@@ -796,14 +806,16 @@ export class HmHouseMode extends LitElement {
     >
       ${
         this.headingLevel === 3
-          ? html`<h3 class="vacation-title">${t("panel.house.vacation_range")}</h3>`
-          : html`<h4 class="vacation-title">${t("panel.house.vacation_range")}</h4>`
+          ? html`<h3 class="vacation-title" tabindex="-1" data-block="vacation">
+              ${t("panel.house.vacation_range")}
+            </h3>`
+          : html`<h4 class="vacation-title" tabindex="-1" data-block="vacation">
+              ${t("panel.house.vacation_range")}
+            </h4>`
       }
-      ${
-        state === undefined
-          ? nothing
-          : html`<p class="vacation-effect">${plannedEffect(state, start, this.language, t)}</p>`
-      }
+      <div class="effect-notes" aria-live="polite">
+        ${effect === undefined ? nothing : html`<p class="vacation-effect">${effect}</p>`}
+      </div>
       <p class="muted vacation-hint">
         ${t("panel.house.vacation_hint")}
         ${waitsForEmptyHouse ? t("panel.house.vacation_hint_calendar") : nothing}
@@ -815,11 +827,13 @@ export class HmHouseMode extends LitElement {
       <button
         type="button"
         class="vacation-clear"
+        aria-describedby=${cleared === undefined ? nothing : "clear-note"}
         ?disabled=${this.busy || !planned}
         @click=${this.clearVacation}
       >
         ${t("panel.house.vacation_clear")}
       </button>
+      ${cleared === undefined ? nothing : html`<p class="clear-note" id="clear-note">${cleared}</p>`}
       ${
         error === undefined
           ? nothing

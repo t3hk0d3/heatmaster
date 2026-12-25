@@ -195,7 +195,10 @@ describe("hm-season-force", () => {
   describe("a season in which rooms are not heated", () => {
     const rooms = [roomView({ scheduleId: "home" })];
     const heated = state(winter(), { rooms, schedules: [scheduleView()] });
-    const off = t("panel.force.off_house", { date: "15 May 2027" });
+    const off = t("panel.force.off_house", {
+      season: t("season.summer"),
+      date: "15 May 2027",
+    });
     it("says before Save that heating goes off, and until when, in normal text", async () => {
       const { choose, effect } = await mount({ state: heated });
       expect(effect()).toBeUndefined();
@@ -233,7 +236,9 @@ describe("hm-season-force", () => {
         nowMs: Date.UTC(2027, 5, 17, 12),
       });
       await choose("auto");
-      expect(effect()?.textContent).toContain(t("panel.force.off_house", { date: "1 November" }));
+      expect(effect()?.textContent).toContain(
+        t("panel.force.off_house", { season: t("season.summer"), date: "1 November" }),
+      );
       await save();
       expect(questions).toHaveLength(1);
     });

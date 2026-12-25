@@ -107,6 +107,16 @@ export type PanelHost = Readonly<{
   nowMs(): number;
 }>;
 
+/** The heading of a block of the page, which the house mode there may hold. */
+async function blockHeading(page: LitElement, block: string): Promise<HTMLElement | null> {
+  const wanted = `[data-block="${block}"]`;
+  const own = page.renderRoot.querySelector<HTMLElement>(wanted);
+  if (own !== null) return own;
+  const mode = page.renderRoot.querySelector("hm-house-mode");
+  await mode?.updateComplete;
+  return mode?.renderRoot.querySelector<HTMLElement>(wanted) ?? null;
+}
+
 /**
  * The panel: the header, the status strip, the house notice, the routed tab and the toast with the
  * last action error. It is the one element that turns the other elements' `hm-<verb>` events into
@@ -290,7 +300,11 @@ export class HmApp extends LitElement {
   /** The address of the shown route. */
   private address = "";
   /** Where a page just opened by a link starts, until it is shown there; undefined: it is. */
-  private landing: Readonly<{ block: string | undefined }> | undefined = undefined;
+  private landing: Readonly<{ block: string | undefined; top: number }> | undefined = undefined;
+  /** How far the list of rooms was scrolled when a link led away from it. */
+  private listTop = 0;
+  /** "All rooms" was followed, which leads back to that place as the browser's Back does. */
+  private toList = false;
   /** The saved notice shown now; a new object for each action. */
   declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
   /**
@@ -343,6 +357,9 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-open-room", (event) => {
       this.panel?.hash.set(routeHash({ tab: "room", roomId: event.detail.roomId }));
+    });
+    this.addEventListener("hm-back-to-rooms", () => {
+      this.toList = true;
     });
     this.addEventListener("hm-quick-change", (event) => {
       if (this.quickChangeBusy) return;
@@ -830,6 +847,8 @@ export class HmApp extends LitElement {
     const route = parseRoute(address);
     const followed = panel.hash.takeNew();
     const leaves = !samePage(route, this.route);
+    const top = this.toList && route.tab === "rooms" ? this.listTop : 0;
+    this.toList = false;
     const chosen = this.holdsChoice;
     if ((this.drafted || chosen) && leaves) {
       const t = translator(panel.store.snapshot.language);
@@ -859,7 +878,11 @@ export class HmApp extends LitElement {
     // Not with the address that was put back as the person stays: the page is where it was.
     const block = route.tab === "seasons" && address !== this.address ? route.block : undefined;
     // The browser tells of a page that `openCreated` has shown already.
-    if (leaves || block !== undefined) this.landing = followed ? { block } : undefined;
+    if (leaves || block !== undefined) this.landing = followed ? { block, top } : undefined;
+    // With Back or Forward the browser has scrolled for the next page already.
+    if (leaves && followed && this.route.tab === "rooms") {
+      this.listTop = this.ownerDocument.defaultView?.scrollY ?? 0;
+    }
     this.address = address;
     this.route = route;
     // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
@@ -877,25 +900,28 @@ export class HmApp extends LitElement {
   }
 
   /**
-   * Shows a page that a link opened from its top, or at the block the link leads to, and gives the
-   * focus to the heading there, for a screen reader. It waits for the state that the page needs.
+   * Shows a page that a link opened from its top, at the block the link leads to, or, for the list of
+   * rooms, where it was left, and gives the focus to the heading there, for a screen reader. It waits
+   * for the state that the page needs.
    */
   private async land(): Promise<void> {
     const { landing } = this;
     const page = this.renderRoot.querySelector<LitElement>(".page > :last-child");
     if (landing === undefined || this.snapshot?.state === undefined || page === null) return;
     this.landing = undefined;
-    const { block } = landing;
-    if (block === undefined) this.ownerDocument.defaultView?.scrollTo(0, 0);
+    const { block, top } = landing;
+    const view = this.ownerDocument.defaultView;
+    if (block === undefined && top === 0) view?.scrollTo(0, 0);
     await page.updateComplete;
     const heading =
-      block === undefined
-        ? pageTitle(this.renderRoot)
-        : page.renderRoot.querySelector<HTMLElement>(`[data-block="${block}"]`);
+      block === undefined ? pageTitle(this.renderRoot) : await blockHeading(page, block);
     heading?.focus({ preventScroll: true });
-    if (block === undefined) return;
+    if (block === undefined && top === 0) return;
     // Once everything above it has its place.
-    requestAnimationFrame(() => heading?.scrollIntoView({ block: "start" }));
+    requestAnimationFrame(() => {
+      if (block === undefined) view?.scrollTo(0, top);
+      else heading?.scrollIntoView({ block: "start" });
+    });
   }
 
   /** Keeps what the page scrolls to, such as a control reached with Tab, above the form bar. */

@@ -7,20 +7,21 @@ export type Route =
   | Readonly<{ tab: "room"; roomId: string }>
   | Readonly<{ tab: "schedules" }>
   | Readonly<{ tab: "schedule"; scheduleId: string }>
-  | Readonly<{ tab: "seasons"; block?: "house" }>
+  | Readonly<{ tab: "seasons"; block?: "house" | "vacation" }>
   | Readonly<{ tab: "settings" }>;
 
 const ROOMS: Route = { tab: "rooms" };
 
 /**
  * `#/rooms/<id>` is a room and `#/schedules/<id>` a schedule (ids URI-encoded), `#/schedules` the
- * list of schedules, `#/seasons` Seasons and modes, `#/seasons/house` its house mode, `#/settings`
- * House settings; anything else, the empty hash included, is Rooms.
+ * list of schedules, `#/seasons` Seasons and modes, `#/seasons/house` its house mode and
+ * `#/seasons/vacation` the planned vacation there, `#/settings` House settings; anything else, the empty hash included, is Rooms.
  */
 export function parseRoute(hash: string): Route {
   if (hash === "#/schedules") return { tab: "schedules" };
   if (hash === "#/seasons") return { tab: "seasons" };
   if (hash === "#/seasons/house") return { tab: "seasons", block: "house" };
+  if (hash === "#/seasons/vacation") return { tab: "seasons", block: "vacation" };
   if (hash === "#/settings") return { tab: "settings" };
   const match = /^#\/(rooms|schedules)\/([^/]+)$/.exec(hash);
   if (match?.[2] === undefined) return ROOMS;

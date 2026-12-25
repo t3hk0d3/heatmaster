@@ -1,12 +1,13 @@
 import type { RoomView, Season, StateView } from "@heatmaster/core";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit, formatTemperature } from "../render.ts";
+import { seasonHolds } from "./room-line.ts";
 
 /*
  * What a season does to the heating, for the form that says it before the season is saved.
  */
 
-/** What to know before the season is saved, and whether that turns off a room that is heated now. */
+/** What to know before the season is saved, and whether that turns off a room at once. */
 export type SeasonEffect = Readonly<{ text: string; goesOff: boolean }>;
 
 /**
@@ -23,9 +24,16 @@ function heldBy(room: RoomView, season: Season, state: StateView): "schedule" | 
 
 const isOff = (room: RoomView): boolean => room.managed && room.thermostat?.kind === "off";
 
-/** Whether the room is heated now, by its week or by a change that heats through the season. */
-const isHeated = (room: RoomView): boolean =>
-  !isOff(room) && (room.season === undefined || room.season.state === "resumed");
+/** Whether the season in force keeps the room off now. */
+const isHeld = ({ season }: RoomView): boolean => season !== undefined && seasonHolds(season);
+
+/**
+ * Whether the room's own change heats it now. It then heats through the next season too: it is older
+ * than that one's hold, or the settings let changes heat through. One that waits under a season goes
+ * on waiting, as the room's hold stays the same when the next season keeps it off too (`holdTurn`).
+ */
+const changeHeats = (room: RoomView): boolean =>
+  room.thermostat?.kind === "override" && !isHeld(room);
 
 /** The outdoor temperature that the rule goes by; undefined while there is none. */
 function outdoorText(state: StateView, language: Language, t: Translate): string | undefined {
@@ -55,21 +63,20 @@ export function seasonEffect(
   const warm = held.filter((room) => heldBy(room, season, state) === "warm");
   const off = rooms.filter((room) => !warm.includes(room) && (held.includes(room) || isOff(room)));
   const where = off.length === rooms.length ? "house" : "rooms";
-  const counts = { n: off.length, total: rooms.length };
+  const counts = { season: t(`season.${season}`), n: off.length, total: rooms.length };
   const bySchedule =
     date === undefined
       ? t(`panel.force.off_${where}_open`, counts)
       : t(`panel.force.off_${where}`, { ...counts, date });
-  const changed = held.some(({ thermostat }) => thermostat?.kind === "override");
   return {
     text: [
       held.length > warm.length ? bySchedule : undefined,
-      warm.length > 0 ? t("panel.force.off_warm") : undefined,
-      changed ? t("panel.force.off_changes") : undefined,
+      warm.length > 0 ? t("panel.force.off_warm", { season: counts.season }) : undefined,
+      held.some(changeHeats) ? t("panel.force.off_changes") : undefined,
       outdoorText(state, language, t),
     ]
       .filter((part) => part !== undefined)
       .join(" "),
-    goesOff: held.some(isHeated),
+    goesOff: held.some((room) => !isOff(room) && !isHeld(room) && !changeHeats(room)),
   };
 }

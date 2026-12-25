@@ -116,12 +116,20 @@ export class HmRoomPage extends LitElement {
     emit(this, "hm-quick-change", { roomId: this.roomId });
   };
 
+  /** The link opens the list; with a key held the browser opens it somewhere else. */
+  private readonly back = (event: MouseEvent): void => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    emit(this, "hm-back-to-rooms", {});
+  };
+
   private header(room: RoomView, state: StateView, t: Translate): TemplateResult {
     const line = roomLine(room, state, this.language, this.nowMs);
     const worst = worstProblem(room, state);
     const why = roomReason(room, state, this, t);
     return html`<div class="head">
-      <a class="back tap" href=${routeHash({ tab: "rooms" })}>← ${t("panel.room.back")}</a>
+      <a class="back tap" href=${routeHash({ tab: "rooms" })} @click=${this.back}
+        >← ${t("panel.room.back")}</a
+      >
       <h2 class="name" data-page-title tabindex="-1">${room.name}</h2>
       <span class="badge ${line.badge}">${t(`panel.badge.${line.badge}`)}</span>
       <span class="now">

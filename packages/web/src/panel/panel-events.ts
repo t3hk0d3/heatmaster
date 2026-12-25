@@ -83,6 +83,8 @@ export interface PanelEvents {
   "hm-open-room": Readonly<{ roomId: string }>;
   /** A room's temperature was tapped: open its quick change. */
   "hm-quick-change": Readonly<{ roomId: string }>;
+  /** "All rooms" on a room's page was followed: the list opens where it was left. */
+  "hm-back-to-rooms": Readonly<Record<string, never>>;
   "hm-set-rooms-view": Readonly<{ view: RoomsView }>;
   /** Set house mode was tapped: open its panel on the Rooms tab. */
   "hm-open-house-panel": Readonly<Record<string, never>>;
@@ -235,6 +237,7 @@ declare global {
     "hm-apply-config": CustomEvent<PanelEvents["hm-apply-config"]>;
     "hm-open-room": CustomEvent<PanelEvents["hm-open-room"]>;
     "hm-quick-change": CustomEvent<PanelEvents["hm-quick-change"]>;
+    "hm-back-to-rooms": CustomEvent<PanelEvents["hm-back-to-rooms"]>;
     "hm-set-rooms-view": CustomEvent<PanelEvents["hm-set-rooms-view"]>;
     "hm-open-house-panel": CustomEvent<PanelEvents["hm-open-house-panel"]>;
     "hm-close-house-panel": CustomEvent<PanelEvents["hm-close-house-panel"]>;

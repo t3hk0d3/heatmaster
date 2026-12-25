@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { translator } from "../i18n.ts";
 import { houseView, stateView } from "../../test/builders.ts";
 import {
+  clearNote,
   eventRule,
   forcedRule,
   lastsRule,
@@ -10,6 +11,7 @@ import {
   lengthLabel,
   lengthsOf,
   modeNote,
+  rangeEffect,
   rangeQuestion,
   rangeRule,
   roomsNote,
@@ -41,6 +43,19 @@ const rule = (
   lasts: "change" | "cleared",
   house: Partial<HouseView>,
 ) => lastsRule({ mode, until: lasts }, state(house), { language: "en", nowMs: NOW }, t);
+
+/** The settings of Away, and the hours of Away before a Vacation. */
+const modes = (
+  away: Readonly<{ delay_min: number; quiet_hours?: Readonly<{ from: string; to: string }> }>,
+  after_away_h?: number,
+) =>
+  ({
+    seasons: {},
+    season_off: {},
+    house_modes: { away, vacation: after_away_h === undefined ? {} : { after_away_h } },
+  }) as unknown as StateView["seasonsAndModes"] & object;
+/** An event from 18:00 to the next day. */
+const EVENING = { title: "Trip", from: NOW + 5 * HOUR, until: NOW + DAY };
 
 /** Within a day from now. */
 const SOON = { from: NOW + HOUR, until: NOW + DAY };
@@ -604,7 +619,7 @@ describe("house-notes", () => {
     const note = t("panel.house.warm", { at: "15:00", mode: AWAY });
     it("is said on the Rooms tab, with the time and what follows", () => {
       expect(roomsNote(state(warm), "en", NOW, t)).toBe(note);
-      expect(note).toMatch(/heated until 15:00 for the return.*goes to Away/);
+      expect(note).toMatch(/heated at least until 15:00 for the return.*goes to Away/);
     });
     it("is said beside the mode", () => {
       expect(modeNote(state(warm), "en", NOW, t)).toBe(note);
@@ -613,15 +628,16 @@ describe("house-notes", () => {
       expect(roomsNote(state({ ...warm, warmUntil: NOW }), "en", NOW, t)).toBeUndefined();
     });
     const calendar = { title: "Trip", from: NOW + 2 * HOUR, until: NOW + 9 * HOUR };
-    const settings = {
-      seasons: {},
-      season_off: {},
-      house_modes: { away: { delay_min: 30 }, vacation: { after_away_h: 1 } },
-    } as unknown as StateView["seasonsAndModes"] & object;
+    const settings = modes({ delay_min: 30 }, 1);
+    /** Empty since the vacation ended two hours ago; the warm hours last two more, until 15:00. */
+    const over = { emptySince: NOW - 2 * HOUR };
+    const quiet = { delay_min: 30, quiet_hours: { from: "14:00", to: "22:00" } };
     it.each([
       ["a range by hand", { planned: SOON, warmUntil: SOON.from }, undefined],
       ["an event", { calendar }, undefined],
-      ["a Vacation after a short Away", { emptySince: NOW + HOUR / 2 }, settings],
+      ["a Vacation after a short Away", over, settings],
+      ["one that the quiet hours leave no Away before", over, modes(quiet, 8)],
+      ["an event that begins in the quiet hours", { ...over, calendar: EVENING }, modes(quiet)],
     ] as const)("names Vacation when that comes then: %s", (_, house, seasonsAndModes) => {
       const view = {
         ...state({ ...warm, ...house }),
@@ -631,6 +647,18 @@ describe("house-notes", () => {
         "If nobody is home by then, it goes to Vacation.",
       );
       expect(warmStrip(view, clock, t)).toMatch(/then Vacation if nobody is home$/);
+    });
+    it.each([
+      ["when the quiet hours end before Vacation", {}, modes(quiet, 12)],
+      ["when no quiet hours hold Away back", { calendar: EVENING }, modes({ delay_min: 30 }, 8)],
+      [
+        "after an event that is over before the Away delay",
+        { calendar: { title: "Trip", from: NOW - DAY, until: NOW - 2 * HOUR } },
+        modes({ delay_min: 30 }),
+      ],
+    ] as const)("names Away %s", (_, house, seasonsAndModes) => {
+      const view = { ...state({ ...warm, ...over, ...house }), seasonsAndModes };
+      expect(modeNote(view, "en", NOW, t)).toBe(note);
     });
     it("leaves the note of a vacation to come", () => {
       const planned = { from: NOW + 3 * HOUR, until: NOW + 9 * HOUR };
@@ -645,13 +673,6 @@ describe("house-notes", () => {
       const view = state(house);
       return rangeRule(view, view.houseMode ?? houseView(), typed, clock, t);
     };
-    const away = t("panel.house.then_away", { warm: "4 h" });
-    it("does not name Away when a trip begins in the warm hours", () => {
-      const planned = { from: NOW + HOUR, until: NOW + 5 * HOUR };
-      const calendar = { title: "Trip", from: NOW + 8 * HOUR, until: NOW + 90 * HOUR };
-      expect(text({ ...empty, planned, vacationEnd: "date" })).toContain(away);
-      expect(text({ ...empty, planned, calendar, vacationEnd: "date" })).not.toContain("to Away");
-    });
     describe("With a Home or Away until Auto in force", () => {
       it.each(["home", "away"] as const)("says first that it will not begin (%s)", (mode) => {
         expect(text({ ...full, ...held(mode), vacationEnd: "date", planned: LATER })).toBe(
@@ -720,13 +741,107 @@ describe("house-notes", () => {
         expect(text({ ...home, mode: "away", planned: LATER })).not.toContain(OVER_IF);
       });
     });
+  });
+
+  describe("rangeEffect", () => {
+    const text = (house: Partial<HouseView>, seasonsAndModes?: ReturnType<typeof modes>) => {
+      const settings = seasonsAndModes === undefined ? {} : { seasonsAndModes };
+      const view = { ...state(house), ...settings };
+      return rangeEffect(view, view.houseMode ?? houseView(), clock, t) ?? "";
+    };
+    const goes = (mode: string) => t("panel.house.after_goes", { warm: "4 h", mode });
+    const away = goes(AWAY);
+    it("says first what the rooms do from the start, then for how long the house is heated", () => {
+      expect(text({ ...full, vacationEnd: "date", planned: LATER })).toBe(
+        `${t("panel.house.begins")} ${away}`,
+      );
+    });
+    it("gives no advice to start the heating long before the return", () => {
+      expect(text({ ...full, vacationEnd: "date" })).not.toMatch(/well before/);
+    });
+    it("gives it without trackers, where the house stays heated", () => {
+      expect(text({ ...untracked, planned: LATER })).toContain(t("panel.house.warming"));
+    });
+    it.each([
+      ["whose end nobody waits for, with `arrival`", { vacationEnd: "arrival" }],
+      ["while no tracker reports", { trackers: [tracker("not_reporting")] }],
+    ] as const)("says nothing of what follows one %s", (_, house) => {
+      expect(text({ ...full, planned: LATER, ...house })).toBe(t("panel.house.begins"));
+    });
+    it.each([
+      ["on hold", { ...homeByChange, planned: RUNNING }],
+      [
+        "past its end",
+        {
+          mode: "vacation",
+          reason: "planned",
+          vacationEnd: "arrival",
+          planned: { from: NOW - DAY, until: NOW - HOUR },
+        },
+      ],
+    ] as const)("says nothing of one that has begun and is %s", (_, house) => {
+      expect(text({ ...empty, ...house })).toBe("");
+    });
+    it("does not name Away when a trip begins in the warm hours", () => {
+      const planned = { from: NOW + HOUR, until: NOW + 5 * HOUR };
+      const calendar = { title: "Trip", from: NOW + 8 * HOUR, until: NOW + 90 * HOUR };
+      expect(text({ ...empty, planned, vacationEnd: "date" })).toContain(away);
+      expect(text({ ...empty, planned, calendar, vacationEnd: "date" })).not.toContain("to Away");
+    });
     describe("With nobody home at its end", () => {
       const planned = LATER;
+      const house = { ...full, vacationEnd: "date", planned } as const;
+      const VACATION = t("house.mode.vacation");
+      // It ends at 13:00, so that the warm hours last until 17:00.
+      const quiet = { delay_min: 30, quiet_hours: { from: "16:00", to: "23:00" } };
+      it("says that Vacation follows with a short time of Away before it", () => {
+        expect(text(house, modes({ delay_min: 30 }, 1))).toContain(goes(VACATION));
+      });
+      it("says that Vacation follows when the quiet hours hold Away back until then", () => {
+        expect(text(house, modes(quiet, 8))).toContain(goes(VACATION));
+      });
+      it("says that Away follows when the quiet hours end before Vacation", () => {
+        expect(text(house, modes(quiet, 12))).toContain(away);
+      });
+      it("counts from the end of the typed dates, not of those they replace", () => {
+        const typed = { from: LATER.from, until: LATER.until + 2 * DAY };
+        const after = (end: number) => ({ title: "Trip", from: end, until: end + DAY });
+        const says = (calendar: ReturnType<typeof after>) =>
+          text({ ...house, calendar, planned: typed });
+        expect(says(after(typed.until))).not.toContain(away);
+        expect(text({ ...house, calendar: after(typed.until) })).toContain(away);
+      });
+      it("says that Away follows an event that is over before the Away delay", () => {
+        const calendar = { title: "Trip", from: LATER.until + 1, until: LATER.until + HOUR / 3 };
+        expect(text({ ...house, calendar }, modes({ delay_min: 30 }))).toContain(away);
+      });
+      it("says that Vacation follows with an event that begins in the quiet hours", () => {
+        const start = LATER.until + 5 * HOUR;
+        const calendar = { title: "Trip", from: start, until: start + DAY };
+        expect(text({ ...house, calendar }, modes(quiet))).toContain(goes(VACATION));
+      });
+      it("says nothing of it with a trip that the dates overlap, which they replace", () => {
+        const calendar = { title: "Trip", from: LATER.until - HOUR, until: LATER.until + DAY };
+        expect(text({ ...house, calendar }, modes({ delay_min: 240 }))).toBe(
+          t("panel.house.begins"),
+        );
+      });
+      it("says it before there are dates", () => {
+        const noDates = { ...full, vacationEnd: "date" } as const;
+        expect(text(noDates)).toContain(away);
+        expect(text(noDates, modes({ delay_min: 30 }, 1))).toContain(goes(VACATION));
+      });
+      it("names both without dates when the quiet hours may leave no Away before Vacation", () => {
+        const noDates = { ...full, vacationEnd: "date" } as const;
+        expect(text(noDates, modes(quiet, 8))).toContain(
+          t("panel.house.after_either", { warm: "4 h" }),
+        );
+        expect(text(noDates, modes(quiet, 12))).toContain(away);
+      });
       it("says that Away follows", () => {
         expect(text({ ...full, vacationEnd: "date", planned })).toContain(away);
       });
       it.each([
-        ["a mode until Auto", held("vacation")],
         ["an entity that keeps the house at Home", guests(true)],
         [
           "a trip that begins as it ends",
@@ -735,6 +850,84 @@ describe("house-notes", () => {
       ] as const)("says nothing of it with %s", (_, house) => {
         expect(text({ ...full, vacationEnd: "date", planned, ...house })).not.toContain(away);
       });
+    });
+  });
+
+  describe("clearNote", () => {
+    const running = { ...empty, mode: "vacation", reason: "planned", planned: RUNNING } as const;
+    const text = (house: Partial<HouseView>, seasonsAndModes = modes({ delay_min: 30 })) => {
+      const view = { ...state({ ...running, ...house }), seasonsAndModes };
+      return clearNote(view, view.houseMode ?? houseView(), clock, t);
+    };
+    it("says for how long the house is heated once it is cleared, and what gives a warm one", () => {
+      expect(text({})).toBe(
+        "Nobody is home now. Once the vacation is cleared, the house is heated only until 13:30 " +
+          "and then goes to Away. To come home to a warm house, set Home.",
+      );
+    });
+    it("counts the quiet hours, in which no Away starts", () => {
+      const quiet = { delay_min: 30, quiet_hours: { from: "13:00", to: "15:00" } };
+      expect(text({}, modes(quiet))).toContain("only until 15:00 and then goes to Away");
+    });
+    it("names Vacation when a trip from the calendar begins next", () => {
+      expect(text({ calendar: { title: "Trip", from: NOW, until: NOW + DAY } })).toContain(
+        "only until 13:30 and then goes to Vacation",
+      );
+    });
+    it.each([
+      ["with somebody home", full],
+      ["without trackers", untracked],
+      ["before it begins", { mode: "home", reason: "presence", planned: LATER }],
+      ["while a mode set by hand decides", held("away")],
+      ["while a trip from the calendar runs as well", { calendar: TRIP_RUNS }],
+    ] as const)("says nothing %s", (_, house) => {
+      expect(text(house as Partial<HouseView>)).toBeUndefined();
+    });
+    it("says nothing while the Away delay is not known", () => {
+      const view = state(running);
+      expect(clearNote(view, view.houseMode ?? houseView(), clock, t)).toBeUndefined();
+    });
+  });
+
+  describe("rangeEffect under a mode set by hand that outlasts the vacation", () => {
+    const text = (house: Partial<HouseView>) => {
+      const view = state({ planned: LATER, vacationEnd: "either", ...house });
+      return rangeEffect(view, view.houseMode ?? houseView(), clock, t) ?? "";
+    };
+    const byChange = (mode: "away" | "vacation") => ({ ...held(mode), forcedRule: "change" });
+    const outlasts = t("panel.house.outlasts", { warm: "4 h" });
+    it.each(["away", "vacation"] as const)(
+      "says that %s stays until someone comes, and that Auto gives the warm hours",
+      (mode) => {
+        const says = text({ ...empty, ...byChange(mode) } as Partial<HouseView>);
+        const name = t(`house.mode.${mode}`);
+        expect(says).toBe(`${t("panel.house.lasts_empty", { mode: name })} ${outlasts}`);
+      },
+    );
+    it("says of a Vacation until Auto that it stays until then", () => {
+      const says = text({ ...empty, ...held("vacation") });
+      const stays = t("panel.house.lasts_cleared", { mode: t("house.mode.vacation") });
+      expect(says).toBe(`${stays} ${outlasts}`);
+    });
+    it("says nothing of warm hours of a mode until Auto that keeps it from beginning", () => {
+      expect(text({ ...empty, ...held("away") })).toBe("");
+    });
+    it("says nothing of it with `arrival`, where the vacation lasts as long", () => {
+      const house = { ...empty, ...byChange("away"), vacationEnd: "arrival" };
+      expect(text(house as Partial<HouseView>)).toBe("");
+    });
+    it("promises nothing while someone near home hides the mode set by hand", () => {
+      const house = { ...empty, ...byChange("away"), mode: "home", reason: "near_home" };
+      expect(text(house as Partial<HouseView>)).toBe("");
+    });
+    it.each([
+      ["an Away set with people home, which ends as they leave", { ...full, ...byChange("away") }],
+      [
+        "a Vacation that goes on after its rule ended",
+        { ...empty, mode: "vacation", reason: "forced", forced: false },
+      ],
+    ])("says what follows of %s", (_, house) => {
+      expect(text(house as Partial<HouseView>)).toContain("goes to Away");
     });
   });
 

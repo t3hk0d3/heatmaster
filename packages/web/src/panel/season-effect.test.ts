@@ -6,6 +6,8 @@ import { seasonEffect } from "./season-effect.ts";
 
 const t = translator("en");
 const DATE = "1 March 2027";
+const SUMMER = t("season.summer");
+const AUTUMN = t("season.autumn_spring");
 
 const room = (roomId: string, over: Partial<RoomView> = {}): RoomView =>
   roomView({ roomId, scheduleId: "home", ...over });
@@ -22,10 +24,8 @@ const SCHEDULES = [schedule("home"), schedule("bath", { summer: "default" })];
 
 const house = (rooms: readonly RoomView[], season: Partial<SeasonView> = {}): StateView =>
   stateView({ rooms, schedules: SCHEDULES, season: seasonView(season) });
-const held = (state: "held" | "resumed") =>
-  ({
-    season: { state, reason: "warm", season: "autumn_spring", since: 0, holdsValves: true },
-  }) as const;
+const held = (state: "held" | "resumed" | "ignored", holdsValves = state !== "resumed") =>
+  ({ season: { state, reason: "warm", season: "autumn_spring", since: 0, holdsValves } }) as const;
 const change = { thermostat: { kind: "override", target: 22 } } as const;
 
 const effect = (
@@ -39,17 +39,23 @@ describe("season-effect", () => {
     describe("With Summer, in which a schedule heats only when it says so", () => {
       it("says that heating is off in the whole house, and until when", () => {
         expect(effect("summer", house([room("a"), room("b")]))?.text).toBe(
-          "Heating is then off in the whole house, at least until 1 March 2027.",
+          "In Summer the heating is off in the whole house, at least until 1 March 2027.",
         );
       });
       it("says it without a date that is not known", () => {
         const text = seasonEffect("summer", undefined, house([room("a")]), "en", t)?.text;
-        expect(text).toBe(t("panel.force.off_house_open"));
+        expect(text).toBe(t("panel.force.off_house_open", { season: SUMMER }));
       });
       it("says in how many rooms when some are heated all the same", () => {
         const state = house([room("a"), room("b"), room("c", { scheduleId: "bath" })]);
         expect(effect("summer", state)?.text).toBe(
-          t("panel.force.off_rooms", { n: 2, total: 3, date: DATE }),
+          t("panel.force.off_rooms", { season: SUMMER, n: 2, total: 3, date: DATE }),
+        );
+      });
+      it("says it in Russian so that eight of nine rooms are not few", () => {
+        const state = house([room("a"), room("b"), room("c", { scheduleId: "bath" })]);
+        expect(seasonEffect("summer", "1 марта", state, "ru", translator("ru"))?.text).toBe(
+          "В сезон «Лето» комнат без отопления будет 2 из 3, как минимум до 1 марта.",
         );
       });
       it("does not speak of the whole house with a room that is not managed", () => {
@@ -63,6 +69,21 @@ describe("season-effect", () => {
         expect(effect("summer", house([room("a", change)]))?.text).toContain(
           t("panel.force.off_changes"),
         );
+      });
+    });
+
+    describe("With a change by hand under a season that keeps the room off now", () => {
+      const waits = room("a", { ...change, ...held("ignored") });
+      it("does not say that the change heats, as it goes on waiting", () => {
+        expect(effect("summer", house([waits]))?.text).not.toContain(t("panel.force.off_changes"));
+      });
+      it("says it when the change heats through that season", () => {
+        const heats = room("a", { ...change, ...held("resumed") });
+        expect(effect("summer", house([heats]))?.text).toContain(t("panel.force.off_changes"));
+      });
+      it("says it of a room only whose change heats now", () => {
+        const text = effect("summer", house([waits, room("b", change)]))?.text;
+        expect(text).toContain("A room that its own change heats now stays heated");
       });
     });
 
@@ -93,14 +114,16 @@ describe("season-effect", () => {
     describe("With Autumn/Spring", () => {
       it("says that heating is off while it is warm outside", () => {
         const text = effect("autumn_spring", house([room("a")], { gate: "closed" }))?.text;
-        expect(text).toBe(t("panel.force.off_warm"));
+        expect(text).toBe(
+          "It is warm outside, so in Autumn/Spring the heating is off until it gets colder.",
+        );
       });
       it("says both when a schedule is off in that season besides", () => {
         const schedules = [schedule("home"), schedule("bath", { autumn_spring: "off" })];
         const rooms = [room("a"), room("b", { scheduleId: "bath" })];
         const text = effect("autumn_spring", { ...house(rooms, { gate: "closed" }), schedules });
         expect(text?.text).toBe(
-          `${t("panel.force.off_rooms", { n: 1, total: 2, date: DATE })} ${t("panel.force.off_warm")}`,
+          `${t("panel.force.off_rooms", { season: AUTUMN, n: 1, total: 2, date: DATE })} ${t("panel.force.off_warm", { season: AUTUMN })}`,
         );
       });
       it("says nothing while it is cold enough", () => {
@@ -112,8 +135,19 @@ describe("season-effect", () => {
       it("is so for a room that is heated now", () => {
         expect(effect("summer", house([room("a")]))?.goesOff).toBe(true);
       });
-      it("is so for a room whose change heats through the season now", () => {
-        expect(effect("summer", house([room("a", held("resumed"))]))?.goesOff).toBe(true);
+      it.each([
+        ["with no season over it", change],
+        ["through the season now", { ...change, ...held("resumed") }],
+        ["while a second change is dropped", { ...change, ...held("ignored", false) }],
+      ] as const)("is not so for a room that its own change heats %s", (_, over) => {
+        expect(effect("summer", house([room("a", over)]))?.goesOff).toBe(false);
+      });
+      it("is so when another room is heated by its schedule", () => {
+        expect(effect("summer", house([room("a", change), room("b")]))?.goesOff).toBe(true);
+      });
+      it("is not so for a room whose change waits under the season", () => {
+        const waits = room("a", { ...change, ...held("ignored") });
+        expect(effect("summer", house([waits]))?.goesOff).toBe(false);
       });
       it("is not so when the season keeps every room off already", () => {
         expect(effect("summer", house([room("a", held("held"))]))?.goesOff).toBe(false);

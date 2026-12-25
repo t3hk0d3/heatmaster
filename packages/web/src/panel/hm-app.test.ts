@@ -23,7 +23,7 @@ import type { ScheduleHouse } from "../../test/schedule-panel.ts";
 import "./hm-app.ts";
 import type { HmRoomPage } from "./hm-room-page.ts";
 import type { HmRooms } from "./hm-rooms.ts";
-import { deepActive } from "./modal.ts";
+import { deepActive, pageTitle } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { PanelEvents, ScheduleAction } from "./panel-events.ts";
 import type { SettingsForm } from "./settings-form.ts";
@@ -1038,6 +1038,117 @@ describe("hm-app", () => {
       expect(seen).toEqual([[heading, { block: "start" }]]);
       expect(focused()).toBe(heading);
       expect(scrolls).toEqual([]);
+    });
+    it("lands on the planned vacation, inside the house mode", async () => {
+      const { app, focused, go, hash } = await scrolled();
+      const seen = await scrolledBy(() =>
+        go(() => {
+          hash.set("#/seasons/vacation");
+        }),
+      );
+      const heading = find(app, "hm-seasons", "hm-house-mode", ".vacation-title");
+      expect(seen).toEqual([[heading, { block: "start" }]]);
+      expect(focused()).toBe(heading);
+    });
+    describe('With "All rooms" on a room\'s page', () => {
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      const fromList = async (y: number) => {
+        const panel = await scrolled();
+        vi.spyOn(window, "scrollY", "get").mockReturnValue(y);
+        await panel.go(() => {
+          panel.hash.set("#/rooms/living");
+        });
+        panel.scrolls.length = 0;
+        const back = find(panel.app, "hm-room-page", "a.back");
+        /** As the browser does: the click, then the address of the link. */
+        const follow = async (init: MouseEventInit = {}): Promise<void> => {
+          back.addEventListener("click", (event) => {
+            event.preventDefault();
+          });
+          await panel.go(() => {
+            back.dispatchEvent(
+              new MouseEvent("click", { bubbles: true, composed: true, cancelable: true, ...init }),
+            );
+            if (init.ctrlKey !== true) panel.hash.set("#/rooms");
+          });
+          await frame();
+        };
+        return { ...panel, follow };
+      };
+      it("returns to the place in the list", async () => {
+        const { follow, scrolls } = await fromList(640);
+        await follow();
+        expect(scrolls).toEqual([[0, 640]]);
+      });
+      it("gives the focus to the list's heading all the same", async () => {
+        const { focused, follow } = await fromList(640);
+        await follow();
+        const title = pageTitle(document);
+        expect(title).toBeDefined();
+        expect(focused()).toBe(title);
+      });
+      it("knows the place too after the browser's Back led from the list to the room", async () => {
+        const { app, follow, go, hash, scrolls } = await fromList(640);
+        await follow();
+        // The browser has scrolled to the place on the room's page by the time it tells.
+        vi.spyOn(window, "scrollY", "get").mockReturnValue(0);
+        await go(() => {
+          hash.back();
+        });
+        scrolls.length = 0;
+        const back = find(app, "hm-room-page", "a.back");
+        back.addEventListener("click", (event) => {
+          event.preventDefault();
+        });
+        await go(() => {
+          back.click();
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 640]]);
+      });
+      it("leaves the Rooms tab opening at its top afterwards", async () => {
+        const { follow, go, hash, scrolls } = await fromList(640);
+        await follow();
+        for (const next of ["#/schedules", "#/rooms"]) {
+          scrolls.length = 0;
+          await go(() => {
+            hash.set(next);
+          });
+          await frame();
+          expect(scrolls).toEqual([[0, 0]]);
+        }
+      });
+      it("leaves the Rooms tab opening at its top", async () => {
+        const { go, hash, scrolls } = await fromList(640);
+        await go(() => {
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 0]]);
+      });
+      it("keeps no place when it was opened in another tab of the browser", async () => {
+        const { follow, go, hash, scrolls } = await fromList(640);
+        await follow({ ctrlKey: true });
+        await go(() => {
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 0]]);
+      });
+      it("opens the list at its top when that was not open before", async () => {
+        const { app, go, hash, scrolls } = await scrolled("#/rooms/living");
+        const back = find(app, "hm-room-page", "a.back");
+        back.addEventListener("click", (event) => {
+          event.preventDefault();
+        });
+        await go(() => {
+          back.click();
+          hash.set("#/rooms");
+        });
+        await frame();
+        expect(scrolls).toEqual([[0, 0]]);
+      });
     });
     it("does not go to the block again when the person stays on its page", async () => {
       const { app, go, hash, focused } = await scrolled("#/seasons/house");

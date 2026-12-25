@@ -1,8 +1,15 @@
 import type { ForcedUntil, HouseChoice, HouseView, StateView } from "@heatmaster/core";
-import { formatDateTimeIn, formatRangeIn, formatSinceIn } from "../house-time.ts";
+import {
+  formatClockIn,
+  formatDateTimeIn,
+  formatRangeIn,
+  formatSinceIn,
+  fromLocalField,
+  toLocalField,
+} from "../house-time.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit } from "../render.ts";
-import { effectText, modeEffect } from "./mode-effect.ts";
+import { effectText, modeEffect, plannedEffect } from "./mode-effect.ts";
 import type { CalendarEventView } from "../vacation.ts";
 import {
   arrivalOnlyStops,
@@ -19,10 +26,12 @@ import {
  */
 
 const MINUTE_MS = 60 * 1000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
  * How long the house stays warm after a planned Vacation ended on its date with nobody home. The page
- * may import only types from the core, so its `WARM_AFTER_VACATION_MS` is repeated here.
+ * may import only types from the core, so its `WARM_AFTER_VACATION_MS` is repeated here. No Away delay
+ * is longer, so only the quiet hours prolong it.
  */
 const WARM_AFTER_VACATION_MS = 4 * 60 * MINUTE_MS;
 
@@ -36,18 +45,63 @@ function awayTimes(state: StateView): Readonly<{ delayMs?: number; vacationMs?: 
   };
 }
 
-/** The mode that follows the warm hours: Away, or a Vacation that is known to begin by then. */
-function afterWarm(state: StateView, house: HouseView, until: number): "away" | "vacation" {
-  const { planned, calendar, emptySince } = house;
-  const { delayMs = 0, vacationMs } = awayTimes(state);
-  const starts = [
-    planned?.from,
-    calendar?.from,
-    emptySince === undefined || vacationMs === undefined
-      ? undefined
-      : emptySince + delayMs + vacationMs,
-  ];
-  return starts.some((at) => at !== undefined && at <= until) ? "vacation" : "away";
+const quietHours = (state: StateView): Readonly<{ from: string; to: string }> | undefined =>
+  state.seasonsAndModes?.house_modes.away?.quiet_hours;
+
+/** The end of the quiet hours that `at` is in, before which no Away starts; else `at` itself. */
+function quietEnd(state: StateView, at: number): number {
+  const quiet = quietHours(state);
+  if (quiet === undefined) return at;
+  const { from, to } = quiet;
+  const { timeZone } = state;
+  const time = formatClockIn(at, timeZone);
+  const inside = from < to ? from <= time && time < to : from <= time || time < to;
+  if (!inside) return at;
+  const ends = [at, at + DAY_MS].map((day) => {
+    const end = fromLocalField(`${toLocalField(day, timeZone).slice(0, 10)}T${to}`, timeZone);
+    return end === undefined ? at : Date.parse(end);
+  });
+  return ends.find((end) => end > at) ?? at;
+}
+
+/** How long the quiet hours are. */
+function quietMs(state: StateView): number {
+  const quiet = quietHours(state);
+  if (quiet === undefined) return 0;
+  const at = (time: string): number => Date.parse(`1970-01-01T${time}Z`);
+  return (at(quiet.to) - at(quiet.from) + DAY_MS) % DAY_MS;
+}
+
+/**
+ * When the event's Vacation starts in a house whose Away delay is over at `delayEnd` (`warmEndsAt` of
+ * the core); undefined for an event that is over by then.
+ */
+function eventStart(event: HouseView["calendar"], delayEnd: number): number | undefined {
+  if (event === undefined) return undefined;
+  const start = Math.max(event.from, delayEnd);
+  return start < event.until ? start : undefined;
+}
+
+/**
+ * What follows in a house that has been empty since `emptySince` and is Home until `until` at least:
+ * Away, which the quiet hours hold back, or a Vacation that begins by then; and when.
+ */
+function followsHome(
+  state: StateView,
+  { planned, calendar, emptySince }: Pick<HouseView, "planned" | "calendar" | "emptySince">,
+  until: number,
+): Readonly<{ mode: "away" | "vacation"; at: number }> {
+  const { delayMs = 0, vacationMs = Infinity } = awayTimes(state);
+  const delayEnd = emptySince === undefined ? undefined : emptySince + delayMs;
+  const vacation = Math.min(
+    planned?.from ?? Infinity,
+    eventStart(calendar, delayEnd ?? until) ?? Infinity,
+    (delayEnd ?? Infinity) + vacationMs,
+  );
+  const away = quietEnd(state, until);
+  return vacation <= away
+    ? { mode: "vacation", at: Math.max(until, vacation) }
+    : { mode: "away", at: away };
 }
 
 /**
@@ -64,7 +118,7 @@ function warmHours(
   if (house === undefined || until === undefined || until <= nowMs) return undefined;
   return {
     at: formatSinceIn(until, nowMs, state.timeZone, language),
-    mode: t(`house.mode.${afterWarm(state, house, until)}`),
+    mode: t(`house.mode.${followsHome(state, house, until).mode}`),
   };
 }
 
@@ -130,7 +184,7 @@ export function whoIsHome(state: StateView, house: HouseView): string | undefine
 }
 
 /** How long before its start a planned Vacation is announced. */
-const ANNOUNCED_MS = 24 * 60 * MINUTE_MS;
+const ANNOUNCED_MS = DAY_MS;
 
 /** A mode set by hand, and how long it lasts. */
 export type Lasting = Readonly<{ mode: Exclude<HouseChoice, "auto">; until: ForcedUntil }>;
@@ -607,34 +661,126 @@ function hiddenArrival(
 }
 
 /**
- * What follows the end of a range in an empty house: it stays warm for the return, longer with a
- * longer Away delay and through quiet hours, and then goes to Away. Undefined when something else
- * decides then: a mode set by hand that is not over, an entity that keeps the house at Home, or an
- * event of the calendar or a Vacation after Away that begins before those hours are over.
+ * Whether the mode set by hand lasts through a range to come, for all that is known now, so that the
+ * range does nothing to the rooms: until Auto, or in an empty house until someone comes home. The one
+ * that a pause hides is such an Away or Vacation (`mayPause` of the core).
  */
-function thenAway(
+function outlastsRange(house: HouseView, nowMs: number): boolean {
+  if (!house.forced) return false;
+  if (house.forcedRule === "cleared" || house.reason === "near_home") return true;
+  if (house.mode !== "home") return !house.tracked || !house.occupied;
+  if (house.tracked) return false;
+  const { until, holds } = unseenHome(house, nowMs);
+  return until === undefined || holds.includes("range");
+}
+
+/**
+ * What follows in the empty house after the hours that it stays warm from the end of a range on;
+ * "either": Away or a Vacation, as the quiet hours decide and the end is not known yet. Undefined when
+ * an event begins before those hours are over.
+ */
+function afterRange(
+  state: StateView,
+  { calendar, planned: range }: HouseView,
+): "away" | "vacation" | "either" | undefined {
+  const { delayMs = 0, vacationMs = Infinity } = awayTimes(state);
+  if (range === undefined) {
+    if (delayMs + vacationMs <= WARM_AFTER_VACATION_MS) return "vacation";
+    return delayMs + vacationMs <= WARM_AFTER_VACATION_MS + quietMs(state) ? "either" : "away";
+  }
+  const { until } = range;
+  const event = eventStart(calendar, until + delayMs);
+  // Dates that are saved replace the events they overlap, and nobody knows what comes after those.
+  const overlaps = calendar !== undefined && calendar.from < until;
+  if (event !== undefined && (event < until + WARM_AFTER_VACATION_MS || overlaps)) return undefined;
+  const empty = { emptySince: until, ...(calendar === undefined ? {} : { calendar }) };
+  return followsHome(state, empty, until + WARM_AFTER_VACATION_MS).mode;
+}
+
+/**
+ * What a range by hand does after its end, or one that is being planned: the empty house stays warm
+ * for the return, longer through quiet hours, and then goes to Away or a Vacation. An Away or a
+ * Vacation set by hand that lasts longer leaves no warm hours: then how long that lasts, and that Auto
+ * gives them. Without trackers the house simply stays heated. Undefined when something else decides
+ * then, or nobody can say.
+ */
+function afterEnd(
+  state: StateView,
+  house: HouseView,
+  clock: Clock,
+  t: Translate,
+): string | undefined {
+  const outlasts = outlastsRange(house, clock.nowMs);
+  if (keptHome(house)) return undefined;
+  if (!house.tracked) return outlasts ? undefined : t("panel.house.warming");
+  // While no tracker reports the house counts as occupied, so Away does not start.
+  if (house.vacationEnd === "arrival" || !seesArrivals(house)) return undefined;
+  const then = afterRange(state, house);
+  if (then === undefined) return undefined;
+  const warm = formatLimit(WARM_AFTER_VACATION_MS, t);
+  if (outlasts) {
+    // `heldUntilAuto`: the range does not begin, which `rangeRule` says. A pause hides the mode.
+    if (heldUntilAuto(house) !== undefined || house.reason === "near_home") return undefined;
+    const lasts =
+      house.forcedRule === "cleared"
+        ? t("panel.house.lasts_cleared", { mode: t(`house.mode.${house.mode}`) })
+        : endText(house.mode, state, house, clock, t);
+    return sentences(lasts, t("panel.house.outlasts", { warm }));
+  }
+  if (then === "either") return t("panel.house.after_either", { warm });
+  const at = house.planned?.until ?? clock.nowMs;
+  const effect = modeEffect(then, state, { occupied: false, at });
+  if (effect?.all !== true) {
+    return t("panel.house.after_goes", { warm, mode: t(`house.mode.${then}`) });
+  }
+  return t(then === "away" ? "panel.house.after_stays" : "panel.house.after_cools", {
+    warm,
+    celsius: effectText(effect, clock.language),
+  });
+}
+
+/**
+ * What a range by hand does to the rooms, from its start and after its end: the one of `house`, or
+ * one that is being planned. Undefined when a mode set by hand decides instead, of which `rangeRule`
+ * speaks, and for one that is on hold or past its end.
+ */
+export function rangeEffect(
+  state: StateView,
+  house: HouseView,
+  clock: Clock,
+  t: Translate,
+): string | undefined {
+  const { language, nowMs } = clock;
+  const range = rangeByHand(house, nowMs);
+  if (range?.over === true) return undefined;
+  const begun = range !== undefined && range.from <= nowMs;
+  if (begun && (onHold(house, t) !== undefined || forcedVacation(house))) return undefined;
+  const after = afterEnd(state, house, clock, t);
+  if (outlastsRange(house, nowMs)) return after;
+  return sentences(plannedEffect(state, range?.from ?? nowMs, language, t), after);
+}
+
+/**
+ * What clearing the range does while the house is in its Vacation and empty: there are no warm hours
+ * then, only the Away delay. Undefined when somebody is home, or the Vacation goes on for another
+ * reason.
+ */
+export function clearNote(
   state: StateView,
   house: HouseView,
   { language, nowMs }: Clock,
   t: Translate,
 ): string | undefined {
-  if (heldUntilAuto(house) !== undefined || forcedVacation(house) || keptHome(house)) {
-    return undefined;
-  }
-  const { calendar, planned: range } = house;
-  const { delayMs = 0, vacationMs } = awayTimes(state);
-  const warmMs = Math.max(WARM_AFTER_VACATION_MS, delayMs);
-  if (range !== undefined && calendar !== undefined) {
-    if (calendar.from <= range.until + warmMs && range.until < calendar.until) return undefined;
-  }
-  if (vacationMs !== undefined && delayMs + vacationMs <= warmMs) return undefined;
-  // While no tracker reports the house counts as occupied, so Away does not start.
-  if (house.vacationEnd === "arrival" || !house.tracked || !seesArrivals(house)) return undefined;
-  const warm = formatLimit(warmMs, t);
-  const away = modeEffect("away", state, { occupied: false, at: range?.until ?? nowMs });
-  return away?.all === true
-    ? t("panel.house.then_away_at", { warm, celsius: effectText(away, language) })
-    : t("panel.house.then_away", { warm });
+  const { delayMs } = awayTimes(state);
+  if (!rangeDecides(house, nowMs) || !house.tracked || house.occupied) return undefined;
+  const { calendar } = house;
+  if (delayMs === undefined || calendar?.startedAt !== undefined) return undefined;
+  const empty = { emptySince: nowMs, ...(calendar === undefined ? {} : { calendar }) };
+  const { mode, at } = followsHome(state, empty, nowMs + delayMs);
+  return t("panel.house.clear_note", {
+    at: formatSinceIn(at, nowMs, state.timeZone, language),
+    mode: t(`house.mode.${mode}`),
+  });
 }
 
 /**
@@ -662,7 +808,7 @@ export function rangeRule(
   const then = typeof typed === "object" ? { ...house, planned: typed } : house;
   const over = homeOver(then, "range", nowMs, t);
   if (over !== undefined) return `${over} ${end}`;
-  return sentences(end, hiddenArrival(state, house, nowMs, t), thenAway(state, then, clock, t));
+  return sentences(end, hiddenArrival(state, house, nowMs, t));
 }
 
 /** When a range that begins now ends. */

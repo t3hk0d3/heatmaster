@@ -1,4 +1,4 @@
-import type { RawSchedule, RoomView, StateView } from "@heatmaster/core";
+import type { HouseView, RawSchedule, RoomView, StateView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import {
   houseHoldView,
@@ -11,6 +11,7 @@ import { DICTIONARIES, translator } from "../i18n.ts";
 import { effectText, modeEffect, pickedEffect, plannedEffect } from "./mode-effect.ts";
 
 const t = translator("en");
+const ru = translator("ru");
 const NOW = Date.UTC(2026, 11, 17, 12);
 const HOUR = 60 * 60 * 1000;
 const PRESETS = { comfort: 20, eco: 17, frost: 7, boost: 23 };
@@ -18,7 +19,14 @@ const EMPTY = { occupied: false, at: NOW };
 const FULL = { occupied: true, at: NOW };
 
 const room = (roomId: string, over: Partial<RoomView> = {}): RoomView =>
-  roomView({ roomId, scheduleId: "home", houseModes: "follow", presets: PRESETS, ...over });
+  roomView({
+    roomId,
+    name: roomId,
+    scheduleId: "home",
+    houseModes: "follow",
+    presets: PRESETS,
+    ...over,
+  });
 
 const schedule = (id: string, house_modes?: RawSchedule["house_modes"]) => {
   const { document } = scheduleView({ id });
@@ -143,9 +151,81 @@ describe("mode-effect", () => {
     it("says where all rooms go", () => {
       expect(say(house([room("a")]))).toBe("All rooms go to 8 °C now.");
     });
-    it("says that some rooms stay as they are", () => {
-      const state = house([room("a"), room("b", { houseModes: "ignore" })]);
-      expect(say(state)).toBe(t("panel.house.goes_some", { celsius: "8 °C" }));
+    const stays = (...names: readonly string[]) =>
+      names.map((name) => room(name, { name, houseModes: "ignore" }));
+    it("says how many of the rooms go there, and names the other", () => {
+      expect(say(house([room("a"), room("c"), ...stays("Kids")]))).toBe(
+        "2 of 3 rooms go to 8 °C now. Not: Kids.",
+      );
+    });
+    it("speaks of one room as one", () => {
+      expect(say(house([room("a"), ...stays("Kids")]))).toBe(
+        "1 of 2 rooms goes to 8 °C now. Not: Kids.",
+      );
+    });
+    it("names three of the others at most, and counts the rest", () => {
+      const three = house([room("a"), room("c"), ...stays("Kids", "Bath", "Hall")]);
+      expect(say(three)).toContain("Not: Kids, Bath, Hall.");
+      const five = house([room("a"), room("c"), ...stays("Kids", "Bath", "Hall", "Attic", "Loo")]);
+      expect(say(five)).toContain("Not: Kids, Bath, Hall and 2 more.");
+    });
+    it("puts no number before a Russian noun", () => {
+      const state = house([room("a"), ...stays("Детская")]);
+      const says = pickedEffect("vacation", state, houseView(), { language: "ru", nowMs: NOW }, ru);
+      expect(says).toBe("Комнат, в которых сразу будет задано 8 °C: 1 из 2. Кроме: Детская.");
+    });
+    const EMPTY_HOUSE = { occupied: false } as const;
+    const pick = (mode: "away" | "vacation", state: StateView, view: Partial<HouseView>) =>
+      pickedEffect(mode, state, houseView(view), { language: "en", nowMs: NOW }, t);
+    const leavesOut = [schedule("home"), schedule("work", { vacation: "ignore" })];
+    it("counts the rooms that take Away in a Vacation of an empty house", () => {
+      const rooms = [room("a"), room("b", { scheduleId: "work" })];
+      const state = house(rooms, { schedules: leavesOut });
+      expect(pick("vacation", state, { mode: "home", ...EMPTY_HOUSE })).toBe(
+        "All rooms go to 8–17 °C now.",
+      );
+      expect(pick("vacation", state, { mode: "home", occupied: true })).toMatch(/8 °C/);
+    });
+    const inVacation = { mode: "vacation", celsius: 8, since: NOW - HOUR } as const;
+    const changed = (state: "ignored" | "resumed") =>
+      room("b", {
+        thermostat: { kind: "override", target: 22, rule: "manual", since: NOW - HOUR / 2 },
+        house: houseHoldView({ ...inVacation, state }),
+        houseModeChange: state === "ignored" ? "ignore" : "resume_heating",
+      });
+    it("counts a room whose own change waits under the mode there is", () => {
+      const state = house([room("a", { house: houseHoldView(inVacation) }), changed("ignored")]);
+      expect(pick("away", state, { mode: "vacation" })).toBe("All rooms go to 17 °C now.");
+    });
+    it("does not count a room whose own change heats through the mode there is", () => {
+      const state = house([room("a", { house: houseHoldView(inVacation) }), changed("resumed")]);
+      expect(pick("away", state, { mode: "vacation" })).toBe(
+        "1 of 2 rooms goes to 17 °C now. Not: b.",
+      );
+    });
+    const inAway = houseHoldView({ mode: "away", celsius: 17, holdsValves: true });
+    it("says nothing when all rooms are held at that temperature already", () => {
+      const rooms = [room("a", { scheduleId: "work", house: inAway })];
+      const state = house(rooms, { schedules: leavesOut });
+      expect(pick("vacation", state, { mode: "away", ...EMPTY_HOUSE })).toBeUndefined();
+    });
+    it("speaks only of the rooms that go somewhere when others are there already", () => {
+      const rooms = [
+        room("a", { house: inAway }),
+        room("b", { scheduleId: "work", house: inAway }),
+      ];
+      const state = house(rooms, { schedules: leavesOut });
+      expect(pick("vacation", state, { mode: "away", ...EMPTY_HOUSE })).toBe(
+        "1 of 2 rooms goes to 8 °C now. Not: b.",
+      );
+    });
+    it("does not say that a room goes there which goes back to its schedule", () => {
+      const schedules = [schedule("home"), schedule("open", { away: "ignore" })];
+      const hold = { house: houseHoldView(inVacation) };
+      const rooms = [room("a", hold), room("b", { scheduleId: "open", ...hold })];
+      expect(pick("away", house(rooms, { schedules }), { mode: "vacation" })).toBe(
+        "1 of 2 rooms goes to 17 °C now. Not: b.",
+      );
     });
     it("names nothing that is not known", () => {
       expect(say(house([]))).toBeUndefined();
@@ -157,10 +237,9 @@ describe("mode-effect", () => {
   });
 
   describe("plannedEffect", () => {
-    it("says to what the rooms cool from the start, and that warming takes hours", () => {
+    it("says to what the rooms cool from the start", () => {
       expect(plannedEffect(house([room("a")]), NOW, "en", t)).toBe(
-        "From the start the rooms cool to 8 °C, even if someone is still home. " +
-          "Warming up takes hours: let the heating start well before you return.",
+        "From the start the rooms cool to 8 °C, even if someone is still home.",
       );
     });
     it("speaks only of the rooms that follow when others do not", () => {
@@ -168,6 +247,20 @@ describe("mode-effect", () => {
       expect(plannedEffect(state, NOW, "en", t)).toContain(
         t("panel.house.cools_some", { celsius: "8 °C" }),
       );
+    });
+    it("gives no room Away, as somebody may be home at the start", () => {
+      const schedules = [schedule("home"), schedule("work", { vacation: "ignore" })];
+      const state = house([room("a"), room("b", { scheduleId: "work" })], { schedules });
+      expect(plannedEffect(state, NOW, "en", t)).toContain(
+        t("panel.house.cools_some", { celsius: "8 °C" }),
+      );
+    });
+    it("counts a room whose change is over by the start", () => {
+      const thermostat = { kind: "override", target: 22, endsAt: NOW + HOUR } as const;
+      const state = house([room("a"), room("b", { thermostat })]);
+      const all = t("panel.house.cools_all", { celsius: "8 °C" });
+      expect(plannedEffect(state, NOW + HOUR, "en", t)).toContain(all);
+      expect(plannedEffect(state, NOW, "en", t)).not.toContain(all);
     });
     it("names no temperature that is not known", () => {
       const text = plannedEffect(house([]), NOW, "en", t);

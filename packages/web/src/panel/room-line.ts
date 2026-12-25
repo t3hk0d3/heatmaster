@@ -152,7 +152,7 @@ function plainTarget(
 }
 
 /** The season's hold decides what the room does (its override does not heat through it). */
-function seasonHolds(hold: SeasonHoldView): boolean {
+export function seasonHolds(hold: SeasonHoldView): boolean {
   return hold.state === "held" || (hold.state === "ignored" && hold.holdsValves);
 }
 
@@ -161,7 +161,7 @@ function seasonHolds(hold: SeasonHoldView): boolean {
  * replaced instead), so there an `ignored` hold with an override asks what the core asks: an
  * override made before the hold, or under "heats until its end", still heats.
  */
-function houseHolds(hold: HouseHoldView, room: RoomView): boolean {
+export function houseHolds(hold: HouseHoldView, room: RoomView): boolean {
   if (hold.state !== "ignored") return hold.state === "held";
   if (hold.holdsValves) return true;
   if (hold.mode !== "vacation") return false;

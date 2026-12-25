@@ -41,6 +41,11 @@ export function roomReason(
   if (layer === "house") {
     const text = houseReason(state, clock, t);
     if (text === undefined) return undefined;
+    // Auto is the mode already then, so that nothing of the house mode itself ends it.
+    if (state.houseMode?.forced === false && state.houseMode.reason === "planned") {
+      const route: Route = { tab: "seasons", block: "vacation" };
+      return { text, link: "panel.room.change_vacation", route };
+    }
     return { text, link: "panel.room.change_house", route: { tab: "seasons", block: "house" } };
   }
   if (layer !== "season" || room.season === undefined) return undefined;

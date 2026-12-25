@@ -59,7 +59,7 @@ describe("hm-status-strip", () => {
       };
       it("says until when, and that Away follows", async () => {
         expect(await detail(NOW + 2 * 60 * 60_000)).toContain(
-          "Heated until 15:00 for the return, then Away if nobody is home",
+          "Heated at least until 15:00 for the return, then Away if nobody is home",
         );
       });
       it("says why the house is at Home once that time is past", async () => {

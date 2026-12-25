@@ -271,9 +271,9 @@ describe("hm-rooms", () => {
         const { app, press } = await opened();
         await press('button[data-mode="away"]');
         expect(deepText(find(app, "hm-rooms", "hm-house-mode", ".mode-hint"))).toBe(
-          en["panel.house.hint_mode"].replace("{mode}", en["house.mode.away"]),
+          en["panel.house.hint_now"].replace("{button}", "Set Away now"),
         );
-        expect(en["panel.house.hint_mode"]).toMatch(/whole house.*now/);
+        expect(en["panel.house.hint_now"]).toMatch(/whole house at once/);
       });
     });
 

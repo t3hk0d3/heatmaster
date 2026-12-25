@@ -147,7 +147,7 @@ export const en = {
   "panel.strip.forced_rule.event":
     "Set by hand, until someone with a phone comes home or the planned vacation ends",
   "panel.strip.near_home": "Someone is near home",
-  "panel.strip.warm": "Heated until {at} for the return, then {mode} if nobody is home",
+  "panel.strip.warm": "Heated at least until {at} for the return, then {mode} if nobody is home",
   "panel.strip.demand": "Heat demand",
   "panel.strip.networks_on": "On: {names}",
   "panel.strip.output": "Heat sources",
@@ -306,11 +306,14 @@ export const en = {
   "panel.house.hint": "Choose a mode for the whole house, then save it.",
   "panel.house.hint_mode":
     "Save sets the whole house to {mode} now. A room that does not follow the house mode keeps its week.",
+  "panel.house.hint_now":
+    "“{button}” applies to the whole house at once. A room that does not follow the house mode keeps its week.",
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
   "panel.house.goes_all": "All rooms go to {celsius} now.",
-  "panel.house.goes_some":
-    "The rooms that follow the house mode go to {celsius} now. The others stay as they are.",
+  "panel.house.goes_one": "1 of {total} rooms goes to {celsius} now. Not: {names}.",
+  "panel.house.goes_some": "{n} of {total} rooms go to {celsius} now. Not: {names}.",
+  "panel.house.goes_more": "{names} and {n} more",
   "panel.house.home_now": "Home now: {names}.",
   "panel.house.lasts": "The mode lasts",
   "panel.house.until.home": "Until everyone with a phone has left",
@@ -368,6 +371,18 @@ export const en = {
   "panel.house.cools_some":
     "From the start the rooms that follow the house mode cool to {celsius}, even if someone is still home.",
   "panel.house.warming": "Warming up takes hours: let the heating start well before you return.",
+  "panel.house.after_stays":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it stays at {celsius}.",
+  "panel.house.after_cools":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it cools to {celsius} again.",
+  "panel.house.after_goes":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it goes to {mode}.",
+  "panel.house.after_either":
+    "From the second time on, the house is heated for at least {warm}; if nobody is back by then, it goes to Away or Vacation.",
+  "panel.house.outlasts":
+    "As long as it lasts, the house does not warm up for the return, also not after the end of this vacation. To have it heated for at least {warm} after that end, set the mode back to Auto.",
+  "panel.house.clear_note":
+    "Nobody is home now. Once the vacation is cleared, the house is heated only until {at} and then goes to {mode}. To come home to a warm house, set Home.",
   "panel.house.vacation_hint":
     "Only a mode set by hand, or something that keeps the house at Home, comes before a vacation planned here.",
   "panel.house.vacation_hint_calendar": "A trip from the calendar waits until the house is empty.",
@@ -383,7 +398,7 @@ export const en = {
     "Someone is near home, so the rooms are heated as usual until {at}. Then the planned vacation begins.",
   "panel.house.near_open": "Someone is near home, so the rooms are heated as usual.",
   "panel.house.warm":
-    "The planned vacation is over. The house is heated until {at} for the return. If nobody is home by then, it goes to {mode}.",
+    "The planned vacation is over. The house is heated at least until {at} for the return. If nobody is home by then, it goes to {mode}.",
   "panel.house.range_incomplete":
     "A date is not complete. Enter the day, month, year and time of both.",
   "panel.house.range_date":
@@ -402,10 +417,6 @@ export const en = {
     "While that is so, the house does not notice anyone else coming back.",
   "panel.house.arrival_hidden":
     "If a phone stays at home during the vacation, the house does not notice anyone else coming back. Home now: {names}.",
-  "panel.house.then_away":
-    "If nobody is home at its end, the house is heated as usual for at least {warm} more and then goes to Away.",
-  "panel.house.then_away_at":
-    "If nobody is home at its end, the house is heated as usual for at least {warm} more and then goes to Away: {celsius}.",
   "panel.house.now_starts": "This vacation starts now, even with people at home.",
   "panel.house.now_forced":
     "This vacation starts now, but while a mode is set by hand, the house stays in that mode.",
@@ -579,6 +590,7 @@ export const en = {
   "panel.room.back": "All rooms",
   "panel.room.change": "Change…",
   "panel.room.change_house": "Change house mode",
+  "panel.room.change_vacation": "End or change the vacation",
   "panel.room.change_season": "Change season",
   "panel.why.house_forced": "The house is in {mode}, set by hand.",
   "panel.why.house_planned": "The house is in {mode}, as planned.",
@@ -843,14 +855,18 @@ export const en = {
   "panel.force.hint_season_open":
     "Save sets {season} for the whole house now. It lasts until the next season date; from that day the dates decide again.",
   "panel.force.hint_auto": "Save lets the dates decide the season again now.",
-  "panel.force.off_house": "Heating is then off in the whole house, at least until {date}.",
+  "panel.force.off_house":
+    "In {season} the heating is off in the whole house, at least until {date}.",
   "panel.force.off_house_open":
-    "Heating is then off in the whole house, at least until the next season date.",
-  "panel.force.off_rooms": "Heating is then off in {n} of {total} rooms, at least until {date}.",
+    "In {season} the heating is off in the whole house, at least until the next season date.",
+  "panel.force.off_rooms":
+    "In {season} the heating is off in {n} of {total} rooms, at least until {date}.",
   "panel.force.off_rooms_open":
-    "Heating is then off in {n} of {total} rooms, at least until the next season date.",
-  "panel.force.off_warm": "It is warm outside, so heating is then off until it gets colder.",
-  "panel.force.off_changes": "A room with a change of its own is heated until that change ends.",
+    "In {season} the heating is off in {n} of {total} rooms, at least until the next season date.",
+  "panel.force.off_warm":
+    "It is warm outside, so in {season} the heating is off until it gets colder.",
+  "panel.force.off_changes":
+    "A room that its own change heats now stays heated until that change ends.",
   "panel.force.outdoors_average": "Outdoors it was {celsius} on average over the last {window}.",
   "panel.force.outdoors_min": "The lowest outdoors over the last {window} was {celsius}.",
   "panel.force.ask": "Save it anyway?",

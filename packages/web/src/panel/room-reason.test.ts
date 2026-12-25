@@ -68,6 +68,22 @@ describe("room-reason", () => {
       });
     });
 
+    describe("With a planned vacation that sets it", () => {
+      it("leads to the vacation, where it can be ended", () => {
+        const house = { mode: "vacation", reason: "planned" } as const;
+        const reason = reasonOf(inMode("vacation"), house);
+        expect(reason?.route).toEqual({ tab: "seasons", block: "vacation" });
+        expect(reason?.link === undefined ? "" : t(reason.link)).toBe("End or change the vacation");
+      });
+      it("leads to the house mode with one set by hand", () => {
+        const house = { mode: "vacation", reason: "forced", forced: true } as const;
+        expect(reasonOf(inMode("vacation"), house)?.route).toEqual({
+          tab: "seasons",
+          block: "house",
+        });
+      });
+    });
+
     describe("With a season that sets it", () => {
       it("says that the season was set by hand", () => {
         expect(reasonOf(inSeason("season_off"), {}, { forced: true })?.text).toBe(
