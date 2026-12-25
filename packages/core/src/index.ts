@@ -163,6 +163,7 @@ export type {
 export {
   HOUSE_REASONS,
   INITIAL_HOUSE_STATE,
+  WARM_AFTER_VACATION_MS,
   houseStep,
   pausedUntil,
   vacationSpans,

@@ -113,6 +113,12 @@ const KNOWN: readonly PresenceVerdict["reason"][] = ["trackers", "keep_home"];
 /** The shortest pause after a near-home entry, for a short Away delay (H2). */
 const MIN_PAUSE_MS = 10 * 60 * 1000;
 
+/**
+ * How long an empty house stays Home after a planned Vacation ended on its date, so that it is warm
+ * for those who are on their way back.
+ */
+export const WARM_AFTER_VACATION_MS = 4 * 60 * 60 * 1000;
+
 /** How long somebody who came back after a short absence is home before a range ends (H7). */
 const RETURN_STAY_MS = 30 * 60 * 1000;
 

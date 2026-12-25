@@ -154,8 +154,10 @@ export type HouseHoldView = Readonly<{
  * `pausedUntil`: the house is Home until then because somebody came near, left out when the Vacation
  * that this pauses is over before. Both say the start of a range by hand that comes sooner and ends
  * them: `awayEndsAt` with any `vacationEnd`, `pausedUntil` only with `date`. A lost link ends the wait
- * for `awayEndsAt` at once (H6), and can keep the house Home past `pausedUntil`. `vacationEnd`: when a
- * range by hand ends.
+ * for `awayEndsAt` at once (H6), and can keep the house Home past `pausedUntil`. `warmUntil`: the empty
+ * house is Home until then because a planned Vacation ended on its date; also the start of a Vacation
+ * that is known to come sooner. The quiet hours can keep it Home for longer. `vacationEnd`: when a range
+ * by hand ends.
  *
  * `calendar`: the event of the calendar that plans a Vacation, beside `planned`; `startedAt` is when
  * its Vacation began, left out while it waits for an empty house. `until` is the end of the last event
@@ -178,6 +180,7 @@ export type HouseView = Readonly<{
   keepHome: readonly Readonly<{ ref: string; on?: boolean }>[];
   awayEndsAt?: number;
   pausedUntil?: number;
+  warmUntil?: number;
   vacationEnd: VacationEnd;
   calendar?: Readonly<{ title: string; from: number; until: number; startedAt?: number }>;
   calendarRead?: CalendarRead;
