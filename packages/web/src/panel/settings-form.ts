@@ -156,7 +156,7 @@ const DEFAULTS: EveryKey<Readonly<{ settings: FormSettings; presets: RawPresets 
       vacation: {
         after_away_h: 24,
         target: "frost",
-        end: "date",
+        end: "either",
         calendar: undefined,
         calendar_match: "Vacation",
       },

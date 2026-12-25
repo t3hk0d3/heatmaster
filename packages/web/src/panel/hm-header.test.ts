@@ -39,6 +39,18 @@ describe("hm-header", () => {
       });
     });
 
+    describe("With the count pressed", () => {
+      it("asks for the list of the problems, for a family member too", async () => {
+        const element = await header(stateView({ problems: [problemView()] }));
+        let asked = 0;
+        element.addEventListener("hm-open-problems", () => (asked += 1));
+        const button = find(element, "button.problems");
+        expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+        button.click();
+        expect(asked).toBe(1);
+      });
+    });
+
     describe("With no problem", () => {
       it("shows no chip", async () => {
         expect(maybe(await header(stateView()), ".problems")).toBeUndefined();

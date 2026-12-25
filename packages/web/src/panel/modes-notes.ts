@@ -113,46 +113,70 @@ function entryNote(state: StateView, form: SettingsForm, t: Translate): string |
   ].join(" ");
 }
 
+type Clock = Readonly<{ language: Language; nowMs: number }>;
+
+/** What is known of the calendar in the form. */
+type CalendarStatus =
+  "unsaved" | "found" | "link_down" | "missing" | "unavailable" | "unread" | "none";
+
 /**
- * The event found in the calendar, or why there is none to show. One of an earlier reading counts on
- * while the calendar cannot be read (H15); that none fits is said only of a calendar that was read.
+ * Whether the calendar gives an event, or why there is none to show; undefined without a calendar.
+ * One of an earlier reading counts on while the calendar cannot be read (H15); that none fits is
+ * said only of a calendar that was read.
  */
+function calendarStatus(
+  state: StateView,
+  form: SettingsForm,
+  nowMs: number,
+): CalendarStatus | undefined {
+  const [calendar, match] = [textOf(form[CALENDAR] ?? ""), textOf(form[CALENDAR_MATCH] ?? "")];
+  if (calendar === "") return undefined;
+  const saved = savedSettings(state);
+  if (calendar !== saved?.[CALENDAR] || match.trim() !== saved[CALENDAR_MATCH]) return "unsaved";
+  const house = state.houseMode;
+  if (house === undefined) return undefined;
+  if (calendarEvent(house, nowMs) !== undefined) return "found";
+  if (state.links.ha !== true) return "link_down";
+  if (isMissing(state, "vacation_calendar_missing", calendar)) return "missing";
+  if (house.calendarRead === "unavailable") return "unavailable";
+  return house.calendarRead === "read" ? "none" : "unread";
+}
+
 function calendarNote(
   state: StateView,
   form: SettingsForm,
-  saved: SettingsForm | undefined,
-  { language, nowMs }: Readonly<{ language: Language; nowMs: number }>,
+  { language, nowMs }: Clock,
   t: Translate,
 ): string | undefined {
-  const [calendar, match] = [textOf(form[CALENDAR] ?? ""), textOf(form[CALENDAR_MATCH] ?? "")];
-  if (calendar === "") return undefined;
-  if (calendar !== saved?.[CALENDAR] || match.trim() !== saved[CALENDAR_MATCH]) {
-    return t("panel.vacation.calendar_unsaved");
+  const status = calendarStatus(state, form, nowMs);
+  if (status === undefined) return undefined;
+  if (status === "none") {
+    const match = textOf(form[CALENDAR_MATCH] ?? "");
+    return `${t("panel.vacation.calendar_none", { match })} ${t("panel.vacation.calendar_reads")}`;
   }
   const house = state.houseMode;
-  if (house === undefined) return undefined;
-  const event = calendarEvent(house, nowMs);
-  if (event !== undefined) {
-    const found = t("panel.vacation.calendar_found", {
-      title: shortTitle(event.title),
-      ...formatRangeIn(event, nowMs, state.timeZone, language),
-    });
-    return house.calendarRead === "read" ? found : `${found} ${t("panel.vacation.calendar_kept")}`;
-  }
-  if (state.links.ha !== true) return t("panel.vacation.calendar_link_down");
-  if (isMissing(state, "vacation_calendar_missing", calendar)) {
-    return t("panel.vacation.calendar_missing");
-  }
-  if (house.calendarRead === "unavailable") return t("panel.vacation.calendar_unavailable");
-  if (house.calendarRead !== "read") return t("panel.vacation.calendar_unread");
-  return `${t("panel.vacation.calendar_none", { match })} ${t("panel.vacation.calendar_reads")}`;
+  const event = house === undefined ? undefined : calendarEvent(house, nowMs);
+  if (status !== "found") return t(`panel.vacation.calendar_${status}`);
+  if (event === undefined) return undefined;
+  const found = t("panel.vacation.calendar_found", {
+    title: shortTitle(event.title),
+    ...formatRangeIn(event, nowMs, state.timeZone, language),
+  });
+  return house?.calendarRead === "read" ? found : `${found} ${t("panel.vacation.calendar_kept")}`;
 }
+
+/** The fields whose note is a warning: a calendar that was read and plans no vacation. */
+export const modesWarned = (
+  state: StateView,
+  form: SettingsForm,
+  nowMs: number,
+): readonly string[] => (calendarStatus(state, form, nowMs) === "none" ? [CALENDAR] : []);
 
 /** What stands under the fields, by their id. */
 export function modesNotes(
   state: StateView,
   form: SettingsForm,
-  context: Readonly<{ language: Language; nowMs: number }>,
+  context: Clock,
   t: Translate,
 ): Readonly<Record<string, string>> {
   const tracked = refsOf(form[TRACKERS]).length > 0;
@@ -175,7 +199,7 @@ export function modesNotes(
         ? undefined
         : t("panel.vacation.no_trackers"),
     [FORCED_UNTIL]: t("panel.seasons.forced_default"),
-    [CALENDAR]: calendarNote(state, form, savedSettings(state), context, t),
+    [CALENDAR]: calendarNote(state, form, context, t),
   };
   return Object.fromEntries(
     Object.entries(notes).flatMap(([id, note]) => (note === undefined ? [] : [[id, note]])),

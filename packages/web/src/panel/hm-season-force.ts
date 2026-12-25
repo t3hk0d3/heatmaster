@@ -9,7 +9,9 @@ import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Saved } from "./saved-text.ts";
 import { SEASONS } from "./schedule-form.ts";
-import { nextStart, rawDateText } from "./season-dates.ts";
+import { nextStart, rawDateText, seasonOn } from "./season-dates.ts";
+import { seasonEffect } from "./season-effect.ts";
+import type { SeasonEffect } from "./season-effect.ts";
 import { base } from "./theme.ts";
 
 const CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
@@ -30,7 +32,8 @@ const dateIn = (at: number, zone: string): Readonly<{ year: number; date: string
 /**
  * The season, for everyone: which it is now and until when, and the choice between Auto (its dates)
  * and one set by hand, sent by its Save, as it changes the whole house at once. The end of a season
- * set by hand is named before: the next date of those that are saved.
+ * set by hand is named before: the next date of those that are saved. So is that heating is off in it,
+ * and when that turns off a room that is heated now, Save asks first.
  *
  * The choice is a draft of its own, as in `hm-house-mode`: state messages leave it, a call that the
  * server accepts drops it, unless it was changed after it was sent.
@@ -56,6 +59,10 @@ export class HmSeasonForce extends LitElement {
       }
       p {
         margin: 0;
+      }
+      /* Always there to be read out; while it is empty it takes no gap between its neighbours. */
+      .effects:not(:has(p)) {
+        position: absolute;
       }
       .choices,
       .save-row {
@@ -163,8 +170,18 @@ export class HmSeasonForce extends LitElement {
   private readonly save = (): void => {
     const season = this.picked;
     if (this.busy || season === undefined || !this.changedChoice) return;
-    this.sent = season;
-    emit(this, "hm-set-season", { season });
+    const send = (): void => {
+      if (this.busy) return;
+      this.sent = season;
+      emit(this, "hm-set-season", { season });
+    };
+    const t = translator(this.language);
+    const effect = this.effect(t);
+    if (effect?.goesOff !== true) send();
+    else {
+      const question = `${effect.text} ${t("panel.force.ask")}`;
+      emit(this, "hm-confirm", { question, confirmed: send });
+    }
   };
 
   /** Whether what is chosen would be lost with the page: not what is on its way to the server. */
@@ -205,30 +222,47 @@ export class HmSeasonForce extends LitElement {
         });
   }
 
-  /** What Save does, with the end of a season set by hand: the next date that is saved. */
-  private hint(t: Translate): string {
-    const { state, picked, nowMs } = this;
-    if (picked === undefined || !this.changedChoice) return t("panel.force.hint");
-    if (picked === "auto") return t("panel.force.hint_auto");
-    const season = t(`season.${picked}`);
+  /** The next date that is saved, on which a season set by hand now ends; undefined: not known. */
+  private nextDate(t: Translate): string | undefined {
+    const { state, nowMs } = this;
     const starts = state?.seasonsAndModes?.seasons.starts;
-    if (state === undefined || starts === undefined) {
-      return t("panel.force.hint_season_open", { season });
-    }
+    if (state === undefined || starts === undefined) return undefined;
     const today = dateIn(nowMs, state.timeZone);
     const end = nextStart(starts, today.date);
     // As `forcedUntil` of the core: a date that is today or over comes again next year.
     const year = end.from > today.date ? today.year : today.year + 1;
-    return t("panel.force.hint_season", {
-      season,
-      date: this.dateText(end.from, year, state.timeZone, t),
-    });
+    return this.dateText(end.from, year, state.timeZone, t);
+  }
+
+  /** What Save does, with the end of a season set by hand. */
+  private hint(t: Translate): string {
+    const { picked } = this;
+    if (picked === undefined || !this.changedChoice) return t("panel.force.hint");
+    if (picked === "auto") return t("panel.force.hint_auto");
+    const season = t(`season.${picked}`);
+    const date = this.nextDate(t);
+    return date === undefined
+      ? t("panel.force.hint_season_open", { season })
+      : t("panel.force.hint_season", { season, date });
+  }
+
+  /** What the season chosen does to the heating, also the one that Auto takes by the dates. */
+  private effect(t: Translate): SeasonEffect | undefined {
+    const { state, picked } = this;
+    if (state === undefined || picked === undefined || !this.changedChoice) return undefined;
+    const starts = state.seasonsAndModes?.seasons.starts;
+    const today = dateIn(this.nowMs, state.timeZone).date;
+    const byDates = starts === undefined ? undefined : seasonOn(starts, today);
+    const season = picked === "auto" ? byDates : picked;
+    if (season === undefined) return undefined;
+    return seasonEffect(season, this.nextDate(t), state, this.language, t);
   }
 
   override render(): TemplateResult {
     const t = translator(this.language);
     const inForce = choiceInForce(this.state);
     const chosen = this.picked ?? this.base;
+    const effect = this.effect(t);
     return html`<p class="now-season">${this.nowText(t)}</p>
       <div class="choices" role="group" aria-label=${t("panel.strip.season")}>
         ${CHOICES.map(
@@ -245,6 +279,9 @@ export class HmSeasonForce extends LitElement {
               ${season === inForce ? html`<span>· ${t("panel.house.now")}</span>` : nothing}
             </button>`,
         )}
+      </div>
+      <div class="effects" aria-live="polite">
+        ${effect === undefined ? nothing : html`<p class="effect">${effect.text}</p>`}
       </div>
       <div class="save-row">
         <p class="hint muted" aria-live="polite">${this.hint(t)}</p>

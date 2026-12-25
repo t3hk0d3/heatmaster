@@ -143,11 +143,13 @@ export interface PanelEvents {
   "hm-load-areas": Readonly<Record<string, never>>;
   /** House settings reads the services that can take a push into the store. */
   "hm-load-notify-services": Readonly<Record<string, never>>;
+  /** Opens the list of all problems. */
+  "hm-open-problems": Readonly<Record<string, never>>;
   "hm-open-add-room": Readonly<Record<string, never>>;
   "hm-add-room": Readonly<{ request: AddRoomRequest }>;
   "hm-open-add-valve": Readonly<{ roomId: string }>;
   "hm-add-valve": Readonly<{ roomId: string; valveId: string }>;
-  /** Closes the open dialog: Add room, Add valve or that of a schedule's action. */
+  /** Closes the open dialog: the problems, Add room, Add valve or that of a schedule's action. */
   "hm-close-dialog": Readonly<Record<string, never>>;
   "hm-resync-room": Readonly<{ roomId: string }>;
   /** The Schedules tab asks to create, or to act on a schedule; `scheduleId` is none for `new`. */
@@ -257,6 +259,7 @@ declare global {
     "hm-load-entities": CustomEvent<PanelEvents["hm-load-entities"]>;
     "hm-load-areas": CustomEvent<PanelEvents["hm-load-areas"]>;
     "hm-load-notify-services": CustomEvent<PanelEvents["hm-load-notify-services"]>;
+    "hm-open-problems": CustomEvent<PanelEvents["hm-open-problems"]>;
     "hm-open-add-room": CustomEvent<PanelEvents["hm-open-add-room"]>;
     "hm-add-room": CustomEvent<PanelEvents["hm-add-room"]>;
     "hm-open-add-valve": CustomEvent<PanelEvents["hm-open-add-valve"]>;

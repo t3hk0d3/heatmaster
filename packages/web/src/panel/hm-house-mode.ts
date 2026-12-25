@@ -9,7 +9,7 @@ import type {
 import { LitElement, css, html, noChange, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
-import { formatRangeIn, fromLocalField, toLocalField } from "../house-time.ts";
+import { EARLIEST_FIELD, formatRangeIn, fromLocalField, toLocalField } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
@@ -23,8 +23,10 @@ import {
   modeNote,
   rangeQuestion,
   rangeRule,
+  whoIsHome,
 } from "./house-notes.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
+import { pickedEffect, plannedEffect } from "./mode-effect.ts";
 import { emit } from "./panel-events.ts";
 import { houseChoiceText } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
@@ -173,6 +175,7 @@ export class HmHouseMode extends LitElement {
         padding-top: var(--hm-space-2);
       }
       .vacation-title,
+      .vacation-effect,
       .vacation-hint,
       .range-notes,
       .vacation-error {
@@ -654,6 +657,27 @@ export class HmHouseMode extends LitElement {
       </div>`;
   }
 
+  /**
+   * What a mode does that lets the rooms cool down now: to which temperature, and who is home.
+   * Undefined when none is picked, also when only the length of the one in force is another.
+   */
+  private warning(mode: HouseChoice | undefined, t: Translate): string | undefined {
+    if (mode !== "away" && mode !== "vacation") return undefined;
+    if (!this.modeChanged || mode === this.baseMode?.mode) return undefined;
+    const { state } = this;
+    const house = state?.houseMode;
+    const hint = t("panel.house.hint_mode", { mode: houseChoiceText(mode, t) });
+    if (state === undefined || house === undefined) return hint;
+    const effect = pickedEffect(mode, state, house, this, t) ?? hint;
+    const names = whoIsHome(state, house);
+    return names === undefined ? effect : `${effect} ${t("panel.house.home_now", { names })}`;
+  }
+
+  private readonly planInstead = (): void => {
+    this.dropMode();
+    this.input("from")?.focus();
+  };
+
   /** The mode: chosen first, sent only by Save, as it changes the whole house at once. */
   private modeBlock(t: Translate): TemplateResult {
     const shown = this.choice ?? this.inForce;
@@ -662,8 +686,9 @@ export class HmHouseMode extends LitElement {
     const error = this.errors.get("house_mode");
     const note =
       this.state === undefined ? undefined : modeNote(this.state, this.language, this.nowMs, t);
-    let hint = t("panel.house.hint");
-    if (change && chosen !== undefined) {
+    const warning = this.warning(chosen, t);
+    let hint = warning ?? t("panel.house.hint");
+    if (warning === undefined && change && chosen !== undefined) {
       hint =
         chosen === "auto"
           ? t("panel.house.hint_auto")
@@ -677,14 +702,30 @@ export class HmHouseMode extends LitElement {
         ${note === undefined ? nothing : html`<p>${note}</p>`}
       </div>
       <div class="mode-row">
-        <p class="mode-hint muted" aria-live="polite">${hint}</p>
+        <p class="mode-hint ${warning === undefined ? "muted" : ""}" aria-live="polite">${hint}</p>
+        ${
+          warning !== undefined && chosen === "vacation"
+            ? html`<button
+                type="button"
+                class="plan-instead"
+                ?disabled=${this.busy}
+                @click=${this.planInstead}
+              >
+                ${t("panel.house.plan_instead")}
+              </button>`
+            : nothing
+        }
         <button
           type="button"
           class="mode-save"
           ?disabled=${this.busy || !change}
           @click=${this.saveMode}
         >
-          ${t("panel.house.save")}
+          ${
+            warning === undefined || chosen === undefined
+              ? t("panel.house.save")
+              : t("panel.house.save_now", { mode: houseChoiceText(chosen, t) })
+          }
         </button>
       </div>
       ${
@@ -732,13 +773,15 @@ export class HmHouseMode extends LitElement {
       refusal === undefined || refusal === this.outdated ? undefined : errorText(refusal, t);
     if (this.rangeError === "incomplete") error = t("panel.house.range_incomplete");
     if (this.rangeError === "invalid") error = t("error.vacation_range_invalid");
-    const { fields } = this;
+    const { fields, typedRange } = this;
+    const start = typedRange?.from ?? house?.planned?.from ?? this.nowMs;
     const field = (name: "from" | "until"): TemplateResult => html`
       <label>
         ${t(`house.vacation.${name}`)}
         <input
           type="datetime-local"
           class="vacation-${name}"
+          min=${EARLIEST_FIELD}
           .value=${this.halfTyped(name) ? noChange : live(fields[name])}
           @input=${(event: Event) => {
             this.typeIn(name, (event.target as HTMLInputElement).value);
@@ -755,6 +798,11 @@ export class HmHouseMode extends LitElement {
         this.headingLevel === 3
           ? html`<h3 class="vacation-title">${t("panel.house.vacation_range")}</h3>`
           : html`<h4 class="vacation-title">${t("panel.house.vacation_range")}</h4>`
+      }
+      ${
+        state === undefined
+          ? nothing
+          : html`<p class="vacation-effect">${plannedEffect(state, start, this.language, t)}</p>`
       }
       <p class="muted vacation-hint">
         ${t("panel.house.vacation_hint")}
@@ -786,8 +834,8 @@ export class HmHouseMode extends LitElement {
         ${
           state === undefined || house === undefined
             ? nothing
-            : html`<p class="muted range-rule">
-                ${rangeRule(state, house, this.typedRange ?? this.rangeChanged, this.nowMs, t)}
+            : html`<p class="range-rule">
+                ${rangeRule(state, house, typedRange ?? this.rangeChanged, this, t)}
               </p>`
         }
       </div>

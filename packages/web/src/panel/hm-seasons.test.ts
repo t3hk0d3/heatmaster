@@ -1,9 +1,10 @@
-import type { HouseView, SeasonView, StateView } from "@heatmaster/core";
+import type { ConfigView, HouseView, SeasonView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../api.ts";
+import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES } from "../i18n.ts";
 import {
   apiError,
+  configView,
   entityView,
   fail,
   houseView,
@@ -11,10 +12,12 @@ import {
   problemView,
   seasonView,
 } from "../../test/builders.ts";
-import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
+import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
 import { unmountPanels } from "../../test/panel.ts";
 import { NAMES, TRACKERS, mountSeasonsPanel } from "../../test/seasons-panel.ts";
+import { SETTINGS_SAMPLE } from "../../test/settings-sample.ts";
 import { deepActive } from "./modal.ts";
+import { emit } from "./panel-events.ts";
 
 const { en } = DICTIONARIES;
 
@@ -126,6 +129,33 @@ describe("hm-seasons", () => {
       expect(deepActive(document)).toBeUndefined();
       await panel.arrive();
       expect(deepActive(document)).toBeUndefined();
+    });
+  });
+
+  describe("opened at the house mode", () => {
+    const opened = async () => {
+      const { promise, resolve } = Promise.withResolvers<Result<ConfigView>>();
+      const panel = await mountSeasonsPanel({
+        hash: "#/seasons/house",
+        client: { config: vi.fn<ApiClient["config"]>(() => promise) },
+      });
+      const heading = find(panel.page(), ".mode h3");
+      const read = () =>
+        scrolledBy(async () => {
+          resolve(ok(configView({ config: SETTINGS_SAMPLE })));
+          await settled(panel.app);
+        });
+      return { heading, read };
+    };
+    it("stays there when the settings above it appear", async () => {
+      const { heading, read } = await opened();
+      expect(deepActive(document)).toBe(heading);
+      expect(await read()).toEqual([[heading, { block: "start" }]]);
+    });
+    it("does not pull back a person who went on", async () => {
+      const { heading, read } = await opened();
+      heading.blur();
+      expect(await read()).toEqual([]);
     });
   });
 
@@ -546,6 +576,61 @@ describe("hm-seasons", () => {
         }
       });
     });
+    describe("With a calendar chosen while the word is the default", () => {
+      const none = { [CALENDAR]: undefined, [MATCH]: undefined } as const;
+      const chosen = async (
+        config: Readonly<Record<string, unknown>>,
+        act?: (panel: SeasonsPanel) => Promise<void>,
+      ) => {
+        const panel = await mountSeasonsPanel({
+          config: { ...none, ...config },
+          client: entities(["ha:calendar.family", "Family"]),
+        });
+        await act?.(panel);
+        const { pick } = await offered(panel, CALENDAR, "button.choose");
+        await pick("Family");
+        return panel;
+      };
+      const word = (panel: SeasonsPanel) =>
+        (find(panel.row(MATCH), "input") as HTMLInputElement).value;
+      it("fills the word in the house's language, before Save", async () => {
+        const panel = await chosen({ "settings.language": "ru" });
+        expect(word(panel)).toBe("Отпуск");
+        expect(panel.saved(MATCH)).toBeUndefined();
+        await panel.save();
+        expect(panel.saved(MATCH)).toBe("Отпуск");
+      });
+      it("keeps the word of an English house", async () => {
+        expect(word(await chosen({ "settings.language": "en" }))).toBe("Vacation");
+      });
+      it("takes the panel's language when the house has none set", async () => {
+        const panel = await chosen({ "settings.language": undefined }, async ({ app }) => {
+          emit(app, "hm-language", { language: "ru" });
+          await settled(app);
+        });
+        expect(word(panel)).toBe("Отпуск");
+      });
+      it("keeps a word that somebody saved or typed", async () => {
+        const saved = await chosen({ "settings.language": "ru", [MATCH]: "Trip" });
+        expect(word(saved)).toBe("Trip");
+        const typed = await chosen({ "settings.language": "ru" }, async (panel) => {
+          const field = find(panel.row(MATCH), "input") as HTMLInputElement;
+          field.focus();
+          field.value = "Holiday";
+          field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          field.blur();
+          await settled(panel.app);
+        });
+        expect(word(typed)).toBe("Holiday");
+      });
+      it("puts the default back when the calendar is taken out again", async () => {
+        const panel = await chosen({ "settings.language": "ru" });
+        await panel.press(find(panel.row(CALENDAR), "button.remove"));
+        expect(word(panel)).toBe("Vacation");
+        expect(bar(panel)).toBeUndefined();
+      });
+    });
+
     describe("With a calendar set", () => {
       const EVENT = { title: "Trip to Rome", from: NOW + 5 * DAY, until: NOW + 9 * DAY };
       it("shows the event found, or that none matches in the next 14 days", async () => {
@@ -557,6 +642,13 @@ describe("hm-seasons", () => {
         expect(deepText(panel.row(CALENDAR))).toContain(
           "No event of the next 14 days that counts has “Trip” in its title. The calendar is read every 30 minutes.",
         );
+      });
+      it("shows as a warning that no event matches, and as a hint what was found", async () => {
+        const panel = await mountSeasonsPanel({ state: house({ calendarRead: "read" }) });
+        const warns = () => find(panel.row(CALENDAR), ".about").matches(".warns");
+        expect(warns()).toBe(true);
+        await panel.arrive(house({ calendar: EVENT, calendarRead: "read" }));
+        expect(warns()).toBe(false);
       });
       it("says that it is not read yet, from its save until the first reading", async () => {
         const panel = await mountSeasonsPanel({ config: { [CALENDAR]: undefined } });

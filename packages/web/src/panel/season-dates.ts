@@ -170,6 +170,13 @@ export function nextStart(starts: SeasonStarts, today: string): RawSeasonStart {
   return next;
 }
 
+/** The season of a date `"MM-DD"`: that of the last start on or before it, over New Year too. */
+export function seasonOn(starts: SeasonStarts, today: string): Season | undefined {
+  const since = ({ from }: RawSeasonStart): number => wrap(dayOf(today) - dayOf(from));
+  const nearest = Math.min(...starts.map(since));
+  return starts.find((start) => since(start) === nearest)?.season;
+}
+
 export function sameStarts(a: SeasonStarts, b: SeasonStarts): boolean {
   return (
     a.length === b.length &&

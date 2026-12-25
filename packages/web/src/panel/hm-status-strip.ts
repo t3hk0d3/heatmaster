@@ -3,9 +3,11 @@ import { LitElement, css, html } from "lit";
 import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { homeThrough } from "./house-notes.ts";
+import { forcedRule, warmStrip } from "./house-notes.ts";
 import { routeHash } from "./router.ts";
 import { base } from "./theme.ts";
+
+type Clock = Readonly<{ language: Language; nowMs: number }>;
 
 type Block = Readonly<{
   name: string;
@@ -28,28 +30,23 @@ function seasonBlock(season: SeasonView | undefined, t: Translate): Block {
 }
 
 /** Why the house is in its mode. A pause comes before the forced mode that it interrupts. */
-function houseDetail(house: HouseView, nowMs: number, t: Translate): string {
+function houseDetail(state: StateView, house: HouseView, clock: Clock, t: Translate): string {
   if (house.reason === "near_home") return t("panel.strip.near_home");
-  if (!house.forced || house.forcedRule === undefined) return t(`house.reason.${house.reason}`);
-  const byPresence = house.forcedRule === "change";
-  // As `lastsUntil` says it in full.
-  const through = byPresence && house.mode === "home" ? homeThrough(house, nowMs) : undefined;
-  if (through !== undefined) {
-    const { kind } = through;
-    return t(`panel.strip.forced_rule.${kind === "after" ? "vacation_home" : kind}`);
-  }
-  // Without trackers nobody is seen to come or go.
-  return t(`panel.strip.forced_rule.${byPresence && house.tracked ? "change" : "cleared"}`);
+  if (house.forced && house.forcedRule !== undefined)
+    return forcedRule(state, house, clock.nowMs, t);
+  return warmStrip(state, clock, t) ?? t(`house.reason.${house.reason}`);
 }
 
-function houseBlock(house: HouseView | undefined, nowMs: number, t: Translate): Block {
+function houseBlock(state: StateView | undefined, clock: Clock, t: Translate): Block {
   const title = t("panel.strip.house");
-  if (house === undefined) return { name: "house", title, value: t("unknown"), detail: "" };
+  const house = state?.houseMode;
+  if (state === undefined || house === undefined)
+    return { name: "house", title, value: t("unknown"), detail: "" };
   return {
     name: "house",
     title,
     value: t(`house.mode.${house.mode}`),
-    detail: houseDetail(house, nowMs, t),
+    detail: houseDetail(state, house, clock, t),
   };
 }
 
@@ -148,7 +145,7 @@ export class HmStatusStrip extends LitElement {
     const href = routeHash({ tab: "seasons" });
     const blocks: readonly Block[] = [
       { ...seasonBlock(state?.season, t), href },
-      { ...houseBlock(state?.houseMode, this.nowMs, t), href },
+      { ...houseBlock(state, this, t), href },
       demandBlock(state?.heatNetworks, t),
       outputBlock(state?.heatNetworks, t),
     ];

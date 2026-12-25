@@ -1,17 +1,20 @@
-import type { HouseChoice, HouseView } from "@heatmaster/core";
+import type { HouseChoice, HouseView, StateView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n.ts";
 import { houseView, stateView } from "../../test/builders.ts";
 import {
   eventRule,
+  forcedRule,
   lastsRule,
   lastsUntil,
   lengthLabel,
   lengthsOf,
+  modeNote,
   rangeQuestion,
   rangeRule,
   roomsNote,
   savedNote,
+  warmStrip,
 } from "./house-notes.ts";
 
 const t = translator("en");
@@ -454,6 +457,127 @@ describe("house-notes", () => {
     });
   });
 
+  describe("forcedRule", () => {
+    const ACT = { reason: "forced", forced: true, forcedRule: "change" } as const;
+    const both = (house: Partial<HouseView> & Pick<HouseView, "mode">) => {
+      const view = state({ ...ACT, ...house });
+      const known = view.houseMode ?? houseView();
+      const { mode, forcedRule: until = "cleared" } = known;
+      return {
+        strip: forcedRule(view, known, NOW, t),
+        choice: lengthLabel({ mode, until }, known, NOW, t),
+        rule: lastsUntil({ mode, until }, view, clock, t),
+      };
+    };
+    const out = { occupied: false, trackers: [tracker("away")] } as const;
+    const by = (key: string) => `Set by hand, ${key}`;
+    // The strip, the choice in the form, and how its rule begins, for each state the form tells apart.
+    it.each([
+      [
+        "Away with people at home",
+        { ...full, mode: "away" },
+        by("until everyone has left and someone is back"),
+        "Until everyone has left and someone is back",
+        "Away ends once everyone with a phone has left and then someone comes back.",
+      ],
+      [
+        "Vacation with people at home and a planned one to follow",
+        { ...full, mode: "vacation", planned: SOON },
+        by("at least until everyone with a phone has left"),
+        "Until everyone with a phone has left",
+        "Vacation lasts at least until everyone with a phone has left.",
+      ],
+      [
+        "Away in an empty house",
+        { ...out, mode: "away" },
+        by("until someone with a phone comes home"),
+        "Until someone with a phone comes home",
+        "Away ends when someone with a phone comes home.",
+      ],
+      [
+        "Away in an empty house with something that keeps it at Home",
+        { ...out, ...guests(false), mode: "away" },
+        by("until someone with a phone comes home or this is switched on: Guests"),
+        "Until someone with a phone comes home",
+        "Away ends when someone with a phone comes home or when this is switched on: Guests.",
+      ],
+      [
+        "Home with people at home",
+        { ...full, mode: "home" },
+        by("until everyone with a phone has left"),
+        "Until everyone with a phone has left",
+        "Home ends when everyone with a phone has left.",
+      ],
+      [
+        "Home with people at home and a vacation soon",
+        { ...full, mode: "home", planned: SOON },
+        by("at least until everyone with a phone has left"),
+        "Until everyone with a phone has left",
+        t("panel.house.lasts_home_soon"),
+      ],
+      [
+        "Home in an empty house",
+        { ...out, mode: "home" },
+        by("until someone with a phone comes home"),
+        "Until someone with a phone comes home",
+        "Home ends when someone with a phone comes home.",
+      ],
+      [
+        "Home in an empty house and a vacation soon",
+        { ...out, mode: "home", planned: SOON },
+        by("at least until someone with a phone comes home"),
+        "Until someone with a phone comes home",
+        t("panel.house.lasts_empty_soon"),
+      ],
+      [
+        "Home over a vacation that ends on its date",
+        { ...full, mode: "home", planned: RUNNING },
+        by("until the planned vacation ends"),
+        "Until the planned vacation ends",
+        t("panel.house.lasts_vacation", { until }),
+      ],
+      [
+        "Home over one that a return can end",
+        { ...full, mode: "home", planned: RUNNING, vacationEnd: "either" },
+        by("at least until the planned vacation ends"),
+        "Until the planned vacation ends",
+        t("panel.house.lasts_vacation_home", { until }),
+      ],
+      [
+        "Home over a trip from the calendar",
+        { ...out, mode: "home", calendar: TRIP_RUNS },
+        by("until someone with a phone comes home or the planned vacation ends"),
+        "Until someone with a phone comes home",
+        t("panel.house.lasts_event", { until }),
+      ],
+      [
+        "Home over a trip that only an arrival ends",
+        { ...out, mode: "home", calendar: TRIP_RUNS, vacationEnd: "arrival" },
+        by("until someone with a phone comes home"),
+        "Until someone with a phone comes home",
+        t("panel.house.lasts_event_open"),
+      ],
+      [
+        "one until Auto",
+        { ...full, mode: "away", forcedRule: "cleared" },
+        by("until it is set back to Auto"),
+        "Until it is set back to Auto",
+        "Away stays until it is set back to Auto, also when someone comes home.",
+      ],
+      [
+        "Away without trackers",
+        { ...untracked, reason: "forced", mode: "away" },
+        by("until it is set back to Auto"),
+        "Until it is set back to Auto",
+        t("panel.house.lasts_untracked", { mode: AWAY }),
+      ],
+    ] as const)("says in the strip what the form says: %s", (_, house, strip, choice, rule) => {
+      const said = both(house);
+      expect([said.strip, said.choice]).toEqual([strip, choice]);
+      expect(said.rule?.startsWith(rule)).toBe(true);
+    });
+  });
+
   describe("lengthsOf", () => {
     const lengths = (mode: "home" | "away" | "vacation", house: Partial<HouseView>) =>
       lengthsOf(mode, houseView(house), NOW);
@@ -475,12 +599,59 @@ describe("house-notes", () => {
     });
   });
 
+  describe("a house kept warm after a planned vacation", () => {
+    const warm = { ...empty, mode: "home", reason: "presence", warmUntil: NOW + 2 * HOUR } as const;
+    const note = t("panel.house.warm", { at: "15:00", mode: AWAY });
+    it("is said on the Rooms tab, with the time and what follows", () => {
+      expect(roomsNote(state(warm), "en", NOW, t)).toBe(note);
+      expect(note).toMatch(/heated until 15:00 for the return.*goes to Away/);
+    });
+    it("is said beside the mode", () => {
+      expect(modeNote(state(warm), "en", NOW, t)).toBe(note);
+    });
+    it("is said no more once that time is past", () => {
+      expect(roomsNote(state({ ...warm, warmUntil: NOW }), "en", NOW, t)).toBeUndefined();
+    });
+    const calendar = { title: "Trip", from: NOW + 2 * HOUR, until: NOW + 9 * HOUR };
+    const settings = {
+      seasons: {},
+      season_off: {},
+      house_modes: { away: { delay_min: 30 }, vacation: { after_away_h: 1 } },
+    } as unknown as StateView["seasonsAndModes"] & object;
+    it.each([
+      ["a range by hand", { planned: SOON, warmUntil: SOON.from }, undefined],
+      ["an event", { calendar }, undefined],
+      ["a Vacation after a short Away", { emptySince: NOW + HOUR / 2 }, settings],
+    ] as const)("names Vacation when that comes then: %s", (_, house, seasonsAndModes) => {
+      const view = {
+        ...state({ ...warm, ...house }),
+        ...(seasonsAndModes === undefined ? {} : { seasonsAndModes }),
+      };
+      expect(modeNote(view, "en", NOW, t)).toContain(
+        "If nobody is home by then, it goes to Vacation.",
+      );
+      expect(warmStrip(view, clock, t)).toMatch(/then Vacation if nobody is home$/);
+    });
+    it("leaves the note of a vacation to come", () => {
+      const planned = { from: NOW + 3 * HOUR, until: NOW + 9 * HOUR };
+      expect(roomsNote(state({ ...warm, planned }), "en", NOW, t)).toBe(
+        `${note} ${t("panel.house.coming", { at: "16:00" })} ${t("panel.house.coming_home")}`,
+      );
+    });
+  });
+
   describe("rangeRule", () => {
     const text = (house: Partial<HouseView>, typed: Parameters<typeof rangeRule>[2] = false) => {
       const view = state(house);
-      return rangeRule(view, view.houseMode ?? houseView(), typed, NOW, t);
+      return rangeRule(view, view.houseMode ?? houseView(), typed, clock, t);
     };
-    const away = t("panel.house.then_away_later");
+    const away = t("panel.house.then_away", { warm: "4 h" });
+    it("does not name Away when a trip begins in the warm hours", () => {
+      const planned = { from: NOW + HOUR, until: NOW + 5 * HOUR };
+      const calendar = { title: "Trip", from: NOW + 8 * HOUR, until: NOW + 90 * HOUR };
+      expect(text({ ...empty, planned, vacationEnd: "date" })).toContain(away);
+      expect(text({ ...empty, planned, calendar, vacationEnd: "date" })).not.toContain("to Away");
+    });
     describe("With a Home or Away until Auto in force", () => {
       it.each(["home", "away"] as const)("says first that it will not begin (%s)", (mode) => {
         expect(text({ ...full, ...held(mode), vacationEnd: "date", planned: LATER })).toBe(

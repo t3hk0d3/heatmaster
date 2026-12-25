@@ -5,7 +5,7 @@ import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import { ConfigDraft } from "./config-draft.ts";
-import type { PlacedRefusal } from "./config-form.ts";
+import type { PlacedRefusal, RawDocument } from "./config-form.ts";
 import { FormWatch, askToDiscard, saveBar, saveNotes, waitingNote } from "./form-parts.ts";
 import "./hm-setting-rows.ts";
 import { askWithFocus, takeLostFocus } from "./modal.ts";
@@ -37,6 +37,14 @@ export type SettingsPage = Readonly<{
   key: ActionKey;
   title: TextKey;
   table: readonly SettingField[];
+  /**
+   * An edit's `values` with what the page fills in beside them. `base` is the document that the form
+   * is based on, `form` what it holds, and `saved` what it would hold without changes.
+   */
+  complete?(
+    values: SettingsForm,
+    about: Readonly<{ base: RawDocument; form: SettingsForm; saved: SettingsForm }>,
+  ): SettingsForm;
   /** Gets the focus that goes with the form's own controls. */
   heading(): HTMLElement | null;
 }>;
@@ -49,6 +57,8 @@ export type RowsContext = Readonly<{
   viewed?: SettingsForm;
   /** What the page says about a field, by its id. */
   notes?: Readonly<Record<string, string>>;
+  /** The fields whose note is a warning. */
+  warned?: readonly string[];
   /** What the page says about an entity of a list, by the field's id and the entity's ref. */
   about?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }>;
@@ -81,6 +91,7 @@ export class SettingsDraft {
   private readonly host: SettingsHost;
   private readonly title: TextKey;
   private readonly table: readonly SettingField[];
+  private readonly complete: SettingsPage["complete"];
   private readonly fields: SettingsFields;
   private readonly texts = new Map<EventTarget, Typing>();
   /** Goes up when all typed texts are to be dropped. */
@@ -92,10 +103,11 @@ export class SettingsDraft {
   /** The number of questions in the last render. */
   private asked = 0;
 
-  constructor(host: SettingsHost, { id, key, title, table, heading }: SettingsPage) {
+  constructor(host: SettingsHost, { id, key, title, table, heading, complete }: SettingsPage) {
     this.host = host;
     this.title = title;
     this.table = table;
+    this.complete = complete;
     const fields = settingsFields(table, followedPresets);
     this.fields = fields;
     this.form = new ConfigDraft<SettingsForm, string, string>(host, {
@@ -184,8 +196,11 @@ export class SettingsDraft {
   }
 
   edit(values: SettingsForm): void {
-    const { form } = this.form;
-    if (form !== undefined) this.form.edit({ ...form, ...values });
+    const { form, baseline: saved, base } = this.form;
+    if (form === undefined) return;
+    const known = base !== undefined && saved !== undefined;
+    const all = known ? this.complete?.(values, { base: base.config, form, saved }) : undefined;
+    this.form.edit({ ...form, ...(all ?? values) });
   }
 
   /** Takes what is typed first, as leaving its field does; a text that is refused stops the save. */
@@ -253,7 +268,7 @@ export class SettingsDraft {
   /** The rows of some of the page's fields, with the page's own controls among them. */
   rows(
     fields: readonly SettingField[],
-    { names, viewed, notes = {}, about = {} }: RowsContext,
+    { names, viewed, notes = {}, warned = [], about = {} }: RowsContext,
     slots: SlotControls = {},
   ): TemplateResult {
     const { host, form, locked } = this;
@@ -265,6 +280,7 @@ export class SettingsDraft {
       .form=${shown}
       .locked=${locked}
       .notes=${notes}
+      .warned=${warned}
       .about=${about}
       .busy=${form.busy}
       .refused=${this.placed?.fields ?? NO_REASONS}

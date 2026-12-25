@@ -760,6 +760,16 @@ describe("hm-setting-rows", () => {
         "In force: Asia/Tokyo.",
       );
     });
+    it("shows it as a warning when the page says so, else as a hint", async () => {
+      const notes = { [ZONE]: "Nothing found." };
+      const look = async (warned: readonly string[]) => {
+        const { element } = await rows([ZONE], { notes, warned });
+        const note = within(element, ZONE, ".about");
+        return [note.matches(".warns"), note.matches(".muted")];
+      };
+      expect(await look([ZONE])).toEqual([true, false]);
+      expect(await look([])).toEqual([false, true]);
+    });
   });
 
   describe("Without a form", () => {

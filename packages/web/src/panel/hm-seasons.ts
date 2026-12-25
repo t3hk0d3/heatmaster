@@ -5,14 +5,16 @@ import { toLocalField } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { AdvancedPart, advancedStyles } from "./advanced-part.ts";
+import { withCalendarWord } from "./calendar-word.ts";
 import { formStyles } from "./form-parts.ts";
 import "./hm-house-mode.ts";
 import "./hm-season-force.ts";
 import "./hm-season-strip.ts";
 import { LOCK_ICON } from "./icons.ts";
+import { deepActive } from "./modal.ts";
 import { MODES_FIELDS, MODES_GROUPS, SEASON_STARTS, TRACKERS } from "./modes-fields.ts";
 import type { ModesGroup } from "./modes-fields.ts";
-import { modesAbout, modesNotes, savedSettings } from "./modes-notes.ts";
+import { modesAbout, modesNotes, modesWarned, savedSettings } from "./modes-notes.ts";
 import { outdoorNow } from "./outdoor-notes.ts";
 import type { Saved } from "./saved-text.ts";
 import { SettingsDraft } from "./settings-draft.ts";
@@ -123,11 +125,27 @@ export class HmSeasons extends LitElement {
       key: "modes_form",
       title: "panel.tabs.seasons",
       table: MODES_FIELDS,
+      complete: (values, about) => withCalendarWord(values, about, this.language),
       heading: () => this.renderRoot.querySelector<HTMLElement>("h2"),
     });
     this.advanced = new AdvancedPart(this, this.settings, MODES_GROUPS.advanced);
     this.addEventListener("hm-edit-starts", ({ detail }) => {
       this.settings.edit({ [SEASON_STARTS]: detail.starts });
+    });
+  }
+
+  /** Whether the settings were there at the last update. */
+  private hadForm = false;
+
+  /** The settings of an admin come later and push down the block that a link led to. */
+  protected override updated(): void {
+    const has = this.settings.form.form !== undefined;
+    const came = has && !this.hadForm;
+    this.hadForm = has;
+    const block = came ? deepActive(this.ownerDocument) : undefined;
+    if (block?.matches("[data-block]") !== true) return;
+    requestAnimationFrame(() => {
+      block.scrollIntoView({ block: "start" });
     });
   }
 
@@ -168,6 +186,7 @@ export class HmSeasons extends LitElement {
         names: state.settingNames,
         viewed: form,
         notes: modesNotes(state, form, this, t),
+        warned: modesWarned(state, form, this.nowMs),
         about: modesAbout(state, form, this.settings.locked, t),
       },
       slots,
@@ -272,7 +291,7 @@ export class HmSeasons extends LitElement {
             )
       }
       <section class="mode">
-        <h3>${t("panel.strip.house")}</h3>
+        <h3 tabindex="-1" data-block="house">${t("panel.strip.house")}</h3>
         <hm-house-mode
           .state=${state}
           .me=${this.me}

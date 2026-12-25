@@ -481,7 +481,9 @@ describe("hm-rooms", () => {
         find(app, "hm-rooms", "button.house-mode").blur();
         hash.set("#/rooms/living");
         await settled(app);
-        hash.set("#/rooms");
+        deepActive(document)?.blur();
+        // Not by a link, with which every page takes the focus to its heading.
+        hash.back();
         await settled(app);
         expect(deepActive(document)).toBeUndefined();
       });

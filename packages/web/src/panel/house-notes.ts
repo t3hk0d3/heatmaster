@@ -2,6 +2,7 @@ import type { ForcedUntil, HouseChoice, HouseView, StateView } from "@heatmaster
 import { formatDateTimeIn, formatRangeIn, formatSinceIn } from "../house-time.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit } from "../render.ts";
+import { effectText, modeEffect } from "./mode-effect.ts";
 import type { CalendarEventView } from "../vacation.ts";
 import {
   arrivalOnlyStops,
@@ -20,9 +21,69 @@ import {
 const MINUTE_MS = 60 * 1000;
 
 /**
- * Why the mode is about to change by itself: an arrival that waits for the end of Away, or a pause as
- * someone came near home, each with its end; undefined for neither. A range by hand that starts at
- * that end begins its Vacation then, unless a mode is forced.
+ * How long the house stays warm after a planned Vacation ended on its date with nobody home. The page
+ * may import only types from the core, so its `WARM_AFTER_VACATION_MS` is repeated here.
+ */
+const WARM_AFTER_VACATION_MS = 4 * 60 * MINUTE_MS;
+
+/** The house's Away delay and the hours of Away before its Vacation, in ms; undefined: not known. */
+function awayTimes(state: StateView): Readonly<{ delayMs?: number; vacationMs?: number }> {
+  const { away, vacation } = state.seasonsAndModes?.house_modes ?? {};
+  const [delay, hours] = [away?.delay_min, vacation?.after_away_h];
+  return {
+    ...(delay === undefined ? {} : { delayMs: delay * MINUTE_MS }),
+    ...(typeof hours === "number" ? { vacationMs: hours * 60 * MINUTE_MS } : {}),
+  };
+}
+
+/** The mode that follows the warm hours: Away, or a Vacation that is known to begin by then. */
+function afterWarm(state: StateView, house: HouseView, until: number): "away" | "vacation" {
+  const { planned, calendar, emptySince } = house;
+  const { delayMs = 0, vacationMs } = awayTimes(state);
+  const starts = [
+    planned?.from,
+    calendar?.from,
+    emptySince === undefined || vacationMs === undefined
+      ? undefined
+      : emptySince + delayMs + vacationMs,
+  ];
+  return starts.some((at) => at !== undefined && at <= until) ? "vacation" : "away";
+}
+
+/**
+ * Until when the empty house is heated for a return after a planned Vacation ended on its date, and
+ * the mode that follows; undefined when it is not, or that time is past.
+ */
+function warmHours(
+  state: StateView,
+  { language, nowMs }: Clock,
+  t: Translate,
+): Readonly<{ at: string; mode: string }> | undefined {
+  const house = state.houseMode;
+  const until = house?.warmUntil;
+  if (house === undefined || until === undefined || until <= nowMs) return undefined;
+  return {
+    at: formatSinceIn(until, nowMs, state.timeZone, language),
+    mode: t(`house.mode.${afterWarm(state, house, until)}`),
+  };
+}
+
+/** That the house is heated for a return, as a sentence; undefined: it is not. */
+function warmNote(state: StateView, clock: Clock, t: Translate): string | undefined {
+  const hours = warmHours(state, clock, t);
+  return hours && t("panel.house.warm", hours);
+}
+
+/** The same for the strip. */
+export function warmStrip(state: StateView, clock: Clock, t: Translate): string | undefined {
+  const hours = warmHours(state, clock, t);
+  return hours && t("panel.strip.warm", hours);
+}
+
+/**
+ * Why the mode is about to change by itself: an arrival that waits for the end of Away, a pause as
+ * someone came near home, or the warm hours after a Vacation, each with its end; undefined for none.
+ * A range by hand that starts at that end begins its Vacation then, unless a mode is forced.
  */
 export function modeNote(
   state: StateView,
@@ -41,7 +102,7 @@ export function modeNote(
       at: at(awayEndsAt),
     });
   }
-  if (house.reason !== "near_home") return undefined;
+  if (house.reason !== "near_home") return warmNote(state, { language, nowMs }, t);
   // Left out when the Vacation that it pauses is over before it: then nothing goes down again.
   if (pausedUntil === undefined) return t("panel.house.near_open");
   if (pausedUntil <= nowMs) return undefined;
@@ -58,7 +119,7 @@ const namesOf = (refs: readonly string[], state: StateView): string =>
   refs.map((ref) => state.settingNames[ref] ?? ref.replace(/^ha:/, "")).join(", ");
 
 /** The trackers that say that they are home now, by name; undefined for none. */
-function whoIsHome(state: StateView, house: HouseView): string | undefined {
+export function whoIsHome(state: StateView, house: HouseView): string | undefined {
   const home = house.trackers.filter(({ status }) => status === "home");
   return home.length === 0
     ? undefined
@@ -213,27 +274,113 @@ function homeOver(
 const planned = (house: HouseView, nowMs: number): boolean =>
   rangeByHand(house, nowMs) !== undefined || calendarEvent(house, nowMs) !== undefined;
 
-/** When a Home until presence changes ends. */
-function homeEnd(state: StateView, house: HouseView, clock: Clock, t: Translate): string {
-  const through = homeThrough(house, clock.nowMs);
-  if (through === undefined) {
-    if (!house.tracked) return t("panel.house.lasts_untracked", { mode: t("house.mode.home") });
-    const soon = rangeSoon(house, clock.nowMs) !== undefined;
-    if (house.occupied) return t(soon ? "panel.house.lasts_home_soon" : "panel.house.lasts_home");
-    return soon
-      ? t("panel.house.lasts_empty_soon")
-      : t("panel.house.lasts_empty", { mode: t("house.mode.home") });
+/**
+ * When a mode set by hand ends in the house as it is now (`forceStep` of the core, H24). The form's
+ * choices and rule and the strip all say this one:
+ * - `cleared`: when it is set back to Auto; `untracked`: the same, as nobody is seen to come or go;
+ * - `vacation`, `after`, `event`: what a Home lasts through (`Through`);
+ * - `home`: when everyone has left; `home_soon`: a Vacation that begins before that prolongs it;
+ * - `empty`, `empty_soon`: the same of someone coming home;
+ * - `absence`: when everyone has left and someone is back; `left`: not before everyone has left.
+ */
+export type ForcedEnd =
+  | Through
+  | Readonly<{
+      kind:
+        | "cleared"
+        | "untracked"
+        | "home"
+        | "home_soon"
+        | "empty"
+        | "empty_soon"
+        | "absence"
+        | "left";
+    }>;
+
+export function forcedEnd({ mode, until }: Lasting, house: HouseView, nowMs: number): ForcedEnd {
+  if (until === "cleared") return { kind: "cleared" };
+  const through = mode === "home" ? homeThrough(house, nowMs) : undefined;
+  if (through !== undefined) return through;
+  if (!house.tracked) return { kind: "untracked" };
+  if (mode !== "home") {
+    if (!house.occupied) return { kind: "empty" };
+    return { kind: vacationFollows(house, nowMs) ? "left" : "absence" };
   }
-  const { kind, until } = through;
-  if (until === undefined) {
-    if (kind === "event") return t("panel.house.lasts_event_open");
-    return t(
-      kind === "after" ? "panel.house.lasts_vacation_home_open" : "panel.house.lasts_vacation_over",
-    );
+  const soon = rangeSoon(house, nowMs) !== undefined;
+  if (house.occupied) return { kind: soon ? "home_soon" : "home" };
+  return { kind: soon ? "empty_soon" : "empty" };
+}
+
+/** The entities that keep the house at Home, by name; undefined for none. */
+function keepHomeNames(state: StateView, house: HouseView): string | undefined {
+  const refs = house.keepHome.map(({ ref }) => ref);
+  return refs.length === 0 ? undefined : namesOf(refs, state);
+}
+
+/** The end of a Home that a planned Vacation decides, which has no date with `arrival`. */
+const OPEN_ENDS = {
+  vacation: "panel.house.lasts_vacation_over",
+  after: "panel.house.lasts_vacation_home_open",
+  event: "panel.house.lasts_event_open",
+} as const;
+
+/** When a mode set by hand until presence changes ends, as a sentence. */
+function endText(
+  mode: Lasting["mode"],
+  state: StateView,
+  house: HouseView,
+  { language, nowMs }: Clock,
+  t: Translate,
+): string {
+  const name = { mode: t(`house.mode.${mode}`) };
+  const end = forcedEnd({ mode, until: "change" }, house, nowMs);
+  switch (end.kind) {
+    case "vacation":
+    case "after":
+    case "event": {
+      const { kind, until } = end;
+      if (until === undefined) return t(OPEN_ENDS[kind]);
+      const at = { until: formatDateTimeIn(until, nowMs, state.timeZone, language) };
+      if (kind === "event") return t("panel.house.lasts_event", at);
+      return t(
+        kind === "after" ? "panel.house.lasts_vacation_home" : "panel.house.lasts_vacation",
+        at,
+      );
+    }
+    case "empty": {
+      const names = mode === "home" ? undefined : keepHomeNames(state, house);
+      return names === undefined
+        ? t("panel.house.lasts_empty", name)
+        : t("panel.house.lasts_empty_or", { ...name, names });
+    }
+    default:
+      return t(`panel.house.lasts_${end.kind}`, name);
   }
-  const at = { until: formatDateTimeIn(until, clock.nowMs, state.timeZone, clock.language) };
-  if (kind === "event") return t("panel.house.lasts_event", at);
-  return t(kind === "after" ? "panel.house.lasts_vacation_home" : "panel.house.lasts_vacation", at);
+}
+
+/** Until when the mode set by hand that is in force lasts, for the strip. */
+export function forcedRule(
+  state: StateView,
+  house: HouseView,
+  nowMs: number,
+  t: Translate,
+): string {
+  const { mode, forcedRule: until = "cleared" } = house;
+  const end = forcedEnd({ mode, until }, house, nowMs);
+  switch (end.kind) {
+    case "untracked":
+      return t("panel.strip.forced_rule.cleared");
+    case "event":
+      return t(`panel.strip.forced_rule.${end.until === undefined ? "empty" : "event"}`);
+    case "empty": {
+      const names = mode === "home" ? undefined : keepHomeNames(state, house);
+      return names === undefined
+        ? t("panel.strip.forced_rule.empty")
+        : t("panel.strip.forced_rule.empty_or", { names });
+    }
+    default:
+      return t(`panel.strip.forced_rule.${end.kind}`);
+  }
 }
 
 /**
@@ -244,26 +391,6 @@ function vacationFollows(house: HouseView, nowMs: number): boolean {
   if (!house.tracked || !house.occupied || keptHome(house)) return false;
   const starts = [rangeByHand(house, nowMs)?.from, calendarEvent(house, nowMs)?.from];
   return starts.some((from) => from !== undefined && within(from, nowMs));
-}
-
-/** When an Away or a Vacation until presence changes ends. */
-function lowEnd(
-  name: string,
-  state: StateView,
-  house: HouseView,
-  nowMs: number,
-  t: Translate,
-): string {
-  if (!house.tracked) return t("panel.house.lasts_untracked", { mode: name });
-  if (vacationFollows(house, nowMs)) return t("panel.house.lasts_left", { mode: name });
-  if (house.occupied) return t("panel.house.lasts_absence", { mode: name });
-  const names = namesOf(
-    house.keepHome.map(({ ref }) => ref),
-    state,
-  );
-  return names === ""
-    ? t("panel.house.lasts_empty", { mode: name })
-    : t("panel.house.lasts_empty_or", { mode: name, names });
 }
 
 /**
@@ -316,9 +443,10 @@ export function lastsUntil(
       blocks ? t(home ? "panel.house.lasts_blocks_home" : "panel.house.lasts_blocks") : undefined,
     );
   }
-  if (home) return homeEnd(state, house, clock, t);
+  const end = endText(mode, state, house, clock, t);
+  if (home) return end;
   return sentences(
-    lowEnd(name, state, house, clock.nowMs, t),
+    end,
     blocks && !house.tracked ? t("panel.house.lasts_blocks") : undefined,
     thenVacation(state, house, clock, t),
   );
@@ -326,11 +454,10 @@ export function lastsUntil(
 
 /** What somebody can do who stays home without a tracker, as Home by presence does not see them. */
 function staysWithoutPhone(state: StateView, house: HouseView, t: Translate): string {
-  const names = namesOf(
-    house.keepHome.map(({ ref }) => ref),
-    state,
-  );
-  return names === "" ? t("panel.house.lasts_stays") : t("panel.house.lasts_stays_or", { names });
+  const names = keepHomeNames(state, house);
+  return names === undefined
+    ? t("panel.house.lasts_stays")
+    : t("panel.house.lasts_stays_or", { names });
 }
 
 /**
@@ -388,11 +515,23 @@ export function lengthLabel(
     return t(phones ? "panel.house.until.cleared_home" : "panel.option.forced_until.cleared");
   }
   if (house === undefined) return t("panel.option.forced_until.change");
-  const through = mode === "home" ? homeThrough(house, nowMs)?.kind : undefined;
-  if (through === "vacation" || through === "after") return t("panel.house.until.vacation");
-  if (!house.occupied) return t("panel.house.until.empty");
-  const leaving = mode === "home" || vacationFollows(house, nowMs);
-  return t(leaving ? "panel.house.until.home" : "panel.house.until.absence");
+  switch (forcedEnd({ mode, until }, house, nowMs).kind) {
+    case "vacation":
+    case "after":
+      return t("panel.house.until.vacation");
+    case "event":
+    case "empty":
+    case "empty_soon":
+      return t("panel.house.until.empty");
+    case "home":
+    case "home_soon":
+    case "left":
+      return t("panel.house.until.home");
+    case "absence":
+      return t("panel.house.until.absence");
+    default:
+      return t("panel.option.forced_until.cleared");
+  }
 }
 
 /** A Vacation set by hand as the mode: the house stays in it, whatever a planned one does. */
@@ -468,24 +607,34 @@ function hiddenArrival(
 }
 
 /**
- * What follows the end of a range in an empty house: the Away delay runs from that end on. Undefined
- * when something else decides then: a mode set by hand that is not over, an entity that keeps the
- * house at Home, or an event of the calendar that begins as the range ends.
+ * What follows the end of a range in an empty house: it stays warm for the return, longer with a
+ * longer Away delay and through quiet hours, and then goes to Away. Undefined when something else
+ * decides then: a mode set by hand that is not over, an entity that keeps the house at Home, or an
+ * event of the calendar or a Vacation after Away that begins before those hours are over.
  */
-function thenAway(state: StateView, house: HouseView, t: Translate): string | undefined {
+function thenAway(
+  state: StateView,
+  house: HouseView,
+  { language, nowMs }: Clock,
+  t: Translate,
+): string | undefined {
   if (heldUntilAuto(house) !== undefined || forcedVacation(house) || keptHome(house)) {
     return undefined;
   }
   const { calendar, planned: range } = house;
+  const { delayMs = 0, vacationMs } = awayTimes(state);
+  const warmMs = Math.max(WARM_AFTER_VACATION_MS, delayMs);
   if (range !== undefined && calendar !== undefined) {
-    if (calendar.from <= range.until && range.until < calendar.until) return undefined;
+    if (calendar.from <= range.until + warmMs && range.until < calendar.until) return undefined;
   }
+  if (vacationMs !== undefined && delayMs + vacationMs <= warmMs) return undefined;
   // While no tracker reports the house counts as occupied, so Away does not start.
   if (house.vacationEnd === "arrival" || !house.tracked || !seesArrivals(house)) return undefined;
-  const delay = state.seasonsAndModes?.house_modes.away?.delay_min;
-  if (delay === undefined) return t("panel.house.then_away_later");
-  if (delay === 0) return t("panel.house.then_away_now");
-  return t("panel.house.then_away", { delay: formatLimit(delay * MINUTE_MS, t) });
+  const warm = formatLimit(warmMs, t);
+  const away = modeEffect("away", state, { occupied: false, at: range?.until ?? nowMs });
+  return away?.all === true
+    ? t("panel.house.then_away_at", { warm, celsius: effectText(away, language) })
+    : t("panel.house.then_away", { warm });
 }
 
 /**
@@ -497,9 +646,10 @@ export function rangeRule(
   state: StateView,
   house: HouseView,
   typed: boolean | Readonly<{ from: number; until: number }>,
-  nowMs: number,
+  clock: Clock,
   t: Translate,
 ): string {
+  const { nowMs } = clock;
   const range = rangeByHand(house, nowMs);
   const begun = range !== undefined && range.from <= nowMs;
   const end = rangeEnd(state, house, nowMs, t);
@@ -512,7 +662,7 @@ export function rangeRule(
   const then = typeof typed === "object" ? { ...house, planned: typed } : house;
   const over = homeOver(then, "range", nowMs, t);
   if (over !== undefined) return `${over} ${end}`;
-  return sentences(end, hiddenArrival(state, house, nowMs, t), thenAway(state, house, t));
+  return sentences(end, hiddenArrival(state, house, nowMs, t), thenAway(state, then, clock, t));
 }
 
 /** When a range that begins now ends. */
@@ -652,10 +802,11 @@ function comingRule(
 }
 
 /**
- * What the Rooms tab says while its panel is closed: that an Away or Vacation goes on while someone
- * is home, that a mode set by hand keeps a planned Vacation from beginning, or that one begins
- * within a day. An event of the calendar waits for an empty house, so it is announced only where
- * there are no trackers, or where a Home set in an empty house keeps it from beginning.
+ * What the Rooms tab says while its panel is closed: that the house is heated for a return after a
+ * planned Vacation, that an Away or Vacation goes on while someone is home, that a mode set by hand
+ * keeps a planned Vacation from beginning, or that one begins within a day. An event of the calendar
+ * waits for an empty house, so it is announced only where there are no trackers, or where a Home set
+ * in an empty house keeps it from beginning.
  */
 export function roomsNote(
   state: StateView,
@@ -665,6 +816,20 @@ export function roomsNote(
 ): string | undefined {
   const house = state.houseMode;
   if (house === undefined) return undefined;
+  const parts = [
+    warmNote(state, { language, nowMs }, t),
+    vacationNote(state, house, { language, nowMs }, t),
+  ].filter((part) => part !== undefined);
+  return parts.length === 0 ? undefined : parts.join(" ");
+}
+
+/** What the Rooms tab says of a mode set by hand and of the planned Vacation. */
+function vacationNote(
+  state: StateView,
+  house: HouseView,
+  { language, nowMs }: Clock,
+  t: Translate,
+): string | undefined {
   const names = whoIsHome(state, house);
   if (names !== undefined && rangeDecides(house, nowMs)) {
     return t("panel.house.rooms_home", { names });
@@ -682,7 +847,7 @@ export function roomsNote(
   const ends = !house.tracked && homeByChange(house) && planned(house, nowMs);
   const through = ends
     ? sentences(
-        homeEnd(state, house, { language, nowMs }, t),
+        endText("home", state, house, { language, nowMs }, t),
         wayOut(house, begunEnd(house, nowMs) !== undefined, t),
       )
     : undefined;

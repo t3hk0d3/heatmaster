@@ -13,6 +13,7 @@ import {
   rawDate,
   rawDateText,
   removeStart,
+  seasonOn,
   segments,
   setDate,
   setSeason,
@@ -256,6 +257,18 @@ describe("season-dates", () => {
         const before = segments(starts).find(({ from, to }) => from <= day && day < to);
         expect(added?.season).not.toBe(before?.season);
       });
+    });
+  });
+
+  describe("seasonOn", () => {
+    it("gives the season of the last start before the date", () => {
+      expect(seasonOn(DEFAULTS, "06-17")).toBe("summer");
+    });
+    it("gives that of the start on the day itself", () => {
+      expect(seasonOn(DEFAULTS, "03-01")).toBe("autumn_spring");
+    });
+    it("gives last year's before the first start of the year", () => {
+      expect(seasonOn(DEFAULTS, "01-15")).toBe("winter");
     });
   });
 

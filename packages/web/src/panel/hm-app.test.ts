@@ -971,6 +971,104 @@ describe("hm-app", () => {
     });
   });
 
+  describe("a new page", () => {
+    /** The panel on the Rooms tab, scrolled down; `scrolls`: where it was scrolled to since. */
+    const scrolled = async (hash = "", confirm = () => false) => {
+      const scrolls: unknown[][] = [];
+      vi.spyOn(window, "scrollTo").mockImplementation((...to: unknown[]) => {
+        scrolls.push(to);
+      });
+      const state = { ...living, season: seasonView(), houseMode: houseView() };
+      const panel = await setup({ state, hash, confirm });
+      const go = async (move: () => void): Promise<void> => {
+        move();
+        await settled(panel.app);
+      };
+      return { ...panel, scrolls, go, focused: () => deepActive(document) };
+    };
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+    it("opens at its top", async () => {
+      const { go, hash, scrolls } = await scrolled();
+      await go(() => {
+        hash.set("#/rooms/living");
+      });
+      expect(scrolls).toEqual([[0, 0]]);
+    });
+    it("gives the focus to its heading", async () => {
+      const { app, focused, go, hash } = await scrolled();
+      await go(() => {
+        hash.set("#/rooms/living");
+      });
+      expect(focused()).toBe(find(app, "hm-room-page", "h2"));
+    });
+    it("is what another tab is too", async () => {
+      const { app, focused, go, hash, scrolls } = await scrolled();
+      await go(() => {
+        hash.set("#/schedules");
+      });
+      expect(scrolls).toEqual([[0, 0]]);
+      expect(focused()).toBe(find(app, "hm-schedules", "h2"));
+    });
+    it("keeps the old position when the person goes back", async () => {
+      const { go, hash, scrolls } = await scrolled();
+      await go(() => {
+        hash.set("#/rooms/living");
+      });
+      scrolls.length = 0;
+      await go(() => {
+        hash.back();
+      });
+      expect(scrolls).toEqual([]);
+    });
+    it("is not the first one, which the browser puts where it was", async () => {
+      const { focused, scrolls } = await scrolled("#/rooms/living");
+      expect(scrolls).toEqual([]);
+      expect(focused()).toBeUndefined();
+    });
+    it("lands on the block that the link leads to", async () => {
+      const { app, focused, go, hash, scrolls } = await scrolled();
+      const seen = await scrolledBy(() =>
+        go(() => {
+          hash.set("#/seasons/house");
+        }),
+      );
+      const heading = find(app, "hm-seasons", ".mode h3");
+      expect(seen).toEqual([[heading, { block: "start" }]]);
+      expect(focused()).toBe(heading);
+      expect(scrolls).toEqual([]);
+    });
+    it("does not go to the block again when the person stays on its page", async () => {
+      const { app, go, hash, focused } = await scrolled("#/seasons/house");
+      find(app, "hm-seasons", "hm-season-force", 'button[data-season="summer"]').click();
+      await settled(app);
+      const summer = find(app, "hm-seasons", "hm-season-force", 'button[data-season="summer"]');
+      summer.focus();
+      const seen = await scrolledBy(() =>
+        go(() => {
+          hash.set("#/rooms");
+        }),
+      );
+      expect(hash.get()).toBe("#/seasons/house");
+      expect(seen).toEqual([]);
+      expect(focused()).toBe(summer);
+    });
+    it("asks nothing on the way to a block of the same page", async () => {
+      const confirm = vi.fn(() => true);
+      const { app, hash } = await setup({
+        confirm,
+        hash: "#/seasons",
+        state: { ...living, season: seasonView(), houseMode: houseView() },
+      });
+      find(app, "hm-seasons", "hm-house-mode", 'button[data-mode="away"]').click();
+      await settled(app);
+      hash.set("#/seasons/house");
+      await settled(app);
+      expect(confirm).not.toHaveBeenCalled();
+    });
+  });
+
   describe("open room", () => {
     describe("On a room card", () => {
       it("shows the room page for that room", async () => {

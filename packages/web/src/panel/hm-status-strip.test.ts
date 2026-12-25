@@ -43,8 +43,27 @@ describe("hm-status-strip", () => {
           const house = deepText(find(strip, ".house"));
           expect(house).toContain(en["house.mode.home"]);
           expect(house).toContain(en["panel.strip.near_home"]);
-          expect(house).not.toContain(en["panel.strip.forced_rule.change"]);
+          expect(house).not.toContain(en["panel.strip.forced_rule.home"]);
         }
+      });
+    });
+    describe("With a house kept warm after a planned vacation", () => {
+      const NOW = Date.UTC(2026, 11, 17, 12);
+      const detail = async (warmUntil: number) => {
+        const strip = document.createElement("hm-status-strip");
+        strip.state = stateView({ houseMode: houseView({ occupied: false, warmUntil }) });
+        strip.nowMs = NOW;
+        document.body.append(strip);
+        await settled(strip);
+        return deepText(find(strip, ".house"));
+      };
+      it("says until when, and that Away follows", async () => {
+        expect(await detail(NOW + 2 * 60 * 60_000)).toContain(
+          "Heated until 15:00 for the return, then Away if nobody is home",
+        );
+      });
+      it("says why the house is at Home once that time is past", async () => {
+        expect(await detail(NOW)).toContain(en["house.reason.presence"]);
       });
     });
     describe("With a mode set by hand", () => {
@@ -69,7 +88,7 @@ describe("hm-status-strip", () => {
         return { house: deepText(find(strip, ".house")), season: deepText(find(strip, ".season")) };
       };
       it.each([
-        ["change", "Set by hand, until someone comes or everyone has left"],
+        ["change", "Set by hand, until everyone with a phone has left"],
         ["cleared", "Set by hand, until it is set back to Auto"],
       ] as const)(
         "says that it was set by hand, and how long it lasts (%s)",
@@ -85,14 +104,14 @@ describe("hm-status-strip", () => {
           en["panel.strip.forced_rule.cleared"],
         );
       });
-      it("says of an Away over a planned vacation that presence ends it", async () => {
+      it("says of an Away over a planned vacation that it does not end before all have left", async () => {
         expect((await detail({ planned, mode: "away" })).house).toContain(
-          en["panel.strip.forced_rule.change"],
+          en["panel.strip.forced_rule.left"],
         );
       });
       it("says of one that a return can end that Home lasts at least that long", async () => {
         expect((await detail({ planned, vacationEnd: "either" })).house).toContain(
-          en["panel.strip.forced_rule.vacation_home"],
+          en["panel.strip.forced_rule.after"],
         );
       });
       it("says over a trip from the calendar that an arrival ends Home too", async () => {
@@ -142,7 +161,7 @@ describe("hm-status-strip", () => {
         expect(season).toContain(en["panel.strip.heating_allowed"]);
         const house = deepText(find(strip, ".house"));
         expect(house).toContain(en["house.mode.away"]);
-        expect(house).toContain(en["panel.strip.forced_rule.change"]);
+        expect(house).toContain(en["panel.strip.forced_rule.absence"]);
         const demand = deepText(find(strip, ".demand"));
         expect(demand).toContain(en["heat.on"]);
         expect(demand).toContain(en["panel.strip.networks_on"].replace("{names}", "Wing A"));

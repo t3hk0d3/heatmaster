@@ -20,7 +20,7 @@ export function deepActive(page: Document): HTMLElement | undefined {
 }
 
 /** The routed page's heading (`data-page-title`), looked up through shadow roots. */
-function pageTitle(root: Document | ShadowRoot): HTMLElement | undefined {
+export function pageTitle(root: ParentNode): HTMLElement | undefined {
   for (const element of root.querySelectorAll<HTMLElement>("*")) {
     if (element.dataset.pageTitle !== undefined) return element;
     const inner = element.shadowRoot === null ? undefined : pageTitle(element.shadowRoot);

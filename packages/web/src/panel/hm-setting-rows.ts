@@ -53,6 +53,7 @@ export class HmSettingRows extends LitElement {
     form: { attribute: false },
     locked: { attribute: false },
     notes: { attribute: false },
+    warned: { attribute: false },
     about: { attribute: false },
     busy: { attribute: false },
     refused: { attribute: false },
@@ -93,6 +94,12 @@ export class HmSettingRows extends LitElement {
       }
       .about {
         margin-top: var(--hm-space-1);
+      }
+      .about.warns {
+        padding: var(--hm-space-2) var(--hm-space-3);
+        border-radius: var(--hm-radius);
+        background: var(--hm-bg-warning);
+        color: var(--hm-text-warning);
       }
       .value {
         overflow-wrap: anywhere;
@@ -189,6 +196,8 @@ export class HmSettingRows extends LitElement {
   declare locked: boolean;
   /** What the page says about a field, by its id; it stands under the control. */
   declare notes: Readonly<Record<string, string>>;
+  /** The fields whose note is a warning, not a hint. */
+  declare warned: readonly string[];
   /** What the page says about an entity of a list, by the field's id and the entity's ref. */
   declare about: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** A save is in flight: the controls stay as they are, and take nothing. */
@@ -237,6 +246,7 @@ export class HmSettingRows extends LitElement {
     this.form = undefined;
     this.locked = true;
     this.notes = {};
+    this.warned = [];
     this.about = {};
     this.busy = false;
     this.refused = new Map();
@@ -693,8 +703,9 @@ export class HmSettingRows extends LitElement {
     const label = t(field.label);
     const wide = kind === "refs" || kind === "starts" ? "wide" : "";
     const note = this.notes[id];
+    const look = this.warned.includes(id) ? "warns" : "muted";
     const noteText =
-      note === undefined ? nothing : html`<div class="about muted" id="${id}-note">${note}</div>`;
+      note === undefined ? nothing : html`<div class="about ${look}" id="${id}-note">${note}</div>`;
     if (this.locked && !slotted) {
       return html`<div class="row ${wide}" data-field=${id}>
         <span class="label">${label}</span>

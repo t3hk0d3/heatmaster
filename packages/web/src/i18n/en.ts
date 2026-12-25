@@ -132,12 +132,22 @@ export const en = {
   "panel.strip.heating_allowed": "Heating allowed",
   "panel.strip.heating_off": "Heating off",
   "panel.strip.house": "House mode",
-  "panel.strip.forced_rule.change": "Set by hand, until someone comes or everyone has left",
+  "panel.strip.forced_rule.home": "Set by hand, until everyone with a phone has left",
+  "panel.strip.forced_rule.home_soon": "Set by hand, at least until everyone with a phone has left",
+  "panel.strip.forced_rule.left": "Set by hand, at least until everyone with a phone has left",
+  "panel.strip.forced_rule.empty": "Set by hand, until someone with a phone comes home",
+  "panel.strip.forced_rule.empty_or":
+    "Set by hand, until someone with a phone comes home or this is switched on: {names}",
+  "panel.strip.forced_rule.empty_soon":
+    "Set by hand, at least until someone with a phone comes home",
+  "panel.strip.forced_rule.absence": "Set by hand, until everyone has left and someone is back",
   "panel.strip.forced_rule.cleared": "Set by hand, until it is set back to Auto",
   "panel.strip.forced_rule.vacation": "Set by hand, until the planned vacation ends",
-  "panel.strip.forced_rule.vacation_home": "Set by hand, at least until the planned vacation ends",
-  "panel.strip.forced_rule.event": "Set by hand, until someone comes or the planned vacation ends",
+  "panel.strip.forced_rule.after": "Set by hand, at least until the planned vacation ends",
+  "panel.strip.forced_rule.event":
+    "Set by hand, until someone with a phone comes home or the planned vacation ends",
   "panel.strip.near_home": "Someone is near home",
+  "panel.strip.warm": "Heated until {at} for the return, then {mode} if nobody is home",
   "panel.strip.demand": "Heat demand",
   "panel.strip.networks_on": "On: {names}",
   "panel.strip.output": "Heat sources",
@@ -288,6 +298,8 @@ export const en = {
   "panel.house.auto": "Auto",
   "panel.house.now": "now",
   "panel.house.save": "Save mode",
+  "panel.house.save_now": "Set {mode} now",
+  "panel.house.plan_instead": "Plan dates instead",
   "panel.house.leave_question":
     "Leave this page without saving? What you chose or typed here is lost.",
   "panel.house.close_question": "Close without saving? What you chose or typed here is lost.",
@@ -296,6 +308,10 @@ export const en = {
     "Save sets the whole house to {mode} now. A room that does not follow the house mode keeps its week.",
   "panel.house.hint_auto":
     "Save sets the whole house to Auto now: presence and the planned vacation decide the mode.",
+  "panel.house.goes_all": "All rooms go to {celsius} now.",
+  "panel.house.goes_some":
+    "The rooms that follow the house mode go to {celsius} now. The others stay as they are.",
+  "panel.house.home_now": "Home now: {names}.",
   "panel.house.lasts": "The mode lasts",
   "panel.house.until.home": "Until everyone with a phone has left",
   "panel.house.until.empty": "Until someone with a phone comes home",
@@ -346,8 +362,14 @@ export const en = {
     "If somebody stays without a phone, make the other choice; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
   "panel.house.lasts_stays_or":
     "If somebody stays without a phone, make the other choice or switch this on: {names}; otherwise the rooms cool down once Home has ended and nobody with a phone is home.",
+  "panel.house.begins": "A vacation planned here begins at its start, even with people at home.",
+  "panel.house.cools_all":
+    "From the start the rooms cool to {celsius}, even if someone is still home.",
+  "panel.house.cools_some":
+    "From the start the rooms that follow the house mode cool to {celsius}, even if someone is still home.",
+  "panel.house.warming": "Warming up takes hours: let the heating start well before you return.",
   "panel.house.vacation_hint":
-    "A vacation planned here begins at its start, even with people at home. Only a mode set by hand, or something that keeps the house at Home, comes before it.",
+    "Only a mode set by hand, or something that keeps the house at Home, comes before a vacation planned here.",
   "panel.house.vacation_hint_calendar": "A trip from the calendar waits until the house is empty.",
   "panel.house.vacation_save": "Save vacation",
   "panel.house.vacation_clear": "Clear vacation",
@@ -360,6 +382,8 @@ export const en = {
   "panel.house.near_vacation":
     "Someone is near home, so the rooms are heated as usual until {at}. Then the planned vacation begins.",
   "panel.house.near_open": "Someone is near home, so the rooms are heated as usual.",
+  "panel.house.warm":
+    "The planned vacation is over. The house is heated until {at} for the return. If nobody is home by then, it goes to {mode}.",
   "panel.house.range_incomplete":
     "A date is not complete. Enter the day, month, year and time of both.",
   "panel.house.range_date":
@@ -379,10 +403,9 @@ export const en = {
   "panel.house.arrival_hidden":
     "If a phone stays at home during the vacation, the house does not notice anyone else coming back. Home now: {names}.",
   "panel.house.then_away":
-    "If nobody is home at its end, the house goes to Away, {delay} later at the earliest.",
-  "panel.house.then_away_now": "If nobody is home at its end, the house goes to Away.",
-  "panel.house.then_away_later":
-    "If nobody is home at its end, the house goes to Away a while later.",
+    "If nobody is home at its end, the house is heated as usual for at least {warm} more and then goes to Away.",
+  "panel.house.then_away_at":
+    "If nobody is home at its end, the house is heated as usual for at least {warm} more and then goes to Away: {celsius}.",
   "panel.house.now_starts": "This vacation starts now, even with people at home.",
   "panel.house.now_forced":
     "This vacation starts now, but while a mode is set by hand, the house stays in that mode.",
@@ -555,6 +578,16 @@ export const en = {
   "panel.preset.boost": "Boost",
   "panel.room.back": "All rooms",
   "panel.room.change": "Change…",
+  "panel.room.change_house": "Change house mode",
+  "panel.room.change_season": "Change season",
+  "panel.why.house_forced": "The house is in {mode}, set by hand.",
+  "panel.why.house_planned": "The house is in {mode}, as planned.",
+  "panel.why.house_after_away": "The house is in {mode}, as nobody has been home for a long time.",
+  "panel.why.house_empty": "The house is in {mode}, as nobody is home.",
+  "panel.why.house": "The house is in {mode}.",
+  "panel.why.season_forced": "The season is {season}, set by hand.",
+  "panel.why.season_dates": "The season is {season}, by its dates.",
+  "panel.why.season_warm": "It is warm outside, so the season keeps heating off.",
   "panel.percent": "{n} %",
   "panel.age.now": "just now",
   "panel.age.minutes": "{n} min ago",
@@ -810,6 +843,17 @@ export const en = {
   "panel.force.hint_season_open":
     "Save sets {season} for the whole house now. It lasts until the next season date; from that day the dates decide again.",
   "panel.force.hint_auto": "Save lets the dates decide the season again now.",
+  "panel.force.off_house": "Heating is then off in the whole house, at least until {date}.",
+  "panel.force.off_house_open":
+    "Heating is then off in the whole house, at least until the next season date.",
+  "panel.force.off_rooms": "Heating is then off in {n} of {total} rooms, at least until {date}.",
+  "panel.force.off_rooms_open":
+    "Heating is then off in {n} of {total} rooms, at least until the next season date.",
+  "panel.force.off_warm": "It is warm outside, so heating is then off until it gets colder.",
+  "panel.force.off_changes": "A room with a change of its own is heated until that change ends.",
+  "panel.force.outdoors_average": "Outdoors it was {celsius} on average over the last {window}.",
+  "panel.force.outdoors_min": "The lowest outdoors over the last {window} was {celsius}.",
+  "panel.force.ask": "Save it anyway?",
   "panel.force.save": "Save season",
   "panel.outdoor.now": "Right now",
   "panel.outdoor.average":
@@ -908,6 +952,7 @@ export const en = {
   "panel.vacation.calendar_none":
     "No event of the next 14 days that counts has “{match}” in its title.",
   "panel.vacation.calendar_reads": "The calendar is read every 30 minutes.",
+  "panel.vacation.event_word": "Vacation",
   "panel.vacation.opt_out":
     "Each schedule says what its rooms do in Away and Vacation; a room can opt out on its page.",
   "panel.vacation.opt_out.family":
@@ -1239,7 +1284,7 @@ export const en = {
   "heat.disarm_question":
     "Disarm {name}? Heatmaster stops switching its outputs and leaves them as they are now:\n{outputs}",
   "house.vacation.from": "From",
-  "house.vacation.until": "Until",
+  "house.vacation.until": "Heat again from",
   "house.vacation.set": "Set",
   "house.vacation.clear": "Clear",
   "room.house.until": "Vacation until {until}",

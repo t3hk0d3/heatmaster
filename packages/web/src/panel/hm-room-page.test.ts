@@ -2,12 +2,14 @@ import type { RoomView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, translator } from "../i18n.ts";
-import { errorText, formatTemperature } from "../render.ts";
+import { errorText, formatTemperature, problemText } from "../render.ts";
 import {
   apiError,
   contactView,
   fail,
   houseHoldView,
+  houseView,
+  problemView,
   roomView,
   scheduleView,
   sensorView,
@@ -210,6 +212,44 @@ describe("hm-room-page", () => {
       expect(deepText(find(changed, ".head .line"))).toContain(
         `${en["panel.line.until_cancel"]} · ${en["panel.line.origin.api"]}`,
       );
+    });
+
+    describe("With a problem of the room", () => {
+      const gone = problemView({
+        kind: "room_no_temperature",
+        subject: { kind: "room", id: "living" },
+        name: "Living room",
+      });
+      it("says it as the room's card does", async () => {
+        const state = { ...house(), problems: [gone] };
+        const { app } = await openPage(undefined, state);
+        expect(deepText(find(app, "hm-room-page", ".problem-text"))).toBe(
+          problemText(gone, state, translator("en")),
+        );
+      });
+      it("says nothing without one", async () => {
+        const { app } = await openPage();
+        expect(maybe(app, "hm-room-page", ".problem-text")).toBeUndefined();
+      });
+    });
+
+    describe("With a house mode that sets the target", () => {
+      const vacation = houseHoldView({ mode: "vacation", celsius: 8 });
+      const open = () => {
+        const mode = { mode: "vacation", reason: "forced", forced: true } as const;
+        const state = { ...house(living({ house: vacation })), houseMode: houseView(mode) };
+        return openPage(undefined, state);
+      };
+      it("says why, and links to where it is changed", async () => {
+        const { app } = await open();
+        const why = find(app, "hm-room-page", ".why");
+        expect(deepText(why)).toBe("The house is in Vacation, set by hand. Change house mode");
+        expect(find(why, "a").getAttribute("href")).toBe("#/seasons/house");
+      });
+      it("says nothing of it on the schedule", async () => {
+        const { app } = await openPage();
+        expect(maybe(app, "hm-room-page", ".why")).toBeUndefined();
+      });
     });
 
     describe("Room managed, its change not yet on the valve", () => {

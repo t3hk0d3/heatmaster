@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { toLocalField } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
-import { apiError, houseView, stateView } from "../../test/builders.ts";
+import { apiError, houseView, roomView, scheduleView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { errorText } from "../render.ts";
 import "./hm-house-mode.ts";
@@ -78,6 +78,20 @@ const settingsWith = (
     season_off: {},
     house_modes: { away: { delay_min: delay }, vacation: { calendar }, forced_until },
   }) as unknown as StateView["seasonsAndModes"] & object;
+
+/** Two rooms that follow the house, with Away at 17° and Vacation at 8°. */
+const WARM_HOUSE = {
+  ...NAMES,
+  rooms: ["living", "hall"].map((roomId) =>
+    roomView({ roomId, scheduleId: "home", houseModes: "follow" }),
+  ),
+  schedules: [scheduleView()],
+  seasonsAndModes: {
+    seasons: {},
+    season_off: {},
+    house_modes: { away: { delay_min: 30, target: 17 }, vacation: { target: 8 } },
+  } as unknown as StateView["seasonsAndModes"] & object,
+};
 
 const mounted: HTMLElement[] = [];
 
@@ -204,11 +218,106 @@ const ignored = (event: Readonly<{ title: string; from: number }>, running = fal
   running,
 });
 
+/** What follows the end of a range with nobody home, as long as no temperature is known. */
+const AWAY_AFTER = t("panel.house.then_away", { warm: "4 h" });
+
 const EVENT_BLOCK = ".event";
 const IGNORE = "button.event-ignore";
+const INSTEAD = "button.plan-instead";
 
 describe("hm-house-mode", () => {
   describe("mode", () => {
+    describe("With Vacation or Away picked, before Save", () => {
+      const people = { trackers: [tracker("home")], occupied: true } as const;
+      const pick = async (
+        mode: "auto" | "home" | "away" | "vacation",
+        house: Partial<HouseView> = people,
+        language: Language = "en",
+      ) => {
+        const mountedHouse = await mount(house, { view: WARM_HOUSE, language });
+        await mountedHouse.press(`button[data-mode="${mode}"]`);
+        return mountedHouse;
+      };
+      it.each([
+        ["vacation", "8 °C"],
+        ["away", "17 °C"],
+      ] as const)("says to which temperature the rooms go now (%s)", async (mode, celsius) => {
+        const { text } = await pick(mode);
+        expect(text(".mode-hint")).toContain(t("panel.house.goes_all", { celsius }));
+      });
+      it("says it in normal text", async () => {
+        const { element } = await pick("vacation");
+        expect(find(element, ".mode-hint").matches(".muted")).toBe(false);
+      });
+      it("names who is home now", async () => {
+        const { text } = await pick("vacation");
+        expect(text(".mode-hint")).toContain("Home now: Ada.");
+      });
+      it("says nothing of people when nobody is home, or nobody is seen", async () => {
+        for (const house of [{ occupied: false }, untracked, unseen]) {
+          const { text } = await pick("vacation", house);
+          expect(text(".mode-hint")).not.toContain("Home now");
+        }
+      });
+      it("says it in Russian", async () => {
+        const { text } = await pick("vacation", people, "ru");
+        expect(text(".mode-hint")).toBe(
+          "Во всех комнатах сразу будет задано 8 °C. Сейчас дома: Ada.",
+        );
+      });
+      it("says the change of the house where no temperature is known", async () => {
+        const { press, text } = await mount(people);
+        await press('button[data-mode="vacation"]');
+        expect(text(".mode-hint")).toContain(
+          t("panel.house.hint_mode", { mode: t("house.mode.vacation") }),
+        );
+      });
+      it("names the act on the button", async () => {
+        expect((await pick("vacation")).text(".mode-save")).toBe("Set Vacation now");
+        expect((await pick("away")).text(".mode-save")).toBe("Set Away now");
+      });
+      it("asks no question as it is saved", async () => {
+        const { press, questions, sent } = await pick("vacation");
+        await press(".mode-save");
+        expect(questions).toEqual([]);
+        expect(sent).toHaveLength(1);
+      });
+      it("gives no such warning for Home and Auto", async () => {
+        const forced = { reason: "forced", forced: true, mode: "away" } as const;
+        for (const mode of ["home", "auto"] as const) {
+          const { element, text } = await pick(mode, { ...people, ...forced });
+          expect(find(element, ".mode-hint").matches(".muted")).toBe(true);
+          expect(text(".mode-hint")).not.toMatch(/°C|Home now:/);
+          expect(text(".mode-save")).toBe(t("panel.house.save"));
+        }
+      });
+      it("keeps the plain button when only the length of the mode in force is another", async () => {
+        const forced = { reason: "forced", forced: true, mode: "vacation" } as const;
+        const { press, text } = await mount(
+          { ...people, ...forced, forcedRule: "change" },
+          { view: WARM_HOUSE },
+        );
+        await press('button[data-until="cleared"]');
+        expect(text(".mode-save")).toBe(t("panel.house.save"));
+      });
+    });
+
+    describe("With the dates chosen instead of Vacation now", () => {
+      it("puts the pick back, sends nothing, and gives the focus to the first date", async () => {
+        const { chosen, element, press, sent } = await mount();
+        await press('button[data-mode="vacation"]');
+        await press(INSTEAD);
+        expect(chosen()).toEqual(["auto"]);
+        expect(sent).toEqual([]);
+        expect(deepActive(document)).toBe(find(element, ".vacation-from"));
+      });
+      it("offers it only for Vacation", async () => {
+        const { element, press } = await mount();
+        await press('button[data-mode="away"]');
+        expect(maybe(element, INSTEAD)).toBeUndefined();
+      });
+    });
+
     describe("With Away saved and Auto chosen before the answer", () => {
       const run = async () => {
         const house = await mount();
@@ -884,7 +993,7 @@ describe("hm-house-mode", () => {
         for (const status of ["near", "away"] as const) {
           const trackers = [...unseen.trackers, tracker(status)];
           const rule = await ruleOf({ trackers, vacationEnd: "either", planned: RANGE });
-          expect(rule).toBe(`${t("panel.house.range_either")} ${t("panel.house.then_away_later")}`);
+          expect(rule).toBe(`${t("panel.house.range_either")} ${AWAY_AFTER}`);
         }
       });
     });
@@ -932,9 +1041,7 @@ describe("hm-house-mode", () => {
       it("says nothing of it before the Vacation begins", async () => {
         const [house] = holds[0];
         const { text } = await mount({ ...house, vacationEnd: "either", planned: RANGE });
-        expect(text(".range-rule")).toBe(
-          `${t("panel.house.range_either")} ${t("panel.house.then_away_later")}`,
-        );
+        expect(text(".range-rule")).toBe(`${t("panel.house.range_either")} ${AWAY_AFTER}`);
       });
     });
 
@@ -1208,18 +1315,24 @@ describe("hm-house-mode", () => {
         return text(".range-rule");
       };
       it.each(["date", "either"] as const)(
-        "says that Away follows with nobody home, after the delay of the house (%s)",
+        "says that with nobody home the house stays warm for hours, and then goes to Away (%s)",
         async (vacationEnd) => {
-          expect(await rule({ vacationEnd }, 30)).toContain(
-            t("panel.house.then_away", { delay: "30 min" }),
-          );
+          expect(await rule({ vacationEnd }, 30)).toContain(AWAY_AFTER);
         },
       );
-      it("says that Away follows at once without a delay", async () => {
-        expect(await rule({ vacationEnd: "date" }, 0)).toContain(t("panel.house.then_away_now"));
+      it("names the Away delay when that is longer", async () => {
+        expect(await rule({ vacationEnd: "date" }, 360)).toContain(
+          t("panel.house.then_away", { warm: "6 h" }),
+        );
       });
-      it("names no number when the state has none", async () => {
-        expect(await rule({ vacationEnd: "date" })).toContain(t("panel.house.then_away_later"));
+      it("says the same while the delay is not known", async () => {
+        expect(await rule({ vacationEnd: "date" })).toContain(AWAY_AFTER);
+      });
+      it("names the temperature of Away when that is known for all rooms", async () => {
+        const { text } = await mount({ planned: RANGE, vacationEnd: "date" }, { view: WARM_HOUSE });
+        expect(text(".range-rule")).toContain(
+          t("panel.house.then_away_at", { warm: "4 h", celsius: "17 °C" }),
+        );
       });
       it("says nothing of it with `arrival`, without trackers and while it is on hold", async () => {
         const held = { mode: "home", reason: "forced", forced: true, planned: RUNNING } as const;
@@ -1359,13 +1472,49 @@ describe("hm-house-mode", () => {
       });
     });
 
+    describe("With what a planned vacation does to the rooms", () => {
+      it("says to what they cool from the start, in normal text", async () => {
+        const { element, text } = await mount({}, { view: WARM_HOUSE });
+        expect(text(".vacation-effect")).toBe(
+          `${t("panel.house.cools_all", { celsius: "8 °C" })} ${t("panel.house.warming")}`,
+        );
+        expect(find(element, ".vacation-effect").matches(".muted")).toBe(false);
+      });
+      it("says what comes after the end in normal text too", async () => {
+        const { element } = await mount({ planned: RANGE }, { view: WARM_HOUSE });
+        expect(find(element, ".range-rule").matches(".muted")).toBe(false);
+      });
+      it("calls its end the time from which the house is heated again", async () => {
+        const english = await mount();
+        expect(english.text(".vacation-plan")).toContain("Heat again from");
+        const russian = await mount({}, { language: "ru" });
+        expect(russian.text(".vacation-plan")).toContain("Снова греть с");
+      });
+    });
+
+    describe("With a year of two digits, which the browser keeps as 0026", () => {
+      it("says that the date is not complete, and sends nothing", async () => {
+        const { sent, questions, press, text, type } = await mount();
+        await type(["0026-12-30T10:00", "2027-01-05T10:00"]);
+        await press("button.vacation-set");
+        expect(text(".vacation-error")).toBe(t("panel.house.range_incomplete"));
+        expect([sent, questions]).toEqual([[], []]);
+      });
+      it("tells the browser the earliest year of both fields", async () => {
+        const { element } = await mount();
+        for (const name of ["from", "until"]) {
+          expect(find(element, `.vacation-${name}`).getAttribute("min")).toBe("2000-01-01T00:00");
+        }
+      });
+    });
+
     describe("With the planning text", () => {
       const withCalendar = (house: Partial<HouseView>) =>
         mount(house, { view: { seasonsAndModes: settingsWith(30, "ha:calendar.family") } });
       it("says that a range by hand begins with people at home", async () => {
         const { text } = await mount();
+        expect(text(".vacation-effect")).toMatch(/begins at its start, even with people at home/);
         expect(text(".vacation-hint")).toBe(t("panel.house.vacation_hint"));
-        expect(t("panel.house.vacation_hint")).toMatch(/even with people at home/);
       });
       it("says with a calendar that a trip from there waits for an empty house", async () => {
         expect((await withCalendar({})).text(".vacation-hint")).toContain(

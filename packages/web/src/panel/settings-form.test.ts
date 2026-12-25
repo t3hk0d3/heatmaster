@@ -149,7 +149,7 @@ describe("settings-form", () => {
           "settings.house_modes.away.end_delay_min": "0",
           "settings.house_modes.vacation.after_away_h": "24",
           "settings.house_modes.vacation.target": "frost",
-          "settings.house_modes.vacation.end": "date",
+          "settings.house_modes.vacation.end": "either",
           "settings.house_modes.vacation.calendar": "",
           "settings.house_modes.vacation.calendar_match": "Vacation",
           "settings.house_modes.forced_until": "change",

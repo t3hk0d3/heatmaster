@@ -32,6 +32,15 @@ describe("house-time", () => {
         expect(fromLocalField("2026-12-27", AMS)).toBeUndefined();
       });
     });
+    describe("With a year before 2000, as one typed with two digits", () => {
+      it("returns undefined", () => {
+        expect(fromLocalField("0026-12-30T10:00", AMS)).toBeUndefined();
+        expect(fromLocalField("1999-12-31T23:59", AMS)).toBeUndefined();
+      });
+      it("takes the first minute of 2000", () => {
+        expect(fromLocalField("2000-01-01T00:00", "UTC")).toBe("2000-01-01T00:00:00.000Z");
+      });
+    });
     describe("With the value toLocalField wrote", () => {
       it("round-trips", () => {
         const at = Date.UTC(2026, 9, 24, 0, 30);

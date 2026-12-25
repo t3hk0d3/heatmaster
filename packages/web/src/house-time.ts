@@ -38,9 +38,15 @@ export function toLocalField(at: number, timeZone: string): string {
   return `${String(f.year).padStart(4, "0")}-${pad(f.month)}-${pad(f.day)}T${pad(f.hour)}:${pad(f.minute)}`;
 }
 
+/** The first year that counts: `26` typed for 2026 stays the year 26 in the browser's field. */
+const EARLIEST_YEAR = 2000;
+/** The same as a `datetime-local` value, for the `min` of such a field. */
+export const EARLIEST_FIELD = `${String(EARLIEST_YEAR)}-01-01T00:00`;
+
 /**
  * The instant (ISO text, `Z`) of a `datetime-local` value read in the house zone, or undefined for
- * a value that is not a local minute. A time that falls in a gap of the zone reads as the later one.
+ * a value that is not a local minute, or is of a year before `EARLIEST_YEAR`. A time that falls in a
+ * gap of the zone reads as the later one.
  */
 export function fromLocalField(value: string, timeZone: string): string | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
@@ -52,6 +58,7 @@ export function fromLocalField(value: string, timeZone: string): string | undefi
     number,
     number,
   ];
+  if (year < EARLIEST_YEAR) return undefined;
   const wall = Date.UTC(year, month - 1, day, hour, minute);
   if (Number.isNaN(wall)) return undefined;
   // The offset is found from the zone's own reading of two guesses.

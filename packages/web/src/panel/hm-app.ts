@@ -17,6 +17,7 @@ import "./hm-header.ts";
 import "./hm-house-notice.ts";
 import "./hm-house-settings.ts";
 import "./hm-quick-change.ts";
+import "./hm-problems.ts";
 import "./hm-room-page.ts";
 import "./hm-rooms.ts";
 import "./hm-schedule-dialog.ts";
@@ -24,10 +25,10 @@ import "./hm-schedule-page.ts";
 import "./hm-schedules.ts";
 import "./hm-seasons.ts";
 import "./hm-status-strip.ts";
-import { takeLostFocus } from "./modal.ts";
+import { pageTitle, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
-import { parseRoute, routeHash } from "./router.ts";
+import { parseRoute, routeHash, samePage } from "./router.ts";
 import type { Route } from "./router.ts";
 import { savedRange, savedText, savedUnsent, savedWarns, showsWarned } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
@@ -49,6 +50,11 @@ export type HashPort = Readonly<{
   set(hash: string): void;
   /** Calls `listener` after every change of the hash; returns the unsubscribe. */
   onChange(listener: () => void): () => void;
+  /**
+   * Whether the open entry of the browser's history is asked about for the first time: a link was
+   * followed. False once a person comes back to it, when the browser puts the page where it was.
+   */
+  takeNew(): boolean;
 }>;
 
 const NOT_STARTED_ERROR: ApiError = { code: "not_started", message: "", data: {} };
@@ -57,8 +63,9 @@ const NOT_STARTED: Result<never> = { ok: false, status: 0, error: NOT_STARTED_ER
 
 export type PanelDeps = AppDeps & Readonly<{ hash: HashPort; nowMs(): number }>;
 
-/** The open dialog: Add room, Add valve or an action of the schedule list. */
+/** The open dialog: the problems, Add room, Add valve or an action of the schedule list. */
 export type OpenDialog =
+  | Readonly<{ kind: "problems" }>
   | Readonly<{ kind: "add_room" }>
   | Readonly<{ kind: "add_valve"; roomId: string }>
   | Readonly<{ kind: "schedule_action"; action: ScheduleAction; scheduleId: string | undefined }>;
@@ -282,6 +289,8 @@ export class HmApp extends LitElement {
   private readonly names = new Map<string, string>();
   /** The address of the shown route. */
   private address = "";
+  /** Where a page just opened by a link starts, until it is shown there; undefined: it is. */
+  private landing: Readonly<{ block: string | undefined }> | undefined = undefined;
   /** The saved notice shown now; a new object for each action. */
   declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
   /**
@@ -475,6 +484,9 @@ export class HmApp extends LitElement {
       const { roomId } = event.detail;
       void this.act({ kind: "resync", roomId }, (store) => store.resync(roomId));
     });
+    this.addEventListener("hm-open-problems", () => {
+      this.openDialog({ kind: "problems" });
+    });
     this.addEventListener("hm-open-add-room", () => {
       this.openDialog({ kind: "add_room" });
     });
@@ -509,7 +521,7 @@ export class HmApp extends LitElement {
   private openDialog(dialog: OpenDialog): void {
     if (this.dialogBusy) return;
     // A refusal from an earlier opening is not the new draft's.
-    this.panel?.store.dismissError(dialog.kind);
+    if (dialog.kind !== "problems") this.panel?.store.dismissError(dialog.kind);
     this.dialog = dialog;
   }
 
@@ -791,6 +803,8 @@ export class HmApp extends LitElement {
     };
     follow();
     readHash();
+    // The browser puts a page that is loaded where it was; only a link to a block goes there.
+    if (this.landing?.block === undefined) this.landing = undefined;
     const page = this.ownerDocument.defaultView;
     page?.addEventListener("beforeunload", this.onUnload);
     this.unsubscribe = [
@@ -814,7 +828,8 @@ export class HmApp extends LitElement {
   private readHash(panel: PanelHost): void {
     const address = panel.hash.get();
     const route = parseRoute(address);
-    const leaves = routeHash(route) !== routeHash(this.route);
+    const followed = panel.hash.takeNew();
+    const leaves = !samePage(route, this.route);
     const chosen = this.holdsChoice;
     if ((this.drafted || chosen) && leaves) {
       const t = translator(panel.store.snapshot.language);
@@ -841,6 +856,10 @@ export class HmApp extends LitElement {
         for (const key of SEASONS_PAGE_KEYS) panel.store.dismissError(key);
       }
     }
+    // Not with the address that was put back as the person stays: the page is where it was.
+    const block = route.tab === "seasons" && address !== this.address ? route.block : undefined;
+    // The browser tells of a page that `openCreated` has shown already.
+    if (leaves || block !== undefined) this.landing = followed ? { block } : undefined;
     this.address = address;
     this.route = route;
     // The panel is the Rooms tab's: a call still in flight reports in the notice or the toast.
@@ -855,6 +874,28 @@ export class HmApp extends LitElement {
     this.unsubscribe = [];
     this.barHeight = undefined;
     this.makeRoom(undefined);
+  }
+
+  /**
+   * Shows a page that a link opened from its top, or at the block the link leads to, and gives the
+   * focus to the heading there, for a screen reader. It waits for the state that the page needs.
+   */
+  private async land(): Promise<void> {
+    const { landing } = this;
+    const page = this.renderRoot.querySelector<LitElement>(".page > :last-child");
+    if (landing === undefined || this.snapshot?.state === undefined || page === null) return;
+    this.landing = undefined;
+    const { block } = landing;
+    if (block === undefined) this.ownerDocument.defaultView?.scrollTo(0, 0);
+    await page.updateComplete;
+    const heading =
+      block === undefined
+        ? pageTitle(this.renderRoot)
+        : page.renderRoot.querySelector<HTMLElement>(`[data-block="${block}"]`);
+    heading?.focus({ preventScroll: true });
+    if (block === undefined) return;
+    // Once everything above it has its place.
+    requestAnimationFrame(() => heading?.scrollIntoView({ block: "start" }));
   }
 
   /** Keeps what the page scrolls to, such as a control reached with Tab, above the form bar. */
@@ -888,6 +929,7 @@ export class HmApp extends LitElement {
 
   protected override updated(changed: PropertyValues<this>): void {
     if (changed.has("barHeight")) this.makeRoom(this.barHeight);
+    void this.land();
     // The focus of a page that was left is not this notice's.
     if (changed.has("kept") && !changed.has("route")) this.showKept(changed.get("kept"));
     if (this.snapshot !== undefined) {
@@ -1068,7 +1110,12 @@ export class HmApp extends LitElement {
     const dialog = this.dialog;
     const roomId = dialog?.kind === "add_valve" ? dialog.roomId : undefined;
     const room = state.rooms.find((candidate) => candidate.roomId === roomId);
-    return html`<hm-add-room
+    return html`<hm-problems
+        .open=${dialog?.kind === "problems"}
+        .state=${state}
+        .language=${snapshot.language}
+      ></hm-problems>
+      <hm-add-room
         .open=${dialog?.kind === "add_room"}
         .areas=${snapshot.areas}
         .rooms=${state.rooms}

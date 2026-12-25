@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRoute, routeHash } from "./router.ts";
+import { parseRoute, routeHash, samePage } from "./router.ts";
 import type { Route } from "./router.ts";
 
 describe("router", () => {
@@ -46,6 +46,22 @@ describe("router", () => {
         expect(routeHash({ tab: "seasons" })).toBe("#/seasons");
         expect(routeHash({ tab: "settings" })).toBe("#/settings");
       });
+    });
+  });
+
+  describe("a block of a page", () => {
+    it("has its own address, and back", () => {
+      const route: Route = { tab: "seasons", block: "house" };
+      expect(routeHash(route)).toBe("#/seasons/house");
+      expect(parseRoute("#/seasons/house")).toEqual(route);
+    });
+    it("is on the same page as the page itself", () => {
+      expect(samePage({ tab: "seasons", block: "house" }, { tab: "seasons" })).toBe(true);
+    });
+    it("is not on another page", () => {
+      expect(samePage({ tab: "seasons" }, { tab: "settings" })).toBe(false);
+      const [a, b] = ["a", "b"].map((roomId): Route => ({ tab: "room", roomId }));
+      expect(a !== undefined && b !== undefined && samePage(a, b)).toBe(false);
     });
   });
 

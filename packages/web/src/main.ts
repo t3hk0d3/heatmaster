@@ -7,6 +7,11 @@ const pageHash: HashPort = {
   set: (hash) => {
     location.hash = hash;
   },
+  takeNew: () => {
+    if (history.state !== null) return false;
+    history.replaceState({ shown: true }, "");
+    return true;
+  },
   onChange: (listener) => {
     window.addEventListener("hashchange", listener);
     return () => {

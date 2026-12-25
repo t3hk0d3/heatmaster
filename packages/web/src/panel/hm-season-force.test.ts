@@ -1,6 +1,6 @@
 import type { ApiError, SeasonChoice, SeasonView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { apiError, seasonView, stateView } from "../../test/builders.ts";
+import { apiError, roomView, scheduleView, seasonView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { SETTINGS_SAMPLE } from "../../test/settings-sample.ts";
 import { translator } from "../i18n.ts";
@@ -33,10 +33,15 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-async function mount(over: Partial<Force> = {}) {
+async function mount(over: Partial<Force> = {}, yes = true) {
   const element = document.createElement("hm-season-force");
   Object.assign(element, { state: state(winter()), nowMs: NOW }, over);
   const sent: SeasonChoice[] = [];
+  const questions: string[] = [];
+  element.addEventListener("hm-confirm", ({ detail }) => {
+    questions.push(detail.question);
+    if (yes) detail.confirmed();
+  });
   element.addEventListener("hm-set-season", ({ detail }) => {
     sent.push(detail.season);
     element.busy = true;
@@ -58,6 +63,7 @@ async function mount(over: Partial<Force> = {}) {
   return {
     element,
     sent,
+    questions,
     set,
     button,
     saveButton,
@@ -65,6 +71,7 @@ async function mount(over: Partial<Force> = {}) {
     save: () => press(saveButton()),
     pressed: () => findAll(element, 'button[aria-pressed="true"]').map((one) => one.dataset.season),
     hint: () => deepText(find(element, ".hint")),
+    effect: () => maybe(element, ".effect"),
     now: () => deepText(find(element, ".now-season")),
     /** The server took the call. */
     accept: (season: SeasonChoice) => set({ busy: false, saved: { kind: "season", season } }),
@@ -182,6 +189,53 @@ describe("hm-season-force", () => {
         await set({ state: state(winter()) });
         expect(pressed()).toEqual(["auto"]);
       });
+    });
+  });
+
+  describe("a season in which rooms are not heated", () => {
+    const rooms = [roomView({ scheduleId: "home" })];
+    const heated = state(winter(), { rooms, schedules: [scheduleView()] });
+    const off = t("panel.force.off_house", { date: "15 May 2027" });
+    it("says before Save that heating goes off, and until when, in normal text", async () => {
+      const { choose, effect } = await mount({ state: heated });
+      expect(effect()).toBeUndefined();
+      await choose("summer");
+      const shown = effect();
+      expect(shown?.textContent.trim()).toBe(off);
+      expect(shown?.matches(".muted")).toBe(false);
+    });
+    it("asks before it is saved", async () => {
+      const { choose, questions, save, sent } = await mount({ state: heated });
+      await choose("summer");
+      await save();
+      expect(questions).toEqual([`${off} ${t("panel.force.ask")}`]);
+      expect(sent).toEqual(["summer"]);
+    });
+    it("sends nothing and keeps the choice when the person says no", async () => {
+      const { choose, pressed, save, saveButton, sent } = await mount({ state: heated }, false);
+      await choose("summer");
+      await save();
+      expect(sent).toEqual([]);
+      expect(pressed()).toEqual(["summer"]);
+      expect(saveButton().disabled).toBe(false);
+    });
+    it("asks nothing when no room goes off", async () => {
+      const { choose, questions, save, sent } = await mount({ state: heated });
+      await choose("autumn_spring");
+      await save();
+      expect(questions).toEqual([]);
+      expect(sent).toEqual(["autumn_spring"]);
+    });
+    it("asks also when Auto brings such a season by its dates", async () => {
+      // The 17th of June is in Summer, and Winter is set by hand.
+      const { choose, effect, questions, save } = await mount({
+        state: state(winter({ forced: true }), { rooms, schedules: [scheduleView()] }),
+        nowMs: Date.UTC(2027, 5, 17, 12),
+      });
+      await choose("auto");
+      expect(effect()?.textContent).toContain(t("panel.force.off_house", { date: "1 November" }));
+      await save();
+      expect(questions).toHaveLength(1);
     });
   });
 

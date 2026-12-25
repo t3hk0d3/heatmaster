@@ -80,6 +80,19 @@ export function worstProblem(room: RoomView, state: StateView): ProblemView | un
   return worst;
 }
 
+/** The problems, the worst first; equals stay in the state's order. */
+export function worstFirst(problems: readonly ProblemView[]): readonly ProblemView[] {
+  return problems.toSorted((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity]);
+}
+
+/** The room a problem is about, or whose valve, sensor or contact it is about; undefined: none. */
+export function problemRoom(problem: ProblemView, state: StateView): RoomView | undefined {
+  return (
+    state.rooms.find((room) => concerns(problem, room)) ??
+    state.rooms.find(({ roomId }) => roomId === problem.data.roomId)
+  );
+}
+
 type Formats = Readonly<{
   t: Translate;
   language: Language;
@@ -177,7 +190,7 @@ function withWaiting(text: string, room: RoomView, f: Formats): string {
 type Layer = "window" | "season" | "house";
 
 /** The layer that decides what the room does now; undefined: the room's own state does. */
-function layerInForce(room: RoomView): Layer | undefined {
+export function layerInForce(room: RoomView): Layer | undefined {
   const { window, season, house } = room;
   if (window !== undefined && (window.state === "open" || window.holdsValves)) return "window";
   if (room.thermostat?.kind === "off") return undefined;
