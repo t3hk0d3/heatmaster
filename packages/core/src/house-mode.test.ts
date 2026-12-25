@@ -284,6 +284,13 @@ function household(options: HouseholdOptions = {}) {
       if (left > MINUTE_MS || last) tick();
     }
   };
+  /** Heatmaster starts; its link is up a minute later, and nothing is read of the calendar yet. */
+  const start = (haToo: boolean): void => {
+    reading = undefined;
+    link.change({ link: "starting", haToo }, now.epochMilliseconds);
+    tick();
+    link.change({ link: "up" }, now.epochMilliseconds);
+  };
   tick();
   const house = {
     settings,
@@ -344,10 +351,16 @@ function household(options: HouseholdOptions = {}) {
     restart(text: string, haToo = false, calendar?: unknown): HouseState {
       pass(text, false);
       state = restarted(state, calendar);
-      reading = undefined;
-      link.change({ link: "starting", haToo }, now.epochMilliseconds);
-      tick();
-      link.change({ link: "up" }, now.epochMilliseconds);
+      start(haToo);
+      return state;
+    },
+    /** Passes to `from`, where Heatmaster stops, with what changes meanwhile; it starts at `until`. */
+    stopped(from: string, until: string, meanwhile: LinkChange = {}): HouseState {
+      pass(from);
+      state = restarted(state);
+      link.change(meanwhile, now.epochMilliseconds + MINUTE_MS);
+      now = wall(`2026-12-${until}`);
+      start(false);
       return state;
     },
   };
@@ -2511,11 +2524,60 @@ describe("house-mode", () => {
           "24T22:00 away presence",
           "25T18:30 vacation after_away",
         ]);
-        const sooner = byHand({ vacation: { afterAwayMs: HOUR_MS } });
-        sooner.at("24T18:00");
-        expect(said(sooner)).toBe("24T19:30");
-        expect(sooner.at("24T23:00").warmUntil).toBeUndefined();
-        expect(sooner.modes.slice(3)).toEqual(["24T19:30 vacation after_away"]);
+      });
+      it("Vacation after Away that is due sooner starts at the end of the four hours", () => {
+        const HELD = "24T22:00 vacation after_away";
+        const sooner = (): ReturnType<typeof household> =>
+          byHand({ vacation: { afterAwayMs: HOUR_MS } });
+        const house = sooner();
+        house.at("24T18:00");
+        expect(said(house)).toBe("24T22:00");
+        expect(house.at("24T23:00").warmUntil).toBeUndefined();
+        expect(house.modes.slice(2)).toEqual([HOME_AGAIN, HELD]);
+        const lost = sooner();
+        lost.at("24T19:00", { link: "lost" });
+        lost.at("24T21:00", { link: "up" });
+        lost.at("24T23:00");
+        expect(lost.modes.slice(-2)).toEqual(["24T21:00 home presence", HELD]);
+        const home = sooner();
+        home.choose("24T19:00", "home");
+        home.choose("24T21:00", "auto");
+        home.at("24T23:00");
+        expect(home.modes.slice(-2)).toEqual(["24T21:00 home presence", HELD]);
+      });
+      it("also when Heatmaster was stopped from before its start until after its end", () => {
+        const LATE = "24T22:00 away presence";
+        for (const end of BY_DATE) {
+          const away = byHand({ vacation: { end } });
+          expect(away.stopped("24T08:45", "24T19:00")).toMatchObject({
+            mode: "home",
+            warmUntil: WARM,
+          });
+          const afterAway = byHand({ vacation: { end, afterAwayMs: 5 * MINUTE_MS } });
+          expect(afterAway.at("24T08:35").reason).toBe("after_away");
+          expect(afterAway.stopped("24T08:45", "24T19:00").mode).toBe("home");
+          const left = household({ vacation: { end } });
+          left.plan("24T07:10", "24T09:00", "24T18:00");
+          left.stopped("24T07:30", "24T19:00", { igor: "not_home" });
+          for (const house of [away, afterAway, left]) {
+            house.at("24T21:59");
+            expect(house.state()).toMatchObject({ mode: "home", reason: "presence" });
+            expect(said(house)).toBe("24T22:00");
+          }
+          for (const house of [away, left]) {
+            house.at("24T22:00");
+            expect(house.modes.at(-1)).toBe(LATE);
+          }
+        }
+      });
+      it("not when Heatmaster starts after the four hours, or somebody is home then", () => {
+        const late = byHand();
+        late.stopped("24T08:45", "24T22:00");
+        late.at("24T22:10");
+        expect(late.modes).toEqual([AWAY]);
+        const back = byHand();
+        back.stopped("24T08:45", "24T19:00", { igor: "home" });
+        expect(back.at("24T19:01").warmUntil).toBeUndefined();
       });
       it("the four hours count from the end when the first step after it comes late", () => {
         const vacation = makeHouseState({
@@ -2663,7 +2725,7 @@ describe("house-mode", () => {
         home.at("24T22:00");
         expect(home.modes.slice(-2)).toEqual(["24T20:00 home presence", "24T22:00 away presence"]);
         const away = byHand();
-        away.choose("24T19:00", "away");
+        expect(away.choose("24T19:00", "away").warmUntil).toBeUndefined();
         expect(away.choose("24T20:00", "auto").warmUntil).toBeUndefined();
         expect(away.modes.at(-1)).toBe("24T20:00 away presence");
       });
@@ -2742,6 +2804,21 @@ describe("house-mode", () => {
         }
         house.at("24T22:00");
         expect(said(house)).toBeUndefined();
+      });
+      it("the same after an event, also in the two minutes that it stays for the valves", () => {
+        for (const delayMs of [30 * MINUTE_MS, 0]) {
+          const house = byEvent({ away: { delayMs } });
+          for (const at of ["24T18:00", "24T18:01", "24T18:02", "24T19:00"]) {
+            house.at(at);
+            expect(said(house)).toBe("24T22:00");
+          }
+        }
+      });
+      it("nothing of an event that is over before its Vacation can start", () => {
+        const house = byEvent({}, [december("24T18:05", "24T18:20")]);
+        house.at("24T18:10");
+        expect(house.state().calendar?.event).toBeDefined();
+        expect(said(house)).toBe("24T22:00");
       });
       it("nothing while the link is lost or a keep-home entity is on", () => {
         const lost = byHand();
