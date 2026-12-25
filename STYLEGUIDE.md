@@ -84,7 +84,8 @@ commit first; do not mix conventions.
 - A newer build reads everything an older build wrote and brings it up to date by itself, in
   memory. The next save writes the current shape.
 - There are no version numbers in stored files or the config document. An old shape is recognised
-  by its content.
+  by its content. The one exception is `version.json`: it names the version that ran last, only so
+  that a new version keeps the older one's files before it saves. Never read it to interpret a file.
 - A new key or section is optional. Leaving it out means its default (or "none" or "inherit" where
   that is its meaning). Readers stay strict about unknown keys, which now only appear when an older
   build meets a newer file, and that is not supported.
