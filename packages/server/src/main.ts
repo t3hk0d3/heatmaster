@@ -6,6 +6,7 @@ import { systemClock, type Clock } from "./clock.ts";
 import { buildHaLink, type HaLink, type HaLog } from "./ha-link.ts";
 import { createDiscovery, type Discovery } from "./discovery.ts";
 import { createMqttClient, DEFAULT_TUNING, type MqttClient } from "./mqtt.ts";
+import { keepFilesOfOlderVersion } from "./older-version.ts";
 import { loadOptions, OptionsError, redactOptions, type Options } from "./options.ts";
 import { createRoleResolver } from "./roles.ts";
 import { createRuntime, type HeatmasterRuntime, type RuntimeLog } from "./runtime.ts";
@@ -79,9 +80,9 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
 }
 
 /**
- * Starts the API, with `ready` false, then the MQTT client, the transports, the Home Assistant
- * link, the stores and the runtime; `ready` turns true when all of that has started. `logger`
- * false silences Fastify's logger (tests).
+ * Starts the API, with `ready` false, keeps the files of an older version, and starts the MQTT
+ * client, the transports, the Home Assistant link, the stores and the runtime; `ready` turns true
+ * when all of that has started. `logger` false silences Fastify's logger (tests).
  */
 export async function start(
   options: Options,
@@ -113,6 +114,8 @@ export async function start(
   );
   await startApi(app, options.port);
   const log = runtimeLog(app.log);
+  // Before the stores exist, so nothing can save yet.
+  await keepFilesOfOlderVersion(options, pkg.version, log);
   const mqtt = createMqttClient(options.mqtt, clock, DEFAULT_TUNING, log);
   late.mqtt = mqtt;
   const ha = buildHaLink(options.ha, clock, log);

@@ -116,19 +116,19 @@ function isFile(value: unknown): value is File {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function errnoCode(error: unknown): string | undefined {
+export function errnoCode(error: unknown): string | undefined {
   return typeof error === "object" && error !== null && "code" in error
     ? String(error.code)
     : undefined;
 }
 
-/** Writes `text` so that a reader sees the old file or the new one, and flushes it to disk. */
-async function writeAtomic(file: string, text: string): Promise<void> {
+/** Writes `content` so that a reader sees the old file or the new one, and flushes it to disk. */
+export async function writeAtomic(file: string, content: string | Uint8Array): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp`;
   const handle = await open(temporary, "w");
   try {
-    await handle.writeFile(text, "utf8");
+    await handle.writeFile(content, "utf8");
     await handle.sync();
   } finally {
     await handle.close();
@@ -149,7 +149,7 @@ async function writeAtomic(file: string, text: string): Promise<void> {
   }
 }
 
-function render(document: unknown): string {
+export function render(document: unknown): string {
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
@@ -159,7 +159,7 @@ type Read =
   | Readonly<{ kind: "ok"; file: File }>;
 
 /** A failure as one line of text for the log. */
-function reasonOf(error: unknown): string {
+export function reasonOf(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
@@ -173,7 +173,7 @@ function jsonFaultOf(error: unknown): string {
 }
 
 /** A file that does not exist is missing; one that exists but is not a JSON object is unreadable. */
-async function readJson(file: string): Promise<Read> {
+export async function readJson(file: string): Promise<Read> {
   let text: string;
   try {
     text = await readFile(file, "utf8");
