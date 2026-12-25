@@ -5,6 +5,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -52,6 +53,15 @@ function world(data: Files = {}, shared: Files = {}) {
     put: (files: Files) => {
       put(dataDir, files);
     },
+    /** Files in the place of the public folder, so that nothing can be written there. */
+    blockPublic: () => {
+      rmSync(publicDir, { recursive: true });
+      writeFileSync(publicDir, "no folder");
+    },
+    freePublic: () => {
+      rmSync(publicDir);
+      mkdirSync(publicDir);
+    },
     start: (version = NEW) =>
       keepFilesOfOlderVersion({ dataDir, publicDir }, version, {
         warn: (message, about) => warnings.push({ message, data: about }),
@@ -72,10 +82,11 @@ describe("older-version", () => {
   describe("keepFilesOfOlderVersion", () => {
     describe("On the first start of a new version", () => {
       const files = { "config.json": CONFIG, "state.json": STATE };
-      it("copies config.json to the public folder, byte for byte", async () => {
+      it("copies config.json beside itself and to the public folder, byte for byte", async () => {
         for (const before of [{}, ranLast("0.12.0")]) {
           const w = world({ ...files, ...before });
           await w.start();
+          expect(w.data(CONFIG_COPY).toString("utf8")).toBe(CONFIG);
           expect(w.shared(CONFIG_COPY).toString("utf8")).toBe(CONFIG);
           expect(w.names().shared).toEqual([CONFIG_COPY]);
         }
@@ -86,7 +97,7 @@ describe("older-version", () => {
         await w.start();
         expect(w.data(STATE_COPY).toString("utf8")).toBe(STATE);
         expect(w.names()).toEqual({
-          data: ["config.json", STATE_COPY, "state.json", "version.json"],
+          data: [CONFIG_COPY, "config.json", STATE_COPY, "state.json", "version.json"],
           shared: [CONFIG_COPY],
         });
       });
@@ -108,7 +119,10 @@ describe("older-version", () => {
       it("copies the one of the two files that exists", async () => {
         const w = world({ "config.json": CONFIG });
         await w.start();
-        expect(w.names()).toEqual({ data: ["config.json", "version.json"], shared: [CONFIG_COPY] });
+        expect(w.names()).toEqual({
+          data: [CONFIG_COPY, "config.json", "version.json"],
+          shared: [CONFIG_COPY],
+        });
         expect(w.warnings).toEqual([]);
       });
 
@@ -155,54 +169,104 @@ describe("older-version", () => {
       });
     });
 
-    describe("When a file cannot be copied", () => {
-      /** A folder in the place of `config.json` cannot be read as a file. */
-      const blocked = () => {
-        const w = world({ "state.json": STATE, ...ranLast("0.12.0") });
-        mkdirSync(path.join(w.dataDir, "config.json"));
+    describe("When the public folder cannot be written", () => {
+      const NEWER = '{"data": {"saved by": "the new version"}}';
+      const blocked = async () => {
+        const w = world({ "config.json": CONFIG, "state.json": STATE, ...ranLast("0.12.0") });
+        w.blockPublic();
+        await expect(w.start()).resolves.toBeUndefined();
         return w;
       };
-      it("logs one warning and does not reject", async () => {
-        const w = blocked();
-        await expect(w.start()).resolves.toBeUndefined();
+      it("logs one warning, does not reject, and leaves version.json as it was", async () => {
+        const w = await blocked();
+        expect(w.warnings).toMatchObject([
+          {
+            message: "the files of the version before were not all kept",
+            data: { failed: [path.join(w.publicDir, CONFIG_COPY)] },
+          },
+        ]);
+        expect(versionOf(w)).toEqual({ heatmaster: "0.12.0" });
+      });
+
+      it("the next start makes that copy, of the older version's file", async () => {
+        const w = await blocked();
+        w.put({ "config.json": NEWER, "state.json": NEWER });
+        w.freePublic();
+        await w.start();
+        expect(w.shared(CONFIG_COPY).toString("utf8")).toBe(CONFIG);
+        expect(w.data(STATE_COPY).toString("utf8")).toBe(STATE);
+        expect(versionOf(w)).toEqual({ heatmaster: NEW });
         expect(w.warnings).toHaveLength(1);
-        expect(w.warnings[0]).toMatchObject({
-          message: "the files of the version before were not all kept",
-          data: { failed: [CONFIG_COPY] },
-        });
       });
 
-      it("logs one warning when both fail", async () => {
-        const w = world({ "state.json": STATE, "config.json": CONFIG });
-        rmSync(w.publicDir, { recursive: true });
-        writeFileSync(w.publicDir, "no folder");
-        mkdirSync(path.join(w.dataDir, `${STATE_COPY}.tmp`));
+      it("the next start makes no copy of a file that the older version did not have", async () => {
+        const w = world({ "config.json": CONFIG });
+        w.blockPublic();
         await w.start();
-        expect(w.warnings).toMatchObject([{ data: { failed: [CONFIG_COPY, STATE_COPY] } }]);
+        w.put({ "state.json": NEWER });
+        w.freePublic();
+        await w.start();
+        expect(w.data(STATE_COPY).toString("utf8")).toBe("");
+      });
+    });
+
+    describe("When there is no space left in the data folder", () => {
+      const NEWER = '{"data": {"saved by": "the new version"}}';
+      /** Writing to these files in the data folder fails, as on a full disk. */
+      const full = async (...names: string[]) => {
+        const w = world({ "config.json": CONFIG, "state.json": STATE, ...ranLast("0.12.0") });
+        for (const name of names) symlinkSync("/dev/full", path.join(w.dataDir, `${name}.tmp`));
+        await expect(w.start()).resolves.toBeUndefined();
+        return w;
+      };
+      it("leaves no part of a copy that would hold the space of later saves", async () => {
+        const w = await full(CONFIG_COPY, STATE_COPY);
+        expect(w.names().data.filter((name) => name.endsWith(".tmp"))).toEqual([]);
+        const noted = world({ "config.json": CONFIG });
+        symlinkSync("/dev/full", path.join(noted.dataDir, "version.json.tmp"));
+        await noted.start();
+        expect(noted.names().data).not.toContain("version.json.tmp");
       });
 
-      it("copies the other one", async () => {
-        const w = blocked();
-        await w.start();
+      it("logs one warning with what failed", async () => {
+        const w = await full(CONFIG_COPY, STATE_COPY);
+        const failed = [CONFIG_COPY, STATE_COPY].map((name) => path.join(w.dataDir, name));
+        expect(w.warnings).toMatchObject([{ data: { failed } }]);
+      });
+
+      it("copies the other file", async () => {
+        const w = await full(CONFIG_COPY);
         expect(w.data(STATE_COPY).toString("utf8")).toBe(STATE);
       });
 
-      it("leaves version.json as it was, so that the next start tries again", async () => {
-        const w = blocked();
+      it("still makes the public copy, of the file itself", async () => {
+        const w = await full(CONFIG_COPY);
+        expect(w.shared(CONFIG_COPY).toString("utf8")).toBe(CONFIG);
+      });
+
+      it("no later start copies what the new version saved", async () => {
+        const w = await full(CONFIG_COPY, STATE_COPY);
+        rmSync(path.join(w.publicDir, CONFIG_COPY));
+        w.put({ "config.json": NEWER, "state.json": NEWER });
         await w.start();
-        expect(versionOf(w)).toEqual({ heatmaster: "0.12.0" });
+        expect(w.data(CONFIG_COPY).toString("utf8")).toBe("");
+        expect(w.data(STATE_COPY).toString("utf8")).toBe("");
+        expect(w.names().shared).toEqual([]);
+        expect(versionOf(w)).toEqual({ heatmaster: NEW });
+      });
+    });
+
+    describe("When config.json cannot be read", () => {
+      it("logs one warning, copies the state, and no later start copies the config", async () => {
+        const w = world({ "state.json": STATE });
+        mkdirSync(path.join(w.dataDir, "config.json"));
+        await expect(w.start()).resolves.toBeUndefined();
+        expect(w.warnings).toHaveLength(1);
+        expect(w.data(STATE_COPY).toString("utf8")).toBe(STATE);
         rmSync(path.join(w.dataDir, "config.json"), { recursive: true });
         w.put({ "config.json": CONFIG });
         await w.start();
-        expect(w.shared(CONFIG_COPY).toString("utf8")).toBe(CONFIG);
-        expect(versionOf(w)).toEqual({ heatmaster: NEW });
-      });
-
-      it("leaves no part of a copy under its name", async () => {
-        const w = world({ "state.json": STATE });
-        mkdirSync(path.join(w.dataDir, `${STATE_COPY}.tmp`));
-        await w.start();
-        expect(w.names().data).not.toContain(STATE_COPY);
+        expect(w.names().shared).toEqual([]);
       });
     });
 
@@ -211,7 +275,9 @@ describe("older-version", () => {
         const w = world({ "config.json": CONFIG });
         mkdirSync(path.join(w.dataDir, "version.json"));
         await expect(w.start()).resolves.toBeUndefined();
-        expect(w.warnings).toMatchObject([{ data: { failed: ["version.json"] } }]);
+        expect(w.warnings).toMatchObject([
+          { data: { failed: [path.join(w.dataDir, "version.json")] } },
+        ]);
         expect(statSync(path.join(w.publicDir, CONFIG_COPY)).isFile()).toBe(true);
       });
     });
