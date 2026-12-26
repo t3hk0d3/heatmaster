@@ -660,7 +660,9 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     const viewer = await deps.roles.viewer(roleHeaders(request));
     viewers.set(request, viewer);
     if (viewer.role === "admin" || request.routeOptions.config.role === "family") return undefined;
-    return send(reply, failure(403, "admin_only", "only an admin may do this"));
+    // Family for want of an answer may be an admin: the page says so instead of denying it.
+    const data = viewer.checked ? {} : { code: "role_unchecked" };
+    return send(reply, failure(403, "admin_only", "only an admin may do this", data));
   });
 
   app.addHook("onRoute", (route) => {

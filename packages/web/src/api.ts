@@ -124,6 +124,10 @@ function foreignFailure(status: number): Result<never> {
 export const isUnanswered = ({ code }: ApiError): boolean =>
   code === "network" || code.startsWith("http_");
 
+/** Refused only because Home Assistant could not be asked whether the person is an admin. */
+export const isRoleUnchecked = ({ code, data }: ApiError): boolean =>
+  code === "admin_only" && data.code === "role_unchecked";
+
 /** What a proxy answers when it did not let the call through to Heatmaster. */
 const NOT_LET_THROUGH: readonly string[] = ["http_401", "http_403", "http_404", "http_413"];
 

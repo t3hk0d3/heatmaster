@@ -107,6 +107,10 @@ export class HmYamlEditor extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
+    const before = changed.get("applyError");
+    if (this.applyError === undefined && before !== undefined && before === this.editor.error) {
+      this.editor = { ...this.editor, error: undefined };
+    }
     if (changed.has("open") && this.open) {
       this.opening += 1;
       this.editor = loaded(NO_CONFIG);

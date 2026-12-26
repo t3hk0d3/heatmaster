@@ -1525,6 +1525,14 @@ describe("hm-schedule-dialog", () => {
       expect(at("dialog")).toBeUndefined();
     });
 
+    it("as the role could not be checked promises nothing of the page's changes", async () => {
+      const { client, confirm, need, type } = await open("rename", "work");
+      await type("Office");
+      client.apply.mockResolvedValueOnce(fail("admin_only", { code: "role_unchecked" }));
+      await confirm();
+      expect(deepText(need(".error"))).toBe(en["error.admin_only.role_unchecked"]);
+    });
+
     it("of the name shows beside it until it is typed anew", async () => {
       const { client, confirm, need, at, type } = await open("rename", "work");
       await type("Office");

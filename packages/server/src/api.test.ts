@@ -666,13 +666,16 @@ describe("api", () => {
         expect(response.json()).toEqual({ role: "family", name: "Ann", roleUnchecked: true });
       });
 
-      it("an admin route still answers 403 admin_only", async () => {
+      it("an admin route still answers 403 admin_only, and says that the role is not checked", async () => {
         const { app, stub: runtime } = await rig({
           roles: createRoleResolver(() => Promise.resolve(undefined), createManualClock(0)),
         });
         const response = await post(app, "/api/hold", { on: true }, asAnn);
         expect(response.statusCode).toBe(403);
-        expect(errorOf(response)).toMatchObject({ code: "admin_only" });
+        expect(errorOf(response)).toMatchObject({
+          code: "admin_only",
+          data: { code: "role_unchecked" },
+        });
         expect(runtime.calls()).toEqual([]);
       });
     });

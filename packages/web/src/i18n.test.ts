@@ -194,6 +194,7 @@ describe("i18n", () => {
           "error.limits_outside_valves",
           "error.override_until_invalid",
           "error.admin_only",
+          "error.admin_only.role_unchecked",
           "error.valve_not_unassigned",
           "error.area_unknown",
           "error.ha_write_failed",

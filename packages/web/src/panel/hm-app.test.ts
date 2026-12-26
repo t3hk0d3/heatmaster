@@ -1359,14 +1359,15 @@ describe("hm-app", () => {
     it("keeps the draft also when a save is refused meanwhile", async () => {
       const apply = vi
         .fn<ApiClient["apply"]>()
-        .mockResolvedValueOnce(fail("admin_only"))
+        .mockResolvedValueOnce(fail("admin_only", { code: "role_unchecked" }))
         .mockResolvedValue(ok(planView({ revision: 4 })));
       const { app, later } = await restarted({ apply });
       save(app)?.click();
       await settled(app);
-      expect(deepText(find(app, "hm-room-page", "hm-room-setup"))).toContain(
-        en["error.admin_only"],
-      );
+      const shown = deepText(find(app, "hm-room-page", "hm-room-setup"));
+      expect(shown).toContain(en["error.admin_only.role_unchecked"]);
+      expect(shown).toContain(en["panel.setup.role_unchecked"]);
+      expect(shown).not.toContain(en["error.admin_only"]);
       await later();
       expect(typed(app)).toBe("24");
       save(app)?.click();
@@ -1374,6 +1375,18 @@ describe("hm-app", () => {
       expect(apply).toHaveBeenCalledTimes(2);
       expect(apply.mock.lastCall?.[0].config).toMatchObject({ rooms: { living: {} } });
       expect(JSON.stringify(apply.mock.lastCall?.[0].config)).toContain("24");
+    });
+    it("takes the refusal away once the role is checked, and keeps the draft", async () => {
+      const apply = vi.fn(() => Promise.resolve(fail("admin_only", { code: "role_unchecked" })));
+      const { app, client, later } = await restarted({ apply });
+      save(app)?.click();
+      await settled(app);
+      client.me.mockResolvedValue(ok({ role: "admin" }));
+      await later();
+      const setup = deepText(find(app, "hm-room-page", "hm-room-setup"));
+      expect(setup).not.toContain(en["error.admin_only.role_unchecked"]);
+      expect(setup).not.toContain(en["panel.setup.role_unchecked"]);
+      expect(typed(app)).toBe("24");
     });
     it("keeps the draft while the connection is lost and comes back", async () => {
       const { app, status, push } = await restarted();

@@ -1,5 +1,5 @@
 import type { ApiError, ContactRole, PresetName, RoomHouseModes } from "@heatmaster/core";
-import { isUnanswered } from "../api.ts";
+import { isRoleUnchecked, isUnanswered } from "../api.ts";
 import type { ApiClient } from "../api.ts";
 import type { TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
@@ -457,7 +457,8 @@ export function placeIssues<Field>(
   say: (path: string, code: string) => string | undefined = () => undefined,
 ): PlacedRefusal<Field> {
   const fields = new Map<Field, readonly string[]>();
-  const general = [errorText(error, t)];
+  const said = errorText(error, t);
+  const general = [isRoleUnchecked(error) ? `${said} ${t("panel.setup.role_unchecked")}` : said];
   for (const issue of listOf(error.data.issues)) {
     const [path, code] = [text(issue.path), text(issue.code)];
     const line = say(path, code) ?? `${code} — ${text(issue.message)}`;

@@ -15,6 +15,7 @@ import type {
   SeasonChoice,
   StateView,
 } from "@heatmaster/core";
+import { isRoleUnchecked } from "../api.ts";
 import type { EntityFilter, Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ConnectionStatus } from "../events.ts";
@@ -155,8 +156,9 @@ export type PanelSnapshot = Readonly<{
 
 /**
  * The panel's one link to the API. Every action that changes the house keeps its last error under
- * its key, until it next succeeds. Reading the config and previewing a change change nothing: they
- * only return their `Result`, which the editor shows itself. Applying returns its plan as well.
+ * its key, until it next succeeds, or until the role is checked when only that was missing. Reading
+ * the config and previewing a change change nothing: they only return their `Result`, which the
+ * editor shows itself. Applying returns its plan as well.
  */
 export type PanelStore = Readonly<{
   readonly snapshot: PanelSnapshot;
@@ -306,6 +308,19 @@ export function createStore(deps: StoreDeps): PanelStore {
     return errors;
   }
 
+  /** The errors without the refusals that only a role not checked was the reason for. */
+  function withoutUnchecked(): ReadonlyMap<ActionKey, ApiError> {
+    return new Map([...snapshot.errors].filter(([, error]) => !isRoleUnchecked(error)));
+  }
+
+  /** Keeps an action's error; one for want of the role has it asked for again. */
+  function keepError(key: ActionKey, error: ApiError | undefined): void {
+    if (error !== undefined && isRoleUnchecked(error)) {
+      roleRetry ??= { sinceMs: deps.nowMs(), afterMs: ROLE_RETRY_MS };
+    }
+    change({ errors: withError(key, error) });
+  }
+
   /** Asks who is looking, one question at a time. */
   function askRole(): void {
     if (askingRole) {
@@ -323,7 +338,9 @@ export function createStore(deps: StoreDeps): PanelStore {
           ? undefined
           : { sinceMs: deps.nowMs(), afterMs: unchecked ? ROLE_RETRY_MS : 0 };
       // `family` that was not checked is no answer to a known admin.
-      if (result.ok && !(unchecked && snapshot.me.role === "admin")) change({ me: result.value });
+      if (result.ok && !(unchecked && snapshot.me.role === "admin")) {
+        change({ me: result.value, errors: unchecked ? snapshot.errors : withoutUnchecked() });
+      }
       if (askRoleAgain && roleRetry !== undefined) askRole();
     });
   }
@@ -362,7 +379,7 @@ export function createStore(deps: StoreDeps): PanelStore {
 
   async function act<T>(key: ActionKey, call: () => Promise<Result<T>>): Promise<Result<T>> {
     const result = await call();
-    if (!halted()) change({ errors: withError(key, result.ok ? undefined : result.error) });
+    if (!halted()) keepError(key, result.ok ? undefined : result.error);
     return result;
   }
 
@@ -435,9 +452,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     applyConfig: (request) => act("config_apply", () => client.apply(request)),
     async saveConfig(key, base, edit) {
       const outcome = await saveEdit(client, base, edit);
-      if (!halted()) {
-        change({ errors: withError(key, outcome.kind === "refused" ? outcome.error : undefined) });
-      }
+      if (!halted()) keepError(key, outcome.kind === "refused" ? outcome.error : undefined);
       return outcome;
     },
     loadEntities(filter) {

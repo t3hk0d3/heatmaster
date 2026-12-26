@@ -607,6 +607,8 @@ export const ru: Dictionary = {
   "panel.setup.unsaved": "Изменения не сохранены",
   "panel.setup.unsaved_in": "Изменения не сохранены: {parts}",
   "panel.setup.refused": "Не сохранено. Причина указана в настройке комнаты.",
+  // After error.admin_only.role_unchecked, in a form.
+  "panel.setup.role_unchecked": "Ваши изменения остаются на странице: сохраните их тогда ещё раз.",
   "panel.setup.new": "не сохранено",
   "panel.setup.leave_question":
     "Закрыть настройку комнаты без сохранения? Несохранённые изменения пропадут.",
@@ -1629,6 +1631,8 @@ export const ru: Dictionary = {
   "error.override_until_invalid":
     "Окончание {until} должно быть позже текущего момента и не дальше самого долгого изменения, разрешённого для комнаты.",
   "error.admin_only": "Это может сделать только администратор Home Assistant.",
+  "error.admin_only.role_unchecked":
+    "Сейчас Heatmaster не может спросить у Home Assistant, администратор ли вы, поэтому ничего не сделано. Повторите, когда Home Assistant снова будет на связи.",
   "error.valve_not_unassigned": "Клапан {valveId} уже в комнате.",
   "error.area_unknown": "В Home Assistant нет зоны {areaId}.",
   "error.ha_write_failed": "Home Assistant не внёс изменение ({code}).",

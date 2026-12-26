@@ -700,6 +700,8 @@ export const en = {
   "panel.setup.unsaved": "Changes are not saved",
   "panel.setup.unsaved_in": "Changes are not saved: {parts}",
   "panel.setup.refused": "Not saved. The room setup shows why.",
+  // After error.admin_only.role_unchecked, in a form.
+  "panel.setup.role_unchecked": "Your changes stay on this page: save them again then.",
   "panel.setup.new": "not saved",
   "panel.setup.leave_question":
     "Leave this room without saving? Your changes to its setup are lost.",
@@ -1707,6 +1709,8 @@ export const en = {
   "error.override_until_invalid":
     "The end {until} must be after now and within the room's longest change.",
   "error.admin_only": "Only a Home Assistant administrator can do this.",
+  "error.admin_only.role_unchecked":
+    "Heatmaster cannot ask Home Assistant right now whether you are an administrator, so this was not done. Try again when Home Assistant is back.",
   "error.valve_not_unassigned": "Valve {valveId} is already in a room.",
   "error.area_unknown": "Home Assistant has no area {areaId}.",
   "error.ha_write_failed": "Home Assistant did not make the change ({code}).",

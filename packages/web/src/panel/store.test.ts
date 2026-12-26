@@ -246,6 +246,48 @@ describe("store", () => {
       });
     });
 
+    describe("With an action refused as the role could not be checked", () => {
+      const refusal = fail("admin_only", { code: "role_unchecked" });
+      const refused = async (...later: readonly MeView[]) => {
+        const panel = await asked(ADMIN, ...later);
+        panel.client.hold.mockResolvedValue(refusal);
+        panel.client.apply.mockResolvedValue(refusal);
+        await panel.store.releaseWrites();
+        await panel.store.saveConfig(
+          "house_form",
+          { revision: 1, config: {} },
+          { change: () => ({ changed: true }), paths: undefined },
+        );
+        return { ...panel, errors: () => [...panel.store.snapshot.errors.keys()] };
+      };
+      it("keeps the refusals and asks for the role within 30 seconds", async () => {
+        const { me, errors, emit, pass } = await refused(UNCHECKED);
+        expect(errors()).toEqual(["release_writes", "house_form"]);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(1);
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(2);
+        expect(errors()).toEqual(["release_writes", "house_form"]);
+      });
+      it("drops them once the role is checked, and no other error", async () => {
+        const { store, client, errors, emit, pass } = await refused(ADMIN);
+        client.season.mockResolvedValue(fail("mqtt_fault"));
+        await store.season("winter");
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(errors()).toEqual(["season"]);
+      });
+      it("keeps the refusal of a checked role", async () => {
+        const { store, client, errors, emit, pass } = await refused(FAMILY);
+        client.hold.mockResolvedValue(fail("admin_only"));
+        await store.releaseWrites();
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(errors()).toEqual(["release_writes"]);
+      });
+    });
+
     describe("With a role that could not be checked, at the first question", () => {
       it("shows the family's page, and the admin's once it is checked", async () => {
         const { role, emit, pass } = await asked(UNCHECKED, ADMIN);
