@@ -35,7 +35,7 @@ import type { Saved } from "./saved-text.ts";
 import type { ActionKey } from "./store.ts";
 import { base } from "./theme.ts";
 
-const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation"];
+export const HOUSE_CHOICES: readonly HouseChoice[] = ["auto", "home", "away", "vacation"];
 
 function sameChoice(a: HouseModeRequest | undefined, b: HouseModeRequest | undefined): boolean {
   return a?.mode === b?.mode && a?.until === b?.until;

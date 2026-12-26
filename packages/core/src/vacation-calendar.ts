@@ -65,8 +65,8 @@ export type CalendarMemo = Readonly<{
  * once the event was moved. Later an arrival ends it for good, and no event that had begun by then
  * is taken any more (H14). With `false` here that holds for an arrival on any day.
  *
- * The panel repeats this rule in `packages/web/src/vacation.ts`, and no test compares the two: who
- * changes one changes both.
+ * The panel repeats this rule in `packages/web/src/vacation.ts`; `test/contract/vacation.test.ts`
+ * there compares the two.
  */
 export function arrivalOnlyStops(event: CalendarEvent, atMs: number, timeZone: string): boolean {
   const dateOf = (ms: number): Temporal.PlainDate =>

@@ -70,7 +70,7 @@ const WINDOW_ENDS: Readonly<Record<WindowEnd, TextKey>> = {
 };
 
 /** The core's `WINDOW_LIMIT_CHOICES_MS`: the limits Home Assistant's select offers. */
-const WINDOW_LIMITS_MS: readonly number[] = [30, 60, 120, 240, 480].map((m) => m * 60_000);
+export const WINDOW_LIMITS_MS: readonly number[] = [30, 60, 120, 240, 480].map((m) => m * 60_000);
 
 const NO_LIMIT = "none";
 const ON = "on";

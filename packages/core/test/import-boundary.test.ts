@@ -232,6 +232,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "aggregateOutdoor",
   "applyEvent",
   "applyLabelOps",
+  "arrivalOnlyStops",
   "asWanted",
   "batteryStep",
   "calendarProblems",
@@ -657,6 +658,58 @@ describe("core package", () => {
         ]) {
           expect(await lint("packages/web/src/x.ts", code), code).toEqual(["heatmaster/boundary"]);
         }
+      });
+    });
+
+    describe("the import boundary", () => {
+      const VALUES = [
+        'import { x } from "@heatmaster/core";\nexport { x };\n',
+        'export { x } from "@heatmaster/core";\n',
+        'export * from "@heatmaster/core";\n',
+        'export const x = await import("@heatmaster/core");\n',
+      ];
+      const TYPE = 'import type { X } from "@heatmaster/core";\nexport type Y = X;\n';
+
+      describe("a file in packages/web/test/contract", () => {
+        it.each(["vacation.test.ts", "helper.ts"])(
+          "may import values from the core (%s)",
+          async (name) => {
+            for (const code of [...VALUES, TYPE]) {
+              expect(await lint(`packages/web/test/contract/${name}`, code), code).toEqual([]);
+            }
+          },
+        );
+        it("may import nothing else from outside the package", async () => {
+          for (const from of ["@heatmaster/server", "../../../core/src/model.ts"]) {
+            expect(
+              await lint(
+                "packages/web/test/contract/x.test.ts",
+                `import { x } from "${from}";\nexport { x };\n`,
+              ),
+              from,
+            ).toEqual(["heatmaster/boundary"]);
+          }
+        });
+      });
+
+      describe("any other file of the web package, tests included", () => {
+        it.each([
+          "src/x.ts",
+          "src/panel/x.ts",
+          "src/panel/x.test.ts",
+          "src/test/contract/x.test.ts",
+          "test/x.ts",
+          "test/x.test.ts",
+          "test/contract.test.ts",
+          "test/contracts/x.test.ts",
+          "contract/x.test.ts",
+          "vite.config.ts",
+        ])("may import only types from it, as `webValue` says today (%s)", async (name) => {
+          for (const code of VALUES) {
+            expect(await lint(`packages/web/${name}`, code), code).toEqual(["heatmaster/boundary"]);
+          }
+          expect(await lint(`packages/web/${name}`, TYPE)).toEqual([]);
+        });
       });
     });
   });

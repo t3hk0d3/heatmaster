@@ -187,6 +187,7 @@ export {
   CALENDAR_AHEAD_MS,
   CALENDAR_MISS_MS,
   CALENDAR_UNREAD_AFTER_MS,
+  arrivalOnlyStops,
   calendarProblems,
   calendarStep,
 } from "./vacation-calendar.ts";

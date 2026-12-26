@@ -26,9 +26,9 @@ import { degreesText } from "./week.ts";
 
 type EndKind = EndPick["kind"];
 
-const PRESETS: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
+export const PRESETS: readonly PresetName[] = ["comfort", "eco", "frost", "boost"];
 const END_KINDS: readonly EndKind[] = ["next_change", "hours", "until", "cancel"];
-const HOURS: readonly number[] = Array.from({ length: 24 }, (_, i) => i + 1);
+export const HOURS: readonly number[] = Array.from({ length: 24 }, (_, i) => i + 1);
 
 /** How often the shown end follows the clock while the sheet is open. */
 const TICK_MS = 15_000;

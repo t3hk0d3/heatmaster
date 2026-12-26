@@ -33,7 +33,7 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  * may import only types from the core, so its `WARM_AFTER_VACATION_MS` is repeated here. No Away delay
  * is longer, so only the quiet hours prolong it.
  */
-const WARM_AFTER_VACATION_MS = 4 * 60 * MINUTE_MS;
+export const WARM_AFTER_VACATION_MS = 4 * 60 * MINUTE_MS;
 
 /** The house's Away delay and the hours of Away before its Vacation, in ms; undefined: not known. */
 function awayTimes(state: StateView): Readonly<{ delayMs?: number; vacationMs?: number }> {
