@@ -107,7 +107,8 @@ export function dialogError(error: ApiError, t: Translate): string {
 /**
  * Add valve, for one room: picks a valve outside any room and puts it in the room's area. The
  * pick is a draft, reset when the dialog opens. A refusal is the store's `add_valve` error, shown
- * here; `hm-app` marks the call in flight (`busy`) and closes the dialog on success.
+ * here; `hm-app` marks the call in flight (`busy`) and closes the dialog on success, unless it
+ * `movedOn`.
  */
 export class HmAddValve extends LitElement {
   static override properties = {
@@ -162,7 +163,7 @@ export class HmAddValve extends LitElement {
     takeLostFocus(this.renderRoot.querySelector("h2"));
   }
 
-  /** Whether another valve was picked since the last call, which a late answer must not drop. */
+  /** Whether another valve was picked since the last call, which its answer must not drop. */
   get movedOn(): boolean {
     return this.valveId !== this.sent;
   }

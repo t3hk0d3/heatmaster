@@ -604,8 +604,8 @@ export class HmApp extends LitElement {
   }
 
   /**
-   * Makes one call of the open dialog at a time. Success closes the dialog; a failure keeps it
-   * open with the store's error, or until the state shows that the call was done all the same.
+   * Makes one call of the open dialog at a time. Success closes the dialog (`closeDone`); a failure
+   * keeps it open with the store's error, or until the state shows that the call was done all the same.
    */
   private dialogCall(saved: Saved, run: Action): void {
     const dialog = this.dialog;
@@ -613,7 +613,7 @@ export class HmApp extends LitElement {
     this.dialogBusy = true;
     void this.act(saved, run).then((result) => {
       this.dialogBusy = false;
-      if (result.ok && this.dialog === dialog) this.dialog = undefined;
+      if (result.ok && this.dialog === dialog) this.closeDone(saved);
       if (!result.ok) this.awaited = awaitedMove(dialog, saved, result.error);
       this.closeOrphans();
       this.followAwaited();
@@ -621,9 +621,19 @@ export class HmApp extends LitElement {
   }
 
   /**
-   * Closes the dialog as its answer would have, once the state has its valve in its room. One in which
-   * something else was picked or typed since stays open with that, without the error of the call.
+   * Closes the dialog whose call was done. One in which something else was picked or typed since stays
+   * open with that, without an error of the call.
    */
+  private closeDone(saved: Saved): void {
+    const key = saved.kind === "add_room" ? "add_room" : "add_valve";
+    const element = this.renderRoot.querySelector(
+      key === "add_room" ? "hm-add-room" : "hm-add-valve",
+    );
+    if (element?.movedOn === true) this.panel?.store.dismissError(key);
+    else this.dialog = undefined;
+  }
+
+  /** Closes the dialog as its answer would have, once the state has its valve in its room. */
   private followAwaited(): void {
     const { awaited } = this;
     if (awaited === undefined || awaited.dialog !== this.dialog) return;
@@ -632,12 +642,7 @@ export class HmApp extends LitElement {
     if (room === undefined) return;
     if (areaId === undefined ? room.name !== name : room.roomId !== areaId) return;
     this.awaited = undefined;
-    const key = saved.kind === "add_room" ? "add_room" : "add_valve";
-    const element = this.renderRoot.querySelector(
-      key === "add_room" ? "hm-add-room" : "hm-add-valve",
-    );
-    if (element?.movedOn === true) this.panel?.store.dismissError(key);
-    else this.dialog = undefined;
+    this.closeDone(saved);
     this.announce(saved);
   }
 

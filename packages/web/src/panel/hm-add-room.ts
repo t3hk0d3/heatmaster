@@ -32,7 +32,7 @@ const NO_PICKS: Picks = { areaId: NEW_AREA, name: "", valveId: undefined };
  * are a draft, reset when the dialog opens. A failure is the store's `add_room` error, shown here;
  * one that names an area this call created switches the pick to that area, so a retry does not
  * create a second one; an area picked or a name typed meanwhile stays. `hm-app` marks the
- * call in flight (`busy`) and closes the dialog on success.
+ * call in flight (`busy`) and closes the dialog on success, unless it `movedOn`.
  */
 export class HmAddRoom extends LitElement {
   static override properties = {
@@ -121,7 +121,7 @@ export class HmAddRoom extends LitElement {
     return areas.filter((area) => !area.ignored && !taken.has(area.areaId));
   }
 
-  /** Whether something else was picked or typed since the last call: a late answer must keep it. */
+  /** Whether something else was picked or typed since the last call: its answer must keep it. */
   get movedOn(): boolean {
     const { areaId, name, valveId, sent } = this;
     if (areaId !== sent.areaId || valveId !== sent.valveId) return true;

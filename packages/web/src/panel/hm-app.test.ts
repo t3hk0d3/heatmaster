@@ -1630,6 +1630,43 @@ describe("hm-app", () => {
           const picked = find(app, "hm-add-valve", "input.valve:checked") as HTMLInputElement;
           expect(picked.value).toBe("z2m:0x02");
         });
+        describe("With the answer that it was done", () => {
+          it("says that Add room is saved, and keeps the dialog with what was typed", async () => {
+            const done = Promise.withResolvers<Result<void>>();
+            const { app } = await noAnswer({
+              state: both,
+              client: { addRoom: vi.fn(() => done.promise) },
+            });
+            await send(app, "hm-open-add-room", {});
+            await type(app, "Study");
+            await pick(app, "hm-add-room", "z2m:0x01");
+            await pressAdd(app, "hm-add-room");
+            await type(app, "Attic");
+            done.resolve(ok(undefined));
+            await settled(app);
+            expect(notice(app)).toContain("Spare valve moved to Study");
+            expect(isOpen(app)).toBe(true);
+            const typed = find(app, "hm-add-room", "input.name") as HTMLInputElement;
+            expect(typed.value).toBe("Attic");
+          });
+          it("does the same for Add valve", async () => {
+            const done = Promise.withResolvers<Result<void>>();
+            const { app } = await noAnswer({
+              state: both,
+              client: { addValve: vi.fn(() => done.promise) },
+            });
+            await send(app, "hm-open-add-valve", { roomId: "living" });
+            await pick(app, "hm-add-valve", "z2m:0x01");
+            await pressAdd(app, "hm-add-valve");
+            await pick(app, "hm-add-valve", "z2m:0x02");
+            done.resolve(ok(undefined));
+            await settled(app);
+            expect(notice(app)).toContain("Spare valve moved to Living");
+            expect(isOpen(app)).toBe(true);
+            const picked = find(app, "hm-add-valve", "input.valve:checked") as HTMLInputElement;
+            expect(picked.value).toBe("z2m:0x02");
+          });
+        });
       });
       it.each([
         ["the valve in another room", moved("attic", "Attic")],
