@@ -124,9 +124,11 @@ The earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app'
 backup restored.**
 
 **When the disk is full.** From 0.13.1 the heating goes on from memory, a problem and a notification say that
-a save failed, and Heatmaster tries again every 30 seconds. Free some space before you restart or update the
-app. If it restarts before a save has worked, what was set in the meantime is lost, also a cleared Vacation,
-which then comes back, and a turn of a knob in that time may be undone.
+the room states could not be saved, and Heatmaster tries again every 30 seconds. Free some space before you
+restart or update the app. If it restarts before a save has worked, what was set in the meantime is lost, also a
+cleared Vacation, which then comes back and cools the rooms, and a turn of a knob in that time may be undone. A
+change to the settings, schedules, child locks or a room's setup is refused while there is no space; save it
+again afterwards.
 
 **When the app halts.** If the server fails five times within 15 minutes the container stops (exit
 code 1). With the app's Watchdog switch on it is started again and halts again at once until 15

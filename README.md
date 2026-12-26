@@ -88,8 +88,8 @@ There are two roles. Every request has one:
 - **Family.** Every other Home Assistant user who opens the sidebar entry. Also an administrator when
   Home Assistant cannot be reached or does not list them: the app fails closed. Since 0.13.1 a panel that
   is already open keeps an administrator's pages while the role cannot be checked, for example while Home
-  Assistant restarts, so nothing typed is lost. The app refuses to save until it can check the role again;
-  the panel asks again by itself.
+  Assistant restarts, so nothing typed is lost. The app refuses to save until it can check the role again.
+  The panel says that this is the reason and that the changes stay, and asks for the role again by itself.
 
 A family member can open the panel and see every room and schedule, and the settings of the Seasons and
 modes tab. They can change what a household changes day to day: a room's temperature (set, boost, off,
@@ -1151,6 +1151,9 @@ guests.
   hold only the range set by hand.
 - **The log and the diagnostics** contain no title. The diagnostics also hide the dates, the text looked for
   and the calendar's entity id.
+- **The MQTT problem topics,** and with them the attributes of Home Assistant's problem entity, name the
+  calendar while it is missing or cannot be read, but no event. That name can be an e-mail address, as a Google
+  calendar can be named after its account.
 
 ### What each schedule does
 
@@ -1398,7 +1401,9 @@ tracker reports and the house is still Away or Vacation.
 - **What it costs:** a child who is alone at home during such an outage can turn a knob. If that must not
   happen, choose `always`: it stays locked.
 - A restart of Heatmaster during the outage, or a clock that is set back, starts the 10 minutes again. A
-  valve that was open already can then be locked for up to 10 minutes.
+  valve that was open already can then be locked for up to 10 minutes. If the saved house mode is older than
+  what was in force, as after [a full disk](#when-the-disk-is-full), the rooms can be cooled for that time too.
+  Both end by themselves.
 - Without trackers nothing changes: the lock follows the house mode alone.
 
 While the house mode is not known (its state file cannot be read), `when_away` leaves the lock as it
@@ -2271,6 +2276,10 @@ Going back to an older build is not supported since 0.10.0: the older build refu
 one wrote. If you must, restore the app's backup from before the update. Home Assistant does not offer an
 older version of an app to install, so the backup is what brings it back.
 
+**0.13.0 can read the files of 0.13.1,** as they have no new keys. After a full disk let one save work first
+(the problem `store_write_failed` is then gone): 0.13.0 does not see that the file is old, and a room can
+otherwise stay at Heatmaster's own low temperature until its next schedule change.
+
 **The files of the version before.** Since 0.13.0 the first start of a new version copies them before
 anything is saved: `config.json` to `config.before-<new version>.json` in `/data` and in the public folder
 (`/config`), and `state.json` to `state.before-<new version>.json` in `/data` only, as it can hold
@@ -2329,9 +2338,10 @@ pressed no valve can join. Originals that are not wanted are forgotten afterward
 ## When the disk is full
 
 Since 0.13.1 a full disk no longer stops the heating. Heatmaster goes on with what it has in memory and tries
-to save again at every tick (30 seconds) and once when it stops. The problem `store_write_failed` stays until
-a save works, and it notifies like any other error. **Free some space before you restart Heatmaster or update
-it,** as a restart is what costs something.
+to save the room states again at every tick (30 seconds) and once when it stops. The problem
+`store_write_failed` stays until a save works, and it notifies like any other error. **Free some space before
+you restart Heatmaster or update it,** as a restart is what costs something. A save that failed leaves no
+half-written file behind that would take up space.
 
 **The room states** (`state.json`) are the changes in the rooms, a season or house mode set by hand and the
 planned vacation. While they cannot be saved, the house still goes from Away to Home when you come back, and
@@ -2363,8 +2373,18 @@ temperatures still go to the valves. The next save that works ends it.
 saved, only the valves that need that save wait: a valve that joins, changes its room or is released gets no
 write and no room temperature, and one that has a room temperature already falls back to its own sensor. Only
 `store_write_failed` says why. Where just one of a valve's own settings is not saved yet, its child lock or
-`open_window`, only that setting waits, and the room gets warm. All other valves go on. Changes to the
-settings, schedules and rooms' setup cannot be saved until there is space.
+`open_window`, only that setting waits, and the room gets warm. All other valves go on.
+
+- **The ledger and the copy** are saved again at every tick while a valve needs it, until it works. The copy
+  is caught up only while Heatmaster runs: after a restart it is written with the next change of the ledger.
+- **A change that you make** to the settings, schedules, child locks or rooms' setup is refused, and so is
+  forgetting a valve. The panel says that the files could not be written, and to check the disk. Nothing of it
+  is in force and Heatmaster does not try it again by itself, so it is no problem that stays: save again once
+  there is space.
+- **Stop writing** is in force at once, also when it could not be saved. Then the problem stays, as a restart
+  would lose it.
+- **A change of the config that Heatmaster makes itself,** for example from a label in Home Assistant, is not
+  tried again at every tick. Its problem ends with the next save of the config that works, or with a restart.
 
 ## One instance only
 

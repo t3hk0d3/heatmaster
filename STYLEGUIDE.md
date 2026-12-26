@@ -106,6 +106,12 @@ commit first; do not mix conventions.
   all of a valve whose record is new or whose room or release changed, and otherwise the settings
   whose original waits. Behind a failed ledger neither the copy nor the config is tried in that
   tick. The core compares the saved version with the wanted one (`unsaved.ts`), not the runtime.
+- What a tick wants saved is tried again by the ticks, the copy of the saved ledger too. A save that a
+  person asked for is refused to them when it fails, and is then no `store_write_failed`: that problem
+  is for what is in force, or still wanted, without being on the disk.
+- A file is replaced only through `writeAtomic`, which removes its temporary file when it fails; the
+  start removes one that a crash left (`removeLeftovers`). The runtime logs a store that keeps failing
+  when that begins and when it ends, not at every try.
 - A start that finds `state.ahead` takes every valve over (`takenOver`): what a valve shows may be
   Heatmaster's own write, which the file does not hold, so it is no person's change until the valve
   has shown the wanted state. The marker files are empty; never read or write anything in them.
@@ -221,6 +227,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
   left out of the toast. An action's error is shown with `actionErrorText`, which adds that the
   change may still arrive when nobody answered; that of a read or of a form's save with `errorText`.
+  That error goes, and the saved notice comes, once a newer state shows that very change in force
+  (`arrived.ts`). A refusal only for want of the role (`isRoleUnchecked`) goes once the role is checked.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
   adds that nothing was sent yet while writes are held or the valves cannot be reached, and that a

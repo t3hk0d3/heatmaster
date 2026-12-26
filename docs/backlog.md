@@ -488,8 +488,21 @@ Tests:
   cold again. Every other change of that time is lost too. The file on the disk cannot say more; the panel says it when
   the change is made.
 - **An opened child lock can close again during an outage.** A restart of Heatmaster or a clock set back starts the 10
-  minutes of `when_away` again, so a valve that was open is locked for up to 10 minutes. Leaving the lock as it is in
-  that time would need a third value beside seen and not seen, and would leave a real new Away unlocked.
+  minutes of `when_away` again, so a valve that was open is locked for up to 10 minutes. After a full disk the rooms are
+  cooled for that time too, as the house starts in the older mode: probed in Away with the family back, the valve got
+  17 °C and the lock in the first minute, and its schedule and the open lock after 10 to 11. It ends by itself. Leaving
+  the lock as it is in that time would need a third value beside seen and not seen, and would leave a real new Away
+  unlocked.
+- **A disk that turns read-only after `state.ahead` was set:** after a restart `markAhead` opens the file again, fails
+  with `EROFS`, and everything is held although the mark is there. From reading, not tried; rare. Take a mark that the
+  start has found as set.
+- **A link that flaps** (a suspicion, from reading): each reconnect counts as a restart of Home Assistant, so notices are
+  made again and `state.json` is saved each time. Watch a week of the log in the real house for how often the ping
+  drops the link.
+- **The copy of the originals after a restart:** a copy that failed is caught up only while Heatmaster runs. After a
+  restart it is written with the next change of the ledger. Compare the two at the start.
+- **A save of the config that Heatmaster makes itself** (from a label in Home Assistant, the import of sensors) is not
+  tried again. Its problem stays until the next save of the config that works, or a restart.
 - **A Home Assistant socket that was given up** stays in "closing" when the other side completes the upgrade and then
   ignores everything, the close too. Each try then leaves one more open. The `ws` package's socket ends such a close
   after 30 s by itself; use it in `logIn` (`ha-link.ts`). It is in the app already.
@@ -498,9 +511,28 @@ Tests:
 - **The four warm hours start one step late** (`warmUntil`) when somebody comes home at the moment a range by hand ends
   and Heatmaster restarts within 2 minutes. It errs on the warm side. Found by the property test in
   `house-mode.test.ts` with seed 1, after 4,200 runs.
-- **A pause near home can end earlier than it says,** with a short range by hand: said to end at 10:01, it ended at
-  09:20. The property test "the pause ends when it says, or sooner when it says nothing" in `house-mode.test.ts` finds
-  it with seed -184227446. Older than 0.13.1.
+- **A pause near home can end earlier than it says.** *The first change of 0.14.0.* Said to end at 10:01, it ended at
+  09:20, as a planned Vacation from 09:10 to 09:20 lay inside it; an event of the calendar does the same. Only the
+  sentence in the panel is wrong: the house stays warm, for longer than it said, and no valve gets the Vacation. It
+  needs a near-home zone and a Vacation shorter than one pause, so it is very rare in a house. But the property test
+  "the pause ends when it says, or sooner when it says nothing" in `house-mode.test.ts` finds it often: 13 of 24 random
+  seeds failed, seed -184227446 does. So about every second run of the core's tests without the seed of the CI profile
+  is red. The fix, about 15 lines (`pausedUntil`): `plannedUntil` takes the first planned Vacation that runs now or
+  starts before the pause ends, an event from when its Vacation can start, and follows it to its end; `pausedUntil`
+  asks it for every pause but under a mode set by hand, and gives no time when that end comes first. Tried with six
+  seeds of 6,000 runs each. Add two unit tests: a short range and a short event inside a pause. Older than 0.13.1.
+
+The panel during a failure (from the browser review of 0.13.1):
+
+- **With a dialog or sheet open, the notices are dimmed or covered,** and a screen reader gets none, as they stand
+  outside the modal dialog: the lost connection above all. Repeat the connection notice inside the open dialog. Add
+  room and Add valve already say inside what was made while they stay open.
+- **While a call waits, the sheet only greys its buttons,** Close too, for up to 30 s and without a word. After about 3 s
+  say that it waits for Heatmaster, and allow Close.
+- **An administrator who opens the panel during an outage** sees the family's pages without a reason; they come back by
+  themselves. Say why while `roleUnchecked` is set.
+- **The note beside "Trackers" is 9 to 14 lines long** on a phone, in one block. Break it into two or three paragraphs,
+  with how to prevent it first.
 
 ## Docs
 
