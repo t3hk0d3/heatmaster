@@ -105,7 +105,8 @@ export type FakeHa = Readonly<{
    * "close" closes the socket instead of the next answer (the library's own handshake commands
    * excepted); "close:<type>" does so for the next command of that type and also refuses new
    * connections until `refuseConnections(false)`; "rest" fails the next REST request;
-   * "stall:<type>" receives the next command of that type and never answers it.
+   * "stall:<type>" receives the next command of that type and never answers it; "garble:auth"
+   * answers the next login with a text that is not JSON, and leaves the socket open.
    */
   failNext(type: string, code?: string): void;
   /**
@@ -116,6 +117,11 @@ export type FakeHa = Readonly<{
   coalesceNext(type: string, run: () => void): void;
   dropConnections(): void;
   refuseConnections(on: boolean): void;
+  /**
+   * While on, websocket connections open and stay open, and what they send is recorded in
+   * `commands`, but nothing is ever answered or sent, the login included.
+   */
+  silence(on: boolean): void;
   setToken(token: string): void;
   /** The event type of every active subscription (an all-events one shows as ""). */
   subscriptions(): readonly string[];
@@ -231,6 +237,7 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   let holding = false;
   const sockets = new Set<WebSocket>();
   let refusing = false;
+  let silent = false;
   let acceptedCount = 0;
   const written: Readonly<Record<string, unknown>>[] = [];
   const serviceCalls: Readonly<Record<string, unknown>>[] = [];
@@ -288,6 +295,7 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
   });
 
   function send(socket: WebSocket, message: unknown): void {
+    if (silent) return;
     if (frame?.socket === socket) frame.messages.push(message);
     else if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message));
   }
@@ -613,9 +621,14 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       >;
       const type = String(message.type);
       received.push(type);
+      if (silent) return;
       if (!authenticated) {
         if (type !== "auth") return;
         tokens.push(String(message.access_token));
+        if (failures.delete("garble:auth")) {
+          socket.send("<html>Bad Gateway</html>");
+          return;
+        }
         if (message.access_token === token) {
           authenticated = true;
           acceptedCount += 1;
@@ -786,6 +799,9 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
     },
     refuseConnections(on) {
       refusing = on;
+    },
+    silence(on) {
+      silent = on;
     },
     setToken(next) {
       token = next;

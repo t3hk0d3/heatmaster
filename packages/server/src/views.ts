@@ -45,7 +45,7 @@ import type {
   WriteView,
 } from "@heatmaster/core";
 import type { DeviceSnapshot, HeatRequestSnapshot, RoomSnapshot, Snapshot } from "./runtime.ts";
-import { TEXTS } from "./texts/texts.ts";
+import { TEXTS, type NoticeWords, type ServerTexts } from "./texts/texts.ts";
 
 /** An object without the keys whose value is undefined: in the wire shapes a left-out key is unknown. */
 function present<T extends object>(fields: { [K in keyof T]: T[K] | undefined }): T {
@@ -323,6 +323,15 @@ function fill(text: string, data: Readonly<Record<string, string>>): string {
   );
 }
 
+/** The words of the problem's kind, or of the case of it that its data names. */
+function noticeWords({ kind, data }: Problem, texts: ServerTexts): NoticeWords {
+  if (kind === "zone_missing" && data.zone === "near_home") return texts.nearZoneMissing;
+  if (kind === "store_write_failed" && data.store === "state") {
+    return data.writes === "held" ? texts.stateSaveHeld : texts.stateSaveFailed;
+  }
+  return texts.notices[kind];
+}
+
 /**
  * A problem's notice (plan 4b): title "Heatmaster: <problem title>", message "<subject name>:
  * <one-line description>" with the problem's values, in the snapshot's language.
@@ -333,8 +342,7 @@ export function noticeText(
 ): Readonly<{ title: string; message: string }> {
   const devices = new Map(snapshot.devices.map((device) => [device.deviceId, device]));
   const texts = TEXTS[snapshot.language];
-  const nearZone = problem.kind === "zone_missing" && problem.data.zone === "near_home";
-  const words = nearZone ? texts.nearZoneMissing : texts.notices[problem.kind];
+  const words = noticeWords(problem, texts);
   const data =
     problem.data.entities === undefined
       ? problem.data

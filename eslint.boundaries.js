@@ -18,7 +18,8 @@ function isInside(file, folder) {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
-// Where a file stands: which package, and whether it is a test file.
+// Where a file stands: which package, whether it is a test file, and whether it is one of the web
+// package's tests that compare its copies of the core's rules with the core.
 function locate(filename) {
   const relative = path.relative(ROOT, filename);
   const match = /^packages[\\/](core|server|web)[\\/](.*)$/.exec(relative);
@@ -26,12 +27,14 @@ function locate(filename) {
   const pkg = match[1];
   const rest = match[2];
   const isTest = /\.test\.ts$/.test(rest) || rest.startsWith("test/") || rest.startsWith("test\\");
-  return { pkg, isTest, dir: path.join(ROOT, "packages", pkg), inSrc: rest.startsWith("src") };
+  const isContract = pkg === "web" && /^test[\\/]contract[\\/]/.test(rest);
+  const dir = path.join(ROOT, "packages", pkg);
+  return { pkg, isTest, isContract, dir, inSrc: rest.startsWith("src") };
 }
 
 // Returns a message id when the import is not allowed, or undefined when it is.
 function verdict(where, filename, specifier, typeOnly) {
-  const { pkg, isTest, dir } = where;
+  const { pkg, isTest, isContract, dir } = where;
   if (specifier.startsWith(".")) {
     const target = path.resolve(path.dirname(filename), specifier);
     const allowed = [];
@@ -42,11 +45,14 @@ function verdict(where, filename, specifier, typeOnly) {
       allowed.push(dir);
     }
     if (isTest) allowed.push(path.join(ROOT, "vitest.setup.ts"));
+    // A file there may hold values of the core, which none outside may take from it.
+    const contract = path.join(dir, "test", "contract");
+    if (pkg === "web" && !typeOnly && !isContract && isInside(target, contract)) return "webValue";
     return allowed.some((folder) => isInside(target, folder)) ? undefined : "relativeOutside";
   }
   if (specifier === CORE) {
     if (pkg === "core") return "workspace";
-    if (pkg === "web" && !typeOnly) return "webValue";
+    if (pkg === "web" && !typeOnly && !isContract) return "webValue";
     return undefined;
   }
   if (specifier.startsWith("@heatmaster/")) return "workspace";
@@ -69,7 +75,8 @@ const boundary = {
       relativeOutside: "A relative import must stay inside the places this file may reach.",
       workspace:
         "Another package is imported by its name, through its index, and only where the styleguide allows.",
-      webValue: "The web package imports only types from @heatmaster/core (use `import type`).",
+      webValue:
+        "The web package imports only types from @heatmaster/core (use `import type`), except in test/contract, from which nothing outside imports a value.",
       coreBare: "Nothing in core imports from outside core.",
     },
   },

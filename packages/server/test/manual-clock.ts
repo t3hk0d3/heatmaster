@@ -8,6 +8,8 @@ export type ManualClock = Clock &
     jump(ms: number): void;
     /** The number of timers that were not cancelled. */
     pending(): number;
+    /** The milliseconds until each of those timers is due, the soonest first. */
+    dueIn(): readonly number[];
   }>;
 
 interface Timer {
@@ -65,5 +67,6 @@ export function createManualClock(startMs: number): ManualClock {
       offset += ms;
     },
     pending: () => timers.size,
+    dueIn: () => [...timers].map((timer) => timer.due - mono).sort((a, b) => a - b),
   };
 }

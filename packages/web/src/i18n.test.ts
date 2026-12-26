@@ -82,6 +82,22 @@ describe("i18n", () => {
         }
       });
     });
+    describe("The child lock of when_away", () => {
+      it("has a short label, which reads well in the choice to follow the house", () => {
+        const key = "panel.choice.child_lock.when_away";
+        expect(DICTIONARIES.en[key]).toBe("When away");
+        expect(DICTIONARIES.ru[key]).toBe("Когда никого нет");
+      });
+      it("has a hint in both languages: when it opens, why, and when it locks again", () => {
+        const key = "panel.choice.child_lock.opens";
+        for (const part of [/10 minutes/, /Home Assistant/, /no tracker reports/, /locks again/i]) {
+          expect(DICTIONARIES.en[key]).toMatch(part);
+        }
+        for (const part of [/10 минут/, /Home Assistant/, /ни один трекер/, /снова/]) {
+          expect(DICTIONARIES.ru[key]).toMatch(part);
+        }
+      });
+    });
     describe("Server codes that carry a data field", () => {
       it("io_failed, mqtt_refused and topic_invalid have a text in both languages", () => {
         for (const language of ["en", "ru"] as const) {
@@ -142,7 +158,10 @@ describe("i18n", () => {
             "tracker_missing",
             "zone_missing",
             "zone_missing.near_home",
+            "store_write_failed.state",
+            "store_write_failed.state_held",
             "vacation_calendar_missing",
+            "vacation_calendar_unread",
             "frost_floor",
             "heat_fail_safe",
             "heat_output_max_on",
@@ -175,6 +194,7 @@ describe("i18n", () => {
           "error.limits_outside_valves",
           "error.override_until_invalid",
           "error.admin_only",
+          "error.admin_only.role_unchecked",
           "error.valve_not_unassigned",
           "error.area_unknown",
           "error.ha_write_failed",

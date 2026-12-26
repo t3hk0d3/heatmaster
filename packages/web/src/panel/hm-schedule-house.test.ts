@@ -222,6 +222,47 @@ describe("hm-schedule-house", () => {
         expect(edits.at(-1)).toEqual({ fields: { childLock: "when_away" }, typing: false });
       });
     });
+
+    describe("With when_away in a house with trackers", () => {
+      const following = { away: "eco", vacation: "frost", childLock: "when_away" } as const;
+      it.each(["en", "ru"] as const)(
+        "says under the choice when it opens by itself, tied to it, in %s",
+        async (language) => {
+          const { element, select } = await mount({
+            childLock: "when_away",
+            tracked: true,
+            language,
+          });
+          const hint = find(element, ".lock-opens");
+          expect(deepText(hint)).toBe(DICTIONARIES[language]["panel.choice.child_lock.opens"]);
+          expect(select("child-lock").getAttribute("aria-describedby")).toBe(hint.id);
+        },
+      );
+
+      it("says so also when the schedule follows the house, which has it", async () => {
+        const { element } = await mount({ tracked: true, house: following });
+        expect(maybe(element, ".lock-opens")).toBeDefined();
+      });
+
+      it("says so to a family member too", async () => {
+        const { element } = await mount({ tracked: true, house: following, locked: true });
+        expect(maybe(element, ".lock-opens")).toBeDefined();
+      });
+
+      it("no longer says so once another policy is chosen", async () => {
+        const { element, select, choose } = await mount({ tracked: true, house: following });
+        await choose("child-lock", "always");
+        expect(maybe(element, ".lock-opens")).toBeUndefined();
+        expect(select("child-lock").hasAttribute("aria-describedby")).toBe(false);
+      });
+    });
+
+    describe("With when_away in a house without trackers", () => {
+      it("does not say that it opens, as it never does", async () => {
+        const { element } = await mount({ childLock: "when_away", tracked: false });
+        expect(maybe(element, ".lock-opens")).toBeUndefined();
+      });
+    });
   });
 
   describe("With a room that ignores house modes", () => {

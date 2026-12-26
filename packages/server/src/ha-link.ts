@@ -32,9 +32,11 @@ import { IGNORE_LABEL, trackerHome } from "@heatmaster/core";
 import {
   createConnection,
   createLongLivedTokenAuth,
+  ERR_CANNOT_CONNECT,
   ERR_INVALID_AUTH,
   isConnectionLost,
   type Connection,
+  type HaWebSocket,
 } from "home-assistant-js-websocket";
 import type { Clock } from "./clock.ts";
 import { HeatmasterError } from "./errors.ts";
@@ -45,6 +47,12 @@ export type HaOptions = Readonly<{ url: string; token: string }> | undefined;
 
 export const HA_POLL_MS = 2 * 60 * 1000;
 export const HA_RETRY_MS = 5 * 1000;
+/** How long a connection may take, from its first packet to the end of the login. */
+export const HA_CONNECT_TIMEOUT_MS = 20 * 1000;
+/** How often Home Assistant is asked for a sign of life while a socket is connected. */
+export const HA_PING_MS = 60 * 1000;
+/** After so many pings in a row without an answer the connection counts as dead. */
+export const HA_PING_MISSES = 2;
 export const Z2M_IDENTIFIER_PREFIX = "zigbee2mqtt_";
 const HA_REQUEST_TIMEOUT_MS = 10 * 1000;
 /**
@@ -212,7 +220,8 @@ export type HaLink = Readonly<{
    * is not up, `missing` with neither a state nor a registry entry, `available` while the entity is
    * `on` or `off`, else `unavailable`. The events of a failed or unanswered question are those read
    * before it; so are they from when the entity stops showing a value, then without `readAt` until
-   * the next answer. They hold titles, which are private (H16): never log them.
+   * the next answer. `unreadSince` is when either began, until the next answer or a lost link. The
+   * events hold titles, which are private (H16): never log them.
    */
   calendar(): CalendarReading | undefined;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
@@ -225,9 +234,9 @@ export type HaLink = Readonly<{
   /** Sends the ops to Home Assistant, in order; never rejects. */
   writeLabels(ops: readonly LabelOp[]): Promise<LabelWriteResult>;
   /**
-   * The groups of the Home Assistant user (`config/auth/list`); undefined when the link is down,
-   * the user is not listed or not active (`is_active` not true), or the command fails or gets no
-   * answer in HA_LABEL_TIMEOUT_MS.
+   * The groups of the Home Assistant user (`config/auth/list`): none for a user who is not listed
+   * or not active (`is_active` not true). Undefined only when Home Assistant could not be asked:
+   * the link is down, or the command fails or gets no answer in HA_LABEL_TIMEOUT_MS.
    */
   userGroups(userId: string): Promise<readonly string[] | undefined>;
   /**
@@ -389,6 +398,76 @@ const REGISTRY_COMMANDS: Readonly<Record<Exclude<RegistryKind, "config">, string
 
 function isRecord(value: unknown): value is Raw {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** `giveUp` closes the socket and rejects `socket`; it does nothing once that has settled. */
+type Login = Readonly<{ socket: Promise<HaWebSocket>; giveUp: () => void }>;
+
+/**
+ * Opens a socket to Home Assistant and logs in, in place of the library's `createSocket`: that one
+ * stops counting when the socket opens, so a login that is never answered would hang for good, and
+ * it keeps the socket to itself. Rejects as the library's does, with ERR_INVALID_AUTH for a refused
+ * login and ERR_CANNOT_CONNECT for the rest, HA_CONNECT_TIMEOUT_MS included. An error never holds
+ * the token.
+ */
+function logIn(url: string, token: string, clock: Clock): Login {
+  const { promise, resolve, reject } = Promise.withResolvers<HaWebSocket>();
+  const socket = new WebSocket(url);
+  const listening = new AbortController();
+  let settled = false;
+
+  /** True for the first caller only; from then on the socket's events are no longer heard here. */
+  function settle(): boolean {
+    if (settled) return false;
+    settled = true;
+    cancelLimit();
+    listening.abort();
+    return true;
+  }
+
+  function fail(error: number): void {
+    if (!settle()) return;
+    socket.close();
+    // The library's callers compare the bare number.
+    reject(error);
+  }
+
+  const giveUp = (): void => {
+    fail(ERR_CANNOT_CONNECT);
+  };
+  const cancelLimit = clock.after(HA_CONNECT_TIMEOUT_MS, giveUp);
+  const options = { signal: listening.signal };
+  socket.addEventListener("error", giveUp, options);
+  socket.addEventListener("close", giveUp, options);
+  socket.addEventListener(
+    "open",
+    () => {
+      socket.send(JSON.stringify({ type: "auth", access_token: token }));
+    },
+    options,
+  );
+  socket.addEventListener(
+    "message",
+    (event) => {
+      let message: unknown;
+      try {
+        message = JSON.parse(String(event.data));
+      } catch {
+        giveUp();
+        return;
+      }
+      if (!isRecord(message)) return;
+      if (message.type === "auth_invalid") fail(ERR_INVALID_AUTH);
+      if (message.type !== "auth_ok" || !settle()) return;
+      // The library keeps the id 1 for this message: Home Assistant may then send several at once.
+      socket.send(
+        JSON.stringify({ id: 1, type: "supported_features", features: { coalesce_messages: 1 } }),
+      );
+      resolve(Object.assign(socket, { haVersion: text(message.ha_version) ?? "" }));
+    },
+    options,
+  );
+  return { socket: promise, giveUp };
 }
 
 function text(value: unknown): string | undefined {
@@ -770,6 +849,9 @@ export function createHaLink(
   });
 
   let connection: Connection | undefined;
+  // The last connect: at most one is on its way.
+  let login: Login | undefined;
+  let cancelPings: (() => void) | undefined;
   let loadId = 0;
   let cancelRetry: (() => void) | undefined;
   let cancelPoll: (() => void) | undefined;
@@ -1690,6 +1772,51 @@ export function createHaLink(
     }
   }
 
+  /**
+   * Asks Home Assistant for a sign of life every HA_PING_MS for as long as this connection lasts:
+   * a socket can be dead without a close. HA_PING_MISSES pings in a row without an answer in
+   * HA_REQUEST_TIMEOUT_MS force a new connection; one alone does not, as a busy Home Assistant can
+   * be slow. The count is this connection's own.
+   */
+  function startPings(conn: Connection): void {
+    let misses = 0;
+    let cancelLimit: (() => void) | undefined;
+    const cancelEvery = clock.every(HA_PING_MS, () => {
+      let late = false;
+      const cancel = clock.after(HA_REQUEST_TIMEOUT_MS, () => {
+        late = true;
+        misses += 1;
+        if (misses < HA_PING_MISSES) return;
+        log.warn("Home Assistant does not answer; connecting again");
+        // Fires `disconnected` at once, which stops the pings.
+        conn.reconnect(true);
+      });
+      cancelLimit = cancel;
+      conn.ping().then(
+        () => {
+          if (late) return;
+          cancel();
+          misses = 0;
+        },
+        // A ping that could not be sent or was cut off is no answer: its limit counts it, unless
+        // the connection's end has cancelled that.
+        () => undefined,
+      );
+    });
+    cancelPings = () => {
+      cancelEvery();
+      cancelLimit?.();
+      cancelPings = undefined;
+    };
+  }
+
+  /** A socket is connected and logged in: at the first connect and at every reconnect. */
+  function onConnected(conn: Connection): void {
+    cancelPings?.();
+    startPings(conn);
+    beginLoad(conn);
+  }
+
   function beginLoad(conn: Connection): void {
     loadId += 1;
     cancelRetry?.();
@@ -1699,6 +1826,7 @@ export function createHaLink(
 
   function onDisconnected(): void {
     loadId += 1;
+    cancelPings?.();
     cancelRetry?.();
     cancelRetry = undefined;
     cancelRetries();
@@ -1714,12 +1842,18 @@ export function createHaLink(
   }
 
   async function connectLoop(): Promise<void> {
+    const auth = createLongLivedTokenAuth(baseUrl, options.token);
     while (!stopped) {
       let conn: Connection;
       try {
         conn = await createConnection({
-          auth: createLongLivedTokenAuth(baseUrl, options.token),
+          auth,
           setupRetry: 0,
+          // The library calls it for every reconnect too.
+          createSocket: () => {
+            login = logIn(auth.wsUrl, auth.accessToken, clock);
+            return login.socket;
+          },
         });
       } catch (error) {
         if (isStopped()) return;
@@ -1743,12 +1877,12 @@ export function createHaLink(
       connection = conn;
       conn.addEventListener("disconnected", onDisconnected);
       conn.addEventListener("ready", () => {
-        beginLoad(conn);
+        onConnected(conn);
       });
       conn.addEventListener("reconnect-error", (_conn, error) => {
         if (error === ERR_INVALID_AUTH && !stopped) setLinkState("auth_invalid");
       });
-      beginLoad(conn);
+      onConnected(conn);
       return;
     }
   }
@@ -1763,9 +1897,9 @@ export function createHaLink(
       void connectLoop();
     },
     /**
-     * Closes the connection and cancels the Clock's timers. The library keeps at most one of its own
-     * reconnect timers (5 s) or a connect time-out (10 s) alive; the process's shutdown must end
-     * with `process.exit` and not wait for them.
+     * Closes the connection, or the one on its way, and cancels the Clock's timers. The library keeps
+     * at most one of its own reconnect timers (5 s) alive, which then connects nothing; the process's
+     * shutdown must end with `process.exit` and not wait for it.
      */
     async stop() {
       if (stopped) return;
@@ -1778,8 +1912,11 @@ export function createHaLink(
       cancelRetries();
       cancelPoll?.();
       cancelPoll = undefined;
+      cancelPings?.();
       stopController.abort();
+      // First the connection, so the library does not take the login given up for one to retry.
       connection?.close();
+      login?.giveUp();
       await Promise.resolve();
     },
     state: () => state,
@@ -1919,12 +2056,13 @@ export function createHaLink(
         for (const user of list(users, "the user list")) {
           if (!isRecord(user) || user.id !== userId) continue;
           // A deactivated user keeps its groups but may not sign in: it has none here.
-          return user.is_active === true ? strings(user.group_ids) : undefined;
+          return user.is_active === true ? strings(user.group_ids) : [];
         }
+        return [];
       } catch {
         // A refusal and a missing answer both mean the groups are not known.
+        return undefined;
       }
-      return undefined;
     },
     entities(filter) {
       if (state !== "up") throw new HeatmasterError(LINK_MISSING);

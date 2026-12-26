@@ -12,6 +12,7 @@ import type {
   ValveView,
   WriteView,
 } from "@heatmaster/core";
+import { isUnanswered, mayBeDone } from "./api.ts";
 import { canApply } from "./editor.ts";
 import type { EditorState } from "./editor.ts";
 import type { ConnectionStatus } from "./events.ts";
@@ -897,10 +898,18 @@ const PROBLEM_REASON_PREFIX: Readonly<Record<string, string>> = {
   rooms_frozen: "frozen_reason",
 };
 
-/** A problem as one sentence, its codes and room id put in words. */
+/** The text of the problem's kind, or of the case of it that its data names. */
+function problemKey({ kind, data }: ProblemView): string {
+  if (kind === "zone_missing" && data.zone === "near_home") return "problem.zone_missing.near_home";
+  if (kind === "store_write_failed" && data.store === "state") {
+    return `problem.store_write_failed.${data.writes === "held" ? "state_held" : "state"}`;
+  }
+  return `problem.${kind}`;
+}
+
+/** A problem in words, its codes and room id put in words too. */
 export function problemText(problem: ProblemView, state: StateView, t: Translate): string {
-  const nearZone = problem.kind === "zone_missing" && problem.data.zone === "near_home";
-  const key = nearZone ? "problem.zone_missing.near_home" : `problem.${problem.kind}`;
+  const key = problemKey(problem);
   const params: Record<string, string> = { name: problem.name };
   if (problem.kind === "link_down") params.name = codeText(t, "link", problem.subject.id);
   for (const [name, value] of Object.entries(problem.data)) {
@@ -1080,11 +1089,15 @@ function issueLines(error: ApiError): readonly string[] {
   });
 }
 
-/** An error's text key: `error.<code>.contact` when the error names a contact and has one. */
+/**
+ * An error's text key: `error.<code>.contact` when the error names a contact and has one, or
+ * `error.<code>.<data.code>` when the cause that its data names has one.
+ */
 function errorKey(error: ApiError): string {
   const key = `error.${error.code}`;
-  const variant = `${key}.contact`;
-  return typeof error.data.contact === "string" && isTextKey(variant) ? variant : key;
+  const { contact, code } = error.data;
+  const variant = `${key}.${typeof contact === "string" ? "contact" : String(code)}`;
+  return isTextKey(variant) ? variant : key;
 }
 
 /** An error in words: its `error.<code>` text with its data, as the classic page shows it. */
@@ -1096,9 +1109,16 @@ export function errorText(error: ApiError, t: Translate): string {
   return error.message === "" ? error.code : error.message;
 }
 
-export function renderError(error: ApiError, t: Translate): HTMLElement {
+/** Why an action failed, in words: one that got no answer may still arrive. */
+export function actionErrorText(error: ApiError, t: Translate): string {
+  const text = errorText(error, t);
+  return isUnanswered(error) && mayBeDone(error) ? `${text} ${t("error.may_arrive")}` : text;
+}
+
+/** The error in a box, with its config issues; `say`: `actionErrorText` for an action's. */
+export function renderError(error: ApiError, t: Translate, say = errorText): HTMLElement {
   const box = el("div", { class: "error", role: "alert" });
-  box.append(textElement("p", errorText(error, t)));
+  box.append(textElement("p", say(error, t)));
   if (error.code === "config_invalid") {
     const list = el("ul", {});
     for (const line of issueLines(error)) list.append(textElement("li", line));

@@ -2,8 +2,9 @@ import type { PresenceSettings } from "./model.ts";
 import { problemTrackerMissing, problemZoneMissing, type Problem } from "./status.ts";
 
 /**
- * How long the last verdict is kept while the link is lost or no tracker reports (H4), and how long
- * a silent tracker keeps its last reported value where `unreporting` is `home` or `away`.
+ * How long the last verdict is kept while the link is lost or no tracker reports (H4), how long a
+ * silent tracker keeps its last reported value where `unreporting` is `home` or `away`, and how long
+ * nobody can be seen before the child lock of `when_away` opens (K2).
  */
 export const PRESENCE_HOLD_MS = 10 * 60 * 1000;
 
@@ -418,6 +419,27 @@ export function presenceStep(
     verdict: verdictOf(occupied, "trackers"),
     memo: memoOf({ occupied, unknownSince: undefined, lostAt: memo?.lostAt }),
   };
+}
+
+/**
+ * Since when nobody can be seen (K2): the link is not up or not configured, or none of the trackers
+ * reports. Undefined while one does, wherever it is, and without trackers. `since` is what the last
+ * tick kept. The verdict's reason will not do here: it says `trackers` for silent phones that count
+ * as home, and `keep_home` for an entity that was on when the link was lost.
+ */
+export function presenceUnseen(
+  settings: PresenceSettings,
+  input: PresenceInput | undefined,
+  since: number | undefined,
+  nowMs: number,
+): number | undefined {
+  if (settings.trackers.length === 0) return undefined;
+  const reports = (ref: string): boolean =>
+    !NOT_REPORTING.includes(input?.readings.get(ref)?.state);
+  if (input?.up === true && settings.trackers.some(reports)) return undefined;
+  const lostAt = input?.up === false ? input.lostAt : undefined;
+  // Never later than now, as after a clock that was set back.
+  return Math.min(since ?? lostAt ?? nowMs, nowMs);
 }
 
 /**

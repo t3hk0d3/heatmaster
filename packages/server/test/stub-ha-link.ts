@@ -117,7 +117,7 @@ export type StubHaLink = HaLink &
     failSwitches(code: string | undefined): void;
     /** Runs at every `switchHeatOutput` call, before it answers. */
     onSwitch(run: ((entityId: string, on: boolean) => void) | undefined): void;
-    /** What `userGroups` answers for the user; undefined: not listed. */
+    /** The groups `userGroups` answers for the user; undefined: not listed, so none. */
     setUserGroups(userId: string, groups: readonly string[] | undefined): void;
     /** The entities `entities` filters and sorts from now on. */
     setEntities(entities: readonly HaEntityInfo[]): void;
@@ -439,7 +439,8 @@ export function createStubHaLink(): StubHaLink {
     notices: () => [...noticeCalls],
     entityName: (entityId) => names.get(entityId),
     areaName: (areaId) => areas.get(areaId),
-    userGroups: (userId) => Promise.resolve(state === "up" ? userGroups.get(userId) : undefined),
+    userGroups: (userId) =>
+      Promise.resolve(state === "up" ? (userGroups.get(userId) ?? []) : undefined),
     entities(filter) {
       requireUp();
       return entityList

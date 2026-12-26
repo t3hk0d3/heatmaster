@@ -86,7 +86,10 @@ There are two roles. Every request has one:
   Home Assistant for its user list, finds the user by id, and keeps the answer for 10 minutes. The
   `X-Remote-User-Groups` header is never trusted.
 - **Family.** Every other Home Assistant user who opens the sidebar entry. Also an administrator when
-  Home Assistant cannot be reached or does not list them: the app fails closed.
+  Home Assistant cannot be reached or does not list them: the app fails closed. Since 0.13.1 a panel that
+  is already open keeps an administrator's pages while the role cannot be checked, for example while Home
+  Assistant restarts, so nothing typed is lost. The app refuses to save until it can check the role again.
+  The panel says that this is the reason and that the changes stay, and asks for the role again by itself.
 
 A family member can open the panel and see every room and schedule, and the settings of the Seasons and
 modes tab. They can change what a household changes day to day: a room's temperature (set, boost, off,
@@ -103,6 +106,15 @@ or "Not home", and the title and dates of the calendar event that plans the vaca
 When there are problems, the header of every page shows their number, such as "Problems: 2". It opens the
 list of them all, the worst first, for everyone; one that belongs to a room leads to that room. A link
 opens the new page at its top, and Back returns to the place where you were.
+
+**When the connection to Heatmaster is lost,** a notice at the top of every page says that the values may be
+old. It stays in view while you scroll, until current values are back. Since 0.13.1 the panel also notices a
+connection that went dead without a word, for example while a phone slept: after about 75 seconds without a
+sign of life it connects again by itself.
+
+**When an answer does not come,** the panel gives up after 30 seconds and says so. What you sent may still
+arrive, so look at the room before you send it again. "Add room" and "Add valve" close by themselves if the
+valve turns up in its room after all.
 
 ### The Rooms tab
 
@@ -204,10 +216,11 @@ read-only for the family, and an administrator changes them.
   mode set by hand lasts" is what the choice beside the mode starts with. It does not change a mode that is
   set already.
 - **Who counts as home.** The trackers, each with where it is and what it counts as now, and the entities
-  that keep the house occupied. Then the home zones, the near-home zones and what a tracker that stops
-  reporting counts as.
+  that keep the house occupied. The page also says what happens to someone who is at home without a tracked
+  phone. Then the home zones, the near-home zones and what a tracker that stops reporting counts as.
 - **Away** and **Vacation.** Their delays and temperatures, the quiet hours, how a planned vacation ends,
-  and the vacation calendar with the event it found, or a warning when no event has the text in its title.
+  and the vacation calendar with the event it found, or a warning when no event has the text in its title. It
+  also says when there is no current reading of the calendar.
 
 ### House settings
 
@@ -288,7 +301,10 @@ the supported valves whose Home Assistant device is in that area. Its id is the 
   One pending valve never holds up another valve or room.
 - **While Home Assistant is down,** or not yet loaded after a start, rooms are frozen on the last
   membership Heatmaster saved: no valve joins or leaves a room, while schedules and temperature
-  pushes go on as usual. The page and a problem say so.
+  pushes go on as usual. The page and a problem say so. Since 0.13.1 Heatmaster asks Home Assistant for a
+  sign of life every minute, so a connection that is dead but was never closed is noticed after about two
+  minutes, and Heatmaster connects again. With a very slow Home Assistant the link can drop and come back
+  because of that, and the rooms are frozen for those seconds.
 - **The Home Assistant link is required.** Without `HA_URL` and `HA_TOKEN` no room is managed and
   a problem says so; the server still starts.
 - **With no schedule in the config nothing is managed:** no joins, no releases, no label writes or
@@ -396,7 +412,8 @@ still waiting for its confirmation explains is a person's change, and becomes th
 
 If several valves change in one tick, the newest report wins. A write that never matches is a
 communication failure, not a person's change: it is retried, and the problem "Valve {name} does not
-keep its {setting}" is shown. Heatmaster never undoes a change made on a valve or in Home Assistant.
+keep its {setting}" is shown. Heatmaster never undoes a change made on a valve or in Home Assistant, with one
+exception: a restart [after a full disk](#when-the-disk-is-full).
 
 The two models behave differently, so the rules differ:
 
@@ -462,7 +479,9 @@ A valve that Heatmaster has not seen confirm a state for its room is **taken ove
 shows is adopted, and it is written what the room wants (`auto` on its schedule). That is what
 happens when a valve joins a room, when a valve moves to another room, when a valve is managed
 again after its release began, at the first start of 0.3.0, and after Start over. So a room that
-joins always starts on its schedule, whatever mode its valves were left in.
+joins always starts on its schedule, whatever mode its valves were left in. Since 0.13.1 every valve is also
+taken over at a start that finds saved room states older than what the valves were sent, see
+[When the disk is full](#when-the-disk-is-full).
 
 ### Frost protection
 
@@ -479,9 +498,8 @@ season hold (see [Seasons](#seasons)), and since 0.6.0 the house mode, the force
 vacation range (see [House modes](#house-modes)). Since 0.13.0 it can also hold the calendar event that
 plans a vacation, with its title (see
 [What is saved, and who sees it](#what-is-saved-and-who-sees-it)). A change made on a valve is saved
-before any valve is written for it, so a failed save is tried again with the same report on the next
-tick, and meanwhile no mode or setpoint is written; schedules, temperature pushes and frost
-protection go on.
+before any valve is written for it. Since 0.13.1 the heating goes on when that save fails, see
+[When the disk is full](#when-the-disk-is-full).
 
 If `state.json` cannot be read, Heatmaster writes **no mode or setpoint to any valve** and judges nothing,
 and a problem says so. It does not overwrite the file. The page then offers **Start over**
@@ -1116,8 +1134,9 @@ after it was unavailable, when the calendar or the time zone changes in the sett
 minutes. So a new or changed event may take half an hour to show. A range by hand that ends later than
 that is covered too, up to two years ahead. An event that is gone from the calendar is dropped only when
 two readings at least 10 minutes apart lack it, as a calendar can answer with an empty list while it
-loads. If the calendar cannot be read, the event taken last still counts. A calendar that Home Assistant
-does not have raises the problem `vacation_calendar_missing`.
+loads. If the calendar cannot be read, the event taken last still counts. After an hour without a reading,
+while Home Assistant itself is connected, the problem `vacation_calendar_unread` says so (since 0.13.1). A
+calendar that Home Assistant does not have raises the problem `vacation_calendar_missing`.
 
 #### What is saved, and who sees it
 
@@ -1132,6 +1151,9 @@ guests.
   hold only the range set by hand.
 - **The log and the diagnostics** contain no title. The diagnostics also hide the dates, the text looked for
   and the calendar's entity id.
+- **The MQTT problem topics,** and with them the attributes of Home Assistant's problem entity, name the
+  calendar while it is missing or cannot be read, but no event. That name can be an e-mail address, as a Google
+  calendar can be named after its account.
 
 ### What each schedule does
 
@@ -1365,14 +1387,27 @@ are taken as usual, so the room's thermostat and the page keep working with the 
 
 ### Policies
 
-| Policy      | What it does                                                                                             |
-| ----------- | -------------------------------------------------------------------------------------------------------- |
-| `off`       | Heatmaster never touches the lock. This is the default.                                                  |
-| `always`    | The valves are locked.                                                                                   |
-| `when_away` | Locked while the house is Away or Vacation, unlocked while it is Home (see [House modes](#house-modes)). |
+| Policy      | What it does                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `off`       | Heatmaster never touches the lock. This is the default.                                                                                                             |
+| `always`    | The valves are locked.                                                                                                                                              |
+| `when_away` | Locked while the house is Away or Vacation, unlocked while it is Home (see [House modes](#house-modes)). It also opens when the house cannot see anyone, see below. |
+
+**When the house cannot see anyone,** `when_away` opens the lock by itself (since 0.13.1). That is so once,
+for 10 minutes, Home Assistant has been gone or no tracker has reported. The family may be back without the
+house noticing, and must be able to turn the heating up at the valve. The valves are locked again when a
+tracker reports and the house is still Away or Vacation.
+
+- **What it costs:** a child who is alone at home during such an outage can turn a knob. If that must not
+  happen, choose `always`: it stays locked.
+- A restart of Heatmaster during the outage, or a clock that is set back, starts the 10 minutes again. A
+  valve that was open already can then be locked for up to 10 minutes. If the saved house mode is older than
+  what was in force, as after [a full disk](#when-the-disk-is-full), the rooms can be cooled for that time too.
+  Both end by themselves.
+- Without trackers nothing changes: the lock follows the house mode alone.
 
 While the house mode is not known (its state file cannot be read), `when_away` leaves the lock as it
-is, and `always` still holds.
+is, but opens it too once nobody can be seen for 10 minutes. `always` still holds.
 
 ### Where a policy comes from
 
@@ -1626,10 +1661,11 @@ readable, and the Home Assistant link is up.
 - `heat_output_not_armed` (warning) is raised for a network that has outputs and is not armed, as
   a reminder that it is only being shown.
 - Commands are logged at `debug`, failures at `warn`.
-- **A failed save** (a full or read-only disk) earlier in the same tick drops a command that turns
-  heating on. A command that turns heating off goes out all the same, whatever the entity's value
-  after `invert`, so the end of the demand and the `max_on_min` pulse still reach the heat source.
-  If that state is not saved, the next tick decides off again.
+- **When the room states cannot be saved,** commands go out as usual (since 0.13.1). Only when Heatmaster
+  cannot even mark the file as old, as on a read-only disk, is a command that turns heating on held
+  back (see [When the disk is full](#when-the-disk-is-full)). A command that turns heating off goes out all
+  the same, whatever the entity's value after `invert`, so the end of the demand and the `max_on_min` pulse
+  still reach the heat source. The next tick decides off again.
 
 ### Arming
 
@@ -1754,9 +1790,10 @@ problem entities show all of them. Home Assistant's notifications carry the seri
   either way.
 - **Which problems.** Every `error` and `critical` problem on the page can notify, including the ones
   Heatmaster raises about itself: `pacing_unreadable`, a pacing file it cannot save and the label write
-  problems. A failed save of `config.json`, the ledger, `state.json` or the originals copy shows on the
-  page but does not notify: notices go out only after the tick's own saves succeed, and that save keeps
-  failing.
+  problems. Since 0.13.1 a failed save of `config.json`, the ledger, `state.json` or the originals copy
+  notifies too. The one exception is a disk on which Heatmaster cannot even mark `state.json` as old, such as
+  a read-only one: then no notice at all goes out until a save works, and only the page shows the problem
+  (see [When the disk is full](#when-the-disk-is-full)).
 - **Long outages.** While any link is down, a transport is unusable or the ledger cannot be read, nothing
   is dismissed. A link that stays down (a second transport left offline, say) keeps every notice up until
   it is back or removed from the config.
@@ -1765,7 +1802,8 @@ problem entities show all of them. Home Assistant's notifications carry the seri
 
 #### Restarts and the start grace
 
-What was shown and pushed is kept in `state.json`, so a restart does not send again what you already got.
+What was shown and pushed is kept in `state.json`, so a restart does not send again what you already got
+(except [after a full disk](#when-the-disk-is-full)).
 For 10 minutes after a start, and until the Home Assistant link has loaded, the problem list is not whole
 (readings and reports are still arriving). In that time only the problems that report their own failure
 (`config_unreadable`, `state_unreadable`, `tick_failed`) can notify, and nothing is dismissed. So a
@@ -1811,6 +1849,8 @@ are not pushed again. A restart of Heatmaster itself shows nothing again.
 - **`notify_service_missing`** (`warning`). A phone service in `push` that Home Assistant does not offer.
 - **`vacation_calendar_missing`** (`warning`, 0.13.0). The calendar in `vacation.calendar` does not exist in
   Home Assistant, so it plans no vacation.
+- **`vacation_calendar_unread`** (`warning`, 0.13.1). The calendar has given no reading for an hour, while Home
+  Assistant itself is connected. New and changed events are not known; an event found earlier still counts.
 - **`feed_lost`** is now an `error`, after 10 minutes (it was a warning after 60). The valve has gone
   back to its own sensor. As soon as a valve's feed is newly lost, Heatmaster pushes the room
   temperature to it at once, or as soon as the feed's minimum spacing allows.
@@ -2236,6 +2276,10 @@ Going back to an older build is not supported since 0.10.0: the older build refu
 one wrote. If you must, restore the app's backup from before the update. Home Assistant does not offer an
 older version of an app to install, so the backup is what brings it back.
 
+**0.13.0 can read the files of 0.13.1,** as they have no new keys. After a full disk let one save work first
+(the problem `store_write_failed` is then gone): 0.13.0 does not see that the file is old, and a room can
+otherwise stay at Heatmaster's own low temperature until its next schedule change.
+
 **The files of the version before.** Since 0.13.0 the first start of a new version copies them before
 anything is saved: `config.json` to `config.before-<new version>.json` in `/data` and in the public folder
 (`/config`), and `state.json` to `state.before-<new version>.json` in `/data` only, as it can hold
@@ -2268,8 +2312,8 @@ come from Home Assistant, not from the config.)
 
 ## What uninstall deletes and keeps
 
-- `/data` (the config, the saved originals, `pacing.json`, `version.json` and the copies of older files)
-  is deleted.
+- `/data` (the config, the room states, the saved originals, `pacing.json`, `version.json` and the copies of
+  older files) is deleted.
 - The public folder (`/config`) stays, with `originals.json`, its four older copies and
   `config.before-<version>.json`.
 - The devices in Home Assistant stay until they are deleted there.
@@ -2287,14 +2331,60 @@ since 0.13.0 so does one with a damaged calendar part (see [`state.json` and Sta
 over](#statejson-and-start-over)). With any other bad section it is unreadable, and "Start over" sets it
 aside. A file written by a newer build than the one that reads it is not supported.
 
-**While the config cannot be saved** (a full or read-only disk), every tick that must save a room
-change (a valve joins or leaves a room, a release is ordered or ends) stops after the failed save:
-no valve write and no temperature push goes out in that tick, for any room, and a problem says the
-config could not be saved. Valves keep their last set point and fall back to their own sensor once
-the pushed temperature is stale. Free the disk and the next tick goes on. An unreadable ledger: "Import saved originals" takes the newest
-readable copy from the public folder. After a reinstall the same button brings back the originals
-of valves that were not released; until it is pressed no valve can join. Originals that are not
-wanted are forgotten afterwards, valve by valve.
+**An unreadable ledger:** "Import saved originals" takes the newest readable copy from the public folder.
+After a reinstall the same button brings back the originals of valves that were not released; until it is
+pressed no valve can join. Originals that are not wanted are forgotten afterwards, valve by valve.
+
+## When the disk is full
+
+Since 0.13.1 a full disk no longer stops the heating. Heatmaster goes on with what it has in memory and tries
+to save the room states again at every tick (30 seconds) and once when it stops. The problem
+`store_write_failed` stays until a save works, and it notifies like any other error. **Free some space before
+you restart Heatmaster or update it,** as a restart is what costs something. A save that failed leaves no
+half-written file behind that would take up space.
+
+**The room states** (`state.json`) are the changes in the rooms, a season or house mode set by hand and the
+planned vacation. While they cannot be saved, the house still goes from Away to Home when you come back, and
+you can change rooms, the season, the mode and the vacation. The panel then says "Accepted" instead of
+"Saved", and that a restart would lose the change.
+
+**If Heatmaster restarts before a save has worked,** it starts from the older file:
+
+- **What was set in the meantime is lost.** A room's change is gone. A Vacation that you cleared in that time
+  comes back, and the rooms go down to its temperature again. So look at the house mode and the rooms after
+  such a restart.
+- **A turn of a knob may be undone.** Heatmaster cannot tell its own last write from yours then, and could
+  take its own 7 °C of a Vacation for your wish and keep it. So every valve is
+  [taken over](#taking-over-a-valve): what it shows does not count as a person's change until it has shown
+  what Heatmaster wants. That ends for each valve by itself; a silent one is taken over when it is heard.
+- A push to your phone may come a second time. How often a valve may be written to is kept on the same disk,
+  so an app that restarts again and again can write more often than usual.
+
+To know after a restart that the file is old, Heatmaster keeps an empty file beside it, `state.saved`, and
+renames it to `state.ahead` while saves fail. Leave both alone.
+
+**When that is not possible either,** it is as before 0.13.1. That is so on a read-only disk, and can be so on
+one that was full already when 0.13.1 started for the first time. The house then stays in the mode it had, also
+in Away when you come home. No mode and no setpoint is written, a heat source is not switched on, changes in
+the rooms, of the season, the mode and the vacation are refused, and no notice goes out. Schedules and room
+temperatures still go to the valves. The next save that works ends it.
+
+**The config, the valves' records (the ledger) and the copy of the originals.** When one of them cannot be
+saved, only the valves that need that save wait: a valve that joins, changes its room or is released gets no
+write and no room temperature, and one that has a room temperature already falls back to its own sensor. Only
+`store_write_failed` says why. Where just one of a valve's own settings is not saved yet, its child lock or
+`open_window`, only that setting waits, and the room gets warm. All other valves go on.
+
+- **The ledger and the copy** are saved again at every tick while a valve needs it, until it works. The copy
+  is caught up only while Heatmaster runs: after a restart it is written with the next change of the ledger.
+- **A change that you make** to the settings, schedules, child locks or rooms' setup is refused, and so is
+  forgetting a valve. The panel says that the files could not be written, and to check the disk. Nothing of it
+  is in force and Heatmaster does not try it again by itself, so it is no problem that stays: save again once
+  there is space.
+- **Stop writing** is in force at once, also when it could not be saved. Then the problem stays, as a restart
+  would lose it.
+- **A change of the config that Heatmaster makes itself,** for example from a label in Home Assistant, is not
+  tried again at every tick. Its problem ends with the next save of the config that works, or with a restart.
 
 ## One instance only
 

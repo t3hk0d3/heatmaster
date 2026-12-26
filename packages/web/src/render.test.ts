@@ -17,6 +17,8 @@ import { edited, loaded, previewed, refused, request } from "./editor.ts";
 import { DICTIONARIES, translator } from "./i18n.ts";
 import type { Language } from "./i18n.ts";
 import {
+  actionErrorText,
+  errorText,
   formatTemperature,
   renderConfigUnreadable,
   renderEditorControls,
@@ -1087,6 +1089,25 @@ describe("render", () => {
         );
       });
     });
+    describe("With store_write_failed for the room states", () => {
+      const shown = (data: Readonly<Record<string, string>>) => {
+        const problem = problemView({
+          kind: "store_write_failed",
+          subject: { kind: "system", id: "heatmaster" },
+          name: "heatmaster",
+          data: { store: "state", ...data },
+        });
+        return text(renderProblems(stateView({ problems: [problem] }), t));
+      };
+      it("the text says what a restart costs", () => {
+        expect(shown({})).toContain(en["problem.store_write_failed.state"]);
+      });
+      it("while the server says that writes are held, it says that instead", () => {
+        const held = shown({ writes: "held" });
+        expect(held).toContain(en["problem.store_write_failed.state_held"]);
+        expect(held).not.toContain(en["problem.store_write_failed.state"]);
+      });
+    });
     describe("With ledgerReadable true", () => {
       it("shows no import button", () => {
         expect(button(renderProblems(stateView(), t), "import")).toBeNull();
@@ -1220,6 +1241,54 @@ describe("render", () => {
           (heading) => heading.textContent,
         );
         expect(headings).toEqual([en["plan.pending"], en["plan.writes"]]);
+      });
+    });
+  });
+
+  describe("actionErrorText", () => {
+    describe("With an action that got no answer, or one that is not Heatmaster's", () => {
+      it.each(["network", "http_504"])(
+        "says that it may still arrive, in en and ru (%s)",
+        (code) => {
+          for (const language of ["en", "ru"] as const) {
+            const t = translator(language);
+            const error = { code, message: "", data: {} };
+            expect(actionErrorText(error, t)).toBe(
+              `${errorText(error, t)} ${t("error.may_arrive")}`,
+            );
+          }
+        },
+      );
+    });
+    describe("With an answer of a proxy that did not let it through", () => {
+      it.each(["http_401", "http_403", "http_404", "http_413"])(
+        "does not say that it may still arrive (%s)",
+        (code) => {
+          const t = translator("en");
+          const error = { code, message: "", data: {} };
+          expect(actionErrorText(error, t)).toBe(errorText(error, t));
+        },
+      );
+    });
+    describe("With a write that Home Assistant did not answer in time", () => {
+      it("says so, and that the change may still be made, in en and ru", () => {
+        const late = apiError("ha_write_failed", { code: "timeout" });
+        for (const language of ["en", "ru"] as const) {
+          const t = translator(language);
+          expect(actionErrorText(late, t)).toBe(
+            DICTIONARIES[language]["error.ha_write_failed.timeout"],
+          );
+          expect(actionErrorText(apiError("ha_write_failed", { code: "unauthorized" }), t)).toBe(
+            t("error.ha_write_failed", { code: "unauthorized" }),
+          );
+        }
+      });
+    });
+    describe("With a refusal", () => {
+      it("says only why", () => {
+        const t = translator("en");
+        const error = apiError("admin_only");
+        expect(actionErrorText(error, t)).toBe(errorText(error, t));
       });
     });
   });

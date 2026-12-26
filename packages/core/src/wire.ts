@@ -162,8 +162,8 @@ export type HouseHoldView = Readonly<{
  * `calendar`: the event of the calendar that plans a Vacation, beside `planned`; `startedAt` is when
  * its Vacation began, left out while it waits for an empty house. `until` is the end of the last event
  * known that goes on from it, as they are one Vacation. The title goes nowhere else (H16).
- * `calendarRead`: whether the calendar set was read, left out when none is set. The event may be from
- * an earlier reading than the last, which counts on while the calendar is `unread` or `unavailable`.
+ * `calendarRead`: whether the calendar set has a current reading, left out when none is set. The event
+ * may be from an earlier reading, which counts on while the calendar is `unread` or `unavailable`.
  */
 export type HouseView = Readonly<{
   mode: HouseMode;
@@ -630,10 +630,21 @@ export type ApplyRequest = Readonly<{
   overwriteUnreadable?: boolean;
 }>;
 
-export type EventMessage = Readonly<{ type: "state"; state: StateView }>;
+/**
+ * What `GET /api/events` sends: the whole state, on connect and whenever the server has a new one,
+ * and a `ping` every 30 seconds, so a panel can tell a dead connection from a quiet house.
+ */
+export type EventMessage =
+  Readonly<{ type: "state"; state: StateView }> | Readonly<{ type: "ping" }>;
 
 /**
  * `GET /api/me`: who is looking. `name` is the Home Assistant user's display name, else the user
- * name; left out when there is none (the password listener).
+ * name; left out when there is none (the password listener). `roleUnchecked` says that Home
+ * Assistant could not be asked for the role: `family` then stands for want of an answer. The server
+ * refuses what an admin may do all the same.
  */
-export type MeView = Readonly<{ role: "admin" | "family"; name?: string }>;
+export type MeView = Readonly<{
+  role: "admin" | "family";
+  name?: string;
+  roleUnchecked?: true;
+}>;

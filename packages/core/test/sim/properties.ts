@@ -1172,21 +1172,25 @@ function lockWrites(
 /**
  * After quiesce, with the rooms' policies of `modelConfig`'s `childLocks`: the valves of `a`
  * (`always`) are locked, and those of `b` (`when_away`) are locked while the house is in Away or
- * Vacation, else unlocked.
+ * Vacation and a tracker reports, else unlocked (the trackers have been as they are for hours).
  */
 function convergeLocks(sim: SimDriver, found: (id: LockId, text: string) => void): void {
   const world = sim.world();
   if (writableConfig(world) === undefined) return;
   const kinds = kindsOf(world);
   const mode = world.thermostats?.house.mode;
+  const readings = [...(world.presence?.readings.values() ?? [])];
+  const seen = readings.some(({ state }) => state !== "unavailable");
   for (const room of resolvedRooms(world)) {
     for (const { valveId } of room.valves) {
       if (kinds.get(valveId) !== "managed") continue;
       const lock = sim.valve(valveId).truth().childLock;
       if (room.id === "a" && lock !== "LOCK") found("lock.always", `${valveId} shows ${lock}`);
       if (room.id !== "b") continue;
-      if (lock !== (mode === "home" ? "UNLOCK" : "LOCK")) {
-        found("lock.whenAway", `${valveId} shows ${lock} while the house is ${String(mode)}`);
+      if (lock !== (mode === "home" || !seen ? "UNLOCK" : "LOCK")) {
+        const trackers = seen ? "reporting" : "silent";
+        const at = `the house is ${String(mode)}, its trackers ${trackers}`;
+        found("lock.whenAway", `${valveId} shows ${lock} while ${at}`);
       }
     }
   }

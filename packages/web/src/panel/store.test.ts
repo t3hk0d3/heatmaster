@@ -1,7 +1,8 @@
-import type { ApiError, StateView } from "@heatmaster/core";
+import type { ApiError, MeView, StateView } from "@heatmaster/core";
 import { describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../api.ts";
+import type { ApiClient, Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
+import type { ConnectionStatus } from "../events.ts";
 import type { ClientMocks } from "../../test/builders.ts";
 import {
   apiError,
@@ -34,12 +35,13 @@ function setup(client: ClientMocks = fakeClient(), stored: string | null = null)
     handlers = given;
     return { close: vi.fn() };
   });
+  let nowMs = 1_000;
   const store = createStore({
     client,
     connect,
     storage: { getItem: () => stored, setItem: vi.fn() },
     browserLanguages: ["en-US"],
-    nowMs: () => 1_000,
+    nowMs: () => nowMs,
   });
   return {
     store,
@@ -47,6 +49,12 @@ function setup(client: ClientMocks = fakeClient(), stored: string | null = null)
     connect,
     emit: (state: StateView) => {
       handlers?.onState(state);
+    },
+    status: (status: ConnectionStatus) => {
+      handlers?.onStatus(status);
+    },
+    pass: (ms: number) => {
+      nowMs += ms;
     },
   };
 }
@@ -98,6 +106,236 @@ describe("store", () => {
         emit(stateView({ revision: 9 }));
         await settle();
         expect(store.snapshot.startError).toBeUndefined();
+      });
+    });
+  });
+
+  describe("the role", () => {
+    const ADMIN: MeView = { role: "admin", name: "Parent" };
+    const FAMILY: MeView = { role: "family", name: "Parent" };
+    const UNCHECKED: MeView = { ...FAMILY, roleUnchecked: true };
+    const RETRY_MS = 30_000;
+    const linked = (ha: boolean): StateView => stateView({ links: { z2m: true, ha } });
+
+    /** A started store whose questions for the role get these answers, the last one from then on. */
+    const asked = async (...answers: readonly (MeView | "failed")[]) => {
+      let next = 0;
+      const me = vi.fn<ApiClient["me"]>(() => {
+        const answer = answers[Math.min(next, answers.length - 1)];
+        next += 1;
+        return Promise.resolve(
+          answer === undefined || answer === "failed" ? fail("network") : ok(answer),
+        );
+      });
+      const panel = setup(fakeClient({ me }));
+      panel.store.start();
+      panel.status("live");
+      await settle();
+      return {
+        ...panel,
+        me,
+        role: () => panel.store.snapshot.me.role,
+        emit: async (state: StateView) => {
+          panel.emit(state);
+          await settle();
+        },
+        status: async (status: ConnectionStatus) => {
+          panel.status(status);
+          await settle();
+        },
+      };
+    };
+
+    /** A started store whose questions stay open until the test answers them, oldest first. */
+    const slow = () => {
+      const open: ((answer: Result<MeView>) => void)[] = [];
+      const me = vi.fn<ApiClient["me"]>(
+        () =>
+          new Promise((resolve) => {
+            open.push(resolve);
+          }),
+      );
+      const panel = setup(fakeClient({ me }));
+      panel.store.start();
+      panel.status("live");
+      return {
+        ...panel,
+        me,
+        answer: async (answer: Result<MeView>) => {
+          open.shift()?.(answer);
+          await settle();
+        },
+      };
+    };
+
+    describe("With the first question failed", () => {
+      it("asks again with the next state", async () => {
+        const { me, role, emit } = await asked("failed", ADMIN);
+        expect(me).toHaveBeenCalledTimes(1);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(2);
+        expect(role()).toBe("admin");
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe("When the connection comes back", () => {
+      it("asks again", async () => {
+        const { me, role, status } = await asked(FAMILY, ADMIN);
+        await status("lost");
+        expect(me).toHaveBeenCalledTimes(1);
+        await status("live");
+        expect(me).toHaveBeenCalledTimes(2);
+        expect(role()).toBe("admin");
+      });
+      it("keeps a known admin while that question fails, and asks with the next state", async () => {
+        const { me, role, status, emit } = await asked(ADMIN, "failed", ADMIN);
+        await status("lost");
+        await status("live");
+        expect(role()).toBe("admin");
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(3);
+      });
+    });
+
+    describe("When the Home Assistant link comes back", () => {
+      it("asks again, and shows an admin the admin's controls", async () => {
+        const { me, role, emit } = await asked(UNCHECKED, ADMIN);
+        await emit(linked(false));
+        expect(me).toHaveBeenCalledTimes(1);
+        await emit(linked(true));
+        expect(me).toHaveBeenCalledTimes(2);
+        expect(role()).toBe("admin");
+        await emit(linked(true));
+        expect(me).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    describe("With a role that could not be checked, to a known admin", () => {
+      const unchecked = async (...later: readonly MeView[]) => {
+        const panel = await asked(ADMIN, UNCHECKED, ...later);
+        await panel.status("lost");
+        await panel.status("live");
+        expect(panel.me).toHaveBeenCalledTimes(2);
+        return panel;
+      };
+      it("stays admin", async () => {
+        const { store } = await unchecked();
+        expect(store.snapshot.me).toEqual(ADMIN);
+      });
+      it("asks again with a state at least 30 seconds later, until it is checked", async () => {
+        const { me, role, emit, pass } = await unchecked(UNCHECKED, ADMIN);
+        pass(RETRY_MS - 1);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(2);
+        pass(1);
+        await settle();
+        expect(me).toHaveBeenCalledTimes(2);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(3);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(3);
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(4);
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(4);
+        expect(role()).toBe("admin");
+      });
+    });
+
+    describe("With an action refused as the role could not be checked", () => {
+      const refusal = fail("admin_only", { code: "role_unchecked" });
+      const refused = async (...later: readonly MeView[]) => {
+        const panel = await asked(ADMIN, ...later);
+        panel.client.hold.mockResolvedValue(refusal);
+        panel.client.apply.mockResolvedValue(refusal);
+        await panel.store.releaseWrites();
+        await panel.store.saveConfig(
+          "house_form",
+          { revision: 1, config: {} },
+          { change: () => ({ changed: true }), paths: undefined },
+        );
+        return { ...panel, errors: () => [...panel.store.snapshot.errors.keys()] };
+      };
+      it("keeps the refusals and asks for the role within 30 seconds", async () => {
+        const { me, errors, emit, pass } = await refused(UNCHECKED);
+        expect(errors()).toEqual(["release_writes", "house_form"]);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(1);
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(me).toHaveBeenCalledTimes(2);
+        expect(errors()).toEqual(["release_writes", "house_form"]);
+      });
+      it("drops them once the role is checked, and no other error", async () => {
+        const { store, client, errors, emit, pass } = await refused(ADMIN);
+        client.season.mockResolvedValue(fail("mqtt_fault"));
+        await store.season("winter");
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(errors()).toEqual(["season"]);
+      });
+      it("keeps the refusal of a checked role", async () => {
+        const { store, client, errors, emit, pass } = await refused(FAMILY);
+        client.hold.mockResolvedValue(fail("admin_only"));
+        await store.releaseWrites();
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(errors()).toEqual(["release_writes"]);
+      });
+    });
+
+    describe("With a role that could not be checked, at the first question", () => {
+      it("shows the family's page, and the admin's once it is checked", async () => {
+        const { role, emit, pass } = await asked(UNCHECKED, ADMIN);
+        expect(role()).toBe("family");
+        pass(RETRY_MS);
+        await emit(stateView());
+        expect(role()).toBe("admin");
+      });
+    });
+
+    describe("With family checked, to a known admin", () => {
+      it("becomes family", async () => {
+        const { store, status } = await asked(ADMIN, FAMILY);
+        await status("lost");
+        await status("live");
+        expect(store.snapshot.me).toEqual(FAMILY);
+      });
+    });
+
+    describe("While a question is open", () => {
+      it("asks no second one", async () => {
+        const { me, emit, status, pass } = slow();
+        for (let i = 0; i < 3; i += 1) {
+          pass(RETRY_MS);
+          status("lost");
+          status("live");
+          emit(linked(false));
+          emit(linked(true));
+        }
+        await settle();
+        expect(me).toHaveBeenCalledTimes(1);
+      });
+      it("asks once more when the link came back meanwhile and the role was not checked", async () => {
+        const { store, me, emit, answer } = slow();
+        emit(linked(false));
+        emit(linked(true));
+        await answer(ok(UNCHECKED));
+        expect(me).toHaveBeenCalledTimes(2);
+        await answer(ok(ADMIN));
+        expect(store.snapshot.me.role).toBe("admin");
+        expect(me).toHaveBeenCalledTimes(2);
+      });
+      it("asks no more when the answer was checked", async () => {
+        const { me, emit, answer } = slow();
+        emit(linked(false));
+        emit(linked(true));
+        await answer(ok(ADMIN));
+        expect(me).toHaveBeenCalledTimes(1);
       });
     });
   });

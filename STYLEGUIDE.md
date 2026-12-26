@@ -22,6 +22,10 @@ commit first; do not mix conventions.
 - Nothing in `core` imports from outside `core`: no Node module, no npm package, no other workspace
   package. Its relative imports stay inside `packages/core/src`.
 - `server` may import `core`. `web` may import only types from `core` (`import type`).
+  Its page code keeps copies of the core's rules, defaults and limits, and the files in
+  `packages/web/test/contract/` compare them with the core: they alone in `web` may import its
+  values, by where they are and not because they are tests, and no other file imports a value from
+  them.
 - Another package is imported by its name (`@heatmaster/core`), never by a relative path, and only
   through its `index.ts`.
 - Test files and everything under a `test/` folder may also import `vitest`, `@fast-check/vitest`,
@@ -93,6 +97,24 @@ commit first; do not mix conventions.
   shape. The step lives beside the reader of that section and has a test that loads a sample of
   the old shape.
 - Defaults are always written. A key is left out only where absence carries its own meaning.
+- `state.json` may be behind the state in memory, never without a mark. When its save fails, the
+  marker file `state.saved` beside it is renamed to `state.ahead` and the folder is flushed before
+  any mode or setpoint goes out on the unsaved state; the state is then in force, and every tick and
+  the shutdown try to save it. Where the mark cannot be set, the earlier state stays and what
+  follows the save is held. A save that works puts the marker back, after the state is on the disk.
+- A failed save of the ledger, its copy or the config holds only the valve writes that rest on it:
+  all of a valve whose record is new or whose room or release changed, and otherwise the settings
+  whose original waits. Behind a failed ledger neither the copy nor the config is tried in that
+  tick. The core compares the saved version with the wanted one (`unsaved.ts`), not the runtime.
+- What a tick wants saved is tried again by the ticks, the copy of the saved ledger too. A save that a
+  person asked for is refused to them when it fails, and is then no `store_write_failed`: that problem
+  is for what is in force, or still wanted, without being on the disk.
+- A file is replaced only through `writeAtomic`, which removes its temporary file when it fails; the
+  start removes one that a crash left (`removeLeftovers`). The runtime logs a store that keeps failing
+  when that begins and when it ends, not at every try.
+- A start that finds `state.ahead` takes every valve over (`takenOver`): what a valve shows may be
+  Heatmaster's own write, which the file does not hold, so it is no person's change until the valve
+  has shown the wanted state. The marker files are empty; never read or write anything in them.
 - The same additive rule covers the MQTT problem feed and the HTTP API's JSON. Consumers ignore
   fields they do not know.
 
@@ -203,10 +225,14 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   snapshot under that key until the action next succeeds; the toast shows the latest one. A dialog
   reads its own key's error to stay open on a refusal, and its key is not shown in the toast. A
   control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
-  left out of the toast.
+  left out of the toast. An action's error is shown with `actionErrorText`, which adds that the
+  change may still arrive when nobody answered; that of a read or of a form's save with `errorText`.
+  That error goes, and the saved notice comes, once a newer state shows that very change in force
+  (`arrived.ts`). A refusal only for want of the role (`isRoleUnchecked`) goes once the role is checked.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
-  adds that nothing was sent yet while writes are held or the valves cannot be reached. A refusal
+  adds that nothing was sent yet while writes are held or the valves cannot be reached, and that a
+  restart would lose the change while the server cannot save the room states. A refusal
   takes an earlier notice away, and so does a menu or dialog that opens
   (`hm-overlay-opened`, from `Menu` and `Modal`). An edit of a form (`hm-form-edited`,
   `hm-typing-text`) takes a notice of that form away at once, another one after 3 s. An open menu
@@ -275,11 +301,13 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   (`MODES_FIELDS`, `HOUSE_FIELDS`; `settings-form.ts`), held by a `SettingsDraft`. Its fields are
   drawn by `hm-setting-rows`, never by hand: a new setting gets a field in a table, and its unit,
   options or source of entities in `setting-controls.ts`, where a missing one fails the types or a
-  test. What needs more than a row is a control that the page gives to `SettingsDraft.rows` by the
-  field's id; it takes `resets` and then drops what is typed in it. What the page says about a field
-  or about an entity of a list goes with the rows as `notes` and `about`. The page shows
-  `SettingsDraft.bar` and `notes`, so that Save takes what is typed and Discard drops it. Its rare
-  settings are an `AdvancedPart`, which a refusal or a question about one of them opens.
+  test. Its default and limits are compared with the core by `test/contract/settings.test.ts`, where
+  only a new table needs a line. What needs more than a row is a control that the page gives to
+  `SettingsDraft.rows` by the field's id; it takes `resets` and then drops what is typed in it. What
+  the page says about a field or about an entity of a list goes with the rows as `notes` and
+  `about`. The page shows `SettingsDraft.bar` and `notes`, so that Save takes what is typed and
+  Discard drops it. Its rare settings are an `AdvancedPart`, which a refusal or a question about one
+  of them opens.
 - What only an admin may change, a family member reads as text on those pages, not in a disabled
   control. While a save runs the controls stay and are `inert`.
 - Where a choice in a form follows a value from somewhere else and the form shows that value (the

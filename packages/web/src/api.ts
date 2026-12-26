@@ -16,10 +16,14 @@ import type {
   SeasonChoice,
   StateView,
 } from "@heatmaster/core";
+import type { Timers } from "./events.ts";
 import type { EventKey } from "./vacation.ts";
 
 export type Result<T> =
   Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; status: number; error: ApiError }>;
+
+/** How long a call may take, its answer's body included. */
+export const REQUEST_TIMEOUT_MS = 30 * 1000;
 
 /** The path up to and including its last `/`, then `api/`. */
 export function apiBase(pathname: string): string {
@@ -116,7 +120,28 @@ function foreignFailure(status: number): Result<never> {
   return failure(status, { code: `http_${String(status)}`, message: "", data: {} });
 }
 
-export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
+/** No answer, or one that is not Heatmaster's (a proxy's page), says nothing of what was sent. */
+export const isUnanswered = ({ code }: ApiError): boolean =>
+  code === "network" || code.startsWith("http_");
+
+/** Refused only because Home Assistant could not be asked whether the person is an admin. */
+export const isRoleUnchecked = ({ code, data }: ApiError): boolean =>
+  code === "admin_only" && data.code === "role_unchecked";
+
+/** What a proxy answers when it did not let the call through to Heatmaster. */
+const NOT_LET_THROUGH: readonly string[] = ["http_401", "http_403", "http_404", "http_413"];
+
+/** The change may be made all the same: no answer came, or Home Assistant gave none in time. */
+export const mayBeDone = (error: ApiError): boolean =>
+  isUnanswered(error)
+    ? !NOT_LET_THROUGH.includes(error.code)
+    : error.code === "ha_write_failed" && error.data.code === "timeout";
+
+/**
+ * The API under `base`. A call without its whole answer after `REQUEST_TIMEOUT_MS` is given up and
+ * ends as `network`; the server may still do what it asked for.
+ */
+export function createClient(base: string, fetchFn: typeof fetch, timers: Timers): ApiClient {
   async function call<T>(
     method: "GET" | "POST" | "DELETE",
     path: string,
@@ -124,9 +149,14 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
   ): Promise<Result<T>> {
     let response: Response;
     let text: string;
+    const limit = new AbortController();
+    const timer = timers.setTimer(() => {
+      limit.abort();
+    }, REQUEST_TIMEOUT_MS);
     try {
       response = await fetchFn(`${base}${path}`, {
         method,
+        signal: limit.signal,
         ...(body === undefined
           ? {}
           : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
@@ -134,6 +164,8 @@ export function createClient(base: string, fetchFn: typeof fetch): ApiClient {
       text = await response.text();
     } catch {
       return failure(0, { code: "network", message: "", data: {} });
+    } finally {
+      timers.clearTimer(timer);
     }
     let parsed: unknown;
     try {

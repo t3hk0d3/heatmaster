@@ -82,6 +82,7 @@ export type ProblemKind =
   | "tracker_missing"
   | "zone_missing"
   | "vacation_calendar_missing"
+  | "vacation_calendar_unread"
   | "frost_floor"
   | "heat_fail_safe"
   | "heat_output_max_on"
@@ -258,8 +259,8 @@ export type SeasonStatus = Readonly<{
  * planned Vacation ended on its date. `vacationEnd`: the setting `vacation.end` of this tick.
  * `calendar`: the event taken from the calendar, beside the range by hand (H13), since when its
  * Vacation runs (H11), and until when it lasts by the calendar: to the end of the event that takes
- * over from it, if any (H12). `calendarRead`: whether the calendar set was read (H15), so that no
- * event in it can be told from nobody having looked. Each is undefined when none.
+ * over from it, if any (H12). `calendarRead`: whether the calendar set has a current reading
+ * (H15), so that no event in it can be told from nobody having looked. Each is undefined when none.
  */
 export type HouseStatus = Readonly<{
   mode: HouseMode;
@@ -470,6 +471,7 @@ export const PROBLEM_FIXES: Readonly<Record<ProblemKind, FixAction | undefined>>
   tracker_missing: "pick_entity",
   zone_missing: "pick_entity",
   vacation_calendar_missing: "pick_entity",
+  vacation_calendar_unread: undefined,
   frost_floor: undefined,
   heat_fail_safe: undefined,
   heat_output_max_on: undefined,
@@ -772,6 +774,14 @@ export function problemZoneMissing(ref: string, zone: "home" | "near_home"): Pro
 /** The calendar that plans a Vacation does not exist in Home Assistant; `ref` is its ref. */
 export function problemVacationCalendarMissing(ref: string): Problem {
   return problem("vacation_calendar_missing", "sensor", ref, "warning");
+}
+
+/**
+ * The calendar that plans a Vacation has given no reading for `CALENDAR_UNREAD_AFTER_MS`; `ref` is
+ * its ref.
+ */
+export function problemVacationCalendarUnread(ref: string): Problem {
+  return problem("vacation_calendar_unread", "sensor", ref, "warning");
 }
 
 /** A room calls for heat because it, or one of its valves, is below the frost floor. */

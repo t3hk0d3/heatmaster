@@ -1,7 +1,8 @@
 import type { ApplyRequest, PlanView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { apiError, configView, ok, planView } from "../../test/builders.ts";
+import type { Result } from "../api.ts";
+import { apiError, configView, fail, ok, planView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import "./hm-yaml-editor.ts";
 import type { Done } from "./panel-events.ts";
@@ -18,7 +19,7 @@ afterEach(() => {
 /** An open editor whose requests are answered as the store would: config at revision 3. */
 async function setup(
   configState: "ok" | "unreadable" = "ok",
-  options: Readonly<{ holdPreviews?: boolean }> = {},
+  options: Readonly<{ holdPreviews?: boolean; refusal?: Result<PlanView> }> = {},
 ) {
   const previews: ApplyRequest[] = [];
   /** The answers of previews held back, to be given later. */
@@ -38,7 +39,7 @@ async function setup(
   const onApply = (event: Event): void => {
     const { detail } = event as HTMLElementEventMap["hm-apply-config"];
     applies.push(detail.request);
-    detail.done(ok(planView({ applied: true, revision: 4 })));
+    detail.done(options.refusal ?? ok(planView({ applied: true, revision: 4 })));
   };
   document.addEventListener("hm-load-config", onLoad);
   document.addEventListener("hm-preview-config", onPreview);
@@ -138,6 +139,33 @@ describe("hm-yaml-editor", () => {
       editor.applyError = apiError("revision_conflict");
       await settled(editor);
       expect(deepText(find(editor, ".error"))).toBe(en["error.revision_conflict"]);
+    });
+
+    it("says of one without an answer that it may still arrive, and not of a later Preview", async () => {
+      const { editor, type, held, press } = await setup("ok", { holdPreviews: true });
+      const mayArrive = `${en["error.network"]} ${en["error.may_arrive"]}`;
+      editor.applyError = apiError("network");
+      await settled(editor);
+      expect(deepText(find(editor, ".error"))).toBe(mayArrive);
+      await type("version: 1\nrooms: []\n");
+      await press("preview");
+      held[0]?.(fail("network"));
+      await settled(editor);
+      expect(deepText(find(editor, ".error"))).toBe(en["error.network"]);
+    });
+
+    it("goes with the store's, and the typed text stays", async () => {
+      const refusal = fail("admin_only", { code: "role_unchecked" });
+      const { editor, type, press } = await setup("ok", { refusal });
+      await type("version: 1\nrooms: []\n");
+      await press("preview");
+      editor.applyError = refusal.ok ? undefined : refusal.error;
+      await press("apply");
+      expect(deepText(find(editor, ".error"))).toBe(en["error.admin_only.role_unchecked"]);
+      editor.applyError = undefined;
+      await settled(editor);
+      expect(maybe(editor, ".error")).toBeUndefined();
+      expect((find(editor, "textarea") as HTMLTextAreaElement).value).toContain("rooms: []");
     });
 
     it("is cleared when the dialog opens", async () => {

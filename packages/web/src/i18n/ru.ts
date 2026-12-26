@@ -145,6 +145,14 @@ export const ru: Dictionary = {
   "panel.connection.lost": "Связь потеряна. Значения могут быть устаревшими; переподключение…",
   "panel.saved": "Сохранено · {what}",
   "panel.saved.blocked": "Сохранено, но пока не начнётся · {what}",
+  "panel.saved.kept": "Принято · {what}",
+  "panel.saved.kept_blocked": "Принято, но пока не начнётся · {what}",
+  "panel.saved.lost_on_restart":
+    "Это действует, но записать на диск не удалось: при перезапуске Heatmaster это пропадёт",
+  "panel.saved.dates_lost_on_restart":
+    "Записать даты на диск не удалось: при перезапуске Heatmaster они пропадут",
+  "panel.saved.cleared_lost_on_restart":
+    "Это действует, но записать на диск не удалось: после перезапуска Heatmaster отпуск может вернуться, и комнаты остынут",
   "panel.saved.close": "Закрыть сообщение",
   "panel.saved.unsent": "В клапаны пока ничего не отправлено",
   "panel.saved.off": "выключено",
@@ -550,6 +558,8 @@ export const ru: Dictionary = {
   "panel.choice.child_lock.off": "Выкл.",
   "panel.choice.child_lock.always": "Всегда",
   "panel.choice.child_lock.when_away": "Когда никого нет",
+  "panel.choice.child_lock.opens":
+    "Снимается сама, если дом 10 минут не знает, есть ли кто-то дома: нет связи с Home Assistant или не сообщает ни один трекер. Включается снова, когда трекер что-то сообщит, а дома по-прежнему никого нет.",
   "panel.choice.house_child_lock": "Защита от детей, весь дом",
   "panel.choice.house_manual_change": "Изменение в отсутствие",
   "panel.choice.manual_change.resume_heating": "Греет до своего конца",
@@ -597,6 +607,8 @@ export const ru: Dictionary = {
   "panel.setup.unsaved": "Изменения не сохранены",
   "panel.setup.unsaved_in": "Изменения не сохранены: {parts}",
   "panel.setup.refused": "Не сохранено. Причина указана в настройке комнаты.",
+  // After error.admin_only.role_unchecked, in a form.
+  "panel.setup.role_unchecked": "Ваши изменения остаются на странице: сохраните их тогда ещё раз.",
   "panel.setup.new": "не сохранено",
   "panel.setup.leave_question":
     "Закрыть настройку комнаты без сохранения? Несохранённые изменения пропадут.",
@@ -668,6 +680,10 @@ export const ru: Dictionary = {
   "panel.add_room.add": "Добавить комнату",
   "panel.add_room.link_down":
     "Связи с Home Assistant нет, поэтому комнату не добавить. Попробуйте снова, когда она восстановится.",
+  "panel.add_room.area_exists":
+    "В Home Assistant уже есть пространство с таким названием. Оно выбрано выше: нажмите «Добавить комнату» ещё раз, чтобы перенести в него клапан.",
+  "panel.add_room.name_refused":
+    "Home Assistant не принял это название: возможно, такое пространство уже есть. Выберите его в списке выше, если оно там есть, или введите другое название.",
   "panel.add_valve.title": "Добавить клапан: {name}",
   "panel.add_valve.hint": "Переносит клапан в пространство комнаты.",
   "panel.add_valve.add": "Добавить клапан",
@@ -835,6 +851,16 @@ export const ru: Dictionary = {
   "panel.presence.unsaved": "Не учитывается, пока вы не сохраните.",
   "panel.presence.no_trackers":
     "Без трекеров дом всегда считается занятым, поэтому режим «Нет дома» не начинается сам.",
+  "panel.presence.untracked":
+    "Кто остаётся дома без отслеживаемого телефона, считается отсутствующим: когда ни одного отслеживаемого телефона дома нет, начинается режим «Нет дома».",
+  "panel.presence.untracked_away": "Температура в режиме «Нет дома»: {away}.",
+  "panel.presence.untracked_vacation":
+    "Когда «Нет дома» длится {hours}, начинается режим «Отпуск»; температура в нём: {vacation}.",
+  "panel.presence.untracked_differ": "У расписания или комнаты может быть своя настройка.",
+  "panel.presence.untracked_keep":
+    "Чтобы этого не было, включите объект, который удерживает режим «Дома»: пока он включён, «Нет дома» само не начинается.",
+  "panel.presence.untracked_choose":
+    "Чтобы этого не было, в настройке «Объекты, которые удерживают режим „Дома“» нужно выбрать объект: пока он включён, «Нет дома» само не начинается.",
   "panel.presence.none_counts":
     "Сейчас ни один трекер не учитывается. Ещё 10 минут действует то, что дом знал последним; потом он считается занятым.",
   "panel.presence.link_down":
@@ -870,7 +896,8 @@ export const ru: Dictionary = {
   "panel.vacation.calendar_missing": "Нет в Home Assistant, поэтому отпуск по нему не планируется.",
   "panel.vacation.calendar_link_down":
     "Связи с Home Assistant нет, поэтому календарь сейчас не прочитать.",
-  "panel.vacation.calendar_unread": "Календарь ещё не прочитан, поэтому его события неизвестны.",
+  "panel.vacation.calendar_unread":
+    "Свежих данных из календаря нет, поэтому его события неизвестны.",
   "panel.vacation.calendar_unavailable":
     "Календарь сейчас недоступен в Home Assistant, поэтому его события не прочитать.",
   "panel.vacation.calendar_unsaved":
@@ -1467,7 +1494,11 @@ export const ru: Dictionary = {
   "problem.state_unreadable":
     "Сохранённые состояния комнат не удаётся прочитать. Heatmaster не записывает режим и уставку ни в один клапан, пока вы не начнёте заново",
   "problem.store_write_failed":
-    "Heatmaster не смог сохранить {store}. Проверьте диск: запись в клапаны может быть остановлена, пока сохранение не удастся",
+    "Heatmaster не смог сохранить {store}. Проверьте диск. Ждать могут только клапаны, которым нужно это сохранение; остальных это не задерживает",
+  "problem.store_write_failed.state":
+    "Heatmaster не смог сохранить состояния комнат. Отопление от этого не останавливается. Проверьте диск и освободите место до перезапуска Heatmaster: при перезапуске пропадёт то, что задано с тех пор, например температура комнаты или режим дома",
+  "problem.store_write_failed.state_held":
+    "Heatmaster не может сохранить состояния комнат. Пока это так, изменения комнат и режима дома не действуют, а запись в клапаны может быть остановлена. Проверьте диск",
   "problem.tick_failed":
     "Внутренний сбой Heatmaster при выборе того, что отправить: клапаны не получают ни записей, ни температуры комнаты. Смотрите его журнал",
   "problem.sensor_label_unused":
@@ -1520,6 +1551,8 @@ export const ru: Dictionary = {
     "Зоны рядом с домом {name} нет в Home Assistant. Пока её не вернут или не удалят из настроек, не работает ни одна зона рядом с домом",
   "problem.vacation_calendar_missing":
     "Календаря отпуска {name} нет в Home Assistant, поэтому отпуск по нему не планируется",
+  "problem.vacation_calendar_unread":
+    "Календарь отпуска {name} уже больше часа не удаётся прочитать, поэтому новые и изменённые события неизвестны; событие, найденное раньше, по-прежнему учитывается",
   "problem.frost_floor":
     "В комнате {name} температура ниже порога защиты от замерзания, поэтому комната запрашивает тепло",
   "problem.heat_fail_safe":
@@ -1602,9 +1635,13 @@ export const ru: Dictionary = {
   "error.override_until_invalid":
     "Окончание {until} должно быть позже текущего момента и не дальше самого долгого изменения, разрешённого для комнаты.",
   "error.admin_only": "Это может сделать только администратор Home Assistant.",
+  "error.admin_only.role_unchecked":
+    "Сейчас Heatmaster не может спросить у Home Assistant, администратор ли вы, поэтому ничего не сделано. Повторите, когда Home Assistant снова будет на связи.",
   "error.valve_not_unassigned": "Клапан {valveId} уже в комнате.",
   "error.area_unknown": "В Home Assistant нет зоны {areaId}.",
   "error.ha_write_failed": "Home Assistant не внёс изменение ({code}).",
+  "error.ha_write_failed.timeout":
+    "Home Assistant не ответил вовремя. Изменение ещё может быть внесено.",
   "error.config_missing": "Конфигурации ещё нет.",
   "error.ask_limited": "Клапан {valveId} только что получил запрос. Повторите через минуту.",
   "error.not_started": "Heatmaster ещё не закончил запуск.",
@@ -1620,6 +1657,8 @@ export const ru: Dictionary = {
   "error.io_failed": "Heatmaster не смог прочитать или записать свои файлы. Проверьте диск.",
   "error.network": "Не удаётся связаться с Heatmaster.",
   "error.http": "Heatmaster не ответил (статус {status}).",
+  // После одного из этих двух, если действие отправлено и могло быть выполнено.
+  "error.may_arrive": "Отправленное ещё может дойти.",
 
   // Why the configuration refuses a value of a settings form.
   "issue.type_invalid": "Такое значение здесь не подходит.",

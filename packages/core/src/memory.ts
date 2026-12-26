@@ -76,13 +76,18 @@ export const EMPTY_HEAT_MEMORY: HeatMemory = {
   outputs: new Map(),
 };
 
-/** `trails` are the room sensors' short trails for the window drop rule (W5); never saved. */
+/**
+ * `trails` are the room sensors' short trails for the window drop rule (W5); never saved.
+ * `unseenSince` is since when nobody can be seen (`presenceUnseen`), undefined while somebody can;
+ * it starts again after a restart.
+ */
 export type Memory = Readonly<{
   valves: ReadonlyMap<string, ValveMemory>;
   rooms: ReadonlyMap<string, RoomMemory>;
   trails: Trails;
   heat: HeatMemory;
   health: HealthMemory;
+  unseenSince: number | undefined;
 }>;
 
 export const EMPTY_MEMORY: Memory = {
@@ -91,6 +96,7 @@ export const EMPTY_MEMORY: Memory = {
   trails: new Map(),
   heat: EMPTY_HEAT_MEMORY,
   health: EMPTY_HEALTH_MEMORY,
+  unseenSince: undefined,
 };
 
 /** Tokens a valve starts with in each bucket (*provisional*). */
@@ -295,9 +301,10 @@ export function needsAsk(vm: ValveMemory, spec: ValveSpec, heardAt: number | und
 
 /**
  * `current` with the `thermostat` group's memory, its last `correction` and the token state
- * (`tokens`, `tokensAt`, `lastWriteAt`) of `start`, for a thermostat publish that was held back
- * behind a failed save (R20): as if it had never been charged. The rest of `current` (a push sent,
- * other groups) is kept. A `start` without a thermostat group gives a result without one.
+ * (`tokens`, `tokensAt`, `lastWriteAt`) of `start`, for a publish that was held back behind a
+ * failed save (R20): a thermostat publish is as if it had never been charged. The rest of `current`
+ * (a push sent, other groups) is kept. A `start` without a thermostat group gives a result without
+ * one.
  */
 export function restoreThermostatGroup(current: ValveMemory, start: ValveMemory): ValveMemory {
   const groups: Partial<Record<Group, GroupMemory>> = { ...current.groups };
@@ -311,4 +318,24 @@ export function restoreThermostatGroup(current: ValveMemory, start: ValveMemory)
     lastWriteAt: start.lastWriteAt,
     correction: start.correction,
   };
+}
+
+/**
+ * The memory of a valve to which nothing of a tick's effects went out: `start`, the one the tick
+ * began with, so that nothing is owed for what waits behind a failed save (K1c). `ticked` is the
+ * tick's own result. Where `current` is another one, something happened while the effects ran, and
+ * that is kept: the stamp of a direct ask, as it spaces the next request, and the marks of a
+ * resync, as a person asked for them.
+ */
+export function restoreUnsent(
+  current: ValveMemory,
+  ticked: ValveMemory | undefined,
+  start: ValveMemory,
+): ValveMemory {
+  if (current === ticked) return start;
+  const restored = mapGroups(start, (group, gm) => {
+    const kept = current.groups[group]?.mark;
+    return kept === undefined || kept === ticked?.groups[group]?.mark ? gm : { ...gm, mark: kept };
+  });
+  return { ...restored, lastWriteAt: current.lastWriteAt };
 }

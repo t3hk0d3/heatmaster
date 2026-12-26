@@ -1,5 +1,7 @@
+import type { CalendarReading } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
-import { parseEvents } from "./ha-calendar.ts";
+import { createManualClock } from "../test/manual-clock.ts";
+import { CALENDAR_READ_MS, createCalendarWatch, parseEvents } from "./ha-calendar.ts";
 
 const FAMILY = "calendar.family";
 const ZONE = "Europe/Amsterdam";
@@ -26,7 +28,140 @@ const TRIP_READ = {
   until: Date.UTC(2026, 11, 28, 23),
 };
 
+const T = Date.UTC(2026, 11, 1, 9);
+const MINUTE_MS = 60 * 1000;
+
+/** A watch of the family's calendar, whose entity is in `state`. */
+function watching(state: CalendarReading["state"] = "available") {
+  const clock = createManualClock(T);
+  const entity = { state, answers: true };
+  let heard = (): void => undefined;
+  const watch = createCalendarWatch({
+    clock,
+    stateOf: () => entity.state,
+    send: () =>
+      entity.answers ? Promise.resolve(answer([TRIP])) : Promise.reject(new Error("no answer")),
+    changed: () => {
+      heard();
+    },
+    failed: () => {
+      heard();
+    },
+  });
+  /** Does `act`, which leads to a question, and waits until it was answered or failed. */
+  const asked = async (act: () => void): Promise<void> => {
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    heard = () => {
+      resolve(undefined);
+    };
+    act();
+    await promise;
+  };
+  return {
+    clock,
+    watch,
+    since: () => watch.reading()?.unreadSince,
+    /** The watch starts, with a question that is answered or not. */
+    starts: (answers: boolean) =>
+      asked(() => {
+        entity.answers = answers;
+        watch.watch(FAMILY, ZONE, undefined);
+      }),
+    /** The next question, half an hour after the last. */
+    next: (answers: boolean) =>
+      asked(() => {
+        entity.answers = answers;
+        clock.advance(CALENDAR_READ_MS);
+      }),
+    /** The entity shows a value again, so that it is asked at once. */
+    returns: (answers: boolean) =>
+      asked(() => {
+        entity.answers = answers;
+        entity.state = "available";
+        watch.refresh();
+      }),
+    /** The entity's state changes to one that asks nothing. */
+    shows: (next: Exclude<CalendarReading["state"], "available">) => {
+      entity.state = next;
+      watch.refresh();
+    },
+  };
+}
+
 describe("ha-calendar", () => {
+  describe("createCalendarWatch", () => {
+    describe("With a question that fails", () => {
+      it("gives unreadSince from the first failure", async () => {
+        const w = watching();
+        await w.starts(true);
+        expect(w.since()).toBeUndefined();
+        await w.next(false);
+        expect(w.since()).toBe(T + CALENDAR_READ_MS);
+      });
+      it("keeps it over the next failures", async () => {
+        const w = watching();
+        await w.starts(false);
+        await w.next(false);
+        await w.next(false);
+        expect(w.since()).toBe(T);
+      });
+    });
+
+    describe("With an entity that shows unavailable", () => {
+      it("gives unreadSince from then on", async () => {
+        const w = watching();
+        await w.starts(true);
+        w.clock.advance(5 * MINUTE_MS);
+        w.shows("unavailable");
+        w.clock.advance(MINUTE_MS);
+        w.watch.refresh();
+        expect(w.since()).toBe(T + 5 * MINUTE_MS);
+      });
+      it("keeps it when the entity comes back and the question fails", async () => {
+        const w = watching("unavailable");
+        w.watch.watch(FAMILY, ZONE, undefined);
+        w.clock.advance(5 * MINUTE_MS);
+        await w.returns(false);
+        expect(w.since()).toBe(T);
+      });
+      it("keeps it when the house's zone changes", () => {
+        const w = watching("unavailable");
+        w.watch.watch(FAMILY, ZONE, undefined);
+        w.clock.advance(5 * MINUTE_MS);
+        w.watch.watch(FAMILY, "UTC", undefined);
+        expect(w.since()).toBe(T);
+      });
+    });
+
+    describe("After a reading, or a lost link", () => {
+      it("gives none", async () => {
+        const read = watching();
+        await read.starts(false);
+        await read.next(true);
+        expect(read.watch.reading()).toMatchObject({ readAt: T + CALENDAR_READ_MS });
+        expect(read.since()).toBeUndefined();
+
+        const lost = watching();
+        await lost.starts(false);
+        lost.shows("unknown");
+        expect(lost.since()).toBeUndefined();
+        lost.clock.advance(MINUTE_MS);
+        await lost.returns(false);
+        expect(lost.since()).toBe(T + MINUTE_MS);
+      });
+    });
+
+    describe("With another calendar watched", () => {
+      it("starts anew", () => {
+        const w = watching("unavailable");
+        w.watch.watch(FAMILY, ZONE, undefined);
+        w.clock.advance(5 * MINUTE_MS);
+        w.watch.watch("calendar.work", ZONE, undefined);
+        expect(w.since()).toBe(T + 5 * MINUTE_MS);
+      });
+    });
+  });
+
   describe("parseEvents", () => {
     describe("With an event of two instants and one of two dates", () => {
       it("gives their epoch milliseconds, the dates from midnight to midnight in the house's zone", () => {

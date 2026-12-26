@@ -77,7 +77,7 @@ describe("child-lock", () => {
 
   describe("childLockStep", () => {
     describe("With off and no original", () => {
-      const step = childLockStep("off", "home", "locked", undefined);
+      const step = childLockStep("off", "home", true, "locked", undefined);
       it("wants nothing", () => {
         expect(step.wanted).toBeUndefined();
       });
@@ -86,7 +86,7 @@ describe("child-lock", () => {
       });
     });
     describe("With off and original locked", () => {
-      const step = childLockStep("off", "home", "locked", "locked");
+      const step = childLockStep("off", "home", true, "locked", "locked");
       it("wants nothing", () => {
         expect(step.wanted).toBeUndefined();
       });
@@ -95,7 +95,7 @@ describe("child-lock", () => {
       });
     });
     describe("With always, no original, shown locked", () => {
-      const step = childLockStep("always", "home", "locked", undefined);
+      const step = childLockStep("always", "home", true, "locked", undefined);
       it("wants locked", () => {
         expect(step.wanted).toBe("locked");
       });
@@ -104,7 +104,7 @@ describe("child-lock", () => {
       });
     });
     describe("With always, no original, shown unlocked", () => {
-      const step = childLockStep("always", "home", "unlocked", undefined);
+      const step = childLockStep("always", "home", true, "unlocked", undefined);
       it("wants locked", () => {
         expect(step.wanted).toBe("locked");
       });
@@ -113,7 +113,7 @@ describe("child-lock", () => {
       });
     });
     describe("With always, no original, nothing shown", () => {
-      const step = childLockStep("always", "home", undefined, undefined);
+      const step = childLockStep("always", "home", true, undefined, undefined);
       it("wants nothing", () => {
         expect(step.wanted).toBeUndefined();
       });
@@ -122,7 +122,7 @@ describe("child-lock", () => {
       });
     });
     describe("With always and original unlocked", () => {
-      const step = childLockStep("always", "home", "unlocked", "unlocked");
+      const step = childLockStep("always", "home", true, "unlocked", "unlocked");
       it("wants locked", () => {
         expect(step.wanted).toBe("locked");
       });
@@ -131,7 +131,7 @@ describe("child-lock", () => {
       });
     });
     describe("With always, the house mode unknown, original locked", () => {
-      const step = childLockStep("always", undefined, "unlocked", "locked");
+      const step = childLockStep("always", undefined, true, "unlocked", "locked");
       it("wants locked", () => {
         expect(step.wanted).toBe("locked");
       });
@@ -140,7 +140,7 @@ describe("child-lock", () => {
       });
     });
     describe("With when_away, the house away, original unlocked, shown unlocked", () => {
-      const step = childLockStep("when_away", "away", "unlocked", "unlocked");
+      const step = childLockStep("when_away", "away", true, "unlocked", "unlocked");
       it("wants locked", () => {
         expect(step.wanted).toBe("locked");
       });
@@ -149,7 +149,7 @@ describe("child-lock", () => {
       });
     });
     describe("With when_away, the house vacation, original locked, shown unlocked", () => {
-      const step = childLockStep("when_away", "vacation", "unlocked", "locked");
+      const step = childLockStep("when_away", "vacation", true, "unlocked", "locked");
       it("wants locked", () => {
         expect(step.wanted).toBe("locked");
       });
@@ -158,7 +158,7 @@ describe("child-lock", () => {
       });
     });
     describe("With when_away, the house home, original locked, shown locked", () => {
-      const step = childLockStep("when_away", "home", "locked", "locked");
+      const step = childLockStep("when_away", "home", true, "locked", "locked");
       it("wants unlocked", () => {
         expect(step.wanted).toBe("unlocked");
       });
@@ -167,7 +167,7 @@ describe("child-lock", () => {
       });
     });
     describe("With when_away, the house mode unknown, no original, shown locked", () => {
-      const step = childLockStep("when_away", undefined, "locked", undefined);
+      const step = childLockStep("when_away", undefined, true, "locked", undefined);
       it("wants nothing", () => {
         expect(step.wanted).toBeUndefined();
       });
@@ -176,12 +176,63 @@ describe("child-lock", () => {
       });
     });
     describe("With when_away, the house mode unknown, original unlocked", () => {
-      const step = childLockStep("when_away", undefined, "locked", "unlocked");
+      const step = childLockStep("when_away", undefined, true, "locked", "unlocked");
       it("wants nothing", () => {
         expect(step.wanted).toBeUndefined();
       });
       it("keeps the ledger", () => {
         expect(step.edit).toEqual({ kind: "keep" });
+      });
+    });
+    describe("With when_away", () => {
+      describe("In Away, and presence can be seen", () => {
+        it("wants locked", () => {
+          expect(childLockStep("when_away", "away", true, "unlocked", "unlocked").wanted).toBe(
+            "locked",
+          );
+        });
+      });
+      describe("In Away or Vacation, and presence cannot be seen", () => {
+        it.each(["away", "vacation"] as const)("wants unlocked (%s)", (mode) => {
+          expect(childLockStep("when_away", mode, false, "locked", "unlocked").wanted).toBe(
+            "unlocked",
+          );
+        });
+      });
+      describe("In Home", () => {
+        it.each([true, false])("wants unlocked (seen: %s)", (seen) => {
+          expect(childLockStep("when_away", "home", seen, "locked", "unlocked").wanted).toBe(
+            "unlocked",
+          );
+        });
+      });
+      describe("With the house mode unknown, and presence cannot be seen", () => {
+        it("wants unlocked", () => {
+          expect(childLockStep("when_away", undefined, false, "locked", "unlocked").wanted).toBe(
+            "unlocked",
+          );
+        });
+      });
+    });
+    describe("With always", () => {
+      describe("And presence cannot be seen", () => {
+        it("wants locked", () => {
+          expect(childLockStep("always", "away", false, "locked", "unlocked").wanted).toBe(
+            "locked",
+          );
+        });
+      });
+    });
+    describe("With no original yet, and presence cannot be seen", () => {
+      it("captures what the valve shows before it wants anything", () => {
+        expect(childLockStep("when_away", "away", false, undefined, undefined)).toEqual({
+          wanted: undefined,
+          edit: { kind: "keep" },
+        });
+        expect(childLockStep("when_away", "away", false, "locked", undefined)).toEqual({
+          wanted: "unlocked",
+          edit: { kind: "capture", value: "locked" },
+        });
       });
     });
   });

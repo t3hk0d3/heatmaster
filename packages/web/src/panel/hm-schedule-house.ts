@@ -5,6 +5,7 @@ import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatTemperature } from "../render.ts";
+import { childLockHint } from "./child-lock-hint.ts";
 import { PRESET_NAMES, offeredPresets } from "./config-form.ts";
 import { emit } from "./panel-events.ts";
 import { ABSENCE_MODES, CHILD_LOCKS, degreesProblem } from "./schedule-form.ts";
@@ -35,6 +36,7 @@ export class HmScheduleHouse extends LitElement {
     houseModes: { attribute: false },
     childLock: { attribute: false },
     house: { attribute: false },
+    tracked: { attribute: false },
     ignoring: { attribute: false },
     locked: { attribute: false },
     language: { attribute: false },
@@ -90,6 +92,8 @@ export class HmScheduleHouse extends LitElement {
   declare houseModes: ScheduleForm["houseModes"] | undefined;
   declare childLock: ScheduleForm["childLock"];
   declare house: HouseSettings;
+  /** Whether the house has trackers. */
+  declare tracked: boolean;
   /** The names of the schedule's rooms that do not follow the house modes. */
   declare ignoring: readonly string[];
   declare locked: boolean;
@@ -104,6 +108,7 @@ export class HmScheduleHouse extends LitElement {
     this.houseModes = undefined;
     this.childLock = "house";
     this.house = { away: undefined, vacation: undefined, childLock: undefined };
+    this.tracked = false;
     this.ignoring = [];
     this.locked = true;
     this.language = "en";
@@ -248,11 +253,13 @@ export class HmScheduleHouse extends LitElement {
         : t("panel.choice.child_lock.default.house", {
             policy: t(`panel.choice.child_lock.${policy}`),
           });
+    const hint = childLockHint(childLock === "house" ? policy : childLock, this.tracked, t);
     return html`<div class="cell">
       <label>
         ${t("panel.choice.child_lock")}
         <select
           class="child-lock"
+          aria-describedby=${hint === undefined ? nothing : "child-lock-hint"}
           ?disabled=${this.locked}
           @change=${({ target }: Event) => {
             if (!(target instanceof HTMLSelectElement)) return;
@@ -264,6 +271,11 @@ export class HmScheduleHouse extends LitElement {
           ${CHILD_LOCKS.map((lock) => this.option(lock, t(`panel.choice.child_lock.${lock}`), childLock))}
         </select>
       </label>
+      ${
+        hint === undefined
+          ? nothing
+          : html`<p class="lock-opens muted" id="child-lock-hint">${hint}</p>`
+      }
       <slot name="child_lock"></slot>
     </div>`;
   }

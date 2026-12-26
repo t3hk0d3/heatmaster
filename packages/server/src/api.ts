@@ -39,6 +39,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { AddressInfo } from "node:net";
 import type { WebSocket } from "ws";
 import { type Document, isScalar, parseDocument, stringify, visit } from "yaml";
+import type { Clock } from "./clock.ts";
 import { HeatmasterError } from "./errors.ts";
 import { MAX_TITLE_LENGTH } from "./ha-calendar.ts";
 import { API_HOST } from "./options.ts";
@@ -55,6 +56,9 @@ declare module "fastify" {
 
 /** A socket with more than this waiting to be sent is closed (code 1013). */
 export const EVENTS_BUFFER_LIMIT = 1024 * 1024;
+
+/** How often every open events socket gets a `ping`, so a panel can tell a dead one. */
+export const EVENTS_PING_MS = 30 * 1000;
 
 const CLOSE_GOING_AWAY = 1001;
 const CLOSE_TRY_AGAIN_LATER = 1013;
@@ -104,6 +108,8 @@ export type ApiDeps = Readonly<{
   version: string;
   /** Turns a request's headers into who is calling. */
   roles: RoleResolver;
+  /** Runs the ping of the events sockets. */
+  clock: Clock;
 }>;
 
 // ---- errors --------------------------------------------------------------------------------------
@@ -144,6 +150,9 @@ function stringField(error: object, field: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** What Node says when the disk is full or read-only, is failing, or refuses the file. */
+const DISK_ERRORS: readonly string[] = ["ENOSPC", "EDQUOT", "EROFS", "EIO", "EACCES", "EPERM"];
+
 /** Maps what a handler or Fastify threw; not what a handler found by itself. */
 export function toApiError(error: unknown): Failure {
   if (error instanceof ConfigError) {
@@ -172,6 +181,9 @@ export function toApiError(error: unknown): Failure {
         issues: [{ path: "", message: error.message }],
       });
     }
+    if (code !== undefined && DISK_ERRORS.includes(code)) {
+      return failure(500, "io_failed", "a file could not be read or written");
+    }
   }
   return failure(500, "internal", "internal error");
 }
@@ -187,7 +199,7 @@ const FOR_FAMILY = { role: "family" } as const;
 /** Route `config` for everything else. */
 const FOR_ADMIN = { role: "admin" } as const;
 
-const NOBODY: Viewer = { role: "family", name: undefined };
+const NOBODY: Viewer = { role: "family", name: undefined, checked: false };
 
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -585,14 +597,17 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
   });
 
   const sockets = new Set<WebSocket>();
+  // Both are set while at least one socket is open.
   let unsubscribe: (() => void) | undefined;
+  let cancelPing: (() => void) | undefined;
 
   function release(socket: WebSocket): void {
     sockets.delete(socket);
-    if (sockets.size === 0 && unsubscribe !== undefined) {
-      unsubscribe();
-      unsubscribe = undefined;
-    }
+    if (sockets.size > 0) return;
+    unsubscribe?.();
+    unsubscribe = undefined;
+    cancelPing?.();
+    cancelPing = undefined;
   }
 
   function closeSocket(socket: WebSocket, code: number): void {
@@ -608,10 +623,8 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     return JSON.stringify({ type: "state", state: stateView(snapshot) } satisfies EventMessage);
   }
 
-  /** The state is built once and sent to every open socket. */
-  function broadcast(snapshot: Snapshot): void {
-    if (sockets.size === 0) return;
-    const text = message(snapshot);
+  /** Sends the text to every open socket; one that does not take its messages is closed. */
+  function sendToAll(text: string): void {
     for (const socket of [...sockets]) {
       if (socket.bufferedAmount > EVENTS_BUFFER_LIMIT) {
         closeSocket(socket, CLOSE_TRY_AGAIN_LATER);
@@ -619,6 +632,15 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
       }
       socket.send(text);
     }
+  }
+
+  /** The state is built once and sent to every open socket. */
+  function broadcast(snapshot: Snapshot): void {
+    if (sockets.size > 0) sendToAll(message(snapshot));
+  }
+
+  function ping(): void {
+    sendToAll(JSON.stringify({ type: "ping" } satisfies EventMessage));
   }
 
   app.addHook("onRequest", (_request, reply, done) => {
@@ -638,7 +660,9 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     const viewer = await deps.roles.viewer(roleHeaders(request));
     viewers.set(request, viewer);
     if (viewer.role === "admin" || request.routeOptions.config.role === "family") return undefined;
-    return send(reply, failure(403, "admin_only", "only an admin may do this"));
+    // Family for want of an answer may be an admin: the page says so instead of denying it.
+    const data = viewer.checked ? {} : { code: "role_unchecked" };
+    return send(reply, failure(403, "admin_only", "only an admin may do this", data));
   });
 
   app.addHook("onRoute", (route) => {
@@ -690,13 +714,18 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
     );
 
     routes.get("/api/me", { config: FOR_FAMILY }, (request): MeView => {
-      const { role, name } = viewers.get(request) ?? NOBODY;
-      return name === undefined ? { role } : { role, name };
+      const { role, name, checked } = viewers.get(request) ?? NOBODY;
+      return {
+        role,
+        ...(name === undefined ? {} : { name }),
+        ...(checked ? {} : { roleUnchecked: true }),
+      };
     });
 
     routes.get("/api/events", { config: FOR_FAMILY, websocket: true }, (socket) => {
       sockets.add(socket);
       unsubscribe ??= runtime.subscribe(broadcast);
+      cancelPing ??= deps.clock.every(EVENTS_PING_MS, ping);
       socket.on("close", () => {
         release(socket);
       });
@@ -969,8 +998,6 @@ export function buildApi(deps: ApiDeps, logger = false): FastifyInstance {
 
   app.addHook("onClose", (_instance, done) => {
     for (const socket of [...sockets]) closeSocket(socket, CLOSE_GOING_AWAY);
-    unsubscribe?.();
-    unsubscribe = undefined;
     done();
   });
 

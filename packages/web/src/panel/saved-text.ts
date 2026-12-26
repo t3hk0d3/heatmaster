@@ -1,7 +1,9 @@
 import type {
   AddRoomRequest,
+  ChildLockPolicy,
   HouseChoice,
   HouseModeRequest,
+  OffRequest,
   OverrideRequest,
   RoomChoiceRequest,
   SeasonChoice,
@@ -21,7 +23,8 @@ import type { PanelSnapshot } from "./store.ts";
 /** An action the server accepted, as the saved notice names it. */
 export type Saved =
   | Readonly<{ kind: "override"; roomId: string; request: OverrideRequest }>
-  | Readonly<{ kind: "off" | "resume" | "resync" | "room_setup"; roomId: string }>
+  | Readonly<{ kind: "off"; roomId: string; request: OffRequest }>
+  | Readonly<{ kind: "resume" | "resync" | "room_setup"; roomId: string }>
   | Readonly<{ kind: "room_choice"; roomId: string; choice: RoomChoiceRequest }>
   | Readonly<{ kind: "schedule"; scheduleId: string }>
   | Readonly<{
@@ -31,7 +34,7 @@ export type Saved =
       /** A room changed its schedule. */
       moved: boolean;
     }>
-  | Readonly<{ kind: "house_child_lock" }>
+  | Readonly<{ kind: "house_child_lock"; policy: ChildLockPolicy }>
   | Readonly<{ kind: "season"; season: SeasonChoice }>
   | (Readonly<{ kind: "house_mode" }> & HouseModeRequest)
   | Readonly<{ kind: "vacation"; from: string; until: string }>
@@ -52,8 +55,10 @@ function roomName(state: StateView | undefined, roomId: string): string {
   return state?.rooms.find((room) => room.roomId === roomId)?.name ?? roomId;
 }
 
+/** The valve may be in its room by now: the state can come before the answer. */
 function valveName(state: StateView | undefined, valveId: string): string {
-  return state?.unassigned.find((valve) => valve.valveId === valveId)?.name ?? valveId;
+  const valves = [...(state?.unassigned ?? []), ...(state?.valves ?? [])];
+  return valves.find((valve) => valve.valveId === valveId)?.name ?? valveId;
 }
 
 /** The label the room page gives the choice. */
@@ -80,7 +85,7 @@ type SavedNote = ReturnType<typeof savedNote>;
  */
 export function savedRange(
   sent: Readonly<{ from: string; until: string }>,
-  { state, nowMs }: PanelSnapshot,
+  { state, nowMs }: Pick<PanelSnapshot, "state" | "nowMs">,
 ): Readonly<{ from: number; until: number }> | undefined {
   const planned = state?.houseMode?.planned;
   if (planned?.until !== Date.parse(sent.until)) return undefined;
@@ -145,7 +150,8 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
     case "add_room": {
       const { areaId, name, valveId } = saved.request;
       const areas = snapshot.areas?.kind === "loaded" ? snapshot.areas.value : [];
-      const room = name ?? areas.find((area) => area.areaId === areaId)?.name ?? areaId;
+      const listed = areas.find((area) => area.areaId === areaId)?.name;
+      const room = name ?? listed ?? roomName(state, areaId);
       return t("panel.saved.moved", { valve: valveName(state, valveId), room });
     }
     case "add_valve":
@@ -170,6 +176,28 @@ export function savedUnsent(saved: Saved, state: StateView | undefined): boolean
   if (saved.kind === "schedule_action" && !saved.moved) return false;
   // The state still says "held" just after a release; only a broken link keeps it from sending.
   return saved.kind === "release" ? transportDown(state) : sendingBlock(state) !== undefined;
+}
+
+/** What the server keeps with the room states; everything else is in the config or elsewhere. */
+const IN_ROOM_STATES: readonly Saved["kind"][] = [
+  "override",
+  "off",
+  "resume",
+  "season",
+  "house_mode",
+  "vacation",
+  "vacation_cleared",
+  "event_ignored",
+];
+
+/** Whether the server has the change in its memory only, as the room states cannot be saved. */
+export function lostOnRestart(saved: Saved, state: StateView | undefined): boolean {
+  return (
+    IN_ROOM_STATES.includes(saved.kind) &&
+    state?.problems.some(
+      ({ kind, data }) => kind === "store_write_failed" && data.store === "state",
+    ) === true
+  );
 }
 
 /** What the notice of saved dates adds while a mode set by hand makes a difference to them. */
@@ -205,9 +233,12 @@ export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
 
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
- * reached, that nothing was sent yet. It never says that a valve has the change. `choiceOpen`: a
- * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`: as
- * it was found before, for a text that is made again later.
+ * reached, that nothing was sent yet. It never says that a valve has the change. While the server
+ * cannot save the room states, it says "Accepted" of a change to them, and that a restart would
+ * lose it; planned dates are then not called in force, as they may lie ahead, and of cleared ones it
+ * says what their return would do. `choiceOpen`: a
+ * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`:
+ * as it was found before, for a text that is made again later.
  */
 export function savedText(
   saved: Saved,
@@ -218,10 +249,17 @@ export function savedText(
   const t = translator(snapshot.language);
   // A mode set by hand can matter more to saved dates than that they are saved.
   const note = datesNote(saved, snapshot);
-  const key = note?.blocked === true ? "panel.saved.blocked" : "panel.saved";
-  const parts = [t(key, { what: what(saved, snapshot) })];
+  const lost = lostOnRestart(saved, snapshot.state);
+  const plain = lost ? "panel.saved.kept" : "panel.saved";
+  const blocked = lost ? "panel.saved.kept_blocked" : "panel.saved.blocked";
+  const parts = [t(note?.blocked === true ? blocked : plain, { what: what(saved, snapshot) })];
   if (note !== undefined) parts.push(note.text);
   if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
+  if (lost) {
+    const { kind } = saved;
+    const about = kind === "vacation" ? "dates_" : kind === "vacation_cleared" ? "cleared_" : "";
+    parts.push(t(`panel.saved.${about}lost_on_restart`));
+  }
   if (unsent) parts.push(t("panel.saved.unsent"));
   return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);
 }
