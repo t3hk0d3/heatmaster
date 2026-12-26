@@ -404,6 +404,8 @@ const PUBLIC_VALUES: readonly string[] = [
   "resolveWeek",
   "restoreThermostatGroup",
   "restoreValve",
+  "restsOnConfig",
+  "restsOnLedger",
   "roomHeatRequest",
   "roomLimits",
   "roomMode",

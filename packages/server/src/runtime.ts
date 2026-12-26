@@ -49,6 +49,8 @@ import {
   problemTickFailed,
   resolveRooms,
   restoreThermostatGroup,
+  restsOnConfig,
+  restsOnLedger,
   restoreValve as coreRestoreValve,
   roomsOf,
   roomLimits,
@@ -480,6 +482,9 @@ export type EffectContext = Readonly<{
   transports: Readonly<Record<string, Transport>>;
   bindingOf: (valveId: string) => Binding | undefined;
   overwriteUnreadable: boolean;
+  /** The ledger and the config as last saved: what rests on a failed save differs from them. */
+  savedLedger: () => Ledger | undefined;
+  savedConfig: () => StoredConfig | undefined;
   onLedgerSaved: (ledger: Ledger) => void;
   onConfigSaved: (stored: StoredConfig) => void;
   onThermostatsSaved: (thermostats: ThermostatState) => void;
@@ -520,7 +525,8 @@ type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
 
 /**
  * `unsent` and `unpushed` list the valves whose sends did not go out; `held` the valves whose
- * mode and setpoint publish was dropped behind a failed save (R20): held, not unsent. A state that
+ * mode and setpoint publish waits for a save that failed (R20), or the publish of one setting whose
+ * original waits while the rest of the valve goes on (K1c): held, not unsent. A state that
  * was kept in force after its failed save (K1) is `stores.state` false without an `error`.
  */
 export type EffectOutcome = Readonly<{
@@ -571,13 +577,28 @@ async function sendValveEffect(effect: ValveEffect, context: EffectContext): Pro
   }
 }
 
+/** What a failed save holds of a valve: everything, or only the writes of these settings. */
+type Resting = "all" | ReadonlySet<string>;
+
+/** Whether the effect is one of those that `resting` holds of its valve. */
+function isResting(effect: ValveEffect, resting: Resting | undefined): boolean {
+  if (resting === undefined || resting === "all") return resting === "all";
+  if (effect.kind === "publishSetpoint") return resting.has("setpoint");
+  return effect.kind === "publish" && Object.keys(effect.values).some((key) => resting.has(key));
+}
+
 /**
- * Executes the effects in order, each awaited. A failed save of the room states drops nothing when
- * the mark could be set: they are then in force without being on the disk (K1), and no mode or
- * setpoint goes out before the mark is set. Any other failed save, or a send that fails with
- * `mqtt_not_connected`, drops the rest of the list; any other failure of a valve's effect skips
- * that valve's remaining effects. A mode and setpoint publish dropped behind a failed save is
- * listed as held, not unsent (R20). Never rejects.
+ * Executes the effects in order, each awaited. A failed save of the ledger, the copy or the config
+ * holds what rests on it (`restsOnLedger`, `restsOnConfig`) and nothing else (K1c). Behind a failed
+ * save of the ledger no other save of the three is tried, and what rests on those is held as well.
+ * A failed save of the room states drops nothing when the mark could be set: they are then in force
+ * without being on the disk (K1), and no mode or setpoint goes out before the mark is set. Without
+ * the mark, or when a send fails with `mqtt_not_connected`, the rest of the list is dropped; any
+ * other failure of a valve's effect skips that valve's remaining effects. A mode and setpoint
+ * publish held or dropped behind a failed save is listed as held, not unsent (R20). So is the one
+ * setting held of a valve that otherwise goes on: as unsent it would make the valve be asked, and
+ * its week be written, at every try, out of the tokens that its next mode write needs. Never
+ * rejects.
  */
 export async function executeEffects(
   effects: readonly Effect[],
@@ -588,6 +609,10 @@ export async function executeEffects(
   let dropped = false;
   /** Whether the rest was dropped by a failed save, not by a lost connection. */
   let saveFailed = false;
+  let ledgerFailed = false;
+  /** The ledger before its last save in this list: a failed copy holds what that save added. */
+  let ledgerBefore = context.savedLedger();
+  const resting = new Map<string, Resting>();
   const skipped = new Set<string>();
   const unsent: string[] = [];
   const unpushed: string[] = [];
@@ -598,13 +623,15 @@ export async function executeEffects(
     if (!failed) error = cause;
     failed = true;
   };
-  const notOut = (effect: ValveEffect): void => {
-    const list =
-      effect.kind === "pushTemperature"
-        ? unpushed
-        : saveFailed && isThermostatWrite(effect)
-          ? held
-          : unsent;
+  const hold = (rests: Iterable<readonly [string, Resting]>): void => {
+    for (const [valveId, more] of rests) {
+      const known = resting.get(valveId) ?? new Set<string>();
+      const all = known === "all" || more === "all";
+      resting.set(valveId, all ? "all" : new Set([...known, ...more]));
+    }
+  };
+  const notOut = (effect: ValveEffect, asHeld: boolean): void => {
+    const list = effect.kind === "pushTemperature" ? unpushed : asHeld ? held : unsent;
     if (!list.includes(effect.valveId)) list.push(effect.valveId);
   };
 
@@ -621,16 +648,28 @@ export async function executeEffects(
               : effect.kind === "saveConfig"
                 ? "config"
                 : "copy";
-          try {
-            if (effect.kind === "saveLedger") await context.ledgerStore.save(effect.ledger);
-            else if (effect.kind === "writeOriginalsCopy") {
-              await context.ledgerStore.writeCopy(effect.ledger);
-            } else await context.configStore.save(effect.stored, context.overwriteUnreadable);
-          } catch (cause) {
-            stores[store] = false;
-            fail(cause);
-            dropped = true;
-            saveFailed = true;
+          let saved = false;
+          if (!ledgerFailed) {
+            try {
+              if (effect.kind === "saveLedger") {
+                ledgerBefore = context.savedLedger();
+                await context.ledgerStore.save(effect.ledger);
+              } else if (effect.kind === "writeOriginalsCopy") {
+                await context.ledgerStore.writeCopy(effect.ledger);
+              } else await context.configStore.save(effect.stored, context.overwriteUnreadable);
+              saved = true;
+            } catch (cause) {
+              stores[store] = false;
+              fail(cause);
+              ledgerFailed = store === "ledger";
+            }
+          }
+          if (!saved) {
+            hold(
+              effect.kind === "saveConfig"
+                ? [...restsOnConfig(context.savedConfig(), effect.stored)].map((id) => [id, "all"])
+                : restsOnLedger(ledgerBefore, effect.ledger),
+            );
             continue;
           }
           stores[store] = true;
@@ -640,7 +679,7 @@ export async function executeEffects(
         }
         case "notifyWindowOpen":
         case "dismissWindowOpen": {
-          // Behind a failed save the notice would go out while `notifiedAt` was not saved.
+          // Behind a state that is not in force the notice would go out without its `notifiedAt`.
           if (dropped) continue;
           // Started, not awaited: a Home Assistant that does not answer must not hold back the
           // valve writes after it. The callee logs its own failure and never rejects.
@@ -653,7 +692,7 @@ export async function executeEffects(
         }
         case "notifyAway":
         case "dismissAway": {
-          // As the window notices: never behind a failed save, and never awaited.
+          // As the window notices: never behind such a state, and never awaited.
           if (dropped) continue;
           void (effect.kind === "notifyAway" ? context.notifyAway() : context.dismissAway()).catch(
             () => undefined,
@@ -662,9 +701,9 @@ export async function executeEffects(
         }
         case "setHeatOutput": {
           // As the notices (D12): never awaited, and a command that turns heating on never goes
-          // out behind a failed save. One that turns heating off always goes out, whatever the
-          // entity's value after `invert`: it is the safe direction, and a `max_on` pause must get
-          // out while saves fail. Sent but not saved, the next tick decides it again.
+          // out behind a state that is not in force. One that turns heating off always goes out,
+          // whatever the entity's value after `invert`: it is the safe direction, and a `max_on`
+          // pause must get out while saves fail. Sent but not saved, the next tick decides it again.
           if (dropped && effect.heat) continue;
           void context.switchHeatOutput(effect.entity, effect.on).catch(() => undefined);
           break;
@@ -673,8 +712,8 @@ export async function executeEffects(
         case "noticePush":
         case "noticeDismiss":
         case "noticeClearPush": {
-          // As the window notices: never behind a failed save (the notice state that planned
-          // them was not saved), and never awaited; each delivery comes back to the next tick.
+          // As the window notices: never behind such a state (the notice state that planned them
+          // is not in force), and never awaited; each delivery comes back to the next tick.
           if (dropped) continue;
           void context.notice(effect).catch(() => undefined);
           break;
@@ -700,8 +739,13 @@ export async function executeEffects(
           break;
         }
         default: {
+          const rest = resting.get(effect.valveId);
+          if (isResting(effect, rest)) {
+            notOut(effect, rest !== "all" || isThermostatWrite(effect));
+            continue;
+          }
           if (dropped || skipped.has(effect.valveId)) {
-            notOut(effect);
+            notOut(effect, saveFailed && isThermostatWrite(effect));
             continue;
           }
           let went: boolean;
@@ -709,7 +753,7 @@ export async function executeEffects(
             went = await sendValveEffect(effect, context);
           } catch (cause) {
             fail(cause);
-            notOut(effect);
+            notOut(effect, false);
             if (codeOf(cause) === "mqtt_not_connected") dropped = true;
             else skipped.add(effect.valveId);
             continue;
@@ -1969,6 +2013,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       transports,
       bindingOf: (valveId) => profileOf(valveId)?.binding,
       overwriteUnreadable,
+      savedLedger: () => ledger,
+      savedConfig: () => stored,
       onLedgerSaved: (saved) => {
         ledger = saved;
       },
@@ -2075,7 +2121,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   /**
    * Executes effects; afterwards the held publishes, the failed-send rule, the stores' state and
    * the queued events. A held valve's `thermostat` group memory and its tokens go back to `start`
-   * (R20); one that had no memory at the start loses its memory, as before the tick.
+   * (R20), also when what is held is another setting, whose tries stay spaced (K1c); one that had
+   * no memory at the start loses its memory, as before the tick.
    */
   async function execute(
     effects: readonly Effect[],

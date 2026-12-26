@@ -594,6 +594,7 @@ export {
 } from "./change.ts";
 export type { ChangeOptions, ChangePlan, ContactInfo, SensorInfo } from "./change.ts";
 export { acceptUnknownOriginals, capture, reconcile } from "./join.ts";
+export { restsOnConfig, restsOnLedger } from "./unsaved.ts";
 export type { Capture, Pending, PendingReason, Reconciliation } from "./join.ts";
 export { PROFILES, findProfile, validateProfile } from "./profiles/index.ts";
 export type { Binding, Profile } from "./profiles/index.ts";

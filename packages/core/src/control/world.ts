@@ -188,8 +188,8 @@ export function transportUsable(world: World, view: DeviceView, valveId: string)
 }
 
 /**
- * A publish of the `thermostat` group: one that carries a mode or a setpoint. The runtime holds
- * these, not unsends them, when a save before them failed (R20).
+ * A publish of the `thermostat` group: one that carries a mode or a setpoint. The runtime lists
+ * these as held, not unsent, when they rest on a save that failed (R20).
  */
 export function isThermostatWrite(effect: Effect): boolean {
   return (
