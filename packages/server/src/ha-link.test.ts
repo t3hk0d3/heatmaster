@@ -549,6 +549,24 @@ describe("ha-link", () => {
       });
     });
 
+    describe("With an answer to the login that is not JSON", () => {
+      it("gives up at once, closes that socket and tries again", async () => {
+        const w = await world({ start: false });
+        w.ha.failNext("garble:auth");
+        startOn(w);
+        await until(() => {
+          expect(w.ha.openSockets()).toBe(0);
+          expect(w.clock.dueIn()).toEqual([HA_RETRY_MS]);
+        });
+        w.clock.advance(HA_RETRY_MS);
+        await until(() => {
+          expect(w.link.state()).toBe("up");
+        });
+        expect(w.ha.upgrades()).toHaveLength(2);
+        expect(w.ha.openSockets()).toBe(1);
+      });
+    });
+
     describe("With the link stopped before the login is answered", () => {
       it("closes that socket and leaves no timer", async () => {
         const w = await world({ start: false });
@@ -1119,7 +1137,8 @@ describe("ha-link", () => {
     describe("With nothing watched", () => {
       it("no poll is sent", async () => {
         const w = await world({ watch: [] });
-        w.clock.advance(HA_POLL_MS * 2);
+        await pass(w, HA_POLL_MS * 2);
+        expect(w.kinds()).toEqual(["link_up"]);
         // A request of our own, after the polls would have started, shows what the server saw.
         await fetch(`${w.ha.url}/api/states/${TEMP}`, {
           headers: { Authorization: "Bearer test-token" },

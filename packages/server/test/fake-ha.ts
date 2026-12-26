@@ -105,7 +105,8 @@ export type FakeHa = Readonly<{
    * "close" closes the socket instead of the next answer (the library's own handshake commands
    * excepted); "close:<type>" does so for the next command of that type and also refuses new
    * connections until `refuseConnections(false)`; "rest" fails the next REST request;
-   * "stall:<type>" receives the next command of that type and never answers it.
+   * "stall:<type>" receives the next command of that type and never answers it; "garble:auth"
+   * answers the next login with a text that is not JSON, and leaves the socket open.
    */
   failNext(type: string, code?: string): void;
   /**
@@ -624,6 +625,10 @@ export async function startFakeHa(options: Readonly<{ token?: string }> = {}): P
       if (!authenticated) {
         if (type !== "auth") return;
         tokens.push(String(message.access_token));
+        if (failures.delete("garble:auth")) {
+          socket.send("<html>Bad Gateway</html>");
+          return;
+        }
         if (message.access_token === token) {
           authenticated = true;
           acceptedCount += 1;
