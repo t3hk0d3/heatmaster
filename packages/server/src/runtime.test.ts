@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -110,7 +110,8 @@ vi.mock("@heatmaster/core", async (importOriginal) => {
 
 // ---- fixtures ------------------------------------------------------------------------------------
 
-const MINUTE = 60 * 1000;
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
 /** Monday 2026-11-16, 10:00 in Amsterdam. */
 const T = Date.UTC(2026, 10, 16, 9, 0, 0);
@@ -391,7 +392,8 @@ interface StoreControl {
   sendsSoFar: () => number;
   expected: boolean[];
   overwrite: boolean[];
-  fail: { config: number; ledger: number; copy: number; pacing: number; state: number };
+  /** `mark`: the mark of an unsaved state cannot be set; `marker`: nor can the marker be put back. */
+  fail: Record<"config" | "ledger" | "copy" | "pacing" | "state" | "mark" | "marker", number>;
   /**
    * The state file's saves ("state.save", "state.fail"), apart from `calls`: ticks save the valve
    * expectations, which the other stores' checks do not expect.
@@ -401,8 +403,11 @@ interface StoreControl {
   stateSaves: { state: ThermostatState; sends: number }[];
   /** One entry per save of the pacing file that reached it, with the sends made so far. */
   pacingSaves: number[];
-  /** While set, the ledger store's save or copyRecords waits for it; `reached` notes the call. */
-  gates: { ledgerSave?: Promise<void>; copyRecords?: Promise<void> };
+  /**
+   * While set, the ledger store's save or copyRecords, or the mark of an unsaved state, waits for
+   * it; `reached` notes the call.
+   */
+  gates: { ledgerSave?: Promise<void>; copyRecords?: Promise<void>; mark?: Promise<void> };
   reached: string[];
 }
 
@@ -459,7 +464,31 @@ function wrapThermostats(store: ThermostatStore, control: StoreControl): Thermos
       control.stateCalls.push("state.save");
       control.stateSaves.push({ state: thermostats, sends: control.sendsSoFar() });
     },
-    reset: () => store.reset(),
+    async markAhead() {
+      if (control.fail.mark > 0) {
+        control.fail.mark -= 1;
+        throw failure();
+      }
+      if (control.gates.mark !== undefined) {
+        control.reached.push("mark");
+        await control.gates.mark;
+      }
+      await store.markAhead();
+    },
+    async clearAhead() {
+      if (control.fail.marker > 0) {
+        control.fail.marker -= 1;
+        throw failure();
+      }
+      await store.clearAhead();
+    },
+    async reset() {
+      if (control.fail.state > 0) {
+        control.fail.state -= 1;
+        throw failure();
+      }
+      await store.reset();
+    },
   };
 }
 
@@ -568,7 +597,7 @@ async function boot(
     sendsSoFar: () => z2m.attempts().length,
     expected: [],
     overwrite: [],
-    fail: { config: 0, ledger: 0, copy: 0, pacing: 0, state: 0 },
+    fail: { config: 0, ledger: 0, copy: 0, pacing: 0, state: 0, mark: 0, marker: 0 },
     stateCalls: [],
     stateSaves: [],
     pacingSaves: [],
@@ -762,6 +791,9 @@ type ExecRig = Readonly<{
   overwrite: boolean[];
 }>;
 
+/** A failed state save whose mark cannot be set either: everything behind it is held. */
+const UNMARKED = { saveThermostats: "state_failed", markAhead: "mark_failed" };
+
 const STORED: StoredConfig = { ...FRESH_STORED, config: EMPTY_CONFIG, revision: 1 };
 
 /** An error problem a tick's notice effects can carry. */
@@ -823,8 +855,11 @@ function execRig(
         thermostats: EMPTY_THERMOSTAT_STATE,
         reason: undefined,
         dropped: [],
+        ahead: false,
       }),
     save: () => step("saveThermostats"),
+    markAhead: () => Promise.resolve(),
+    clearAhead: () => Promise.resolve(),
     reset: () => Promise.resolve(),
   };
   const transport = createStubTransport("z2m");
@@ -850,6 +885,13 @@ function execRig(
     onLedgerSaved: () => order.push("onLedgerSaved"),
     onConfigSaved: () => order.push("onConfigSaved"),
     onThermostatsSaved: () => order.push("onThermostatsSaved"),
+    onThermostatsKept: () => order.push("onThermostatsKept"),
+    markAhead: () =>
+      step("markAhead").then(
+        () => true,
+        () => false,
+      ),
+    clearAhead: () => step("clearAhead"),
     onSent: (valveId, what) => order.push(`onSent ${valveId} ${what}`),
     notify: (roomId) => {
       order.push(`notify ${roomId}`);
@@ -907,6 +949,9 @@ const DAYS_ECHO: Readonly<Record<string, string>> = Object.fromEntries(
   ]),
 );
 
+/** A TRVZB on its schedule that shows the 20 °C of `week()` from 07:00 on. */
+const WARM_ECHO = { ...DAYS_ECHO, occupied_heating_setpoint: 20 };
+
 /** A TRVZB set to heat at `celsius` by hand. */
 function heatMessage(token: string, celsius = 23): Readonly<Record<string, unknown>> {
   return trvzbMessage(token, "local_temperature", {
@@ -945,6 +990,15 @@ function firstThermostatWrite(rig: Rig, valveId: string): number {
 
 function stateText(rig: Rig): string {
   return readFileSync(path.join(rig.dataDir, "state.json"), "utf8");
+}
+
+/**
+ * The next `times` saves of the state fail and its mark cannot be set either, so that everything
+ * behind the save is held and the earlier state stays (R20).
+ */
+function holdState(rig: Rig, times: number): void {
+  rig.stores.fail.state = times;
+  rig.stores.fail.mark = times;
 }
 
 /** The `rooms` of state.json, as written. */
@@ -1176,6 +1230,8 @@ describe("runtime", () => {
         expect(rig.order.filter((line) => !line.startsWith("on"))).toEqual([
           "start saveThermostats",
           "end saveThermostats",
+          "start clearAhead",
+          "end clearAhead",
           "notify bath",
           "dismiss hall",
         ]);
@@ -1218,9 +1274,41 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a failed saveThermostats whose mark is set, before a thermostat publish", () => {
+      const effects: Effect[] = [
+        { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
+        { kind: "publishSetpoint", valveId: A, celsius: 7 },
+      ];
+
+      it("marks, keeps the state, and then the publish goes out", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        await executeEffects(effects, rig.context);
+        expect(rig.order).toEqual([
+          "start saveThermostats",
+          "fail saveThermostats",
+          "start markAhead",
+          "end markAhead",
+          "onThermostatsKept",
+          `start publish ${A}`,
+          `end publish ${A}`,
+        ]);
+      });
+
+      it("error is undefined and stores is { state: false }", async () => {
+        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        expect(await executeEffects(effects, rig.context)).toEqual({
+          error: undefined,
+          unsent: [],
+          unpushed: [],
+          held: [],
+          stores: { state: false },
+        });
+      });
+    });
+
     describe("With a failed save before setHeatOutput on", () => {
       it("the output is not switched", async () => {
-        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        const rig = execRig({ fail: UNMARKED });
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
@@ -1234,7 +1322,7 @@ describe("runtime", () => {
 
     describe("With a failed save before setHeatOutput off", () => {
       it("the off command still goes out", async () => {
-        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        const rig = execRig({ fail: UNMARKED });
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
@@ -1271,7 +1359,7 @@ describe("runtime", () => {
 
     describe("With a failed save before an inverted output's command that turns heating off (on true, heat false)", () => {
       it("the command goes out", async () => {
-        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        const rig = execRig({ fail: UNMARKED });
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
@@ -1285,7 +1373,7 @@ describe("runtime", () => {
 
     describe("With a failed save before an inverted output's command that turns heating on (on false, heat true)", () => {
       it("the output is not switched", async () => {
-        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        const rig = execRig({ fail: UNMARKED });
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
@@ -1322,7 +1410,7 @@ describe("runtime", () => {
 
     describe("With a failed save before notifyWindowOpen and dismissWindowOpen", () => {
       it("neither notice goes out", async () => {
-        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        const rig = execRig({ fail: UNMARKED });
         await executeEffects(
           [
             { kind: "saveThermostats", state: EMPTY_THERMOSTAT_STATE },
@@ -1352,6 +1440,8 @@ describe("runtime", () => {
         expect(rig.order.filter((line) => !line.startsWith("on"))).toEqual([
           "start saveThermostats",
           "end saveThermostats",
+          "start clearAhead",
+          "end clearAhead",
           "noticeShow n1",
           "noticePush n1",
           "noticeDismiss n2",
@@ -1360,7 +1450,7 @@ describe("runtime", () => {
       });
 
       it("none goes out behind a failed save", async () => {
-        const rig = execRig({ fail: { saveThermostats: "state_failed" } });
+        const rig = execRig({ fail: UNMARKED });
         await executeEffects(effects, rig.context);
         expect(rig.order.some((line) => line.startsWith("notice"))).toBe(false);
       });
@@ -5506,7 +5596,7 @@ describe("runtime", () => {
         const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
         const state = { ...EMPTY_THERMOSTAT_STATE, house };
         const rig = await boot({ seed: { ...seed, state }, ha, start: false });
-        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        holdState(rig, Number.POSITIVE_INFINITY);
         await rig.rt.start();
         expect(rig.rt.snapshot().houseMode).toBeUndefined();
         expect(ends(rig)).toEqual({ shown: "<redacted>", real: event.until });
@@ -5527,7 +5617,7 @@ describe("runtime", () => {
         };
         const state = { ...EMPTY_THERMOSTAT_STATE, house };
         const rig = await boot({ seed: { ...houseSeed(), state }, ha, start: false });
-        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        holdState(rig, Number.POSITIVE_INFINITY);
         await rig.rt.start();
         expect(rig.rt.snapshot().houseMode).toBeUndefined();
         expect(ends(rig)).toEqual({ shown: "<redacted>", real: T + 29 * MINUTE });
@@ -5584,8 +5674,8 @@ describe("runtime", () => {
         const ha = createStubHaLink();
         ha.setPresence(presenceOf({ [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" }, T - HOUR));
         const rig = await boot({ seed: houseSeed({ keepHome: true }), ha });
-        // A tick whose state save fails keeps the verdict of the tick before.
-        rig.stores.fail.state = Number.POSITIVE_INFINITY;
+        // A tick whose state is not taken keeps the verdict of the tick before.
+        holdState(rig, Number.POSITIVE_INFINITY);
         await rig.rt.apply(managedSeed([A]).config, APPLY);
         const result = rig.rt.diagnostics();
         expect(result.houseMode).toMatchObject({
@@ -5779,7 +5869,7 @@ describe("runtime", () => {
       });
     });
 
-    describe("With a shown notice whose next state save fails (T10-2)", () => {
+    describe("With a shown notice whose next state is neither saved nor marked (T10-2)", () => {
       it("is not shown again", async () => {
         const ha = createStubHaLink();
         const rig = await boot({ ha, seed: managedSeed([A]) });
@@ -5789,7 +5879,7 @@ describe("runtime", () => {
         }
         expect(creates(ha, LINK)).toHaveLength(1);
         // The tick that takes the show's outcome cannot save it.
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         await rig.advance(TICK_INTERVAL_MS);
         expect(rig.stores.fail.state).toBe(0);
         await rig.advance(15 * MINUTE);
@@ -7769,11 +7859,11 @@ describe("runtime", () => {
       });
     });
 
-    describe("With the state save failing", () => {
+    describe("With the state save and its mark failing", () => {
       it("rejects, store_write_failed for state shows, no valve is written", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
         await inSync(rig, [A]);
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         const error = await rejectionOf(rig.rt.roomCommand("living", setTarget(22), API));
         expect(codeOf(error)).toBe("io_failed");
         expect(rig.rt.snapshot().problems).toContainEqual(
@@ -8193,11 +8283,11 @@ describe("runtime", () => {
       });
     });
 
-    describe("With the state save failing after an adopted knob change", () => {
+    describe("With the state save and its mark failing after an adopted knob change", () => {
       it("no valve is written and the runtime's thermostats are unchanged", async () => {
         const rig = await twoValves();
         const before = stateText(rig);
-        rig.stores.fail.state = 99;
+        holdState(rig, 99);
         await knob(rig);
         await rig.advance(2 * TICK_INTERVAL_MS);
         expect(rig.stores.stateCalls).toContain("state.fail");
@@ -8209,7 +8299,7 @@ describe("runtime", () => {
 
       it("the next tick adopts the same change again and saves it before any write", async () => {
         const rig = await twoValves();
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         await knob(rig);
         expect(rig.stores.stateCalls.at(-1)).toBe("state.fail");
         await rig.advance(2 * TICK_INTERVAL_MS);
@@ -8269,10 +8359,10 @@ describe("runtime", () => {
       });
     });
 
-    describe("With a valve joining and the state save failing in that tick", () => {
+    describe("With a valve joining and the state save and its mark failing in that tick", () => {
       it("the next tick still takes the valve over and adopts nothing", async () => {
         const rig = await bWaiting();
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         rig.say(B, "b-1", heatMessage("b-1"));
         await rig.advance(1000);
         expect(rig.stores.calls).toContain("ledger.save");
@@ -8288,7 +8378,7 @@ describe("runtime", () => {
       });
     });
 
-    describe("With the state save failing while another valve has a push and a schedule write due", () => {
+    describe("With the state save and its mark failing while another valve has a push and a schedule write due", () => {
       /**
        * Valve A (living, with a room sensor) and valve B (office) while writes are held: B in sync
        * and its room overridden at 22, A heard twice, its days not written, the sensor fresh. The
@@ -8323,7 +8413,7 @@ describe("runtime", () => {
         haSensor(ha, "sensor.living", 19.6, rig.clock.nowMs());
         const memoryBefore = rig.memory(B);
         const roomsBefore = rig.rt.snapshot().rooms;
-        rig.stores.fail.state = 99;
+        holdState(rig, 99);
         await rig.rt.setHold(false);
         return Object.assign(rig, { memoryBefore, roomsBefore });
       }
@@ -8617,13 +8707,13 @@ describe("runtime", () => {
       });
     });
 
-    describe("With the state save failing", () => {
+    describe("With the state save and its mark failing", () => {
       /** Network a off in its start hold; then the state file fails and valve A is heard. */
       async function unsaved(): Promise<Rig & { stub: StubHaLink; before: Snapshot["heat"] }> {
         const rig = await coldLiving();
         const before = rig.rt.snapshot().heat;
         expect(networkOf(rig.rt.snapshot(), "a")).toMatchObject({ on: false });
-        rig.stores.fail.state = 99;
+        holdState(rig, 99);
         await inSync(rig, [A]);
         expect(rig.stores.stateCalls).toContain("state.fail");
         return Object.assign(rig, { before });
@@ -8807,17 +8897,17 @@ describe("runtime", () => {
       });
     });
 
-    describe("With the state save failing", () => {
+    describe("With the state save and its mark failing", () => {
       it("rejects", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         const error = await rejectionOf(rig.rt.seasonCommand("summer"));
         expect(codeOf(error)).toBe("io_failed");
       });
 
       it("keeps the season as it was", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         await rejectionOf(rig.rt.seasonCommand("summer"));
         await rig.advance(TICK_INTERVAL_MS);
         expect(rig.rt.snapshot().season).toMatchObject({
@@ -8852,17 +8942,17 @@ describe("runtime", () => {
       });
     });
 
-    describe("With the state save failing", () => {
+    describe("With the state save and its mark failing", () => {
       it("rejects", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         const error = await rejectionOf(rig.rt.houseModeCommand("away"));
         expect(codeOf(error)).toBe("io_failed");
       });
 
       it("keeps the mode as it was", async () => {
         const rig = await boot({ seed: managedSeed([A]) });
-        rig.stores.fail.state = 1;
+        holdState(rig, 1);
         await rejectionOf(rig.rt.houseModeCommand("away"));
         await rig.advance(TICK_INTERVAL_MS);
         expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "home", forced: undefined });
@@ -8932,6 +9022,434 @@ describe("runtime", () => {
         expect(rig.rt.snapshot().houseMode?.calendar?.event).toEqual(first);
         expect(savedHouse(rig)).toEqual(saved);
       });
+    });
+  });
+
+  /** Which marker files stand beside state.json. */
+  function markers(rig: Rig): string[] {
+    return ["state.ahead", "state.saved"].filter((name) =>
+      existsSync(path.join(rig.dataDir, name)),
+    );
+  }
+
+  /** From now on no save of the state works; the mark can be set. */
+  function fillDisk(rig: Rig): void {
+    rig.stores.fail.state = Number.POSITIVE_INFINITY;
+  }
+
+  /** The payloads of the mode and setpoint publishes to valve A, oldest first. */
+  function modeWrites(rig: Rig): Record<string, unknown>[] {
+    return sends(rig, A)
+      .filter((send) => send.kind === "publish")
+      .map((send) => send.payload as Record<string, unknown>)
+      .filter(
+        (payload) =>
+          Object.hasOwn(payload, "system_mode") ||
+          Object.hasOwn(payload, "occupied_heating_setpoint"),
+      );
+  }
+
+  const EVERYBODY_OUT = { [IGOR_REF]: "not_home", [YULIA_REF]: "not_home" };
+  const WEEK_NOW = { system_mode: "auto" };
+
+  /**
+   * Valve A in a house that went to Away by presence, saved, and shows the Away target; then the
+   * disk is full.
+   */
+  async function savedAway(): Promise<Rig & { stub: StubHaLink }> {
+    const stub = createStubHaLink();
+    stub.setPresence(presenceOf(EVERYBODY_OUT, T - HOUR));
+    const rig = await boot({ seed: houseSeed(), ha: stub });
+    await inSync(rig, [A]);
+    await rig.advance(31 * MINUTE);
+    rig.say(A, "a-away", heatMessage("a-away", 17));
+    await rig.advance(TICK_INTERVAL_MS);
+    expect(savedHouse(rig).mode).toBe("away");
+    expect(modeWrites(rig).at(-1)).toEqual({ system_mode: "heat", occupied_heating_setpoint: 17 });
+    fillDisk(rig);
+    return Object.assign(rig, { stub });
+  }
+
+  function comeHome(rig: Rig & { stub: StubHaLink }): void {
+    const states = { ...EVERYBODY_OUT, [IGOR_REF]: "home" };
+    rig.stub.setPresence(presenceOf(states, rig.clock.nowMs()));
+    rig.stub.emit({ kind: "changed" });
+  }
+
+  /** Valve A in sync and the disk full, with a command's state kept in memory. */
+  async function unsavedOverride(): Promise<Rig> {
+    const rig = await boot({ seed: managedSeed([A]) });
+    await inSync(rig, [A]);
+    fillDisk(rig);
+    await rig.rt.roomCommand("living", setTarget(22), API);
+    return rig;
+  }
+
+  describe("a tick with a failing state save", () => {
+    describe("With the house in Away and somebody coming home", () => {
+      it("the state view shows Home", async () => {
+        const rig = await savedAway();
+        comeHome(rig);
+        await rig.advance(EVENT_DEBOUNCE_MS);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "home" });
+        expect(savedHouse(rig).mode).toBe("away");
+      });
+
+      it("the valves get the week's temperature", async () => {
+        const rig = await savedAway();
+        comeHome(rig);
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(modeWrites(rig).at(-1)).toEqual(WEEK_NOW);
+      });
+    });
+
+    describe("With the mark not set", () => {
+      it("no mode or setpoint goes out before the rename is done", async () => {
+        const rig = await savedAway();
+        const before = modeWrites(rig).length;
+        let release = (): void => undefined;
+        rig.stores.gates.mark = new Promise((resolve) => {
+          release = resolve;
+        });
+        comeHome(rig);
+        const moved = rig.advance(TICK_INTERVAL_MS);
+        await vi.waitFor(() => {
+          expect(rig.stores.reached).toContain("mark");
+        });
+        expect(markers(rig)).toEqual(["state.saved"]);
+        expect(modeWrites(rig)).toHaveLength(before);
+        release();
+        await moved;
+        expect(markers(rig)).toEqual(["state.ahead"]);
+        expect(modeWrites(rig).at(-1)).toEqual(WEEK_NOW);
+      });
+    });
+
+    describe("With a rename that fails too", () => {
+      it("keeps the earlier state and sends no mode or setpoint", async () => {
+        const rig = await savedAway();
+        holdState(rig, Number.POSITIVE_INFINITY);
+        const before = modeWrites(rig).length;
+        comeHome(rig);
+        await rig.advance(5 * TICK_INTERVAL_MS);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "away" });
+        expect(modeWrites(rig)).toHaveLength(before);
+      });
+    });
+
+    describe("With no change since the failed save", () => {
+      it("tries the save again on the next tick", async () => {
+        const rig = await unsavedOverride();
+        await rig.advance(5 * MINUTE);
+        const world = tickWorlds.at(-1)?.thermostats;
+        const tries = rig.stores.stateCalls.length;
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(tickWorlds.at(-1)?.thermostats).toBe(world);
+        expect(rig.stores.stateCalls.slice(tries)).toEqual(["state.fail"]);
+      });
+
+      it("tries it also in a tick that fails", async () => {
+        const rig = await unsavedOverride();
+        tickFault.message = "broken";
+        rig.stores.fail.state = 0;
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(problemKinds(rig.rt.snapshot())).toContain("tick_failed");
+        expect(savedRooms(rig)).toMatchObject({ living: { kind: "override", target: 22 } });
+      });
+    });
+
+    describe("With many failures in a row", () => {
+      it("logs the first one and the end, not each", async () => {
+        const rig = await unsavedOverride();
+        await rig.advance(5 * MINUTE);
+        expect(
+          rig.stores.stateCalls.filter((call) => call === "state.fail").length,
+        ).toBeGreaterThan(9);
+        rig.stores.fail.state = 0;
+        await rig.advance(5 * MINUTE);
+        const about = rig.logged.filter(
+          ({ level, message }) =>
+            message.includes("room states") || level === "error" || level === "warn",
+        );
+        expect(about.map(({ level }) => level)).toEqual(["error", "info"]);
+        expect(about[0]?.data).toMatchObject({
+          error: expect.stringContaining("io_failed") as unknown,
+        });
+      });
+    });
+
+    const LINK = "heatmaster_problem_link_down_system_z2m";
+    const creates = (rig: Rig, id: string): number =>
+      (rig.ha?.notices() ?? []).filter((n) => n.service === "create" && n.id === id).length;
+
+    describe("With a delivered notice", () => {
+      it("counts the delivery once", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        fillDisk(rig);
+        rig.z2m.setLink(false);
+        await rig.advance(NOTICE_START_GRACE_MS + 20 * MINUTE);
+        expect(creates(rig, LINK)).toBe(1);
+        const given = tickWorlds.filter((world) =>
+          world.noticeOutcomes.some((outcome) => outcome.id === LINK),
+        );
+        expect(given).toHaveLength(1);
+        expect(tickWorlds.at(-1)?.thermostats?.notices.get("link_down:system:z2m")).toMatchObject({
+          shownAt: expect.any(Number) as unknown,
+        });
+      });
+    });
+
+    describe("With an error that lasts longer than the notification delay", () => {
+      it("store_write_failed for the state reaches the bell", async () => {
+        const rig = await unsavedOverride();
+        await rig.advance(NOTICE_START_GRACE_MS + 6 * MINUTE);
+        expect(creates(rig, "heatmaster_problem_store_write_failed_system_heatmaster_state")).toBe(
+          1,
+        );
+      });
+    });
+
+    describe("When the save works again", () => {
+      async function recovered(): Promise<Rig> {
+        const rig = await unsavedOverride();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(problemKinds(rig.rt.snapshot())).toContain("store_write_failed");
+        expect(markers(rig)).toEqual(["state.ahead"]);
+        rig.stores.fail.state = 0;
+        await rig.advance(TICK_INTERVAL_MS);
+        return rig;
+      }
+
+      it("clears store_write_failed", async () => {
+        const rig = await recovered();
+        expect(problemKinds(rig.rt.snapshot())).not.toContain("store_write_failed");
+      });
+
+      it("the file holds the state in force, and the mark is gone", async () => {
+        const rig = await recovered();
+        expect(savedRooms(rig)).toMatchObject({ living: { kind: "override", target: 22 } });
+        expect(markers(rig)).toEqual(["state.saved"]);
+      });
+
+      it("tries with the next save again when the marker could not be put back", async () => {
+        const rig = await unsavedOverride();
+        rig.stores.fail.state = 0;
+        rig.stores.fail.marker = 1;
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(markers(rig)).toEqual(["state.ahead"]);
+        expect(rig.logged.filter(({ level }) => level === "warn")).toHaveLength(1);
+        await rig.rt.roomCommand("living", setTarget(21), API);
+        expect(markers(rig)).toEqual(["state.saved"]);
+      });
+    });
+  });
+
+  describe("a command with a failing state save", () => {
+    describe("With a room's temperature set", () => {
+      it("accepts it", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        fillDisk(rig);
+        await expect(rig.rt.roomCommand("living", setTarget(22), API)).resolves.toBeUndefined();
+      });
+
+      it("the state view shows it in force", async () => {
+        const rig = await unsavedOverride();
+        expect(roomStatus(rig, "living")?.thermostat).toMatchObject({
+          kind: "override",
+          target: 22,
+        });
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(modeWrites(rig).at(-1)).toEqual({
+          system_mode: "heat",
+          occupied_heating_setpoint: 22,
+        });
+      });
+    });
+
+    describe("With the room states reset", () => {
+      it("refuses it, as today", async () => {
+        const rig = await boot({ seed: { ...managedSeed([A]), state: "unreadable" } });
+        fillDisk(rig);
+        expect(codeOf(await rejectionOf(rig.rt.resetThermostats()))).toBe("io_failed");
+        expect(problemKinds(rig.rt.snapshot())).toContain("state_unreadable");
+      });
+    });
+  });
+
+  describe("stop", () => {
+    describe("With an unsaved state", () => {
+      it("tries the save once more, and ends also when it fails", async () => {
+        const works = await unsavedOverride();
+        works.stores.fail.state = 0;
+        await works.rt.stop();
+        expect(savedRooms(works)).toMatchObject({ living: { kind: "override", target: 22 } });
+        expect(markers(works)).toEqual(["state.saved"]);
+
+        const fails = await unsavedOverride();
+        const tries = fails.stores.stateCalls.length;
+        await fails.rt.stop();
+        expect(fails.stores.stateCalls.slice(tries)).toEqual(["state.fail"]);
+        expect(markers(fails)).toEqual(["state.ahead"]);
+        expect(fails.z2m.stopped()).toBe(true);
+      });
+    });
+  });
+
+  describe("a start that finds the mark", () => {
+    /**
+     * The saved state says Home and the week; the house went to Away on a full disk and valve A was
+     * sent 17 °C, which it shows. Then the process ended.
+     */
+    async function unsavedAway(): Promise<Rig> {
+      const rig = await boot({ seed: managedSeed([A]) });
+      await inSync(rig, [A]);
+      await rig.advance(TICK_INTERVAL_MS);
+      fillDisk(rig);
+      await rig.rt.houseModeCommand("away");
+      await rig.advance(TICK_INTERVAL_MS);
+      expect(modeWrites(rig).at(-1)).toEqual({
+        system_mode: "heat",
+        occupied_heating_setpoint: 17,
+      });
+      expect(savedHouse(rig).mode).toBe("home");
+      expect(savedValves(rig)[A]).toMatchObject({ confirmed: { mode: "auto" } });
+      return rig;
+    }
+
+    /**
+     * Valve A says every five minutes that it still holds the Away target, until its mode is
+     * written: the asks of the starts may have used up its write budget, and its week goes first.
+     */
+    async function sayCold(rig: Rig): Promise<void> {
+      for (let round = 0; round < 20 && modeWrites(rig).length === 0; round += 1) {
+        const token = `cold-${String(round)}`;
+        rig.say(A, token, heatMessage(token, 17));
+        await rig.advance(5 * MINUTE);
+      }
+    }
+
+    function expectNothingAdopted(rig: Rig): void {
+      expect(roomStatus(rig, "living")?.thermostat).toEqual({ kind: "schedule" });
+      expect(tickWorlds.at(-1)?.thermostats?.rooms).toEqual(new Map());
+      expect(modeWrites(rig).at(-1)).toEqual(WEEK_NOW);
+    }
+
+    describe("With a save that works", () => {
+      it("puts the marker back in the first tick", async () => {
+        const crashed = await unsavedAway();
+        expect(markers(crashed)).toEqual(["state.ahead"]);
+        const rig = await boot({ after: crashed });
+        expect(rig.rt.snapshot().tickedAt).toBe(rig.clock.nowMs());
+        expect(markers(rig)).toEqual(["state.saved"]);
+      });
+    });
+
+    describe("With a valve that is silent at the start", () => {
+      it("adopts nothing from its first report and writes the wanted state", async () => {
+        const rig = await boot({ after: await unsavedAway() });
+        await rig.advance(3 * HOUR);
+        expect(modeWrites(rig)).toEqual([]);
+        await sayCold(rig);
+        expectNothingAdopted(rig);
+      });
+
+      it("does so also after another restart, with the marker back", async () => {
+        const first = await boot({ after: await unsavedAway() });
+        await first.advance(HOUR);
+        expect(markers(first)).toEqual(["state.saved"]);
+        const rig = await boot({ after: first });
+        await rig.advance(HOUR);
+        await sayCold(rig);
+        expectNothingAdopted(rig);
+      });
+    });
+
+    describe("With a second crash before any save worked", () => {
+      it("takes every valve over again", async () => {
+        const first = await boot({ after: await unsavedAway(), start: false });
+        fillDisk(first);
+        await first.rt.start();
+        await first.advance(TICK_INTERVAL_MS);
+        expect(savedValves(first)[A]).toMatchObject({ confirmed: { mode: "auto" } });
+        const rig = await boot({ after: first, start: false });
+        fillDisk(rig);
+        await rig.rt.start();
+        await rig.rt.settled();
+        await sayCold(rig);
+        expectNothingAdopted(rig);
+      });
+    });
+
+    describe("With a valve that has shown the wanted state", () => {
+      it("adopts a knob turn after that", async () => {
+        const rig = await boot({ after: await unsavedAway() });
+        await sayCold(rig);
+        rig.say(A, "back", trvzbMessage("back", "local_temperature", DAYS_ECHO));
+        await rig.advance(TICK_INTERVAL_MS);
+        rig.say(A, "warm", trvzbMessage("warm", "local_temperature", WARM_ECHO));
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(roomStatus(rig, "living")?.thermostat).toEqual({ kind: "schedule" });
+        rig.say(A, "knob", heatMessage("knob", 23));
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(roomStatus(rig, "living")?.thermostat).toMatchObject({
+          kind: "override",
+          target: 23,
+          origin: { source: "valve", valveId: A },
+        });
+      });
+    });
+  });
+
+  describe("a restart loop with the state and the pacing file both failing", () => {
+    it("never holds a room below its week in a house that is Home", async () => {
+      /** Valve A as it answers: it shows what it was last sent. The week's value now is 20. */
+      const shown = { system_mode: "auto", occupied_heating_setpoint: 20 };
+      let token = 0;
+      const heard = new Map<Rig, number>();
+      const live = async (rig: Rig, ms: number): Promise<void> => {
+        for (let left = ms; left > 0; left -= 5 * SECOND) {
+          await rig.advance(5 * SECOND);
+          const all = sends(rig, A);
+          const fresh = all.slice(heard.get(rig) ?? 0);
+          heard.set(rig, all.length);
+          if (fresh.length === 0) continue;
+          for (const { kind, payload } of fresh) {
+            if (kind !== "publish") continue;
+            Object.assign(
+              shown,
+              Object.fromEntries(
+                Object.entries(payload as object).filter(([key]) => Object.hasOwn(shown, key)),
+              ),
+            );
+          }
+          if (shown.system_mode === "auto") shown.occupied_heating_setpoint = 20;
+          token += 1;
+          const id = `loop-${String(token)}`;
+          rig.say(A, id, trvzbMessage(id, "local_temperature", { ...DAYS_ECHO, ...shown }));
+        }
+      };
+      let rig = await boot({ seed: managedSeed([A]) });
+      rig.say(A, "loop-0", trvzbMessage("loop-0", "local_temperature", { ...DAYS_ECHO, ...shown }));
+      await live(rig, 5 * MINUTE);
+      const full = (): void => {
+        fillDisk(rig);
+        rig.stores.fail.pacing = Number.POSITIVE_INFINITY;
+      };
+      full();
+      await rig.rt.houseModeCommand("away");
+      await live(rig, 5 * MINUTE);
+      expect(shown).toEqual({ system_mode: "heat", occupied_heating_setpoint: 17 });
+      for (let restart = 0; restart < 8; restart += 1) {
+        rig = await boot({ after: rig, start: false });
+        full();
+        await rig.rt.start();
+        await rig.rt.settled();
+        await live(rig, 3 * MINUTE);
+        expect(rig.rt.snapshot().houseMode?.mode).toBe("home");
+        expect(roomStatus(rig, "living")?.thermostat).toEqual({ kind: "schedule" });
+        expect(shown).toEqual({ system_mode: "auto", occupied_heating_setpoint: 20 });
+        expect(modeWrites(rig).filter((payload) => payload.system_mode !== "auto")).toEqual([]);
+      }
     });
   });
 });

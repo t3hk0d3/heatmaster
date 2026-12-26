@@ -6,9 +6,12 @@
  * `pacing.json` `{valves}` and the copies `{data, written_at, heatmaster}`. None holds a version
  * (STYLEGUIDE "Stored data"); the `version` key that 0.9.0 and before wrote is read whatever it
  * holds and ignored. A file without its envelope (no `data`, no `valves`) cannot be read.
+ *
+ * Beside `state.json` stands an empty marker file: `state.saved`, or `state.ahead` while the state
+ * in memory is ahead of the file (`ThermostatStore.markAhead`).
  */
 
-import { constants, copyFile, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { constants, copyFile, mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import {
   ConfigError,
@@ -84,12 +87,18 @@ export type PacingStore = Readonly<{
  * to `save` until `reset` has set the file aside and saved an empty state. A notice entry or a
  * calendar part of the house that does not read is left out of the state, which the next `save` then
  * writes without it.
+ *
+ * `markAhead` sets the mark that the state in memory is ahead of `state.json`, for a start after it:
+ * it renames the marker `state.saved` to `state.ahead`, which needs no space on the disk, or makes
+ * `state.ahead` when there is no marker, and flushes the folder. It rejects when the mark could not
+ * be set and flushed. `clearAhead` puts the marker back, or makes it when neither file is there.
+ * Each does nothing while it is known that nothing is to do.
  */
 export type ThermostatStore = Readonly<{
   /**
    * `reason` says why a file is unreadable (its JSON or its content), for the log. `dropped` lists
    * the paths of what was left out (`house.calendar`, `notices`, `notices.<problem id>`); it is empty
-   * when nothing was or the file is unreadable.
+   * when nothing was or the file is unreadable. `ahead` says that the mark was found.
    */
   load(): Promise<
     Readonly<{
@@ -97,9 +106,12 @@ export type ThermostatStore = Readonly<{
       thermostats: ThermostatState;
       reason: string | undefined;
       dropped: readonly string[];
+      ahead: boolean;
     }>
   >;
   save(thermostats: ThermostatState): Promise<void>;
+  markAhead(): Promise<void>;
+  clearAhead(): Promise<void>;
   reset(): Promise<void>;
 }>;
 
@@ -134,8 +146,13 @@ export async function writeAtomic(file: string, content: string | Uint8Array): P
     await handle.close();
   }
   await rename(temporary, file);
+  await flushFolder(path.dirname(file));
+}
+
+/** Flushes which files a folder holds, under which names, where the platform can. */
+async function flushFolder(folder: string): Promise<void> {
   try {
-    const directory = await open(path.dirname(file), "r");
+    const directory = await open(folder, "r");
     try {
       await directory.sync();
     } finally {
@@ -491,13 +508,49 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
   const file = path.join(dataDir, "state.json");
   // True until a load found the file readable or missing: an unreadable file is never overwritten.
   let locked = true;
+  const savedMarker = path.join(dataDir, "state.saved");
+  const aheadMarker = path.join(dataDir, "state.ahead");
+  /** The marker known to be in place; undefined before that is known and after a failure. */
+  let marker: string | undefined;
 
   async function write(thermostats: ThermostatState): Promise<void> {
     await writeAtomic(file, render(thermostatStateToRaw(thermostats)));
   }
 
+  /** Whether the mark is there. One that cannot be looked at counts: it costs one takeover. */
+  async function markFound(): Promise<boolean> {
+    try {
+      await stat(aheadMarker);
+      return true;
+    } catch (error) {
+      return errnoCode(error) !== "ENOENT";
+    }
+  }
+
+  /** Renames the marker `from` to `to`, or makes `to` when `from` is not there. */
+  async function placeMarker(from: string, to: string): Promise<void> {
+    if (marker === to) return;
+    marker = undefined;
+    try {
+      await rename(from, to);
+    } catch (error) {
+      if (errnoCode(error) !== "ENOENT") throw error;
+      await mkdir(dataDir, { recursive: true });
+      const handle = await open(to, "a");
+      try {
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+    }
+    await flushFolder(dataDir);
+    marker = to;
+  }
+
   return {
     async load() {
+      const ahead = await markFound();
+      marker = ahead ? aheadMarker : undefined;
       const read = await readJson(file);
       if (read.kind === "missing") {
         locked = false;
@@ -506,6 +559,7 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
           thermostats: EMPTY_THERMOSTAT_STATE,
           reason: undefined,
           dropped: [],
+          ahead,
         };
       }
       let reason = read.kind === "unreadable" ? read.reason : "the file holds no valid room state";
@@ -515,20 +569,30 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
           if (content !== undefined) {
             locked = false;
             const { state: thermostats, dropped } = content;
-            return { state: "ok", thermostats, reason: undefined, dropped };
+            return { state: "ok", thermostats, reason: undefined, dropped, ahead };
           }
         } catch (error) {
           reason = reasonOf(error);
         }
       }
       locked = true;
-      return { state: "unreadable", thermostats: EMPTY_THERMOSTAT_STATE, reason, dropped: [] };
+      return {
+        state: "unreadable",
+        thermostats: EMPTY_THERMOSTAT_STATE,
+        reason,
+        dropped: [],
+        ahead,
+      };
     },
 
     async save(thermostats) {
       if (locked) throw new StoreLocked("state");
       await write(thermostats);
     },
+
+    markAhead: () => placeMarker(savedMarker, aheadMarker),
+
+    clearAhead: () => placeMarker(aheadMarker, savedMarker),
 
     async reset() {
       // Whatever file is there is kept; a missing one is skipped.

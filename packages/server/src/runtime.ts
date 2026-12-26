@@ -59,6 +59,7 @@ import {
   scheduleToRaw,
   storedToRaw,
   strandedValve,
+  takenOver,
   thermostatCommand,
   tick,
   transportListed,
@@ -367,8 +368,8 @@ export type Snapshot = Readonly<{
   childLock: ChildLockPolicy | undefined;
   /**
    * The heat networks as the last tick found them (`TickResult.heat`); undefined before it and
-   * while the config or the state file is unreadable. A tick whose state save failed keeps the
-   * previous tick's (R20).
+   * while the config or the state file is unreadable. A tick whose state did not come into force
+   * keeps the previous tick's (R20).
    */
   heat: readonly HeatNetworkStatus[] | undefined;
 }>;
@@ -398,32 +399,34 @@ export type HeatmasterRuntime = Readonly<{
   setHeatNetworkArmed(networkId: string, armed: boolean): Promise<void>;
   /**
    * Changes a room's thermostat (`thermostatCommand`) and saves it; then a tick. `ChangeRefused`
-   * propagates; a failed save rejects and leaves the room as it was (R20).
+   * propagates. After a failed save the change is in force all the same, in memory (K1), unless
+   * the mark for that cannot be set: then it rejects and leaves the room as it was (R20). So do the
+   * season, house mode, vacation and event commands.
    */
   roomCommand(roomId: string, command: ThermostatCommand, origin: Origin): Promise<void>;
   /**
    * Forces a season or, with `auto`, lets the dates decide (`seasonCommand`), and saves it; then a
-   * tick. `ChangeRefused` propagates; a failed save rejects and leaves the season as it was (R20).
+   * tick. `ChangeRefused` propagates; a failed save is treated as in `roomCommand`.
    */
   seasonCommand(choice: SeasonChoice): Promise<void>;
   /**
    * Forces a house mode or, with `auto`, lets presence and the planned range decide
    * (`houseModeCommand`), and saves it; then a tick. `until` is how long the mode lasts; left
    * out, the same mode keeps what it has and another takes the setting. `ChangeRefused` propagates;
-   * a failed save rejects and leaves the mode as it was (R20).
+   * a failed save is treated as in `roomCommand`.
    */
   houseModeCommand(choice: HouseChoice, until?: ForcedUntil): Promise<void>;
   /**
    * Sets or, with undefined, clears the planned vacation range (`vacationCommand`), and saves it;
-   * then a tick. `ChangeRefused` propagates (`vacation_range_invalid`); a failed save rejects and
-   * leaves the range as it was (R20).
+   * then a tick. `ChangeRefused` propagates (`vacation_range_invalid`); a failed save is treated as
+   * in `roomCommand`.
    */
   vacationCommand(range: PlannedVacation | undefined): Promise<void>;
   /**
    * Dismisses the event taken from the calendar, named by its title and start
    * (`ignoreEventCommand`), and saves it; then a tick. One that is dismissed already changes nothing.
-   * `ChangeRefused` propagates (`vacation_event_changed`); a failed save rejects and leaves the event
-   * as it was (R20).
+   * `ChangeRefused` propagates (`vacation_event_changed`); a failed save is treated as in
+   * `roomCommand`.
    */
   ignoreEventCommand(event: EventKey): Promise<void>;
   /** Saves a choice of a room's Home Assistant select (`withRoomChoice`); then a tick. */
@@ -461,7 +464,7 @@ export type HeatmasterRuntime = Readonly<{
   /**
    * "Start over" (R10): sets an unreadable `state.json` aside and saves an empty state, so every
    * room follows its schedule and every valve is taken over; then a tick. Refuses with
-   * `state_readable` while the state is readable.
+   * `state_readable` while the state is readable. Rejects when the empty state cannot be saved.
    */
   resetThermostats(): Promise<void>;
   diagnostics(): Readonly<Record<string, unknown>>;
@@ -480,6 +483,15 @@ export type EffectContext = Readonly<{
   onLedgerSaved: (ledger: Ledger) => void;
   onConfigSaved: (stored: StoredConfig) => void;
   onThermostatsSaved: (thermostats: ThermostatState) => void;
+  /** The save failed with `cause`, and the state is in force all the same: the mark is set (K1). */
+  onThermostatsKept: (thermostats: ThermostatState, cause: unknown) => void;
+  /**
+   * Sets the mark that memory is ahead of `state.json` (K1a). False when that failed. Never
+   * rejects: a failure is logged by the callee.
+   */
+  markAhead: () => Promise<boolean>;
+  /** Puts the marker back. Never rejects: a failure is logged by the callee. */
+  clearAhead: () => Promise<void>;
   onSent: (valveId: string, what: "refresh" | "publish") => void;
   /**
    * Posts a room's window-limit notification (W7). Never rejects: a failure is logged by the
@@ -508,7 +520,8 @@ type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
 
 /**
  * `unsent` and `unpushed` list the valves whose sends did not go out; `held` the valves whose
- * mode and setpoint publish was dropped behind a failed save (R20): held, not unsent.
+ * mode and setpoint publish was dropped behind a failed save (R20): held, not unsent. A state that
+ * was kept in force after its failed save (K1) is `stores.state` false without an `error`.
  */
 export type EffectOutcome = Readonly<{
   error: unknown;
@@ -559,7 +572,9 @@ async function sendValveEffect(effect: ValveEffect, context: EffectContext): Pro
 }
 
 /**
- * Executes the effects in order, each awaited. A failed save, or a send that fails with
+ * Executes the effects in order, each awaited. A failed save of the room states drops nothing when
+ * the mark could be set: they are then in force without being on the disk (K1), and no mode or
+ * setpoint goes out before the mark is set. Any other failed save, or a send that fails with
  * `mqtt_not_connected`, drops the rest of the list; any other failure of a valve's effect skips
  * that valve's remaining effects. A mode and setpoint publish dropped behind a failed save is
  * listed as held, not unsent (R20). Never rejects.
@@ -670,12 +685,17 @@ export async function executeEffects(
             await context.thermostatStore.save(effect.state);
           } catch (cause) {
             stores.state = false;
+            if (await context.markAhead()) {
+              context.onThermostatsKept(effect.state, cause);
+              continue;
+            }
             fail(cause);
             dropped = true;
             saveFailed = true;
             continue;
           }
           stores.state = true;
+          await context.clearAhead();
           context.onThermostatsSaved(effect.state);
           break;
         }
@@ -1004,10 +1024,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   const warnedTopics = new Set<string>();
   let lastTick: TickRecord | undefined;
   /**
-   * The room states and valve expectations as last written to `state.json` (R20: a tick's or a
-   * command's state is taken only once saved); undefined while the file cannot be read (R10).
+   * The room states and valve expectations in force: as last written to `state.json`, or newer
+   * while it cannot be written and the mark says so (K1). Without the mark a tick's or a command's
+   * state is taken only once saved (R20). Undefined while the file cannot be read (R10).
    */
   let thermostats: ThermostatState | undefined = EMPTY_THERMOSTAT_STATE;
+  /** Whether `thermostats` is not what `state.json` holds: every tick then tries to save it. */
+  let unsaved = false;
   const storeFailed: Partial<Record<StoreName, boolean>> = {};
   /**
    * The write budget. `buckets` is what a valve with no memory starts with: the stamps known for
@@ -1022,7 +1045,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   let tickError: string | undefined;
   /**
    * The outcomes of the shows and pushes not yet taken: a tick takes those it was given only once
-   * its state is saved (T10-2), so a confirmation is never lost to a save that did not happen.
+   * its state is in force (T10-2), so a confirmation is never lost to a state that is not taken.
    */
   const noticeOutcomes: NoticeOutcome[] = [];
   /**
@@ -1885,7 +1908,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
    * (only the self-reporting kinds, nothing retired): from the runtime's problems, the last known
    * notice state and outcomes, and the last good config's settings. With a readable state the
    * result is saved through the thermostat save, the notices behind it, and the outcomes are taken
-   * only once it is saved; otherwise it is kept in memory.
+   * only once it is in force; otherwise it is kept in memory. A state that is not on the disk yet
+   * is saved here too, as in a tick that runs.
    */
   async function noticeOutsideCore(): Promise<void> {
     const nowMs = clock.nowMs();
@@ -1907,12 +1931,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       await execute(plan.effects, false);
       return;
     }
+    const next = plan.state === saved.notices ? saved : { ...saved, notices: plan.state };
     const save: Effect[] =
-      plan.state === saved.notices
-        ? []
-        : [{ kind: "saveThermostats", state: { ...saved, notices: plan.state } }];
-    const outcome = await execute([...save, ...plan.effects], false);
-    if (save.length === 0 || outcome.stores.state === true) {
+      next === saved && !unsaved ? [] : [{ kind: "saveThermostats", state: next }];
+    await execute([...save, ...plan.effects], false);
+    if (thermostats === next) {
       noticeOutcomes.splice(0, given.length);
       unsavedNotices = undefined;
     }
@@ -1951,7 +1974,21 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       },
       onThermostatsSaved: (saved) => {
         thermostats = saved;
+        unsaved = false;
+        if (storeFailed.state === true) log.info("the room states are saved again");
       },
+      onThermostatsKept: (kept, cause) => {
+        thermostats = kept;
+        unsaved = true;
+        // Once, not at every try: `storeFailed` still says how the save before this one ended.
+        if (storeFailed.state !== true) {
+          log.error("the room states cannot be saved; they stay in force in memory only", {
+            error: errorText(cause),
+          });
+        }
+      },
+      markAhead,
+      clearAhead,
       onSent: (valveId, what) => {
         applyCore({ kind: "sent", valveId, what, at: clock.nowMs() }, clock.nowMs());
       },
@@ -1962,6 +1999,49 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       switchHeatOutput,
       notice: noticeSender.notice,
     };
+  }
+
+  async function markAhead(): Promise<boolean> {
+    try {
+      await deps.thermostatStore.markAhead();
+      return true;
+    } catch (error) {
+      // Once, as in `onThermostatsKept`; what is held is logged at every try.
+      if (storeFailed.state !== true) {
+        log.error("the mark of unsaved room states could not be set; valve writes are held", {
+          error: errorText(error),
+        });
+      }
+      return false;
+    }
+  }
+
+  /** A mark that stays costs one takeover at the next start; the next save tries again. */
+  async function clearAhead(): Promise<void> {
+    try {
+      await deps.thermostatStore.clearAhead();
+    } catch (error) {
+      log.warn("the marker of saved room states could not be put in place", {
+        error: errorText(error),
+      });
+    }
+  }
+
+  /**
+   * The tick's effects, and before them the save of a state that is not on the disk yet, when the
+   * tick asks for none itself (K1). `inForce` is the state the tick judged, which it leaves as is.
+   */
+  function withStateSave(
+    effects: readonly Effect[],
+    inForce: ThermostatState | undefined,
+  ): readonly Effect[] {
+    if (!unsaved || inForce === undefined || stateAsked(effects) !== undefined) return effects;
+    return [{ kind: "saveThermostats", state: inForce }, ...effects];
+  }
+
+  /** The state the effects save, if any. */
+  function stateAsked(effects: readonly Effect[]): ThermostatState | undefined {
+    return effects.find((effect) => effect.kind === "saveThermostats")?.state;
   }
 
   /** Switches a heat output (D12, D18); a failure is logged and not retried here. */
@@ -2090,7 +2170,8 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const previous = lastTick;
     // The budget is saved before anything is sent: a crash after a send never loses a charge.
     // The buckets take the new stamps before the save is awaited: a direct ask may read them.
-    const outcome = await execute(result.effects, false, {
+    const effects = withStateSave(result.effects, world.thermostats);
+    const outcome = await execute(effects, false, {
       before: async () => {
         const pacing: PacingInputs = {
           memory: result.memory,
@@ -2104,16 +2185,16 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       },
       start: world.memory,
     });
-    // R20: the room statuses, the season and the house mode show the committed state; a state
-    // save that failed or was skipped keeps those of the previous tick.
-    const uncommitted =
-      outcome.stores.state !== true && result.effects.some((e) => e.kind === "saveThermostats");
+    // R20: the room statuses, the season and the house mode show the state in force; a state that
+    // was neither saved nor kept (K1) leaves those of the previous tick.
+    const asked = stateAsked(effects);
+    const uncommitted = asked !== undefined && thermostats !== asked;
     // T10-2: the outcomes are taken with the state that holds them; those that arrived meanwhile
     // stay behind them. Without a readable state `noticeOutsideCore` takes them.
     if (!uncommitted && world.thermostats !== undefined) {
       noticeOutcomes.splice(0, world.noticeOutcomes.length);
     }
-    if (folding && outcome.stores.state === true) unsavedNotices = undefined;
+    if (folding && asked !== undefined && !uncommitted) unsavedNotices = undefined;
     lastTick = {
       rooms: uncommitted ? (previous?.rooms ?? new Map()) : result.rooms,
       season: uncommitted ? previous?.season : result.season,
@@ -2694,6 +2775,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       // R10: while the room states cannot be read, no mode or setpoint is written.
       const state = await deps.thermostatStore.load();
       thermostats = state.state === "ok" ? state.thermostats : undefined;
+      unsaved = state.ahead && thermostats !== undefined;
+      if (!state.ahead) await clearAhead();
+      else if (thermostats !== undefined) {
+        // K1b: what the valves show may be Heatmaster's own doing, which the file does not hold.
+        thermostats = takenOver(thermostats);
+        log.warn("the saved room states are older than what was sent; every valve is taken over");
+      }
       if (thermostats === undefined) {
         log.error("the saved room states cannot be read; no mode or setpoint is written", {
           reason: state.reason,
@@ -2740,7 +2828,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       if (!started || stopping) return;
       stopping = true;
       cancelTimers();
-      await withLock(() => Promise.resolve());
+      await withLock(async () => {
+        if (!unsaved || thermostats === undefined) return;
+        await execute([{ kind: "saveThermostats", state: thermostats }], false);
+      });
       cancelTimers();
       queue.length = 0;
       acceptedLive = false;
@@ -3024,6 +3115,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         requireStarted();
         if (thermostats !== undefined) throw new HeatmasterError("state_readable");
         await deps.thermostatStore.reset();
+        await clearAhead();
         thermostats = EMPTY_THERMOSTAT_STATE;
         storeFailed.state = false;
         await runTick();

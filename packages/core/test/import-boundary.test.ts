@@ -440,6 +440,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "storedFromRaw",
   "storedToRaw",
   "strandedValve",
+  "takenOver",
   "thermostatCommand",
   "thermostatContext",
   "thermostatDesired",

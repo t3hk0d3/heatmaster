@@ -1,7 +1,7 @@
 import type { StateView } from "@heatmaster/core";
 import { describe, expect, it } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { houseView, scheduleView, stateView } from "../../test/builders.ts";
+import { houseView, problemView, scheduleView, stateView } from "../../test/builders.ts";
 import { savedText, savedWarns, showsWarned } from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import type { PanelSnapshot } from "./store.ts";
@@ -186,6 +186,37 @@ describe("saved-text", () => {
         const text = (running: boolean) => savedText(ignored(running), snapshot({ held: true }));
         expect(text(true)).toContain(en["panel.saved.unsent"]);
         expect(text(false)).not.toContain(en["panel.saved.unsent"]);
+      });
+    });
+    describe("a saved change while store_write_failed names the state", () => {
+      const failed = (store: string) =>
+        snapshot({
+          problems: [
+            problemView({
+              kind: "store_write_failed",
+              subject: { kind: "system", id: "heatmaster" },
+              data: { store },
+            }),
+          ],
+        });
+      it.each([
+        [{ kind: "override", roomId: "living", request: { target: 22 } }],
+        [{ kind: "off", roomId: "living" }],
+        [{ kind: "resume", roomId: "living" }],
+        [{ kind: "season", season: "winter" }],
+        [{ kind: "house_mode", mode: "auto" }],
+        [{ kind: "vacation_cleared" }],
+      ] as const)("says that the change is in force but is lost in a restart (%o)", (done) => {
+        const text = savedText(done, failed("state"));
+        expect(text).toContain(en["panel.saved.lost_on_restart"]);
+        expect(text).not.toContain("Saved");
+      });
+      it.each([
+        [saved, "state"],
+        [{ kind: "modes" }, "state"],
+        [{ kind: "season", season: "winter" }, "ledger"],
+      ] as const)("does not say so of what is stored elsewhere (%o, %s)", (done, store) => {
+        expect(savedText(done, failed(store))).toMatch(/^Saved · [^.]*$/);
       });
     });
     describe("With writes held or the transport down", () => {

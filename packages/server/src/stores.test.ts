@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_LEDGER,
   EMPTY_THERMOSTAT_STATE,
@@ -41,12 +41,31 @@ import {
   createThermostatStore,
 } from "./stores.ts";
 
+/** While `code` is set, the flush of a folder fails with it; everything else is the real one. */
+const folderFlush = vi.hoisted<{ code: string | undefined }>(() => ({ code: undefined }));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    open: async (...args: Parameters<typeof fs.open>) => {
+      const handle = await fs.open(...args);
+      const { code } = folderFlush;
+      if (code !== undefined && (await handle.stat()).isDirectory()) {
+        handle.sync = () => Promise.reject(Object.assign(new Error(code), { code }));
+      }
+      return handle;
+    },
+  };
+});
+
 const FIXTURES = path.resolve(import.meta.dirname, "../test/fixtures/stores");
 const START_MS = 1_700_000_000_000;
 const STAMP = "20231114T221320Z";
 
 const folders: string[] = [];
 afterEach(() => {
+  folderFlush.code = undefined;
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
@@ -1183,6 +1202,12 @@ describe("stores", () => {
   describe("createThermostatStore", () => {
     const stateFile = (w: ReturnType<typeof world>): string => w.file("state.json");
     const store = (w: ReturnType<typeof world>) => createThermostatStore(w.dataDir, w.clock);
+    /** A data folder that holds only this marker file, or nothing. */
+    const marked = (marker?: "state.saved" | "state.ahead") => {
+      const w = world();
+      if (marker !== undefined) put(w.file(marker), "");
+      return { ...w, state: store(w), restarted: () => store(w) };
+    };
 
     describe("load", () => {
       describe("With no file", () => {
@@ -1192,6 +1217,7 @@ describe("stores", () => {
             state: "ok",
             thermostats: EMPTY_THERMOSTAT_STATE,
             dropped: [],
+            ahead: false,
           });
         });
       });
@@ -1203,6 +1229,7 @@ describe("stores", () => {
             state: "ok",
             thermostats: overrideState(),
             dropped: [],
+            ahead: false,
           });
         });
       });
@@ -1215,6 +1242,7 @@ describe("stores", () => {
             state: "ok",
             thermostats: overrideState(),
             dropped: [],
+            ahead: false,
           });
         });
       });
@@ -1339,6 +1367,7 @@ describe("stores", () => {
             state: "ok",
             thermostats: { ...expected, notices: withoutBad(expected.notices) },
             dropped: [`notices.${BAD_ID}`],
+            ahead: false,
           });
         });
         it("saves without the dropped entry on the next save", async () => {
@@ -1395,6 +1424,7 @@ describe("stores", () => {
               state: "ok",
               thermostats: overrideState(),
               dropped: [],
+              ahead: false,
             });
           }
         });
@@ -1463,6 +1493,7 @@ describe("stores", () => {
             state: "ok",
             thermostats: sampleThermostats(),
             dropped: [],
+            ahead: false,
           });
         });
       });
@@ -1492,6 +1523,82 @@ describe("stores", () => {
           expect(error).toBeInstanceOf(StoreLocked);
           expect((error as StoreLocked).data).toEqual({ store: "state" });
           expect(readFileSync(stateFile(w), "utf8")).toBe("junk");
+        });
+      });
+    });
+
+    describe("markAhead", () => {
+      describe("With the marker there", () => {
+        it("renames it, and load says ahead after a restart", async () => {
+          const w = marked("state.saved");
+          await w.state.markAhead();
+          expect(names(w.dataDir)).toEqual(["state.ahead"]);
+          expect((await w.restarted().load()).ahead).toBe(true);
+        });
+      });
+
+      describe("With no marker, as at the first start after the update", () => {
+        it("makes the mark", async () => {
+          const w = marked();
+          await w.state.markAhead();
+          expect(names(w.dataDir)).toEqual(["state.ahead"]);
+          expect((await w.restarted().load()).ahead).toBe(true);
+        });
+      });
+
+      describe("With a rename, a new file or a flush that fails", () => {
+        it("rejects (the rename)", async () => {
+          const w = marked("state.saved");
+          mkdirSync(w.file("state.ahead"));
+          await rejectionOf(w.state.markAhead());
+          expect(names(w.dataDir)).toContain("state.saved");
+        });
+
+        it("rejects (the new file)", async () => {
+          const w = marked();
+          mkdirSync(w.file("state.ahead"));
+          await rejectionOf(w.state.markAhead());
+        });
+
+        it("rejects (the flush), and flushes when it is asked again", async () => {
+          const w = marked("state.saved");
+          folderFlush.code = "EIO";
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            expect(await rejectionOf(w.state.markAhead())).toMatchObject({ code: "EIO" });
+          }
+          folderFlush.code = undefined;
+          await w.state.markAhead();
+          expect(names(w.dataDir)).toEqual(["state.ahead"]);
+        });
+      });
+
+      describe("On a folder that cannot be flushed on this platform", () => {
+        it("sets the mark", async () => {
+          const w = marked("state.saved");
+          folderFlush.code = "EINVAL";
+          await w.state.markAhead();
+          expect(names(w.dataDir)).toEqual(["state.ahead"]);
+        });
+      });
+    });
+
+    describe("clearAhead", () => {
+      describe("With the mark set", () => {
+        it("load says no longer ahead", async () => {
+          const w = marked("state.ahead");
+          expect((await w.state.load()).ahead).toBe(true);
+          await w.state.clearAhead();
+          expect(names(w.dataDir)).toEqual(["state.saved"]);
+          expect((await w.restarted().load()).ahead).toBe(false);
+        });
+      });
+
+      describe("With neither file, as after an update", () => {
+        it("makes the marker", async () => {
+          const w = marked();
+          expect((await w.state.load()).ahead).toBe(false);
+          await w.state.clearAhead();
+          expect(names(w.dataDir)).toEqual(["state.saved"]);
         });
       });
     });
@@ -1532,6 +1639,7 @@ describe("stores", () => {
             state: "ok",
             thermostats: overrideState(),
             dropped: [],
+            ahead: false,
           });
         });
       });
@@ -1617,6 +1725,7 @@ describe("ConfigStore / LedgerStore / PacingStore / ThermostatStore", () => {
         thermostats: overrideState(),
         reason: undefined,
         dropped: [],
+        ahead: false,
       }),
       load: (w) => createThermostatStore(w.dataDir, w.clock).load(),
       save: async (w, loaded) => {
@@ -1635,6 +1744,7 @@ describe("ConfigStore / LedgerStore / PacingStore / ThermostatStore", () => {
         thermostats: stateV6Thermostats(),
         reason: undefined,
         dropped: [],
+        ahead: false,
       }),
       load: (w) => createThermostatStore(w.dataDir, w.clock).load(),
       save: async (w, loaded) => {

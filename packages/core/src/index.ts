@@ -578,6 +578,7 @@ export {
   recorded,
   savedWeek,
   scheduledAuto,
+  takenOver,
 } from "./adopt.ts";
 export type { Adoption, AdoptInput, JudgedValve, PersonChange } from "./adopt.ts";
 export { ChangeRefused } from "./refusal.ts";

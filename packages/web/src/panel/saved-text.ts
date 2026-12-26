@@ -172,6 +172,28 @@ export function savedUnsent(saved: Saved, state: StateView | undefined): boolean
   return saved.kind === "release" ? transportDown(state) : sendingBlock(state) !== undefined;
 }
 
+/** What the server keeps with the room states; everything else is in the config or elsewhere. */
+const IN_ROOM_STATES: readonly Saved["kind"][] = [
+  "override",
+  "off",
+  "resume",
+  "season",
+  "house_mode",
+  "vacation",
+  "vacation_cleared",
+  "event_ignored",
+];
+
+/** Whether the change is in force in the server's memory only, as the room states cannot be saved. */
+function lostOnRestart(saved: Saved, state: StateView | undefined): boolean {
+  return (
+    IN_ROOM_STATES.includes(saved.kind) &&
+    state?.problems.some(
+      ({ kind, data }) => kind === "store_write_failed" && data.store === "state",
+    ) === true
+  );
+}
+
 /** What the notice of saved dates adds while a mode set by hand makes a difference to them. */
 function datesNote(saved: Saved, { state, language, nowMs }: PanelSnapshot): SavedNote {
   if (saved.kind !== "vacation" || state?.houseMode === undefined) return undefined;
@@ -205,7 +227,8 @@ export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
 
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
- * reached, that nothing was sent yet. It never says that a valve has the change. `choiceOpen`: a
+ * reached, that nothing was sent yet. It never says that a valve has the change. While the server
+ * cannot save the room states, it says of a change to them that a restart would lose it. `choiceOpen`: a
  * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`: as
  * it was found before, for a text that is made again later.
  */
@@ -218,10 +241,13 @@ export function savedText(
   const t = translator(snapshot.language);
   // A mode set by hand can matter more to saved dates than that they are saved.
   const note = datesNote(saved, snapshot);
-  const key = note?.blocked === true ? "panel.saved.blocked" : "panel.saved";
+  const lost = lostOnRestart(saved, snapshot.state);
+  const accepted = lost ? "panel.saved.kept" : "panel.saved";
+  const key = note?.blocked === true ? "panel.saved.blocked" : accepted;
   const parts = [t(key, { what: what(saved, snapshot) })];
   if (note !== undefined) parts.push(note.text);
   if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
+  if (lost) parts.push(t("panel.saved.lost_on_restart"));
   if (unsent) parts.push(t("panel.saved.unsent"));
   return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);
 }

@@ -405,6 +405,21 @@ export function personThermostat(
 }
 
 /**
+ * The state for a start after which the saved one is older than what the valves were sent: every
+ * valve is taken over (R3, R4.3), so that nothing it shows is a person's change until it has shown
+ * the wanted state. The weeks stay, as they are facts of the valve.
+ */
+export function takenOver(state: ThermostatState): ThermostatState {
+  const valves = new Map(
+    [...state.valves].map(([valveId, expectation]): [string, ValveExpectation] => [
+      valveId,
+      { ...expectation, confirmed: undefined, sent: [] },
+    ]),
+  );
+  return { ...state, valves };
+}
+
+/**
  * The state with every sent write's `at`, every thermostat's `since`, every opening's instant, the
  * force's `at`, the gate's `since`, every hold's and house hold's instant, and the house's
  * instants, its presence memo's included (`clampHouse`), and every heat output's `since`, later

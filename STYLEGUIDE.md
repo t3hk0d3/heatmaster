@@ -93,6 +93,14 @@ commit first; do not mix conventions.
   shape. The step lives beside the reader of that section and has a test that loads a sample of
   the old shape.
 - Defaults are always written. A key is left out only where absence carries its own meaning.
+- `state.json` may be behind the state in memory, never without a mark. When its save fails, the
+  marker file `state.saved` beside it is renamed to `state.ahead` and the folder is flushed before
+  any mode or setpoint goes out on the unsaved state; the state is then in force, and every tick and
+  the shutdown try to save it. Where the mark cannot be set, the earlier state stays and what
+  follows the save is held. A save that works puts the marker back, after the state is on the disk.
+- A start that finds `state.ahead` takes every valve over (`takenOver`): what a valve shows may be
+  Heatmaster's own write, which the file does not hold, so it is no person's change until the valve
+  has shown the wanted state. The marker files are empty; never read or write anything in them.
 - The same additive rule covers the MQTT problem feed and the HTTP API's JSON. Consumers ignore
   fields they do not know.
 
@@ -206,7 +214,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   left out of the toast.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
-  adds that nothing was sent yet while writes are held or the valves cannot be reached. A refusal
+  adds that nothing was sent yet while writes are held or the valves cannot be reached, and that a
+  restart would lose the change while the server cannot save the room states. A refusal
   takes an earlier notice away, and so does a menu or dialog that opens
   (`hm-overlay-opened`, from `Menu` and `Modal`). An edit of a form (`hm-form-edited`,
   `hm-typing-text`) takes a notice of that form away at once, another one after 3 s. An open menu

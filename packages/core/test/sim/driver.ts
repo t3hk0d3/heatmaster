@@ -23,6 +23,7 @@ import {
   roomWeek,
   roomsOf,
   seasonCommand,
+  takenOver,
   thermostatCommand,
   tick,
   trackerHome,
@@ -214,8 +215,10 @@ export type SimDriver = Readonly<{
   /** Runs `fn` with the world each later tick reads, just before that tick. */
   beforeTick: (fn: (world: World) => void) => void;
   ledger: () => Ledger | undefined;
-  /** The saved thermostat state. */
+  /** The thermostat state in force: the saved one, unless its saves fail. */
   thermostats: () => ThermostatState;
+  /** What `state.json` holds, and whether the mark says that memory was ahead of it (K1a). */
+  stateFile: () => Readonly<{ thermostats: ThermostatState; ahead: boolean }>;
   disk: () => Readonly<{ config: ConfigFile; ledger: LedgerFile }>;
   copy: () => Ledger | undefined;
   // Faults and hooks.
@@ -229,6 +232,8 @@ export type SimDriver = Readonly<{
   restart: () => void;
   /** Stays armed until a step has at least n effects; runs the first n, then restarts. */
   crashAfterEffects: (n: number | undefined) => void;
+  /** While on, no save of the thermostat state works; the mark can be set all the same (K1). */
+  failStateSaves: (on: boolean) => void;
   /** Runs `during` while Heatmaster is not there: what is sent meanwhile is lost; then it starts. */
   whileDown: (during: () => void) => void;
   loseConfig: (how: "lost" | "corrupt") => void;
@@ -354,7 +359,13 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     ledger: setup.ledger === undefined ? { state: "lost" } : { state: "ok", ledger: setup.ledger },
   };
   let copy: Ledger | undefined = setup.ledger;
-  /** The saved thermostat state: it survives restarts, as the state file does. */
+  /** The state file and its mark: they survive restarts. */
+  let stateFile: { thermostats: ThermostatState; ahead: boolean } = {
+    thermostats: EMPTY_THERMOSTAT_STATE,
+    ahead: false,
+  };
+  let stateSavesFail = false;
+  /** The state in force, which is ahead of the file while its saves fail (K1). */
   let thermostats: ThermostatState = EMPTY_THERMOSTAT_STATE;
   let copyUnreadable = false;
   let configState: ConfigState = "ok";
@@ -412,6 +423,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     configState = disk.config.state;
     stored = disk.config.state === "ok" ? disk.config.stored : undefined;
     ledger = loadLedger();
+    thermostats = stateFile.ahead ? takenOver(stateFile.thermostats) : stateFile.thermostats;
     const states = new Map<string, DeviceState>();
     for (const id of valves.keys()) states.set(id, newState(nowMs));
     inbox = { states, memory: EMPTY_MEMORY };
@@ -578,6 +590,8 @@ export function createSimDriver(setup: SimSetup): SimDriver {
         copyUnreadable = false;
         return;
       case "saveThermostats":
+        if (stateSavesFail) stateFile = { ...stateFile, ahead: true };
+        else stateFile = { thermostats: effect.state, ahead: false };
         thermostats = effect.state;
         return;
       case "publish":
@@ -663,11 +677,16 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     noteAppearances(inbox.memory, result.memory);
     inbox = { ...inbox, memory: result.memory };
 
+    // As the runtime: a state that is not on the disk is saved again by a tick that saves none.
+    const retried: readonly Effect[] =
+      stateFile.ahead && !result.effects.some((effect) => effect.kind === "saveThermostats")
+        ? [{ kind: "saveThermostats", state: thermostats }]
+        : [];
+    const wanted = [...retried, ...result.effects];
     // A crash stays armed until a step has at least that many effects.
-    const limit =
-      crashAfter !== undefined && result.effects.length >= crashAfter ? crashAfter : undefined;
+    const limit = crashAfter !== undefined && wanted.length >= crashAfter ? crashAfter : undefined;
     if (limit !== undefined) crashAfter = undefined;
-    const effects = limit === undefined ? result.effects : result.effects.slice(0, limit);
+    const effects = limit === undefined ? wanted : wanted.slice(0, limit);
     for (const effect of effects) execute(effect);
     if (limit !== undefined) {
       startApplication();
@@ -747,6 +766,7 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     },
     ledger: () => ledger,
     thermostats: () => thermostats,
+    stateFile: () => stateFile,
     disk: () => ({ config: disk.config, ledger: disk.ledger }),
     copy: () => copy,
     atNextStep(fault) {
@@ -762,6 +782,9 @@ export function createSimDriver(setup: SimSetup): SimDriver {
     restart: startApplication,
     crashAfterEffects(n) {
       crashAfter = n;
+    },
+    failStateSaves(on) {
+      stateSavesFail = on;
     },
     whileDown(during) {
       during();

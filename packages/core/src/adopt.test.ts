@@ -10,7 +10,7 @@ import {
   makeSpec,
   makeThermostat,
 } from "../test/builders.ts";
-import { adopt, clampThermostatState, withWeek, withWritten } from "./adopt.ts";
+import { adopt, clampThermostatState, takenOver, withWeek, withWritten } from "./adopt.ts";
 import type { AdoptInput, Adoption, JudgedValve } from "./adopt.ts";
 import { DEFAULT_SEASON_OFF, DEFAULT_WINDOW_SETTINGS, DEFAULT_SETTINGS } from "./model.ts";
 import type { Room } from "./model.ts";
@@ -1519,6 +1519,42 @@ describe("adopt", () => {
       it("the expectation itself", () => {
         const expectation = makeExpectation({ written: B, previous: A });
         expect(withWritten(expectation, { key: "b", values: [16, 21] })).toBe(expectation);
+      });
+    });
+  });
+
+  describe("takenOver", () => {
+    const week = { key: "a", values: [16, 21] };
+    const weeks = {
+      week,
+      written: { key: "b", values: [7] },
+      previous: { key: "c", values: [17, 20] },
+    };
+    describe("With confirmed and sent writes", () => {
+      it("drops both, and keeps the room and the weeks", () => {
+        const expectation = makeExpectation({
+          confirmed: heat(22),
+          sent: [sent(AUTO, at("10:00"), seen("heat", 22))],
+          ...weeks,
+        });
+        const state: ThermostatState = {
+          ...EMPTY_THERMOSTAT_STATE,
+          rooms: new Map([[BUILDER_ROOM, apiOverride(22)]]),
+          valves: new Map([[V, expectation]]),
+        };
+        expect(takenOver(state)).toEqual({
+          ...state,
+          valves: new Map([
+            [V, { roomId: expectation.roomId, confirmed: undefined, sent: [], ...weeks }],
+          ]),
+        });
+      });
+    });
+    describe("With a valve that never confirmed", () => {
+      it("gives the same expectation", () => {
+        const expectation = makeExpectation({ confirmed: undefined, sent: [], ...weeks });
+        const state = { ...EMPTY_THERMOSTAT_STATE, valves: new Map([[V, expectation]]) };
+        expect(takenOver(state).valves.get(V)).toEqual(expectation);
       });
     });
   });
