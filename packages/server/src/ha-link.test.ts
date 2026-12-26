@@ -8,7 +8,9 @@ import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
 import { rejectionOf } from "../test/rejection.ts";
 import { CALENDAR_MAX_AHEAD_MS, CALENDAR_READ_MS, CALENDAR_TIMEOUT_MS } from "./ha-calendar.ts";
 import {
+  HA_CONNECT_TIMEOUT_MS,
   HA_LABEL_TIMEOUT_MS,
+  HA_PING_MS,
   HA_POLL_MS,
   HA_RETRY_MS,
   buildHaLink,
@@ -39,12 +41,15 @@ const LOAD_COMMANDS = [
   "get_states",
 ];
 
+/** How long a ping waits for its answer (K3). */
+const HA_PING_ANSWER_MS = 10 * 1000;
+
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-function until(check: () => void): Promise<void> {
+function until(check: () => void | Promise<void>): Promise<void> {
   return vi.waitFor(check, WAIT);
 }
 
@@ -120,6 +125,25 @@ async function world(
 
 function startOn(w: World): void {
   w.link.start((event) => w.events.push(event));
+}
+
+/** Waits until everything Home Assistant answers to what the link has sent so far has arrived. */
+async function answersArrive(w: World): Promise<void> {
+  // Home Assistant answers one connection's commands in order.
+  await w.link.userGroups("nobody");
+}
+
+/**
+ * Lets time pass as it does in a house: from timer to timer, each ping answered before the next one.
+ * A single `advance` over some minutes gives no answer the time to arrive.
+ */
+async function pass(w: World, ms: number): Promise<void> {
+  for (let left = ms; left > 0;) {
+    const step = Math.min(left, w.clock.dueIn()[0] ?? left);
+    w.clock.advance(step);
+    left -= step;
+    await answersArrive(w);
+  }
 }
 
 const celsiusOf = (w: World, id = TEMP): number | undefined => w.link.sensor(id)?.celsius;
@@ -222,7 +246,7 @@ describe("ha-link", () => {
         startOn(w);
         await until(() => {
           expect(w.ha.upgrades()).toHaveLength(1);
-          expect(w.clock.pending()).toBe(1);
+          expect(w.clock.dueIn()).toEqual([HA_RETRY_MS]);
         });
         expect(w.link.state()).toBe("connecting");
       });
@@ -234,7 +258,7 @@ describe("ha-link", () => {
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           await until(() => {
             expect(w.ha.upgrades()).toHaveLength(attempt);
-            expect(w.clock.pending()).toBe(1);
+            expect(w.clock.dueIn()).toEqual([HA_RETRY_MS]);
           });
           w.clock.advance(HA_RETRY_MS - 1);
           expect(w.ha.upgrades()).toHaveLength(attempt);
@@ -254,7 +278,7 @@ describe("ha-link", () => {
         for (let attempt = 1; attempt <= 3; attempt += 1) {
           await until(() => {
             expect(w.ha.upgrades()).toHaveLength(attempt);
-            expect(w.clock.pending()).toBe(1);
+            expect(w.clock.dueIn()).toEqual([HA_RETRY_MS]);
           });
           if (attempt === 3) w.ha.refuseConnections(false);
           w.clock.advance(HA_RETRY_MS);
@@ -419,7 +443,7 @@ describe("ha-link", () => {
         w.ha.failNext("get_states");
         w.ha.refuseConnections(false);
         await until(() => {
-          expect(w.clock.pending()).toBe(1);
+          expect(w.clock.dueIn()).toEqual([HA_RETRY_MS, HA_PING_MS]);
           expect(w.ha.commands().filter((type) => type === "get_states")).toHaveLength(2);
         });
         return w;
@@ -449,6 +473,238 @@ describe("ha-link", () => {
         },
         SLOW,
       );
+    });
+  });
+
+  describe("connect", () => {
+    const logins = (w: World): number => w.ha.commands().filter((type) => type === "auth").length;
+
+    describe("With a socket that opens and never answers the login", () => {
+      it("gives up after 20 seconds, closes that socket and tries again", async () => {
+        const w = await world({ start: false });
+        w.ha.silence(true);
+        startOn(w);
+        await until(() => {
+          expect(logins(w)).toBe(1);
+        });
+        w.clock.advance(HA_CONNECT_TIMEOUT_MS - 1);
+        expect(w.clock.dueIn()).toEqual([1]);
+        expect(w.ha.openSockets()).toBe(1);
+        w.clock.advance(1);
+        await until(() => {
+          expect(w.ha.openSockets()).toBe(0);
+          expect(w.clock.dueIn()).toEqual([HA_RETRY_MS]);
+        });
+        w.ha.silence(false);
+        w.clock.advance(HA_RETRY_MS);
+        await until(() => {
+          expect(w.link.state()).toBe("up");
+        });
+        expect(w.ha.upgrades()).toHaveLength(2);
+        expect(w.ha.openSockets()).toBe(1);
+      });
+    });
+
+    describe("With the same at a reconnect", () => {
+      it(
+        "does the same",
+        async () => {
+          const w = await world();
+          w.ha.silence(true);
+          w.ha.dropConnections();
+          await until(() => {
+            expect(logins(w)).toBe(2);
+          });
+          w.clock.advance(HA_CONNECT_TIMEOUT_MS - 1);
+          expect(w.clock.dueIn()).toEqual([1]);
+          expect(w.ha.openSockets()).toBe(1);
+          w.clock.advance(1);
+          await until(() => {
+            expect(w.ha.openSockets()).toBe(0);
+          });
+          w.ha.silence(false);
+          await until(() => {
+            expect(w.kinds()).toEqual(["link_up", "link_down", "link_up"]);
+          });
+          expect(w.ha.upgrades()).toHaveLength(3);
+          expect(w.ha.openSockets()).toBe(1);
+        },
+        SLOW,
+      );
+    });
+
+    describe("With a refused login", () => {
+      it("does not try again, as today", async () => {
+        const w = await world({ start: false, token: "other-token" });
+        startOn(w);
+        await until(() => {
+          expect(w.link.state()).toBe("auth_invalid");
+        });
+        expect(w.clock.pending()).toBe(0);
+        w.clock.advance(HA_CONNECT_TIMEOUT_MS + HA_RETRY_MS);
+        expect(w.ha.upgrades()).toHaveLength(1);
+        await until(() => {
+          expect(w.ha.openSockets()).toBe(0);
+        });
+      });
+    });
+
+    describe("With the link stopped before the login is answered", () => {
+      it("closes that socket and leaves no timer", async () => {
+        const w = await world({ start: false });
+        w.ha.silence(true);
+        startOn(w);
+        await until(() => {
+          expect(logins(w)).toBe(1);
+        });
+        await w.link.stop();
+        expect(w.clock.pending()).toBe(0);
+        await until(() => {
+          expect(w.ha.openSockets()).toBe(0);
+        });
+      });
+
+      it(
+        "does the same at a reconnect",
+        async () => {
+          const w = await world();
+          w.ha.silence(true);
+          w.ha.dropConnections();
+          await until(() => {
+            expect(logins(w)).toBe(2);
+          });
+          await w.link.stop();
+          expect(w.clock.pending()).toBe(0);
+          await until(() => {
+            expect(w.ha.openSockets()).toBe(0);
+          });
+        },
+        SLOW,
+      );
+    });
+  });
+
+  describe("ping", () => {
+    const pings = (w: World): number => w.ha.commands().filter((type) => type === "ping").length;
+
+    /** Moves the clock to the next ping, which Home Assistant receives and never answers. */
+    async function unansweredPing(w: World, afterMs = HA_PING_MS): Promise<void> {
+      const before = pings(w);
+      w.ha.failNext("stall:ping");
+      w.clock.advance(afterMs);
+      await until(() => {
+        expect(pings(w)).toBe(before + 1);
+      });
+    }
+
+    /** The link after two pings without an answer, the second one's time limit just over. */
+    async function twoUnanswered(): Promise<World> {
+      const w = await world();
+      await unansweredPing(w);
+      await unansweredPing(w);
+      expect(w.link.state()).toBe("up");
+      w.clock.advance(HA_PING_ANSWER_MS);
+      return w;
+    }
+
+    describe("While the link answers", () => {
+      it("stays up", async () => {
+        const w = await world();
+        await pass(w, 4 * HA_PING_MS + HA_PING_ANSWER_MS);
+        expect(pings(w)).toBe(4);
+        expect(w.link.state()).toBe("up");
+        expect(w.ha.accepted()).toBe(1);
+      });
+    });
+
+    describe("After one unanswered ping", () => {
+      it("stays up", async () => {
+        const w = await world();
+        await unansweredPing(w);
+        w.clock.advance(HA_PING_ANSWER_MS);
+        expect(w.link.state()).toBe("up");
+        // An answer starts the count again.
+        await pass(w, HA_PING_MS - HA_PING_ANSWER_MS);
+        await unansweredPing(w);
+        w.clock.advance(HA_PING_ANSWER_MS);
+        expect(w.link.state()).toBe("up");
+        expect(w.ha.accepted()).toBe(1);
+      });
+    });
+
+    describe("After two unanswered pings in a row", () => {
+      it("reports the link as down", async () => {
+        const w = await twoUnanswered();
+        expect(w.link.state()).toBe("down");
+        expect(w.kinds()).toEqual(["link_up", "link_down"]);
+      });
+
+      it("connects again", async () => {
+        const w = await twoUnanswered();
+        await until(() => {
+          expect(w.ha.accepted()).toBe(2);
+          expect(w.ha.openSockets()).toBe(1);
+        });
+      });
+
+      it("reports the link as up after the load", async () => {
+        const w = await twoUnanswered();
+        await until(() => {
+          expect(w.kinds()).toEqual(["link_up", "link_down", "link_up"]);
+        });
+        const loads = w.ha.commands().filter((type) => LOAD_COMMANDS.includes(type));
+        expect(loads).toEqual([...LOAD_COMMANDS, ...LOAD_COMMANDS]);
+      });
+    });
+
+    describe("While the first load hangs", () => {
+      it("connects again", async () => {
+        const w = await world({ start: false });
+        w.ha.failNext("stall:get_config");
+        startOn(w);
+        await until(() => {
+          expect(w.ha.commands()).toContain("get_config");
+        });
+        await unansweredPing(w);
+        await unansweredPing(w);
+        w.clock.advance(HA_PING_ANSWER_MS);
+        await until(() => {
+          expect(w.link.state()).toBe("up");
+        });
+        expect(w.ha.accepted()).toBe(2);
+      });
+    });
+
+    describe("With a ping still unanswered when the connection was lost", () => {
+      it("does not count it against the new connection", async () => {
+        const w = await world();
+        await unansweredPing(w);
+        await unansweredPing(w);
+        w.ha.dropConnections();
+        await until(() => {
+          expect(w.kinds()).toEqual(["link_up", "link_down", "link_up"]);
+        });
+        w.clock.advance(HA_PING_ANSWER_MS);
+        expect(w.link.state()).toBe("up");
+        await unansweredPing(w, HA_PING_MS - HA_PING_ANSWER_MS);
+        w.clock.advance(HA_PING_ANSWER_MS);
+        expect(w.link.state()).toBe("up");
+        expect(w.ha.accepted()).toBe(2);
+      });
+    });
+
+    describe("After stop", () => {
+      it("sends no ping", async () => {
+        const w = await world();
+        await unansweredPing(w);
+        await w.link.stop();
+        expect(w.clock.pending()).toBe(0);
+        w.clock.advance(HA_PING_MS * 3);
+        await until(() => {
+          expect(w.ha.openSockets()).toBe(0);
+        });
+        expect(pings(w)).toBe(1);
+      });
     });
   });
 
@@ -504,7 +760,7 @@ describe("ha-link", () => {
         w.ha.failNext("get_states");
         startOn(w);
         await until(() => {
-          expect(w.clock.pending()).toBe(1);
+          expect(w.clock.dueIn()).toEqual([HA_RETRY_MS, HA_PING_MS]);
         });
         expect(w.link.ready()).toBe(false);
         expect(w.link.state()).toBe("connecting");
@@ -692,8 +948,8 @@ describe("ha-link", () => {
      * one before it is still being processed is skipped, so the clock is moved again.
      */
     async function poll(w: World, requests: number): Promise<void> {
-      await until(() => {
-        if (w.ha.requests().length < requests) w.clock.advance(HA_POLL_MS);
+      await until(async () => {
+        if (w.ha.requests().length < requests) await pass(w, HA_POLL_MS);
         expect(w.ha.requests()).toHaveLength(requests);
       });
     }
@@ -747,8 +1003,8 @@ describe("ha-link", () => {
             ha.setState(window, "off", {}, T);
           },
         });
-        await until(() => {
-          if (w.ha.requests().length < 6) w.clock.advance(HA_POLL_MS);
+        await until(async () => {
+          if (w.ha.requests().length < 6) await pass(w, HA_POLL_MS);
           expect(w.ha.requests().length).toBeGreaterThanOrEqual(6);
         });
         expect(w.ha.requests()).not.toContain(`GET /api/states/${window}`);
@@ -1604,33 +1860,33 @@ describe("ha-link", () => {
     });
 
     describe("With an unlisted user", () => {
-      it("answers undefined", async () => {
+      it("answers an empty list", async () => {
         const w = await world({ seed: withUsers });
-        expect(await w.link.userGroups("u-nobody")).toBeUndefined();
+        expect(await w.link.userGroups("u-nobody")).toEqual([]);
       });
     });
 
     describe("With an inactive user in system-admin", () => {
-      it("answers undefined", async () => {
+      it("answers an empty list", async () => {
         const w = await world({
           seed: (ha) => {
             seed(ha);
             ha.setUsers([{ id: "u-gone", group_ids: ["system-admin"], is_active: false }]);
           },
         });
-        expect(await w.link.userGroups("u-gone")).toBeUndefined();
+        expect(await w.link.userGroups("u-gone")).toEqual([]);
       });
     });
 
     describe("With a user Home Assistant lists without is_active", () => {
-      it("answers undefined", async () => {
+      it("answers an empty list", async () => {
         const w = await world({
           seed: (ha) => {
             seed(ha);
             ha.setUsers([{ id: "u-odd", group_ids: ["system-admin"], is_active: undefined }]);
           },
         });
-        expect(await w.link.userGroups("u-odd")).toBeUndefined();
+        expect(await w.link.userGroups("u-odd")).toEqual([]);
       });
     });
 
@@ -2113,7 +2369,7 @@ describe("ha-link", () => {
         await until(() => {
           expect(w.link.outdoor()?.samples).toContainEqual({ celsius: 7, at: T - 10 * MINUTE_MS });
         });
-        w.clock.advance(2 * HOUR_MS);
+        await pass(w, 2 * HOUR_MS);
         expect(w.link.outdoor()?.samples).toEqual([{ celsius: 7, at: T - 10 * MINUTE_MS }]);
       });
     });
@@ -2389,7 +2645,7 @@ describe("ha-link", () => {
       it("gives nothing and asks nothing", async () => {
         const w = await world();
         expect(w.link.calendar()).toBeUndefined();
-        w.clock.advance(CALENDAR_READ_MS);
+        await pass(w, CALENDAR_READ_MS);
         await w.link.notify("n", "t", "m");
         expect(w.ha.services().map((call) => call.domain)).toEqual(["persistent_notification"]);
       });
@@ -2508,12 +2764,12 @@ describe("ha-link", () => {
         const w = await started({ readTo: YEARS[0] });
         await read(w, T);
         for (let tick = 0; tick < 5; tick += 1) {
-          w.clock.advance(MINUTE_MS);
+          await pass(w, MINUTE_MS);
           for (const readTo of YEARS) w.link.watchCalendar(FAMILY, ZONE, readTo);
         }
         await w.sync();
         expect(asked(w)).toHaveLength(1);
-        w.clock.advance(CALENDAR_READ_MS - 5 * MINUTE_MS);
+        await pass(w, CALENDAR_READ_MS - 5 * MINUTE_MS);
         await read(w, T + CALENDAR_READ_MS);
         expect(asked(w)[1]?.to).toBe(iso(cap + CALENDAR_READ_MS));
       });
@@ -2524,8 +2780,7 @@ describe("ha-link", () => {
         const w = await started();
         await read(w, T);
         w.ha.setCalendar(FAMILY, []);
-        w.clock.advance(30 * MINUTE_MS - 1);
-        await w.sync();
+        await pass(w, 30 * MINUTE_MS - 1);
         expect(asked(w)).toHaveLength(1);
         w.clock.advance(1);
         await read(w, T + 30 * MINUTE_MS);
@@ -2612,7 +2867,7 @@ describe("ha-link", () => {
         await until(() => {
           expect(w.link.calendar()?.state).toBe("unavailable");
         });
-        w.clock.advance(CALENDAR_READ_MS);
+        await pass(w, CALENDAR_READ_MS);
         await w.sync();
         expect(asked(w)).toHaveLength(1);
       });
@@ -2632,7 +2887,7 @@ describe("ha-link", () => {
     describe("With the entity unavailable at the load and showing a value later", () => {
       it("asks when it does, not before", async () => {
         const w = await started({ state: "unavailable" });
-        w.clock.advance(CALENDAR_READ_MS);
+        await pass(w, CALENDAR_READ_MS);
         await w.sync();
         expect(asked(w)).toEqual([]);
         expect(w.link.calendar()).toMatchObject({ state: "unavailable", readAt: undefined });
@@ -2654,7 +2909,7 @@ describe("ha-link", () => {
           const w = await started();
           await read(w, T);
           w.ha.failNext(failure, code);
-          w.clock.advance(CALENDAR_READ_MS);
+          await pass(w, CALENDAR_READ_MS);
           await asks(w, 2);
           if (code === "timeout") {
             w.clock.advance(CALENDAR_TIMEOUT_MS - 1);
@@ -2667,8 +2922,7 @@ describe("ha-link", () => {
           });
           expect(w.data).toEqual([{ error: code }]);
           expect(w.link.calendar()).toMatchObject({ readAt: T, events: [TRIP_READ] });
-          w.clock.advance(later + CALENDAR_READ_MS - 1 - w.clock.nowMs());
-          await w.sync();
+          await pass(w, later + CALENDAR_READ_MS - 1 - w.clock.nowMs());
           expect(asked(w)).toHaveLength(2);
           w.clock.advance(1);
           await read(w, later + CALENDAR_READ_MS);
@@ -2729,9 +2983,9 @@ describe("ha-link", () => {
         await read(w, T);
         w.link.watchCalendar(undefined, ZONE);
         expect(w.link.calendar()).toBeUndefined();
-        // The poll alone.
-        expect(w.clock.pending()).toBe(1);
-        w.clock.advance(CALENDAR_READ_MS);
+        // The poll and the ping alone.
+        expect(w.clock.pending()).toBe(2);
+        await pass(w, CALENDAR_READ_MS);
         await w.sync();
         expect(asked(w)).toHaveLength(1);
       });
@@ -2826,8 +3080,8 @@ describe("ha-link", () => {
           },
         });
         await asks(w, 1);
-        // The poll, the 10-second limit and the next question.
-        expect(w.clock.pending()).toBe(3);
+        // The poll, the ping, the 10-second limit and the next question.
+        expect(w.clock.pending()).toBe(4);
         await lose(w);
         expect(w.clock.pending()).toBe(0);
         expect(w.warnings).toEqual([]);
@@ -2845,8 +3099,8 @@ describe("ha-link", () => {
           });
           await read(w, T);
         }
-        // The poll and the next question.
-        expect(w.clock.pending()).toBe(2);
+        // The poll, the ping and the next question.
+        expect(w.clock.pending()).toBe(3);
       });
     });
 
@@ -4464,7 +4718,7 @@ describe("ha-link", () => {
 
       it("no retry timer and no poll timer remains", async () => {
         const w = await world();
-        expect(w.clock.pending()).toBe(1);
+        expect(w.clock.dueIn()).toEqual([HA_PING_MS, HA_POLL_MS]);
         await w.link.stop();
         expect(w.clock.pending()).toBe(0);
 
@@ -4472,7 +4726,7 @@ describe("ha-link", () => {
         retrying.ha.refuseConnections(true);
         startOn(retrying);
         await until(() => {
-          expect(retrying.clock.pending()).toBe(1);
+          expect(retrying.clock.dueIn()).toEqual([HA_RETRY_MS]);
         });
         await retrying.link.stop();
         expect(retrying.clock.pending()).toBe(0);

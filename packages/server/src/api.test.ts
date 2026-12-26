@@ -9,10 +9,11 @@ import type { WebSocket } from "ws";
 import { parse } from "yaml";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { startFakeZ2m, type FakeZ2m } from "../test/fake-z2m.ts";
-import { createManualClock } from "../test/manual-clock.ts";
+import { createManualClock, type ManualClock } from "../test/manual-clock.ts";
 import { createStubHaLink } from "../test/stub-ha-link.ts";
 import {
   EVENTS_BUFFER_LIMIT,
+  EVENTS_PING_MS,
   buildApi,
   startApi,
   toApiError,
@@ -93,8 +94,8 @@ function planOf(revision = 3): ChangePlan {
 
 const DOCUMENT = { settings: { timezone: "Europe/Amsterdam" }, rooms: {} };
 
-const ADMIN: Viewer = { role: "admin", name: undefined };
-const FAMILY: Viewer = { role: "family", name: undefined };
+const ADMIN: Viewer = { role: "admin", name: undefined, checked: true };
+const FAMILY: Viewer = { role: "family", name: undefined, checked: true };
 
 /** The real resolver, with Home Assistant listing these users' groups. */
 function resolverListing(users: Readonly<Record<string, readonly string[]>>): RoleResolver {
@@ -103,7 +104,7 @@ function resolverListing(users: Readonly<Record<string, readonly string[]>>): Ro
 
 /** A resolver that answers the same viewer for every request. */
 function rolesOf(viewer: Viewer): RoleResolver {
-  return { viewer: () => Promise.resolve(viewer) };
+  return { viewer: () => Promise.resolve(viewer), linkBack: () => undefined };
 }
 
 type Stub = Readonly<{
@@ -227,6 +228,7 @@ afterEach(async () => {
 type Rig = Readonly<{
   app: FastifyInstance;
   stub: Stub;
+  clock: ManualClock;
   deps: { ready: boolean; fault: string | undefined };
 }>;
 
@@ -240,6 +242,7 @@ async function rig(
   } = {},
 ): Promise<Rig> {
   const stubbed = over.stub ?? stub();
+  const clock = createManualClock(0);
   const state = { ready: over.ready ?? true, fault: over.fault };
   const deps: ApiDeps = {
     runtime: stubbed.runtime,
@@ -247,11 +250,12 @@ async function rig(
     mqttFault: () => state.fault,
     version: "9.9.9",
     roles: over.roles ?? rolesOf(over.viewer ?? ADMIN),
+    clock,
   };
   const app = buildApi(deps);
   apps.push(app);
   await app.ready();
-  return { app, stub: stubbed, deps: state };
+  return { app, stub: stubbed, clock, deps: state };
 }
 
 async function post(app: FastifyInstance, url: string, body: unknown, headers = {}) {
@@ -276,6 +280,11 @@ interface Seen {
   socket: WebSocket;
   messages: EventMessage[];
   closed: () => number | undefined;
+}
+
+/** The revision a state message shows; undefined for a ping or no message. */
+function revisionOf(message: EventMessage | undefined): number | undefined {
+  return message?.type === "state" ? message.state.revision : undefined;
 }
 
 /** Connects a socket. The listeners are attached at creation, so the first message is not missed. */
@@ -540,6 +549,7 @@ describe("api", () => {
           mqttFault: () => undefined,
           version: "t",
           roles: rolesOf(ADMIN),
+          clock: createManualClock(0),
         });
         apps.push(app);
         const seen: { route: string; role: unknown }[] = [];
@@ -556,6 +566,7 @@ describe("api", () => {
           mqttFault: () => undefined,
           version: "t",
           roles: rolesOf(ADMIN),
+          clock: createManualClock(0),
         });
         // The API's own plugin takes a callback; a throw from its body escapes avvio as an uncaught
         // exception (the process ends at start), which a test cannot await. An async plugin hands
@@ -621,6 +632,32 @@ describe("api", () => {
           },
         });
         expect(response.json()).toEqual({ role: "family", name: "Игорь" });
+      });
+    });
+
+    describe("With a role that could not be checked", () => {
+      const asAnn = {
+        "x-heatmaster-listener": "ingress",
+        "x-remote-user-id": "u1",
+        "x-remote-user-display-name": "Ann",
+      };
+
+      it("says roleUnchecked", async () => {
+        const { app } = await rig({
+          roles: createRoleResolver(() => Promise.resolve(undefined), createManualClock(0)),
+        });
+        const response = await app.inject({ method: "GET", url: "/api/me", headers: asAnn });
+        expect(response.json()).toEqual({ role: "family", name: "Ann", roleUnchecked: true });
+      });
+
+      it("an admin route still answers 403 admin_only", async () => {
+        const { app, stub: runtime } = await rig({
+          roles: createRoleResolver(() => Promise.resolve(undefined), createManualClock(0)),
+        });
+        const response = await post(app, "/api/hold", { on: true }, asAnn);
+        expect(response.statusCode).toBe(403);
+        expect(errorOf(response)).toMatchObject({ code: "admin_only" });
+        expect(runtime.calls()).toEqual([]);
       });
     });
 
@@ -722,6 +759,7 @@ describe("api", () => {
         mqttFault: () => undefined,
         version: "t",
         roles: rolesOf(ADMIN),
+        clock: createManualClock(0),
       });
       apps.push(app);
       const found: (readonly [string, string])[] = [];
@@ -2311,8 +2349,8 @@ describe("api", () => {
           expect(first.messages).toHaveLength(2);
           expect(second.messages).toHaveLength(2);
         });
-        expect(first.messages[1]?.state.revision).toBe(12);
-        expect(second.messages[1]?.state.revision).toBe(12);
+        expect(revisionOf(first.messages[1])).toBe(12);
+        expect(revisionOf(second.messages[1])).toBe(12);
       });
 
       it("the state is built once, not once per socket", async () => {
@@ -2357,7 +2395,7 @@ describe("api", () => {
         });
         runtime.listeners[0]?.(snapshotOf({ revision: 13 }));
         await vi.waitFor(() => {
-          expect(staying.messages.at(-1)?.state.revision).toBe(13);
+          expect(revisionOf(staying.messages.at(-1))).toBe(13);
         });
       });
 
@@ -2385,8 +2423,63 @@ describe("api", () => {
         Object.defineProperty(victim, "bufferedAmount", { value: EVENTS_BUFFER_LIMIT + 1 });
         runtime.listeners[0]?.(snapshotOf({ revision: 14 }));
         await vi.waitFor(() => {
-          expect(fast.messages.at(-1)?.state.revision).toBe(14);
+          expect(revisionOf(fast.messages.at(-1))).toBe(14);
           expect([slow.closed()].filter((code) => code === 1013)).toHaveLength(1);
+        });
+      });
+    });
+
+    describe("With an open socket and no change of the state", () => {
+      it("sends a ping every 30 seconds", async () => {
+        const { app, clock } = await rig();
+        const seen = await connect(app);
+        await vi.waitFor(() => {
+          expect(seen.messages).toHaveLength(1);
+        });
+        for (let round = 1; round <= 2; round += 1) {
+          clock.advance(EVENTS_PING_MS);
+          await vi.waitFor(() => {
+            expect(seen.messages).toHaveLength(1 + round);
+          });
+          expect(seen.messages.at(-1)).toEqual({ type: "ping" });
+        }
+      });
+    });
+
+    describe("With no open socket", () => {
+      it("runs no timer", async () => {
+        const { app, clock } = await rig();
+        expect(clock.pending()).toBe(0);
+        const first = await connect(app);
+        const second = await connect(app);
+        expect(clock.dueIn()).toEqual([EVENTS_PING_MS]);
+        first.socket.terminate();
+        await vi.waitFor(() => {
+          expect(app.websocketServer.clients.size).toBe(1);
+        });
+        expect(clock.pending()).toBe(1);
+        second.socket.terminate();
+        await vi.waitFor(() => {
+          expect(clock.pending()).toBe(0);
+        });
+      });
+    });
+
+    describe("With a socket that does not take its messages", () => {
+      it("closes it, as it does for states", async () => {
+        const { app, clock } = await rig();
+        const slow = await connect(app);
+        const fast = await connect(app);
+        await vi.waitFor(() => {
+          expect(app.websocketServer.clients.size).toBe(2);
+          expect(fast.messages).toHaveLength(1);
+        });
+        const [victim] = [...app.websocketServer.clients];
+        Object.defineProperty(victim, "bufferedAmount", { value: EVENTS_BUFFER_LIMIT + 1 });
+        clock.advance(EVENTS_PING_MS);
+        await vi.waitFor(() => {
+          expect(fast.messages.at(-1)).toEqual({ type: "ping" });
+          expect(slow.closed()).toBe(1013);
         });
       });
     });
@@ -2421,11 +2514,12 @@ describe("api", () => {
         });
       });
 
-      it("the runtime's listener is removed", async () => {
-        const { app, stub: runtime } = await rig();
+      it("the runtime's listener is removed and no timer remains", async () => {
+        const { app, stub: runtime, clock } = await rig();
         await connect(app);
         await app.close();
         expect(runtime.unsubscribe).toHaveBeenCalledTimes(1);
+        expect(clock.pending()).toBe(0);
       });
     });
   });
@@ -2597,6 +2691,7 @@ describe("api", () => {
         thermostatStore: createThermostatStore(dataDir, clock),
         transports: buildTransports(mqtt, { baseTopic: "zigbee2mqtt" }),
         ha,
+        onHaUp: () => undefined,
         clock,
         processTimeZone: "Europe/Amsterdam",
         log: {
@@ -2612,6 +2707,7 @@ describe("api", () => {
         mqttFault: () => mqtt.fault(),
         version: "t",
         roles: rolesOf(ADMIN),
+        clock,
       });
       await app.ready();
       stops.push(() => app.close());

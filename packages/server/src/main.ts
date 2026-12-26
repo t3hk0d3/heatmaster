@@ -93,6 +93,13 @@ export async function start(
   // Set once the API listens: the API is built before the things it will talk to.
   const late: { mqtt?: MqttClient; runtime?: HeatmasterRuntime; ha?: HaLink | undefined } = {};
   let unsubscribe: (() => void) | undefined;
+  // Without a Home Assistant link there is nobody to ask: every ingress user is family.
+  const roles = createRoleResolver(
+    options.ha === undefined
+      ? undefined
+      : (userId) => late.ha?.userGroups(userId) ?? Promise.resolve(undefined),
+    clock,
+  );
   const app = buildApi(
     {
       runtime: lateRuntime(() => {
@@ -102,13 +109,8 @@ export async function start(
       ready: () => ready,
       mqttFault: () => late.mqtt?.fault(),
       version: pkg.version,
-      // Without a Home Assistant link there is nobody to ask: every ingress user is family.
-      roles: createRoleResolver(
-        options.ha === undefined
-          ? undefined
-          : (userId) => late.ha?.userGroups(userId) ?? Promise.resolve(undefined),
-        clock,
-      ),
+      roles,
+      clock,
     },
     logger,
   );
@@ -131,6 +133,9 @@ export async function start(
     ),
     transports: buildTransports(mqtt, options.z2m),
     ha,
+    onHaUp: () => {
+      roles.linkBack();
+    },
     clock,
     processTimeZone: Temporal.Now.timeZoneId(),
     log,
@@ -225,8 +230,8 @@ async function run(): Promise<void> {
           console.error(error);
           process.exit(1);
         }
-        // Exit, do not wait: the Home Assistant library's reconnect timer (up to 5 s) and its
-        // connect time-out outlive the link's stop.
+        // Exit, do not wait: the Home Assistant library's reconnect timer (up to 5 s) outlives the
+        // link's stop.
         process.exit(0);
       },
       () => {

@@ -724,6 +724,39 @@ describe("main (runtime)", () => {
         expect(await response.json()).toEqual({ role: "admin" });
       });
     });
+
+    describe("With an admin whose role was asked while the Home Assistant link was down", () => {
+      it("GET /api/me says roleUnchecked, and admin as soon as the link is back", async () => {
+        const fake = await startFakeZ2m();
+        live.push(() => fake.stop());
+        const ha = await startFakeHa();
+        live.push(() => ha.stop());
+        ha.setUsers([{ id: "u1", group_ids: ["system-users", "system-admin"] }]);
+        const port = await freePort();
+        const dirs = { dataDir: temporaryFolder(), publicDir: temporaryFolder() };
+        // The clock stands still, so no kept failure runs out by itself.
+        const running = await start(liveOptions(port, fake, ha, dirs), createManualClock(T), false);
+        live.push(() => running.stop());
+        const linkIs = (up: boolean): Promise<void> =>
+          vi.waitFor(() => {
+            expect(running.runtime.snapshot().links.ha).toBe(up);
+          }, WAIT);
+        const me = async (): Promise<unknown> => {
+          const response = await fetch(`http://127.0.0.1:${String(port)}/api/me`, {
+            headers: { "x-heatmaster-listener": "ingress", "x-remote-user-id": "u1" },
+          });
+          return response.json();
+        };
+        await linkIs(true);
+        ha.refuseConnections(true);
+        ha.dropConnections();
+        await linkIs(false);
+        expect(await me()).toEqual({ role: "family", roleUnchecked: true });
+        ha.refuseConnections(false);
+        await linkIs(true);
+        expect(await me()).toEqual({ role: "admin" });
+      });
+    });
   });
 
   describe("stop", () => {
@@ -854,12 +887,23 @@ describe("main (runtime)", () => {
         await settled;
       }
 
+      let strangers = 0;
+
       /**
-       * Resolves when no discovery publish is waiting for its PUBACK: the client times a publish
-       * out on the manual clock, so the clock must not move meanwhile.
+       * Resolves when no discovery publish is waiting for its PUBACK and no ping to Home Assistant
+       * for its answer: both are timed out on the manual clock, so the clock must not move meanwhile.
        */
       async function quiet(): Promise<void> {
         await world.running.discovery.sync(stateView(world.running.runtime.snapshot()));
+        // The role of a user not asked about before is asked of Home Assistant, which answers one
+        // connection's commands in order.
+        strangers += 1;
+        await fetch(`http://127.0.0.1:${String(world.options.port)}/api/me`, {
+          headers: {
+            "x-heatmaster-listener": "ingress",
+            "x-remote-user-id": `stranger-${String(strangers)}`,
+          },
+        });
       }
 
       /** Advances in steps of at most 30 s, letting the runtime settle after each. */

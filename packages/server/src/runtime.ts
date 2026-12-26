@@ -204,6 +204,8 @@ export type RuntimeDeps = Readonly<{
   thermostatStore: ThermostatStore;
   transports: Readonly<Record<string, Transport>>;
   ha: HaLink | undefined;
+  /** Called at each `link_up` of the Home Assistant link, before anything else hears of it. */
+  onHaUp: () => void;
   clock: Clock;
   processTimeZone: string;
   log: RuntimeLog;
@@ -1677,6 +1679,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     if (stopping) return;
     switch (event.kind) {
       case "link_up": {
+        deps.onHaUp();
         // At once: the link reads the calendar next, and Home Assistant's zone is known only now.
         followCalendar();
         const at = connection;

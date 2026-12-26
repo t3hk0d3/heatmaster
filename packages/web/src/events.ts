@@ -19,7 +19,7 @@ export type EventsDeps = Readonly<{
   clearTimer(handle: unknown): void;
 }>;
 
-function isStateMessage(value: unknown): value is EventMessage {
+function isStateMessage(value: unknown): value is Extract<EventMessage, { type: "state" }> {
   if (typeof value !== "object" || value === null) return false;
   const message = value as Readonly<Record<string, unknown>>;
   return message.type === "state" && typeof message.state === "object" && message.state !== null;

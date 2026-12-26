@@ -584,6 +584,7 @@ async function boot(
     house?: House;
     /** Home Assistant's snapshot, in place of the one of `house`. */
     snapshot?: HaSnapshot;
+    onHaUp?: () => void;
   }> = {},
 ): Promise<Rig> {
   if (options.after !== undefined) await options.after.rt.stop();
@@ -642,6 +643,7 @@ async function boot(
             },
     },
     ha,
+    onHaUp: options.onHaUp ?? (() => undefined),
     clock,
     processTimeZone: options.processTimeZone ?? "UTC",
     log,
@@ -2311,6 +2313,24 @@ describe("runtime", () => {
         rig.z2m.setDevices([trvzb(A), trvzb(B)]);
         await rig.advance(EVENT_DEBOUNCE_MS);
         expect(valvesOf(rig, "office")).toEqual([B]);
+      });
+    });
+
+    describe("At each link_up of Home Assistant", () => {
+      it("calls onHaUp at once", async () => {
+        const onHaUp = vi.fn();
+        const ha = createStubHaLink();
+        ha.setState("connecting");
+        await boot({ ha, seed: managedSeed([A]), onHaUp });
+        expect(onHaUp).not.toHaveBeenCalled();
+        for (const times of [1, 2]) {
+          ha.setState("up");
+          ha.emit({ kind: "link_up" });
+          expect(onHaUp).toHaveBeenCalledTimes(times);
+          ha.setState("down");
+          ha.emit({ kind: "link_down" });
+          expect(onHaUp).toHaveBeenCalledTimes(times);
+        }
       });
     });
 
