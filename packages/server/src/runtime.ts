@@ -2517,7 +2517,13 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       name === "pacing"
         ? pacingSaver.failed()
         : storeFailed[name] === true || (name === "config" && forced);
-    return STORE_NAMES.filter(failed).map((name) => problemStoreWriteFailed(name));
+    return STORE_NAMES.filter(failed).map((name) => {
+      const problem = problemStoreWriteFailed(name);
+      // Without the mark the room states are not in force either: its text says so.
+      return name === "state" && stateSaves === "held"
+        ? { ...problem, data: { ...problem.data, writes: "held" } }
+        : problem;
+    });
   }
 
   /** The label problems Home Assistant shows, while the house is live and the config readable. */

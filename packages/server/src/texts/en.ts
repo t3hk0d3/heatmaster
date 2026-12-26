@@ -84,7 +84,8 @@ export const en: ServerTexts = {
     },
     store_write_failed: {
       title: "Save failed",
-      description: "Heatmaster could not save {store}; writes to valves may be stopped",
+      description:
+        "Heatmaster could not save {store}. Only valves that need this save may have to wait; it holds up no others",
     },
     tick_failed: {
       title: "Heatmaster failed",
@@ -213,6 +214,16 @@ export const en: ServerTexts = {
     title: "Near-home zone missing",
     description:
       "The near-home zone does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
+  },
+  stateSaveFailed: {
+    title: "Save failed",
+    description:
+      "Heatmaster could not save the room states. This does not stop the heating. Check the disk and free some space before you restart Heatmaster: a restart loses what was set since, such as a room's temperature or the house mode",
+  },
+  stateSaveHeld: {
+    title: "Save failed",
+    description:
+      "Heatmaster cannot save the room states. Until it can, no change to a room or the house mode takes effect, and writes to the valves may be stopped. Check the disk",
   },
   entities: {
     temperature: "Temperature",

@@ -898,10 +898,18 @@ const PROBLEM_REASON_PREFIX: Readonly<Record<string, string>> = {
   rooms_frozen: "frozen_reason",
 };
 
-/** A problem as one sentence, its codes and room id put in words. */
+/** The text of the problem's kind, or of the case of it that its data names. */
+function problemKey({ kind, data }: ProblemView): string {
+  if (kind === "zone_missing" && data.zone === "near_home") return "problem.zone_missing.near_home";
+  if (kind === "store_write_failed" && data.store === "state") {
+    return `problem.store_write_failed.${data.writes === "held" ? "state_held" : "state"}`;
+  }
+  return `problem.${kind}`;
+}
+
+/** A problem in words, its codes and room id put in words too. */
 export function problemText(problem: ProblemView, state: StateView, t: Translate): string {
-  const nearZone = problem.kind === "zone_missing" && problem.data.zone === "near_home";
-  const key = nearZone ? "problem.zone_missing.near_home" : `problem.${problem.kind}`;
+  const key = problemKey(problem);
   const params: Record<string, string> = { name: problem.name };
   if (problem.kind === "link_down") params.name = codeText(t, "link", problem.subject.id);
   for (const [name, value] of Object.entries(problem.data)) {

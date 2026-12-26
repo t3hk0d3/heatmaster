@@ -232,7 +232,8 @@ export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
  * reached, that nothing was sent yet. It never says that a valve has the change. While the server
  * cannot save the room states, it says "Accepted" of a change to them, and that a restart would
- * lose it; planned dates are then not called in force, as they may lie ahead. `choiceOpen`: a
+ * lose it; planned dates are then not called in force, as they may lie ahead, and of cleared ones it
+ * says what their return would do. `choiceOpen`: a
  * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`:
  * as it was found before, for a text that is made again later.
  */
@@ -252,8 +253,9 @@ export function savedText(
   if (note !== undefined) parts.push(note.text);
   if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
   if (lost) {
-    const dates = saved.kind === "vacation";
-    parts.push(t(dates ? "panel.saved.dates_lost_on_restart" : "panel.saved.lost_on_restart"));
+    const { kind } = saved;
+    const about = kind === "vacation" ? "dates_" : kind === "vacation_cleared" ? "cleared_" : "";
+    parts.push(t(`panel.saved.${about}lost_on_restart`));
   }
   if (unsent) parts.push(t("panel.saved.unsent"));
   return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);

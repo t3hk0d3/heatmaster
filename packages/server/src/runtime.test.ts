@@ -8247,7 +8247,10 @@ describe("runtime", () => {
         const error = await rejectionOf(rig.rt.roomCommand("living", setTarget(22), API));
         expect(codeOf(error)).toBe("io_failed");
         expect(rig.rt.snapshot().problems).toContainEqual(
-          expect.objectContaining({ kind: "store_write_failed", data: { store: "state" } }),
+          expect.objectContaining({
+            kind: "store_write_failed",
+            data: { store: "state", writes: "held" },
+          }),
         );
         await rig.advance(2 * TICK_INTERVAL_MS);
         expect(firstThermostatWrite(rig, A)).toBe(-1);
@@ -9625,6 +9628,16 @@ describe("runtime", () => {
         await rig.advance(NOTICE_START_GRACE_MS + 6 * MINUTE);
         expect(creates(rig, "heatmaster_problem_store_write_failed_system_heatmaster_state")).toBe(
           1,
+        );
+      });
+    });
+
+    describe("With the state in force in memory", () => {
+      it("the problem does not say that writes are held", async () => {
+        const rig = await unsavedOverride();
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(rig.rt.snapshot().problems).toContainEqual(
+          expect.objectContaining({ kind: "store_write_failed", data: { store: "state" } }),
         );
       });
     });

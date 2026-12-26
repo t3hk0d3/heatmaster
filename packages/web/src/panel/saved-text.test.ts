@@ -205,13 +205,21 @@ describe("saved-text", () => {
         [{ kind: "resume", roomId: "living" }],
         [{ kind: "season", season: "winter" }],
         [{ kind: "house_mode", mode: "auto" }],
-        [{ kind: "vacation_cleared" }],
         [{ kind: "event_ignored", event: { title: "Vacation in Rome", from: 0 }, running: true }],
       ] as const)("says that the change is in force but is lost in a restart (%o)", (done) => {
         const text = savedText(done, failed("state"));
         expect(text).toContain(en["panel.saved.lost_on_restart"]);
         expect(text).not.toContain("Saved");
       });
+      it.each(["en", "ru"] as const)(
+        "says of cleared dates that the vacation may come back and cool the rooms (%s)",
+        (language) => {
+          const words = DICTIONARIES[language];
+          expect(savedText({ kind: "vacation_cleared" }, { ...failed("state"), language })).toBe(
+            `${words["panel.saved.kept"].replace("{what}", words["panel.saved.vacation_cleared"])}. ${words["panel.saved.cleared_lost_on_restart"]}`,
+          );
+        },
+      );
       const dates = {
         kind: "vacation",
         from: new Date(3_600_000).toISOString(),

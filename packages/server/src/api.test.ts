@@ -488,6 +488,22 @@ describe("api", () => {
       });
     });
 
+    describe("With a runtime method that failed for the disk", () => {
+      it.each(["ENOSPC", "EDQUOT", "EROFS", "EIO", "EACCES", "EPERM"])(
+        "answers 500 with code io_failed, and holds no path (%s)",
+        async (code) => {
+          const { app, stub: runtime } = await rig();
+          runtime.setHold.mockRejectedValue(
+            Object.assign(new Error(`${code}: open '/data/config.json.tmp'`), { code }),
+          );
+          const response = await post(app, "/api/hold", { on: true });
+          expect(response.statusCode).toBe(500);
+          expect(errorOf(response)).toMatchObject({ code: "io_failed", data: {} });
+          expect(response.body).not.toContain("config.json");
+        },
+      );
+    });
+
     describe("With a body over Fastify's 1 MiB limit", () => {
       it("answers 413 with code body_too_large", async () => {
         const { app } = await rig();

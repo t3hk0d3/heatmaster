@@ -150,6 +150,9 @@ function stringField(error: object, field: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+/** What Node says when the disk is full or read-only, is failing, or refuses the file. */
+const DISK_ERRORS: readonly string[] = ["ENOSPC", "EDQUOT", "EROFS", "EIO", "EACCES", "EPERM"];
+
 /** Maps what a handler or Fastify threw; not what a handler found by itself. */
 export function toApiError(error: unknown): Failure {
   if (error instanceof ConfigError) {
@@ -177,6 +180,9 @@ export function toApiError(error: unknown): Failure {
       return failure(400, "body_invalid", "the request body cannot be used", {
         issues: [{ path: "", message: error.message }],
       });
+    }
+    if (code !== undefined && DISK_ERRORS.includes(code)) {
+      return failure(500, "io_failed", "a file could not be read or written");
     }
   }
   return failure(500, "internal", "internal error");

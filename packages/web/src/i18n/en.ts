@@ -252,6 +252,8 @@ export const en = {
     "It is in force, but Heatmaster could not write it to the disk: a restart would lose it",
   "panel.saved.dates_lost_on_restart":
     "Heatmaster could not write the dates to the disk: a restart would lose them",
+  "panel.saved.cleared_lost_on_restart":
+    "It is in force, but Heatmaster could not write it to the disk: after a restart the vacation may come back and the rooms cool down",
   "panel.saved.close": "Close this message",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
   "panel.saved.off": "turned off",
@@ -1566,7 +1568,11 @@ export const en = {
   "problem.state_unreadable":
     "The saved room states cannot be read. Heatmaster writes no mode or setpoint to any valve until you start over",
   "problem.store_write_failed":
-    "Heatmaster could not save {store}. Check the disk; writes to valves may be stopped until the save works",
+    "Heatmaster could not save {store}. Check the disk. Only valves that need this save may have to wait; it holds up no others",
+  "problem.store_write_failed.state":
+    "Heatmaster could not save the room states. This does not stop the heating. Check the disk and free some space before you restart Heatmaster: a restart loses what was set since, such as a room's temperature or the house mode",
+  "problem.store_write_failed.state_held":
+    "Heatmaster cannot save the room states. Until it can, no change to a room or the house mode takes effect, and writes to the valves may be stopped. Check the disk",
   "problem.tick_failed":
     "Heatmaster failed inside while deciding what to send, so valves get no writes and no room temperature. See its log",
   "problem.sensor_label_unused":

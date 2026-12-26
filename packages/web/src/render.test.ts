@@ -1089,6 +1089,25 @@ describe("render", () => {
         );
       });
     });
+    describe("With store_write_failed for the room states", () => {
+      const shown = (data: Readonly<Record<string, string>>) => {
+        const problem = problemView({
+          kind: "store_write_failed",
+          subject: { kind: "system", id: "heatmaster" },
+          name: "heatmaster",
+          data: { store: "state", ...data },
+        });
+        return text(renderProblems(stateView({ problems: [problem] }), t));
+      };
+      it("the text says what a restart costs", () => {
+        expect(shown({})).toContain(en["problem.store_write_failed.state"]);
+      });
+      it("while the server says that writes are held, it says that instead", () => {
+        const held = shown({ writes: "held" });
+        expect(held).toContain(en["problem.store_write_failed.state_held"]);
+        expect(held).not.toContain(en["problem.store_write_failed.state"]);
+      });
+    });
     describe("With ledgerReadable true", () => {
       it("shows no import button", () => {
         expect(button(renderProblems(stateView(), t), "import")).toBeNull();

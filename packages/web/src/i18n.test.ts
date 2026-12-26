@@ -158,6 +158,8 @@ describe("i18n", () => {
             "tracker_missing",
             "zone_missing",
             "zone_missing.near_home",
+            "store_write_failed.state",
+            "store_write_failed.state_held",
             "vacation_calendar_missing",
             "vacation_calendar_unread",
             "frost_floor",
