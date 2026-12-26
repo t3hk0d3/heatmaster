@@ -28,6 +28,7 @@ import {
   effectivePresets,
   findProfile,
   forgetValve as coreForgetValve,
+  groupOf,
   houseModeCommand as coreHouseModeCommand,
   ignoreEventCommand as coreIgnoreEventCommand,
   importDue,
@@ -49,6 +50,7 @@ import {
   problemTickFailed,
   resolveRooms,
   restoreThermostatGroup,
+  restoreUnsent,
   restsOnConfig,
   restsOnLedger,
   restoreValve as coreRestoreValve,
@@ -58,7 +60,9 @@ import {
   seasonCommand as coreSeasonCommand,
   seasonsAndModesToRaw,
   sensorId,
+  settingsWritten,
   scheduleToRaw,
+  startMemory,
   storedToRaw,
   strandedValve,
   takenOver,
@@ -66,6 +70,7 @@ import {
   tick,
   transportListed,
   transportOf,
+  uncountHeld,
   vacationCommand as coreVacationCommand,
   validateConfig,
   withHaEdit,
@@ -142,6 +147,8 @@ import type {
   ThermostatState,
   TickResult,
   UnplacedReason,
+  ValveEffect,
+  ValveMemory,
   ValveSpec,
   WindowSettings,
   World,
@@ -524,16 +531,18 @@ export type EffectContext = Readonly<{
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
 
 /**
- * `unsent` and `unpushed` list the valves whose sends did not go out; `held` the valves whose
- * mode and setpoint publish waits for a save that failed (R20), or the publish of one setting whose
- * original waits while the rest of the valve goes on (K1c): held, not unsent. A state that
- * was kept in force after its failed save (K1) is `stores.state` false without an `error`.
+ * `unsent` and `unpushed` list the valves whose sends did not go out. `waiting` lists those that
+ * wait as a whole for a save that failed, and to which nothing was sent (K1c): they are owed
+ * nothing. `held` gives, by valve, the groups whose publish waits while the rest of the valve goes
+ * on: the mode and setpoint (R20), or the one setting whose original waits (K1c). A state that was
+ * kept in force after its failed save (K1) is `stores.state` false without an `error`.
  */
 export type EffectOutcome = Readonly<{
   error: unknown;
   unsent: readonly string[];
   unpushed: readonly string[];
-  held: readonly string[];
+  waiting: readonly string[];
+  held: ReadonlyMap<string, ReadonlySet<Group>>;
   stores: Readonly<Partial<Record<StoreName, boolean>>>;
 }>;
 
@@ -544,11 +553,6 @@ function raise(outcome: EffectOutcome): void {
   if (error instanceof Error) throw error;
   throw new Error(errorText(error));
 }
-
-type ValveEffect = Extract<
-  Effect,
-  { kind: "publish" | "publishSetpoint" | "pushTemperature" | "refresh" }
->;
 
 /** Sends one valve effect. Resolves true when something went out, false when there was nothing. */
 async function sendValveEffect(effect: ValveEffect, context: EffectContext): Promise<boolean> {
@@ -583,8 +587,7 @@ type Resting = "all" | ReadonlySet<string>;
 /** Whether the effect is one of those that `resting` holds of its valve. */
 function isResting(effect: ValveEffect, resting: Resting | undefined): boolean {
   if (resting === undefined || resting === "all") return resting === "all";
-  if (effect.kind === "publishSetpoint") return resting.has("setpoint");
-  return effect.kind === "publish" && Object.keys(effect.values).some((key) => resting.has(key));
+  return settingsWritten(effect).some((key) => resting.has(key));
 }
 
 /**
@@ -597,8 +600,9 @@ function isResting(effect: ValveEffect, resting: Resting | undefined): boolean {
  * other failure of a valve's effect skips that valve's remaining effects. A mode and setpoint
  * publish held or dropped behind a failed save is listed as held, not unsent (R20). So is the one
  * setting held of a valve that otherwise goes on: as unsent it would make the valve be asked, and
- * its week be written, at every try, out of the tokens that its next mode write needs. Never
- * rejects.
+ * its week be written, at every try, out of the tokens that its next mode write needs. For the same
+ * reason a valve held as a whole is only listed as waiting, unless a send to it was tried before
+ * the save failed: what it holds is then listed as for any other valve. Never rejects.
  */
 export async function executeEffects(
   effects: readonly Effect[],
@@ -613,10 +617,13 @@ export async function executeEffects(
   /** The ledger before its last save in this list: a failed copy holds what that save added. */
   let ledgerBefore = context.savedLedger();
   const resting = new Map<string, Resting>();
+  /** The valves to which a send was tried, whether or not it went out. */
+  const tried = new Set<string>();
   const skipped = new Set<string>();
   const unsent: string[] = [];
   const unpushed: string[] = [];
-  const held: string[] = [];
+  const waiting: string[] = [];
+  const held = new Map<string, ReadonlySet<Group>>();
   const stores: Partial<Record<StoreName, boolean>> = {};
 
   const fail = (cause: unknown): void => {
@@ -630,9 +637,16 @@ export async function executeEffects(
       resting.set(valveId, all ? "all" : new Set([...known, ...more]));
     }
   };
+  const note = (list: string[], valveId: string): void => {
+    if (!list.includes(valveId)) list.push(valveId);
+  };
   const notOut = (effect: ValveEffect, asHeld: boolean): void => {
-    const list = effect.kind === "pushTemperature" ? unpushed : asHeld ? held : unsent;
-    if (!list.includes(effect.valveId)) list.push(effect.valveId);
+    const { valveId } = effect;
+    if (effect.kind === "pushTemperature") note(unpushed, valveId);
+    else if (asHeld) {
+      const groups = settingsWritten(effect).map(groupOf);
+      held.set(valveId, new Set([...(held.get(valveId) ?? []), ...groups]));
+    } else note(unsent, valveId);
   };
 
   for (const effect of effects) {
@@ -741,7 +755,8 @@ export async function executeEffects(
         default: {
           const rest = resting.get(effect.valveId);
           if (isResting(effect, rest)) {
-            notOut(effect, rest !== "all" || isThermostatWrite(effect));
+            if (rest === "all" && !tried.has(effect.valveId)) note(waiting, effect.valveId);
+            else notOut(effect, rest !== "all" || isThermostatWrite(effect));
             continue;
           }
           if (dropped || skipped.has(effect.valveId)) {
@@ -749,6 +764,7 @@ export async function executeEffects(
             continue;
           }
           let went: boolean;
+          tried.add(effect.valveId);
           try {
             went = await sendValveEffect(effect, context);
           } catch (cause) {
@@ -768,7 +784,7 @@ export async function executeEffects(
       fail(cause);
     }
   }
-  return { error, unsent, unpushed, held, stores };
+  return { error, unsent, unpushed, waiting, held, stores };
 }
 
 /** The temperature source a valve's last known values show; undefined: none. */
@@ -2114,15 +2130,50 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   type TickRun = Readonly<{
     /** Runs before the first effect. */
     before: () => Promise<void>;
-    /** The memory the tick started from, for the valves whose publish is held. */
-    start: Memory;
+    /** The world the tick read, for the valves whose publish is held. */
+    world: World;
   }>;
 
+  /** The memory the tick over `world` began with for the valve; undefined for one without a spec. */
+  function memoryAtStart(world: World, valveId: string): ValveMemory | undefined {
+    const known = world.memory.valves.get(valveId);
+    const spec = world.devices.get(valveId)?.spec;
+    return known ?? (spec === undefined ? undefined : startMemory(world, valveId, spec));
+  }
+
   /**
-   * Executes effects; afterwards the held publishes, the failed-send rule, the stores' state and
-   * the queued events. A held valve's `thermostat` group memory and its tokens go back to `start`
-   * (R20), also when what is held is another setting, whose tries stay spaced (K1c); one that had
-   * no memory at the start loses its memory, as before the tick.
+   * Takes back what a tick's result, `ticked`, counts as sent to the valves that wait for a save.
+   * A held valve's `thermostat` group memory and its tokens go back to those of the start (R20),
+   * also when what is held is another setting; that one's tries stay spaced, but do not count
+   * toward not holding (K1c). A waiting valve gets its whole memory of the start.
+   */
+  function takeBack(outcome: EffectOutcome, world: World, ticked: Memory): void {
+    const valves = new Map(inbox.memory.valves);
+    const change = (
+      valveId: string,
+      restore: (current: ValveMemory, start: ValveMemory) => ValveMemory,
+    ): void => {
+      const current = valves.get(valveId);
+      const start = memoryAtStart(world, valveId);
+      if (current === undefined || start === undefined) return;
+      valves.set(valveId, restore(current, start));
+    };
+    for (const [valveId, groups] of outcome.held) {
+      change(valveId, (current, start) =>
+        uncountHeld(restoreThermostatGroup(current, start), start, groups),
+      );
+    }
+    for (const valveId of outcome.waiting) {
+      change(valveId, (current, start) =>
+        restoreUnsent(current, ticked.valves.get(valveId), start),
+      );
+    }
+    inbox = { ...inbox, memory: { ...inbox.memory, valves } };
+  }
+
+  /**
+   * Executes effects; afterwards what is held or waits is taken back (`takeBack`), then come the
+   * failed-send rule, the stores' state and the queued events.
    */
   async function execute(
     effects: readonly Effect[],
@@ -2132,6 +2183,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     // Events stay queued until every await of this function is done: one that skipped the
     // queue would be applied before older ones and before the failed-send rule.
     executing = true;
+    const ticked = inbox.memory;
     let outcome: EffectOutcome;
     try {
       await run?.before();
@@ -2156,22 +2208,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         error: errorText(outcome.error),
         unsent: outcome.unsent,
         unpushed: outcome.unpushed,
-        held: outcome.held,
+        waiting: outcome.waiting,
+        held: [...outcome.held.keys()],
       });
     }
-    // Only a tick holds publishes back: outside one there is no start to go back to, and deleting
-    // a held valve's memory would forget far more than the publish.
-    if (outcome.held.length > 0 && run !== undefined) {
-      const valves = new Map(inbox.memory.valves);
-      for (const valveId of outcome.held) {
-        const current = valves.get(valveId);
-        const start = run.start.valves.get(valveId);
-        if (current === undefined) continue;
-        if (start === undefined) valves.delete(valveId);
-        else valves.set(valveId, restoreThermostatGroup(current, start));
-      }
-      inbox = { ...inbox, memory: { ...inbox.memory, valves } };
-    }
+    // Only a tick sends to valves: outside one there is no start to go back to.
+    if (run !== undefined) takeBack(outcome, run.world, ticked);
     if (outcome.unsent.length > 0) {
       applyCore({ kind: "resync_requested", valveIds: new Set(outcome.unsent) }, nowMs);
     }
@@ -2236,7 +2278,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
         buckets = { ...buckets, stamps: pacingStamps(pacing), freeAsks: pacingFreeAsks(pacing) };
         await pacingSaver.save(pacing);
       },
-      start: world.memory,
+      world,
     });
     // R20: the room statuses, the season and the house mode show the state in force; a state that
     // was neither saved nor kept (K1) leaves those of the previous tick.

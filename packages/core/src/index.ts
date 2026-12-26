@@ -299,6 +299,7 @@ export {
   newValveMemory,
   noteHeard,
   restoreThermostatGroup,
+  restoreUnsent,
 } from "./memory.ts";
 export type {
   GroupMemory,
@@ -330,6 +331,7 @@ export {
   noteDesired,
   notHolding,
   spend,
+  uncountHeld,
 } from "./pacing.ts";
 export {
   FEED_LOST_AFTER_MS,
@@ -506,6 +508,7 @@ export {
   RELEASE_STALLED_AFTER_MS,
   candidates,
   confirmedWeek,
+  startMemory,
 } from "./control/valve.ts";
 export {
   isObservable,
@@ -521,6 +524,7 @@ export type {
   PlannedWrite,
   Selection,
   TickResult,
+  ValveEffect,
   World,
 } from "./control/world.ts";
 export {
@@ -594,7 +598,7 @@ export {
 } from "./change.ts";
 export type { ChangeOptions, ChangePlan, ContactInfo, SensorInfo } from "./change.ts";
 export { acceptUnknownOriginals, capture, reconcile } from "./join.ts";
-export { restsOnConfig, restsOnLedger } from "./unsaved.ts";
+export { restsOnConfig, restsOnLedger, settingsWritten } from "./unsaved.ts";
 export type { Capture, Pending, PendingReason, Reconciliation } from "./join.ts";
 export { PROFILES, findProfile, validateProfile } from "./profiles/index.ts";
 export type { Binding, Profile } from "./profiles/index.ts";

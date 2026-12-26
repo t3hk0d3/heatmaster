@@ -1,5 +1,19 @@
+import type { ValveEffect } from "./control/world.ts";
 import type { Ledger, StoredConfig } from "./ledger.ts";
 import { SETTING_KEYS } from "./settings.ts";
+import type { SettingKey, SettingValue } from "./settings.ts";
+
+/**
+ * Whether the original `wanted` is kept only in the ledger that waits. A saved `null` is no
+ * original where the valve has shown a value since: it was captured again.
+ */
+function waits(
+  saved: SettingValue | null | undefined,
+  wanted: SettingValue | null | undefined,
+): boolean {
+  if (wanted === undefined) return false;
+  return saved === undefined || (saved === null && wanted !== null);
+}
 
 /**
  * The writes that rest on a save of the ledger from `saved`, the one on the disk (undefined: none),
@@ -18,12 +32,25 @@ export function restsOnLedger(
       rests.set(valveId, "all");
       continue;
     }
-    const waiting = SETTING_KEYS.filter(
-      (key) => record.originals[key] !== undefined && before.originals[key] === undefined,
+    const waiting = SETTING_KEYS.filter((key) =>
+      waits(before.originals[key], record.originals[key]),
     );
     if (waiting.length > 0) rests.set(valveId, new Set(waiting));
   }
   return rests;
+}
+
+/** The settings the effect writes to its valve; none for a push and an ask. */
+export function settingsWritten(effect: ValveEffect): readonly SettingKey[] {
+  switch (effect.kind) {
+    case "publish":
+      return Object.keys(effect.values) as SettingKey[];
+    case "publishSetpoint":
+      return ["setpoint"];
+    case "pushTemperature":
+    case "refresh":
+      return [];
+  }
 }
 
 /** The area of each valve that an area of the config's membership holds. */

@@ -98,6 +98,10 @@ commit first; do not mix conventions.
   any mode or setpoint goes out on the unsaved state; the state is then in force, and every tick and
   the shutdown try to save it. Where the mark cannot be set, the earlier state stays and what
   follows the save is held. A save that works puts the marker back, after the state is on the disk.
+- A failed save of the ledger, its copy or the config holds only the valve writes that rest on it:
+  all of a valve whose record is new or whose room or release changed, and otherwise the settings
+  whose original waits. Behind a failed ledger neither the copy nor the config is tried in that
+  tick. The core compares the saved version with the wanted one (`unsaved.ts`), not the runtime.
 - A start that finds `state.ahead` takes every valve over (`takenOver`): what a valve shows may be
   Heatmaster's own write, which the file does not hold, so it is no person's change until the valve
   has shown the wanted state. The marker files are empty; never read or write anything in them.

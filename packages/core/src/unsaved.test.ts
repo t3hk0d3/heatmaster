@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { AreaMembership } from "./house.ts";
 import { EMPTY_LEDGER, FRESH_STORED } from "./ledger.ts";
 import type { Ledger, StoredConfig, ValveRecord } from "./ledger.ts";
-import { restsOnConfig, restsOnLedger } from "./unsaved.ts";
+import { restsOnConfig, restsOnLedger, settingsWritten } from "./unsaved.ts";
 
 const A = "z2m:0xa1";
 const B = "z2m:0xb2";
@@ -53,11 +53,52 @@ describe("unsaved", () => {
       });
     });
 
+    describe("With an original of null in the saved record", () => {
+      it("names its valve when the wanted record has a value for it", () => {
+        const saved = ledgerOf(record(A, { ...HEAT, child_lock: null }));
+        const wanted = ledgerOf(record(A, { ...HEAT, child_lock: "unlocked" }));
+        expect(restsOnLedger(saved, wanted)).toEqual(new Map([[A, new Set(["child_lock"])]]));
+      });
+
+      it("names none when the wanted record has null too", () => {
+        const saved = ledgerOf(record(A, { ...HEAT, child_lock: null }));
+        expect(restsOnLedger(saved, saved)).toEqual(new Map());
+      });
+    });
+
     describe("With a record that is gone, or the same", () => {
       it("names none", () => {
         const saved = ledgerOf(record(A, HEAT), record(B, { ...HEAT, child_lock: "locked" }));
         expect(restsOnLedger(saved, saved)).toEqual(new Map());
         expect(restsOnLedger(saved, ledgerOf(record(B, HEAT)))).toEqual(new Map());
+      });
+    });
+  });
+
+  describe("settingsWritten", () => {
+    describe("With a publish", () => {
+      it("names the settings it carries", () => {
+        const values = { system_mode: "heat", setpoint: 21 } as const;
+        expect(settingsWritten({ kind: "publish", valveId: A, values })).toEqual([
+          "system_mode",
+          "setpoint",
+        ]);
+        expect(settingsWritten({ kind: "publish", valveId: A, values: {} })).toEqual([]);
+      });
+    });
+
+    describe("With a setpoint publish", () => {
+      it("names the setpoint", () => {
+        expect(settingsWritten({ kind: "publishSetpoint", valveId: A, celsius: 21 })).toEqual([
+          "setpoint",
+        ]);
+      });
+    });
+
+    describe("With a push or an ask", () => {
+      it("names none", () => {
+        expect(settingsWritten({ kind: "pushTemperature", valveId: A, celsius: 19 })).toEqual([]);
+        expect(settingsWritten({ kind: "refresh", valveId: A, days: true })).toEqual([]);
       });
     });
   });

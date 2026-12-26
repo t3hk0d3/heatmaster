@@ -19,6 +19,7 @@ import {
   noteDesired,
   notHolding,
   spend,
+  uncountHeld,
 } from "./pacing.ts";
 import type { Group, GroupSpec, ValveSpec } from "./settings.ts";
 
@@ -403,6 +404,41 @@ describe("pacing", () => {
         const before = newValveMemory(TRV_ZBT, T0);
         const vm = chargeUncounted(before, "schedule", T0 + MINUTE_MS);
         expect(vm.groups.schedule?.mark).toEqual(before.groups.schedule?.mark);
+      });
+    });
+  });
+
+  describe("uncountHeld", () => {
+    const start = charge(unmarked(), "child_lock", T0, false);
+    const now = T0 + 2 * MINUTE_MS;
+    const current = charge(start, "child_lock", now, false);
+    describe("With a write of the group charged since the start", () => {
+      const vm = uncountHeld(current, start, ["child_lock"]);
+      it("it does not count toward not holding, while the one before it does", () => {
+        expect(vm.groups.child_lock?.writes).toEqual([
+          { at: T0, marked: false },
+          { at: now, marked: true },
+        ]);
+      });
+      it("it counts for the backoff: the next waits 10 min", () => {
+        const unlock = { child_lock: "unlocked" } as const;
+        expect(mayWrite(vm, "child_lock", now + 10 * MINUTE_MS - 1, unlock)).toBe(false);
+        expect(mayWrite(vm, "child_lock", now + 10 * MINUTE_MS, unlock)).toBe(true);
+      });
+      it("the rest of the memory is unchanged", () => {
+        expect({ ...vm, groups: {} }).toEqual({ ...current, groups: {} });
+      });
+    });
+    describe("With a write of another group charged since the start", () => {
+      it("that write still counts", () => {
+        const both = charge(current, "sensor_source", now + MINUTE_MS, false);
+        const vm = uncountHeld(both, start, ["child_lock"]);
+        expect(vm.groups.sensor_source).toEqual(both.groups.sensor_source);
+      });
+    });
+    describe("With no write of the group since the start", () => {
+      it("every record is unchanged", () => {
+        expect(uncountHeld(start, start, ["child_lock"])).toEqual(start);
       });
     });
   });

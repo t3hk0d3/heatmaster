@@ -313,3 +313,17 @@ export function restoreThermostatGroup(current: ValveMemory, start: ValveMemory)
     correction: start.correction,
   };
 }
+
+/**
+ * The memory of a valve to which nothing of a tick's effects went out: `start`, the one the tick
+ * began with, so that nothing is owed for what waits behind a failed save (K1c). `ticked` is the
+ * tick's own result. Where `current` is another one, a direct ask went out while the effects ran:
+ * its stamp is kept, as it spaces the next request.
+ */
+export function restoreUnsent(
+  current: ValveMemory,
+  ticked: ValveMemory | undefined,
+  start: ValveMemory,
+): ValveMemory {
+  return current === ticked ? start : { ...start, lastWriteAt: current.lastWriteAt };
+}

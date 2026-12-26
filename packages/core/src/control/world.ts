@@ -122,6 +122,9 @@ export type Effect =
     }>
   | NoticeEffect;
 
+/** An effect that sends something to a valve. */
+export type ValveEffect = Extract<Effect, { valveId: string }>;
+
 /**
  * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
  * `thermostats` is the thermostat state after this tick (undefined: the state file is unreadable).

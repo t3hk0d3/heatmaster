@@ -10,6 +10,7 @@ import {
   newValveMemory,
   noteHeard,
   restoreThermostatGroup,
+  restoreUnsent,
   type GroupMemory,
   type ValveMemory,
 } from "./memory.ts";
@@ -412,6 +413,32 @@ describe("memory", () => {
         const restored = restoreThermostatGroup(ticked, noThermostat);
         expect(restored.groups.thermostat).toBeUndefined();
         expect(restored.groups.schedule).toEqual(ticked.groups.schedule);
+      });
+    });
+  });
+
+  describe("restoreUnsent", () => {
+    const start = unmarked(SPEC);
+    // In the tick: a push, the schedule marked, then an ask, none of which went out.
+    const ticked = chargeAsk(
+      mark(pushed(start, 21, T0 + MINUTE_MS), ["schedule"], T0 + MINUTE_MS),
+      SPEC,
+      T0 + MINUTE_MS,
+    );
+    describe("With a valve to which nothing went out since the tick", () => {
+      it("everything is the start's: tokens, asks, marks and the push", () => {
+        expect(restoreUnsent(ticked, ticked, start)).toEqual(start);
+      });
+    });
+    describe("With a direct ask that went out while the tick's effects ran", () => {
+      it("its stamp is kept, so the next request is spaced from it; the rest is the start's", () => {
+        const askedAt = T0 + MINUTE_MS + 500;
+        const current = { ...ticked, lastWriteAt: askedAt };
+        expect(restoreUnsent(current, ticked, start)).toEqual({ ...start, lastWriteAt: askedAt });
+      });
+      it("also when it went out in the instant of the tick", () => {
+        const current = { ...ticked };
+        expect(restoreUnsent(current, ticked, start).lastWriteAt).toBe(T0 + MINUTE_MS);
       });
     });
   });
