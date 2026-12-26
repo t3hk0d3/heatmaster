@@ -476,6 +476,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "valveSync",
   "valveSyncReason",
   "wantedSource",
+  "warmEndsAt",
   "weekKey",
   "windowContacts",
   "windowDropSettles",

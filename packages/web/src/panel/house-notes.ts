@@ -1,14 +1,8 @@
 import type { ForcedUntil, HouseChoice, HouseView, StateView } from "@heatmaster/core";
-import {
-  formatClockIn,
-  formatDateTimeIn,
-  formatRangeIn,
-  formatSinceIn,
-  fromLocalField,
-  toLocalField,
-} from "../house-time.ts";
+import { formatClockIn, formatDateTimeIn, formatRangeIn, formatSinceIn } from "../house-time.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { formatLimit } from "../render.ts";
+import { nextTimeOfDay } from "./end-choice.ts";
 import { effectText, modeEffect, plannedEffect } from "./mode-effect.ts";
 import type { CalendarEventView } from "../vacation.ts";
 import {
@@ -56,12 +50,7 @@ function quietEnd(state: StateView, at: number): number {
   const { timeZone } = state;
   const time = formatClockIn(at, timeZone);
   const inside = from < to ? from <= time && time < to : from <= time || time < to;
-  if (!inside) return at;
-  const ends = [at, at + DAY_MS].map((day) => {
-    const end = fromLocalField(`${toLocalField(day, timeZone).slice(0, 10)}T${to}`, timeZone);
-    return end === undefined ? at : Date.parse(end);
-  });
-  return ends.find((end) => end > at) ?? at;
+  return inside ? (nextTimeOfDay(to, at, timeZone) ?? at) : at;
 }
 
 /** How long the quiet hours are. */
@@ -74,9 +63,10 @@ function quietMs(state: StateView): number {
 
 /**
  * When the event's Vacation starts in a house whose Away delay is over at `delayEnd` (`warmEndsAt` of
- * the core); undefined for an event that is over by then.
+ * the core); undefined for an event that is over by then. `test/contract/house.test.ts` compares
+ * this and `followsHome` with the core.
  */
-function eventStart(event: HouseView["calendar"], delayEnd: number): number | undefined {
+export function eventStart(event: HouseView["calendar"], delayEnd: number): number | undefined {
   if (event === undefined) return undefined;
   const start = Math.max(event.from, delayEnd);
   return start < event.until ? start : undefined;
@@ -84,9 +74,10 @@ function eventStart(event: HouseView["calendar"], delayEnd: number): number | un
 
 /**
  * What follows in a house that has been empty since `emptySince` and is Home until `until` at least:
- * Away, which the quiet hours hold back, or a Vacation that begins by then; and when.
+ * Away, which the quiet hours hold back, or a Vacation that begins by then; and when. That is what
+ * the steps of the core come to (`houseStep`).
  */
-function followsHome(
+export function followsHome(
   state: StateView,
   { planned, calendar, emptySince }: Pick<HouseView, "planned" | "calendar" | "emptySince">,
   until: number,

@@ -173,6 +173,7 @@ export {
   houseStep,
   pausedUntil,
   vacationSpans,
+  warmEndsAt,
 } from "./house-mode.ts";
 export type {
   ForcedMode,
