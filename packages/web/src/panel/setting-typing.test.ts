@@ -64,6 +64,9 @@ describe("setting-typing", () => {
         [DELAY, "", "Type a whole number from 0 to 240."],
         [DELAY, "241", "Type a whole number from 0 to 240."],
         [DROP, "0.65", "Type a number from 0.1 to 3 in steps of 0.1."],
+        [DELAY, "20.0000001", "Type a whole number from 0 to 240."],
+        [TARGET, "16.5000001", "Type a temperature from 4 to 35 in steps of 0.5."],
+        [DROP, "0.40000001", "Type a number from 0.1 to 3 in steps of 0.1."],
       ])("%s refuses “%s”", (id, text, reason) => {
         expect(take(id, "value", text)).toBe(reason);
       });
