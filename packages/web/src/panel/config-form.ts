@@ -1,4 +1,5 @@
 import type { ApiError, ContactRole, PresetName, RoomHouseModes } from "@heatmaster/core";
+import { isUnanswered } from "../api.ts";
 import type { ApiClient } from "../api.ts";
 import type { TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
@@ -150,10 +151,6 @@ function keyed(value: unknown): RawDocument | undefined {
   }
   return byId;
 }
-
-/** No answer, or one that is not Heatmaster's (a proxy's page), says nothing of the save. */
-const isUnanswered = ({ code }: ApiError): boolean =>
-  code === "network" || code.startsWith("http_");
 
 /**
  * Applies the edit to the form's base with the base's revision. When someone else changed the

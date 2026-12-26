@@ -5,7 +5,7 @@ import { live } from "lit/directives/live.js";
 import { formatClockIn, formatSinceIn } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { errorText, formatTemperature } from "../render.ts";
+import { actionErrorText, formatTemperature } from "../render.ts";
 import {
   HOUR_MS,
   defaultPick,
@@ -365,7 +365,9 @@ export class HmQuickChange extends LitElement {
   private errorText(error: ApiError, t: Translate): string {
     const until = error.data.until;
     const at = typeof until === "string" ? Date.parse(until) : Number.NaN;
-    if (error.code !== "override_until_invalid" || Number.isNaN(at)) return errorText(error, t);
+    if (error.code !== "override_until_invalid" || Number.isNaN(at)) {
+      return actionErrorText(error, t);
+    }
     return t("error.override_until_invalid", {
       until: formatSinceIn(at, this.now, this.timeZone, this.language),
     });

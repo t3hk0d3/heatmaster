@@ -3,7 +3,7 @@ import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { codeText, translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText } from "../render.ts";
 import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
@@ -95,7 +95,9 @@ export function valveChoices(
 
 /** A refusal in words; a missing Home Assistant link has its own text. */
 export function dialogError(error: ApiError, t: Translate): string {
-  return error.code === "ha_link_missing" ? t("panel.add_room.link_down") : errorText(error, t);
+  return error.code === "ha_link_missing"
+    ? t("panel.add_room.link_down")
+    : actionErrorText(error, t);
 }
 
 /**

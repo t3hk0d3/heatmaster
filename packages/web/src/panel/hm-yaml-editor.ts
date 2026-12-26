@@ -18,7 +18,7 @@ import {
 import type { EditorState } from "../editor.ts";
 import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
-import { renderError, renderPlan } from "../render.ts";
+import { actionErrorText, errorText, renderError, renderPlan } from "../render.ts";
 import { Modal, modalStyles } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
@@ -275,7 +275,11 @@ export class HmYamlEditor extends LitElement {
                 </p>`
           }
           ${editor.plan === undefined ? nothing : renderPlan(editor.plan, t)}
-          ${error === undefined ? nothing : renderError(error, t)}
+          ${
+            error === undefined
+              ? nothing
+              : renderError(error, t, error === this.applyError ? actionErrorText : errorText)
+          }
         </div>
       </dialog>
     `;

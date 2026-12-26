@@ -12,7 +12,7 @@ import { live } from "lit/directives/live.js";
 import { EARLIEST_FIELD, formatRangeIn, fromLocalField, toLocalField } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText } from "../render.ts";
 import { calendarEvent, eventKey, rangeByHand, sameEvent, shortTitle } from "../vacation.ts";
 import type { CalendarEventView, EventKey } from "../vacation.ts";
 import {
@@ -735,7 +735,7 @@ export class HmHouseMode extends LitElement {
       ${
         error === undefined
           ? nothing
-          : html`<p class="refused mode-error" role="alert">${errorText(error, t)}</p>`
+          : html`<p class="refused mode-error" role="alert">${actionErrorText(error, t)}</p>`
       }
       <slot></slot>`;
   }
@@ -774,7 +774,7 @@ export class HmHouseMode extends LitElement {
         : !sameFields(this.savedRange, NO_RANGE);
     const refusal = this.errors.get("vacation");
     let error =
-      refusal === undefined || refusal === this.outdated ? undefined : errorText(refusal, t);
+      refusal === undefined || refusal === this.outdated ? undefined : actionErrorText(refusal, t);
     if (this.rangeError === "incomplete") error = t("panel.house.range_incomplete");
     if (this.rangeError === "invalid") error = t("error.vacation_range_invalid");
     const { fields, typedRange } = this;
@@ -866,7 +866,7 @@ export class HmHouseMode extends LitElement {
   private eventError(event: EventKey | undefined, t: Translate): string | undefined {
     const error = this.errors.get("vacation_event");
     if (error === undefined) return undefined;
-    if (error.code !== "vacation_event_changed") return errorText(error, t);
+    if (error.code !== "vacation_event_changed") return actionErrorText(error, t);
     const changed = t("panel.house.event_changed");
     if (event === undefined) return `${changed} ${t("panel.house.event_changed_none")}`;
     // The state may not have the change yet: the one shown is then the one the person asked about.

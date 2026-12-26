@@ -4,7 +4,7 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText } from "../render.ts";
 import { childLockHint, houseTracked } from "./child-lock-hint.ts";
 import { emit } from "./panel-events.ts";
 import {
@@ -220,7 +220,7 @@ export class HmRoomChoices extends LitElement {
       ${
         error === undefined
           ? nothing
-          : html`<p class="choice-error" role="alert">${errorText(error, t)}</p>`
+          : html`<p class="choice-error" role="alert">${actionErrorText(error, t)}</p>`
       }
     </div>`;
   }

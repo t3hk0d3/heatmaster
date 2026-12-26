@@ -1,7 +1,7 @@
 import type { ApplyRequest, PlanView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICTIONARIES } from "../i18n.ts";
-import { apiError, configView, ok, planView } from "../../test/builders.ts";
+import { apiError, configView, fail, ok, planView } from "../../test/builders.ts";
 import { deepText, find, maybe, settled } from "../../test/dom.ts";
 import "./hm-yaml-editor.ts";
 import type { Done } from "./panel-events.ts";
@@ -138,6 +138,19 @@ describe("hm-yaml-editor", () => {
       editor.applyError = apiError("revision_conflict");
       await settled(editor);
       expect(deepText(find(editor, ".error"))).toBe(en["error.revision_conflict"]);
+    });
+
+    it("says of one without an answer that it may still arrive, and not of a later Preview", async () => {
+      const { editor, type, held, press } = await setup("ok", { holdPreviews: true });
+      const mayArrive = `${en["error.network"]} ${en["error.may_arrive"]}`;
+      editor.applyError = apiError("network");
+      await settled(editor);
+      expect(deepText(find(editor, ".error"))).toBe(mayArrive);
+      await type("version: 1\nrooms: []\n");
+      await press("preview");
+      held[0]?.(fail("network"));
+      await settled(editor);
+      expect(deepText(find(editor, ".error"))).toBe(en["error.network"]);
     });
 
     it("is cleared when the dialog opens", async () => {

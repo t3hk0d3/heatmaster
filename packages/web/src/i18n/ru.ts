@@ -1628,6 +1628,8 @@ export const ru: Dictionary = {
   "error.io_failed": "Heatmaster не смог прочитать или записать свои файлы. Проверьте диск.",
   "error.network": "Не удаётся связаться с Heatmaster.",
   "error.http": "Heatmaster не ответил (статус {status}).",
+  // После одного из этих двух, если действие отправлено и могло быть выполнено.
+  "error.may_arrive": "Отправленное ещё может дойти.",
 
   // Why the configuration refuses a value of a settings form.
   "issue.type_invalid": "Такое значение здесь не подходит.",

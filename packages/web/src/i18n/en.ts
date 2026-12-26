@@ -1708,6 +1708,8 @@ export const en = {
   "error.io_failed": "Heatmaster could not read or write its files. Check the disk.",
   "error.network": "Heatmaster cannot be reached.",
   "error.http": "Heatmaster did not answer (status {status}).",
+  // After one of these two, where an action was sent and may have been done.
+  "error.may_arrive": "What you sent may still arrive.",
 
   // Why the configuration refuses a value of a settings form.
   "issue.type_invalid": "This value cannot be used here.",

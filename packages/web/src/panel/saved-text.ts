@@ -185,7 +185,7 @@ const IN_ROOM_STATES: readonly Saved["kind"][] = [
 ];
 
 /** Whether the server has the change in its memory only, as the room states cannot be saved. */
-function lostOnRestart(saved: Saved, state: StateView | undefined): boolean {
+export function lostOnRestart(saved: Saved, state: StateView | undefined): boolean {
   return (
     IN_ROOM_STATES.includes(saved.kind) &&
     state?.problems.some(

@@ -6,7 +6,7 @@ import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
 import type { TextKey, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText, errorText } from "../render.ts";
 import { sameEvent } from "../vacation.ts";
 import type { DroppedDraft } from "./config-draft.ts";
 import type { EditOutcome } from "./config-form.ts";
@@ -30,7 +30,14 @@ import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { parseRoute, routeHash, samePage } from "./router.ts";
 import type { Route } from "./router.ts";
-import { savedRange, savedText, savedUnsent, savedWarns, showsWarned } from "./saved-text.ts";
+import {
+  lostOnRestart,
+  savedRange,
+  savedText,
+  savedUnsent,
+  savedWarns,
+  showsWarned,
+} from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import {
   HOUSE_PANEL_KEYS,
@@ -74,8 +81,8 @@ export type OpenDialog =
 const SAVED_MS = 6000;
 /** How long an edit of a form leaves it, unless it is about that form: it may still be read. */
 const READ_MS = 3000;
-/** What the page scrolls to stays this far above the form bar, with its focus ring. */
-const BAR_GAP_PX = 8;
+/** What the page scrolls to stays this far from the bar and the notice, for its focus ring. */
+const EDGE_GAP_PX = 8;
 
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
@@ -183,6 +190,13 @@ export class HmApp extends LitElement {
         color: var(--hm-text-primary);
         font-weight: 500;
         border-bottom: 2px solid var(--hm-text-primary);
+      }
+      /* In view wherever the page is scrolled to, but under an open menu and the form bar. */
+      .connection {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        box-shadow: var(--hm-shadow);
       }
       .messages {
         position: fixed;
@@ -305,8 +319,19 @@ export class HmApp extends LitElement {
   private listTop = 0;
   /** "All rooms" was followed, which leads back to that place as the browser's Back does. */
   private toList = false;
-  /** The saved notice shown now; a new object for each action. */
-  declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
+  /**
+   * The saved notice shown now; a new object for each text. `choiceOpen` and `unsent` are as they
+   * were when the change was accepted, for a text that is made again.
+   */
+  declare saved:
+    | Readonly<{
+        text: string;
+        about: Saved;
+        since: number;
+        choiceOpen: boolean;
+        unsent: boolean;
+      }>
+    | undefined;
   /**
    * The saved notice that warns of a planned Vacation. It stays in the page until it is closed, the
    * page changes or it is true no more. `shown`: the state has shown what it speaks of; `unsent`:
@@ -316,6 +341,11 @@ export class HmApp extends LitElement {
     Readonly<{ text: string; about: Saved; shown: boolean; unsent: boolean }> | undefined;
   private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private unsubscribe: readonly (() => void)[] = [];
+  /** The notice of a lost connection as last rendered. */
+  private notice: HTMLElement | undefined = undefined;
+  private readonly noticeSize = new ResizeObserver(() => {
+    this.makeRoom("top", this.notice?.offsetHeight);
+  });
 
   constructor() {
     super();
@@ -663,7 +693,7 @@ export class HmApp extends LitElement {
     this.snapshot = snapshot;
     for (const { id, name } of snapshot.state?.schedules ?? []) this.names.set(id, name);
     const gone = this.routeGone(snapshot.state);
-    this.nameSavedRange(snapshot);
+    this.followSaved(snapshot);
     this.followKept(snapshot, wasStale && this.stale === undefined);
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
@@ -673,11 +703,17 @@ export class HmApp extends LitElement {
     this.closeOrphans();
   }
 
-  /** The notice of saved vacation dates names them once the state shows what the server made of them. */
-  private nameSavedRange(snapshot: PanelSnapshot): void {
+  /**
+   * The saved notice follows two things that the state may show only after the answer: the vacation
+   * dates as the server took them, and that it cannot save the room states.
+   */
+  private followSaved(snapshot: PanelSnapshot): void {
     const { saved } = this;
-    if (saved?.about.kind !== "vacation" || savedRange(saved.about, snapshot) === undefined) return;
-    const text = savedText(saved.about, snapshot);
+    if (saved === undefined) return;
+    const { about, choiceOpen, unsent } = saved;
+    const dated = about.kind === "vacation" && savedRange(about, snapshot) !== undefined;
+    if (!dated && !lostOnRestart(about, snapshot.state)) return;
+    const text = savedText(about, snapshot, choiceOpen, unsent);
     if (text !== saved.text) this.saved = { ...saved, text };
   }
 
@@ -788,14 +824,15 @@ export class HmApp extends LitElement {
     const snapshot = this.panel?.store.snapshot;
     if (snapshot === undefined || !this.isConnected) return;
     this.clearSaved();
-    const text = savedText(saved, snapshot, this.holdsChoice);
+    const choiceOpen = this.holdsChoice;
+    const unsent = savedUnsent(saved, snapshot.state);
+    const text = savedText(saved, snapshot, choiceOpen, unsent);
     if (savedWarns(saved, snapshot)) {
-      const unsent = savedUnsent(saved, snapshot.state);
       this.kept = { text, about: saved, shown: false, unsent };
       this.followKept(snapshot);
       return;
     }
-    this.saved = { text, about: saved, since: this.clock() };
+    this.saved = { text, about: saved, since: this.clock(), choiceOpen, unsent };
     this.savedTimer = setTimeout(() => {
       this.saved = undefined;
     }, SAVED_MS);
@@ -896,7 +933,8 @@ export class HmApp extends LitElement {
     for (const stop of this.unsubscribe) stop();
     this.unsubscribe = [];
     this.barHeight = undefined;
-    this.makeRoom(undefined);
+    this.makeRoom("bottom", undefined);
+    this.watchNotice(undefined);
   }
 
   /**
@@ -924,11 +962,24 @@ export class HmApp extends LitElement {
     });
   }
 
-  /** Keeps what the page scrolls to, such as a control reached with Tab, above the form bar. */
-  private makeRoom(barHeight: number | undefined): void {
+  /**
+   * Keeps what the page scrolls to, such as a control reached with Tab, from under what lies over
+   * that edge of the window: the notice of a lost connection, or the form bar.
+   */
+  private makeRoom(edge: "top" | "bottom", height: number | undefined): void {
     const { style } = this.ownerDocument.documentElement;
-    if (barHeight === undefined) style.removeProperty("scroll-padding-bottom");
-    else style.setProperty("scroll-padding-bottom", `${String(barHeight + BAR_GAP_PX)}px`);
+    const property = `scroll-padding-${edge}`;
+    if (height === undefined) style.removeProperty(property);
+    else style.setProperty(property, `${String(height + EDGE_GAP_PX)}px`);
+  }
+
+  /** Follows the notice of a lost connection, which takes more lines in a narrower window. */
+  private watchNotice(notice: HTMLElement | undefined): void {
+    if (notice === this.notice) return;
+    this.noticeSize.disconnect();
+    this.notice = notice;
+    this.makeRoom("top", notice?.offsetHeight);
+    if (notice !== undefined) this.noticeSize.observe(notice);
   }
 
   /** Asks the browser to warn before the page goes with a draft or a choice in it. */
@@ -954,7 +1005,8 @@ export class HmApp extends LitElement {
   }
 
   protected override updated(changed: PropertyValues<this>): void {
-    if (changed.has("barHeight")) this.makeRoom(this.barHeight);
+    if (changed.has("barHeight")) this.makeRoom("bottom", this.barHeight);
+    this.watchNotice(this.renderRoot.querySelector<HTMLElement>(".connection") ?? undefined);
     void this.land();
     // The focus of a page that was left is not this notice's.
     if (changed.has("kept") && !changed.has("route")) this.showKept(changed.get("kept"));
@@ -1191,7 +1243,7 @@ export class HmApp extends LitElement {
     const last = lastError(snapshot.errors, this.shownElsewhere);
     if (last === undefined) return nothing;
     return html`<div class="toast" role="alert">
-      <p>${errorText(last.error, t)}</p>
+      <p>${actionErrorText(last.error, t)}</p>
       <button
         type="button"
         @click=${() => {
@@ -1247,7 +1299,7 @@ export class HmApp extends LitElement {
           >
         </nav>
         ${
-          snapshot.status === "lost"
+          snapshot.status === "lost" || this.stale !== undefined
             ? html`<p class="note bad connection" role="status">${t("panel.connection.lost")}</p>`
             : nothing
         }

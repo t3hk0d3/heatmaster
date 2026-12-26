@@ -12,6 +12,7 @@ import type {
   ValveView,
   WriteView,
 } from "@heatmaster/core";
+import { isUnanswered } from "./api.ts";
 import { canApply } from "./editor.ts";
 import type { EditorState } from "./editor.ts";
 import type { ConnectionStatus } from "./events.ts";
@@ -1096,9 +1097,16 @@ export function errorText(error: ApiError, t: Translate): string {
   return error.message === "" ? error.code : error.message;
 }
 
-export function renderError(error: ApiError, t: Translate): HTMLElement {
+/** Why an action failed, in words: one that got no answer may be done all the same. */
+export function actionErrorText(error: ApiError, t: Translate): string {
+  const text = errorText(error, t);
+  return isUnanswered(error) ? `${text} ${t("error.may_arrive")}` : text;
+}
+
+/** The error in a box, with its config issues; `say`: `actionErrorText` for an action's. */
+export function renderError(error: ApiError, t: Translate, say = errorText): HTMLElement {
   const box = el("div", { class: "error", role: "alert" });
-  box.append(textElement("p", errorText(error, t)));
+  box.append(textElement("p", say(error, t)));
   if (error.code === "config_invalid") {
     const list = el("ul", {});
     for (const line of issueLines(error)) list.append(textElement("li", line));

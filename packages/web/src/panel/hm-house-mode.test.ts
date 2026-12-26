@@ -5,7 +5,7 @@ import { translator } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import { apiError, houseView, roomView, scheduleView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText } from "../render.ts";
 import "./hm-house-mode.ts";
 import { deepActive } from "./modal.ts";
 import type { PanelEvents } from "./panel-events.ts";
@@ -864,7 +864,7 @@ describe("hm-house-mode", () => {
         const { press, refused, text } = await mount({ calendar: EVENT });
         await press(IGNORE);
         await refused("vacation_event", apiError("network"));
-        expect(text(".event-error")).toBe(t("error.network"));
+        expect(text(".event-error")).toBe(`${t("error.network")} ${t("error.may_arrive")}`);
       });
 
       it("says that its Vacation starts once nobody is home, and ends when someone comes home", async () => {
@@ -1162,7 +1162,7 @@ describe("hm-house-mode", () => {
           await house.press("button.vacation-clear");
           expect(house.text(".vacation-error")).toBeUndefined();
           await house.refused("vacation", REFUSED);
-          expect(house.text(".vacation-error")).toBe(errorText(REFUSED, t));
+          expect(house.text(".vacation-error")).toBe(actionErrorText(REFUSED, t));
         }
       });
     });

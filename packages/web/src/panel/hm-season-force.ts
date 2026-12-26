@@ -4,7 +4,7 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { toLocalField } from "../house-time.ts";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText } from "../render.ts";
 import { deepActive, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Saved } from "./saved-text.ts";
@@ -297,7 +297,7 @@ export class HmSeasonForce extends LitElement {
       ${
         this.error === undefined
           ? nothing
-          : html`<p class="refused" role="alert">${errorText(this.error, t)}</p>`
+          : html`<p class="refused" role="alert">${actionErrorText(this.error, t)}</p>`
       }`;
   }
 }

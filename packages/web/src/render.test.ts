@@ -17,6 +17,8 @@ import { edited, loaded, previewed, refused, request } from "./editor.ts";
 import { DICTIONARIES, translator } from "./i18n.ts";
 import type { Language } from "./i18n.ts";
 import {
+  actionErrorText,
+  errorText,
   formatTemperature,
   renderConfigUnreadable,
   renderEditorControls,
@@ -1220,6 +1222,30 @@ describe("render", () => {
           (heading) => heading.textContent,
         );
         expect(headings).toEqual([en["plan.pending"], en["plan.writes"]]);
+      });
+    });
+  });
+
+  describe("actionErrorText", () => {
+    describe("With an action that got no answer, or one that is not Heatmaster's", () => {
+      it.each(["network", "http_504"])(
+        "says that it may still arrive, in en and ru (%s)",
+        (code) => {
+          for (const language of ["en", "ru"] as const) {
+            const t = translator(language);
+            const error = { code, message: "", data: {} };
+            expect(actionErrorText(error, t)).toBe(
+              `${errorText(error, t)} ${t("error.may_arrive")}`,
+            );
+          }
+        },
+      );
+    });
+    describe("With a refusal", () => {
+      it("says only why", () => {
+        const t = translator("en");
+        const error = apiError("admin_only");
+        expect(actionErrorText(error, t)).toBe(errorText(error, t));
       });
     });
   });

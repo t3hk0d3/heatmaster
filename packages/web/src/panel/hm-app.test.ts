@@ -8,6 +8,8 @@ import {
   fail,
   houseView,
   ok,
+  planView,
+  problemView,
   roomView,
   scheduleView,
   seasonView,
@@ -30,6 +32,8 @@ import type { SettingsForm } from "./settings-form.ts";
 import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
+/** What an action says that got no answer. */
+const NO_ANSWER = `${en["error.network"]} ${en["error.may_arrive"]}`;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -140,7 +144,7 @@ describe("hm-app", () => {
         });
         find(app, "hm-header", "button.stop").click();
         await settled(app);
-        expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+        expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
       });
     });
   });
@@ -267,6 +271,57 @@ describe("hm-app", () => {
         // A later state changes a notice that is right no more.
         await push(house);
         expect(shown(app)).toContain("20 Dec 10:00 – 27 Dec 16:00");
+      });
+    });
+
+    describe("With a state that says only later that the room states could not be saved", () => {
+      const unsaved = {
+        ...house,
+        problems: [
+          problemView({
+            kind: "store_write_failed",
+            subject: { kind: "system", id: "heatmaster" },
+            data: { store: "state" },
+          }),
+        ],
+      };
+      const lost = en["panel.saved.lost_on_restart"];
+      const resume = (app: HTMLElement) => act(app, "hm-resume-room", { roomId: "living" });
+      it("says it too, and no longer “Saved”", async () => {
+        const { app, push } = await setup({ state: house });
+        await resume(app);
+        expect(shown(app)).toContain("Saved");
+        await push(unsaved);
+        expect(shown(app)).toContain(lost);
+        expect(shown(app)).not.toContain("Saved");
+      });
+      it("still says whether it was sent as it was when the change was accepted", async () => {
+        const { app, push } = await setup({ state: { ...house, held: true } });
+        await resume(app);
+        await push(unsaved);
+        expect(shown(app)).toContain(lost);
+        expect(shown(app)).toContain(en["panel.saved.unsent"]);
+        await resume(app);
+        await push({ ...unsaved, held: true });
+        expect(shown(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+      it("goes no later than it would have", async () => {
+        const { app, push } = await setup({ state: house });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await resume(app);
+        vi.advanceTimersByTime(LAST - 1);
+        await push(unsaved);
+        expect(shown(app)).toContain(lost);
+        vi.advanceTimersByTime(1);
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+      it("leaves alone what is not kept with the room states", async () => {
+        const { app, push } = await setup({ state: house });
+        await act(app, "hm-resync-room", { roomId: "living" });
+        const before = shown(app);
+        await push(unsaved);
+        expect(shown(app)).toBe(before);
       });
     });
 
@@ -743,7 +798,7 @@ describe("hm-app", () => {
       emit(app, "hm-set-house-mode", { mode: "away" });
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toBe("");
-      expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+      expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
     });
     it("the notice of an earlier action goes", async () => {
       const { app } = await setup({
@@ -878,7 +933,7 @@ describe("hm-app", () => {
       expect(maybe(app, ...quick)).toBeDefined();
       answer(fail("network"));
       await settled(app);
-      expect(deepText(find(app, "hm-quick-change", ".error"))).toBe(en["error.network"]);
+      expect(deepText(find(app, "hm-quick-change", ".error"))).toBe(NO_ANSWER);
     });
   });
 
@@ -1192,30 +1247,243 @@ describe("hm-app", () => {
     });
   });
 
-  describe("route change with a draft", () => {
-    const drafted = async (yes: boolean, client: Partial<ClientMocks> = {}) => {
-      const confirm = vi.fn(() => yes);
-      const panel = await setup({
-        me: { role: "admin" },
-        state: living,
-        hash: "#/rooms/living",
-        confirm,
-        client: {
-          config: vi.fn(() =>
-            Promise.resolve(ok(configView({ config: { rooms: { living: {} } } }))),
-          ),
-          ...client,
-        },
-      });
-      const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
-      max.value = "24";
-      max.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      await settled(panel.app);
-      return { ...panel, confirm };
-    };
-    const typed = (app: HTMLElement): string =>
-      (find(app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement).value;
+  /** An admin on the page of a room, with a changed limit that is not saved. */
+  const drafted = async (yes: boolean, client: Partial<ClientMocks> = {}, clock = Date.now) => {
+    const confirm = vi.fn(() => yes);
+    const panel = await setup({
+      me: { role: "admin" },
+      state: living,
+      hash: "#/rooms/living",
+      confirm,
+      clock,
+      client: {
+        config: vi.fn(() => Promise.resolve(ok(configView({ config: { rooms: { living: {} } } })))),
+        ...client,
+      },
+    });
+    const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
+    max.value = "24";
+    max.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await settled(panel.app);
+    return { ...panel, confirm };
+  };
+  const typed = (app: HTMLElement): string =>
+    (find(app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement).value;
 
+  describe("a lost connection", () => {
+    const padding = () => document.documentElement.style.getPropertyValue("scroll-padding-top");
+    describe("On a page scrolled down", () => {
+      it("keeps the notice in view", async () => {
+        const { app, status } = await setup({ state: living });
+        await status("lost");
+        const { position, top } = getComputedStyle(find(app, ".connection"));
+        expect({ position, top }).toEqual({ position: "sticky", top: "0px" });
+      });
+      it("keeps a control reached with Tab from under it, until it goes", async () => {
+        const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(56);
+        const { app, status, push } = await setup({ state: living });
+        expect(padding()).toBe("");
+        await status("lost");
+        expect(padding()).toBe("64px");
+        await status("live");
+        await push({ ...living });
+        expect(padding()).toBe("");
+        await status("lost");
+        app.remove();
+        expect(padding()).toBe("");
+        height.mockRestore();
+      });
+    });
+    describe("With a new socket open and no state yet", () => {
+      it("still says that the values may be old", async () => {
+        const { app, status, push } = await setup({ state: living });
+        await status("lost");
+        await status("live");
+        expect(maybe(app, ".connection")).toBeDefined();
+        await push({ ...living });
+        expect(maybe(app, ".connection")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("an open draft, while Home Assistant restarts and answers slowly", () => {
+    const linked = (ha: boolean) => ({ ...living, links: { z2m: true, ha } });
+    /** The panel after the restart: the link went and came back, and the role stays unchecked. */
+    const restarted = async (client: Partial<ClientMocks> = {}) => {
+      let nowMs = Date.UTC(2026, 11, 17, 12);
+      const me = vi
+        .fn<ApiClient["me"]>()
+        .mockResolvedValueOnce(ok({ role: "admin" }))
+        .mockResolvedValue(ok({ role: "family", roleUnchecked: true }));
+      const panel = await drafted(true, { me, ...client }, () => nowMs);
+      const { push } = panel;
+      await push(linked(false));
+      await push(linked(true));
+      /** The next state, and a question for the role with it. */
+      const later = async (): Promise<void> => {
+        const before = me.mock.calls.length;
+        nowMs += 30_000;
+        await push(linked(true));
+        expect(me).toHaveBeenCalledTimes(before + 1);
+      };
+      await later();
+      return { ...panel, later };
+    };
+    const save = (app: HTMLElement) =>
+      maybe(app, "hm-room-page", "hm-room-setup", ".bar .save") as HTMLButtonElement | undefined;
+
+    it("keeps the page and the draft", async () => {
+      const { app, hash } = await restarted();
+      expect(hash.get()).toBe("#/rooms/living");
+      expect(typed(app)).toBe("24");
+      expect(save(app)?.disabled).toBe(false);
+    });
+    it("keeps the draft also when a save is refused meanwhile", async () => {
+      const apply = vi
+        .fn<ApiClient["apply"]>()
+        .mockResolvedValueOnce(fail("admin_only"))
+        .mockResolvedValue(ok(planView({ revision: 4 })));
+      const { app, later } = await restarted({ apply });
+      save(app)?.click();
+      await settled(app);
+      expect(deepText(find(app, "hm-room-page", "hm-room-setup"))).toContain(
+        en["error.admin_only"],
+      );
+      await later();
+      expect(typed(app)).toBe("24");
+      save(app)?.click();
+      await settled(app);
+      expect(apply).toHaveBeenCalledTimes(2);
+      expect(apply.mock.lastCall?.[0].config).toMatchObject({ rooms: { living: {} } });
+      expect(JSON.stringify(apply.mock.lastCall?.[0].config)).toContain("24");
+    });
+    it("keeps the draft while the connection is lost and comes back", async () => {
+      const { app, status, push } = await restarted();
+      await status("lost");
+      expect(typed(app)).toBe("24");
+      await status("live");
+      await push(linked(true));
+      expect(typed(app)).toBe("24");
+      expect(save(app)?.disabled).toBe(false);
+    });
+  });
+
+  describe("an action other than a save, without an answer", () => {
+    const none = () => Promise.resolve(fail("network"));
+    const spare = {
+      ...living,
+      unassigned: [unassignedView({ valveId: "z2m:0x01", name: "Spare valve" })],
+    };
+    const noAnswer = (over: PanelOptions = {}) =>
+      setup({
+        me: { role: "admin" },
+        state: spare,
+        client: {
+          stopWriting: vi.fn(none),
+          override: vi.fn(none),
+          addRoom: vi.fn(none),
+          addValve: vi.fn(none),
+          season: vi.fn(none),
+          houseMode: vi.fn(none),
+          clearVacation: vi.fn(none),
+          ignoreEvent: vi.fn(none),
+          houseChildLock: vi.fn(none),
+          roomChoice: vi.fn(none),
+        },
+        ...over,
+      });
+    const send = async <K extends keyof PanelEvents>(
+      app: HTMLElement,
+      name: K,
+      detail: PanelEvents[K],
+    ): Promise<void> => {
+      emit(app, name, detail);
+      await settled(app);
+    };
+    const request = { valveId: "z2m:0x01", name: "Study" };
+
+    it.each<
+      readonly [string, string, (app: HTMLElement) => Promise<void>, readonly [string, ...string[]]]
+    >([
+      ["Stop writing", "", (app) => send(app, "hm-stop-writing", {}), [".toast p"]],
+      [
+        "Quick change",
+        "",
+        async (app) => {
+          await send(app, "hm-quick-change", { roomId: "living" });
+          await send(app, "hm-override-room", { roomId: "living", request: { target: 21 } });
+        },
+        ["hm-quick-change", ".error"],
+      ],
+      [
+        "Add room",
+        "",
+        async (app) => {
+          await send(app, "hm-open-add-room", {});
+          await send(app, "hm-add-room", { request });
+        },
+        ["hm-add-room", ".error"],
+      ],
+      [
+        "Add valve",
+        "",
+        async (app) => {
+          await send(app, "hm-open-add-valve", { roomId: "living" });
+          await send(app, "hm-add-valve", { roomId: "living", valveId: "z2m:0x01" });
+        },
+        ["hm-add-valve", ".error"],
+      ],
+      [
+        "Season",
+        "#/seasons",
+        (app) => send(app, "hm-set-season", { season: "summer" }),
+        ["hm-seasons", "hm-season-force", ".refused"],
+      ],
+      [
+        "House mode",
+        "#/seasons",
+        (app) => send(app, "hm-set-house-mode", { mode: "away" }),
+        ["hm-seasons", "hm-house-mode", ".mode-error"],
+      ],
+      [
+        "Vacation",
+        "#/seasons",
+        (app) => send(app, "hm-clear-vacation", {}),
+        ["hm-seasons", "hm-house-mode", ".vacation-error"],
+      ],
+      [
+        "Room choice",
+        "#/rooms/living",
+        (app) =>
+          send(app, "hm-room-choice", {
+            roomId: "living",
+            choice: { kind: "child_lock", policy: "always" },
+          }),
+        ["hm-room-page", "hm-room-choices", ".choice-error"],
+      ],
+    ])("says that it may still arrive (%s)", async (_, hash, act, at) => {
+      const { app } = await noAnswer({ hash });
+      await act(app);
+      expect(deepText(find(app, ...at))).toBe(NO_ANSWER);
+      find(app, "hm-header", 'button[data-language="ru"]').click();
+      await settled(app);
+      expect(deepText(find(app, ...at))).toContain(DICTIONARIES.ru["error.may_arrive"]);
+    });
+    it("shows a room that was added all the same with the next state", async () => {
+      const { app, push } = await noAnswer();
+      await send(app, "hm-open-add-room", {});
+      await send(app, "hm-add-room", { request });
+      expect(deepText(find(app, "hm-add-room"))).toContain("Spare valve");
+      await push({
+        ...living,
+        rooms: [...living.rooms, roomView({ roomId: "study", name: "Study" })],
+      });
+      expect(deepText(find(app, "hm-rooms"))).toContain("Study");
+      expect(deepText(find(app, "hm-add-room"))).not.toContain("Spare valve");
+    });
+  });
+
+  describe("route change with a draft", () => {
     describe("Confirmed", () => {
       it("opens the new route", async () => {
         const { app, hash, confirm } = await drafted(true);
@@ -1618,16 +1886,14 @@ describe("hm-app", () => {
         const { app } = await open("#/seasons");
         emit(app, name, detail);
         await settled(app);
-        expect(deepText(find(app, "hm-seasons", element, "[role=alert]"))).toBe(
-          en["error.network"],
-        );
+        expect(deepText(find(app, "hm-seasons", element, "[role=alert]"))).toBe(NO_ANSWER);
         expect(maybe(app, ".toast")).toBeUndefined();
       });
       it.each(calls)("shows it in the toast on another tab (%s)", async (name, detail) => {
         const { app } = await open("#/schedules");
         emit(app, name, detail);
         await settled(app);
-        expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+        expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
       });
       it("takes it neither to another tab nor back", async () => {
         const { app, hash } = await open("#/seasons");
