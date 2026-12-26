@@ -1613,6 +1613,8 @@ export const ru: Dictionary = {
   "error.valve_not_unassigned": "Клапан {valveId} уже в комнате.",
   "error.area_unknown": "В Home Assistant нет зоны {areaId}.",
   "error.ha_write_failed": "Home Assistant не внёс изменение ({code}).",
+  "error.ha_write_failed.timeout":
+    "Home Assistant не ответил вовремя. Изменение ещё может быть внесено.",
   "error.config_missing": "Конфигурации ещё нет.",
   "error.ask_limited": "Клапан {valveId} только что получил запрос. Повторите через минуту.",
   "error.not_started": "Heatmaster ещё не закончил запуск.",

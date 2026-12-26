@@ -215,7 +215,8 @@ The panel (`packages/web/src/panel/`, served as `index.html`) is built with Lit.
   snapshot under that key until the action next succeeds; the toast shows the latest one. A dialog
   reads its own key's error to stay open on a refusal, and its key is not shown in the toast. A
   control that shows its error beside it (a room page choice, keyed per room and kind) is likewise
-  left out of the toast.
+  left out of the toast. An action's error is shown with `actionErrorText`, which adds that the
+  change may still arrive when nobody answered; that of a read or of a form's save with `errorText`.
 - Every action the server accepts shows the saved notice in `hm-app`'s one `role="status"` region,
   for 6 s. Its text is in `saved-text.ts`. It says what was saved, never that a valve has it, and
   adds that nothing was sent yet while writes are held or the valves cannot be reached, and that a

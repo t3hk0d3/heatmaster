@@ -1692,6 +1692,8 @@ export const en = {
   "error.valve_not_unassigned": "Valve {valveId} is already in a room.",
   "error.area_unknown": "Home Assistant has no area {areaId}.",
   "error.ha_write_failed": "Home Assistant did not make the change ({code}).",
+  "error.ha_write_failed.timeout":
+    "Home Assistant did not answer in time. The change may still be made.",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",

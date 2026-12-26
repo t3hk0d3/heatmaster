@@ -1,4 +1,4 @@
-import type { ConfigView } from "@heatmaster/core";
+import type { AddRoomRequest, ConfigView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
@@ -15,6 +15,7 @@ import {
   seasonView,
   stateView,
   unassignedView,
+  valveView,
 } from "../../test/builders.ts";
 import type { ClientMocks } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
@@ -1276,7 +1277,7 @@ describe("hm-app", () => {
       it("keeps the notice in view", async () => {
         const { app, status } = await setup({ state: living });
         await status("lost");
-        const { position, top } = getComputedStyle(find(app, ".connection"));
+        const { position, top } = getComputedStyle(find(app, ".connection-region"));
         expect({ position, top }).toEqual({ position: "sticky", top: "0px" });
       });
       it("keeps a control reached with Tab from under it, until it goes", async () => {
@@ -1292,6 +1293,23 @@ describe("hm-app", () => {
         app.remove();
         expect(padding()).toBe("");
         height.mockRestore();
+      });
+    });
+    describe("In the region of the page that is read out", () => {
+      it("is put into it, and taken out, while the region stays", async () => {
+        const { app, status, push } = await setup({ state: living });
+        const region = find(app, ".connection-region");
+        expect(region.getAttribute("role")).toBe("status");
+        expect(deepText(region)).toBe("");
+        // An empty one takes no gap between its neighbours.
+        expect(getComputedStyle(region).position).toBe("absolute");
+        await status("lost");
+        expect(find(app, ".connection-region")).toBe(region);
+        expect(deepText(region)).toBe(en["panel.connection.lost"]);
+        await status("live");
+        await push({ ...living });
+        expect(find(app, ".connection-region")).toBe(region);
+        expect(deepText(region)).toBe("");
       });
     });
     describe("With a new socket open and no state yet", () => {
@@ -1469,17 +1487,111 @@ describe("hm-app", () => {
       await settled(app);
       expect(deepText(find(app, ...at))).toContain(DICTIONARIES.ru["error.may_arrive"]);
     });
-    it("shows a room that was added all the same with the next state", async () => {
-      const { app, push } = await noAnswer();
-      await send(app, "hm-open-add-room", {});
-      await send(app, "hm-add-room", { request });
-      expect(deepText(find(app, "hm-add-room"))).toContain("Spare valve");
-      await push({
+
+    describe("With Add room or Add valve open", () => {
+      const LATE = [fail("network"), fail("ha_write_failed", { code: "timeout" })] as const;
+      const valves = [valveView({ valveId: "z2m:0x01", name: "Spare valve" })];
+      /** The state once the valve is in the room `roomId`, a new one unless it is the living room. */
+      const moved = (roomId: string, name: string) => ({
         ...living,
-        rooms: [...living.rooms, roomView({ roomId: "study", name: "Study" })],
+        rooms: [
+          ...living.rooms.filter((room) => room.roomId !== roomId),
+          roomView({ roomId, name, valveIds: ["z2m:0x01"] }),
+        ],
+        valves,
       });
-      expect(deepText(find(app, "hm-rooms"))).toContain("Study");
-      expect(deepText(find(app, "hm-add-room"))).not.toContain("Spare valve");
+      const isOpen = (app: HTMLElement) =>
+        ["hm-add-room", "hm-add-valve"].some((tag) => maybe(app, tag, "dialog") !== undefined);
+      const notice = (app: HTMLElement) => deepText(find(app, ".saved-region"));
+      const addRoom = async (answer: Result<never> = LATE[0], asked: AddRoomRequest = request) => {
+        const call = vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(answer));
+        const panel = await noAnswer({ client: { addRoom: call } });
+        await send(panel.app, "hm-open-add-room", {});
+        await send(panel.app, "hm-add-room", { request: asked });
+        expect(isOpen(panel.app)).toBe(true);
+        return { ...panel, call };
+      };
+
+      it.each(LATE)("closes Add room once the state has the valve there (%o)", async (answer) => {
+        const { app, push } = await addRoom(answer);
+        await push({ ...spare });
+        expect(isOpen(app)).toBe(true);
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(false);
+        expect(notice(app)).toContain("Saved");
+        expect(notice(app)).toContain("Spare valve moved to Study");
+        expect(deepText(find(app, "hm-rooms"))).toContain("Study");
+      });
+      it("does so for an area that was picked, and for one the answer names", async () => {
+        const picked = await addRoom(LATE[0], { valveId: "z2m:0x01", areaId: "study" });
+        await picked.push(moved("study", "The study"));
+        expect(isOpen(picked.app)).toBe(false);
+        expect(notice(picked.app)).toContain("Spare valve moved to The study");
+        const named = await addRoom(fail("ha_write_failed", { code: "timeout", areaId: "study" }));
+        await named.push(moved("study", "Renamed since"));
+        expect(isOpen(named.app)).toBe(false);
+      });
+      it.each(LATE)("closes Add valve once the state has the valve there (%o)", async (answer) => {
+        const { app, push } = await noAnswer({
+          client: { addValve: vi.fn(() => Promise.resolve(answer)) },
+        });
+        await send(app, "hm-open-add-valve", { roomId: "living" });
+        await send(app, "hm-add-valve", { roomId: "living", valveId: "z2m:0x01" });
+        await push(moved("living", "Living"));
+        expect(isOpen(app)).toBe(false);
+        expect(notice(app)).toContain("Spare valve moved to Living");
+      });
+      it("closes it at once when the state had it before the call was given up", async () => {
+        const gaveUp = Promise.withResolvers<Result<never>>();
+        const { app, push } = await noAnswer({
+          client: { addRoom: vi.fn(() => gaveUp.promise) },
+        });
+        await send(app, "hm-open-add-room", {});
+        await send(app, "hm-add-room", { request });
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+        gaveUp.resolve(LATE[0]);
+        await settled(app);
+        expect(isOpen(app)).toBe(false);
+        expect(notice(app)).toContain("Spare valve moved to Study");
+      });
+      it.each([
+        ["the valve in another room", moved("attic", "Attic")],
+        [
+          "another valve in that room",
+          {
+            ...spare,
+            rooms: [...living.rooms, roomView({ roomId: "study", name: "Study", valveIds: ["b"] })],
+          },
+        ],
+        ["the valve gone", living],
+      ])("stays open with %s", async (_, state) => {
+        const { app, push } = await addRoom();
+        await push(state);
+        expect(isOpen(app)).toBe(true);
+        expect(notice(app)).toBe("");
+      });
+      it("stays open after a refusal, whatever the state shows", async () => {
+        const { app, push } = await addRoom(fail("admin_only"));
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+      });
+      it("forgets it once another call has started", async () => {
+        const { app, push, call } = await addRoom();
+        call.mockResolvedValue(fail("admin_only"));
+        await send(app, "hm-add-room", { request });
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+        expect(notice(app)).toBe("");
+      });
+      it("forgets it once the dialog is closed", async () => {
+        const { app, push } = await addRoom();
+        await send(app, "hm-close-dialog", {});
+        await send(app, "hm-open-add-room", {});
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+        expect(notice(app)).toBe("");
+      });
     });
   });
 

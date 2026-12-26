@@ -14,6 +14,7 @@ import {
 import type { ClientMocks } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { deepActive } from "./modal.ts";
 
 const en = DICTIONARIES.en;
 
@@ -138,6 +139,58 @@ describe("hm-add-room", () => {
       find(dialog, "button.add").click();
       await settled(dialog);
       expect(client.addRoom).toHaveBeenLastCalledWith({ areaId: "workshop", valveId: SPARE });
+    });
+  });
+
+  describe("With no answer to the call", () => {
+    const none = { addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(fail("network"))) };
+    const areas = (dialog: HTMLElement) =>
+      findAll(dialog, "select.area option").map((option) => (option as HTMLOptionElement).value);
+
+    it("reads the areas again, and offers one that was made", async () => {
+      const { dialog, client } = await openAddRoom(none);
+      client.areas.mockResolvedValue(
+        ok({ areas: [areaView({ areaId: "workshop", name: "Workshop" })] }),
+      );
+      await addWorkshop(dialog);
+      expect(client.areas).toHaveBeenCalledTimes(2);
+      expect(areas(dialog)).toEqual(["", "workshop"]);
+      expect((find(dialog, "input.name") as HTMLInputElement).value).toBe("Workshop");
+    });
+    it("keeps the areas and the typed name when they cannot be read again", async () => {
+      const { dialog, client } = await openAddRoom(none);
+      client.areas.mockResolvedValue(fail("network"));
+      await addWorkshop(dialog);
+      expect(areas(dialog)).toEqual(["", "pantry"]);
+      expect((find(dialog, "input.name") as HTMLInputElement).value).toBe("Workshop");
+      expect(findAll(dialog, "[role=alert]")).toHaveLength(1);
+    });
+    it("reads them again when a second try is refused, as the area may be there by then", async () => {
+      const addRoom = vi
+        .fn<ApiClient["addRoom"]>()
+        .mockResolvedValueOnce(fail("network"))
+        .mockResolvedValue(fail("ha_write_failed", { code: "invalid_info" }));
+      const { dialog, client } = await openAddRoom({ addRoom });
+      await addWorkshop(dialog);
+      find(dialog, "button.add").click();
+      await settled(dialog);
+      expect(client.areas).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe("With the chosen valve no longer outside a room", () => {
+    it("cannot be added", async () => {
+      const { app, dialog, push } = await openAddRoom({
+        addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(fail("network"))),
+      });
+      await addWorkshop(dialog);
+      const add = () => find(dialog, "button.add") as HTMLButtonElement;
+      expect(add().disabled).toBe(false);
+      add().focus();
+      await push(stateView({ rooms: [roomView({ roomId: "living", name: "Living room" })] }));
+      expect(add().disabled).toBe(true);
+      expect(maybe(app, "hm-add-room", "dialog")).toBeDefined();
+      expect(deepActive(document)).toBe(find(dialog, "h2"));
     });
   });
 });

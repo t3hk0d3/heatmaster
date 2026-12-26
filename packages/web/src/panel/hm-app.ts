@@ -2,6 +2,7 @@ import type { ApiError, ScheduleView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
+import { mayBeDone } from "../api.ts";
 import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
@@ -83,6 +84,31 @@ const SAVED_MS = 6000;
 const READ_MS = 3000;
 /** What the page scrolls to stays this far from the bar and the notice, for its focus ring. */
 const EDGE_GAP_PX = 8;
+
+/**
+ * A call of the open dialog that failed and may be done all the same. `areaId`: the area it moves
+ * the valve to; undefined: a new one, known by its name only.
+ */
+type Awaited = Readonly<{
+  dialog: OpenDialog;
+  saved: Saved;
+  valveId: string;
+  areaId: string | undefined;
+  name: string | undefined;
+}>;
+
+/** What to wait for after such a call; undefined: nothing that the state could show for sure. */
+function awaitedMove(dialog: OpenDialog, saved: Saved, error: ApiError): Awaited | undefined {
+  if (!mayBeDone(error)) return undefined;
+  if (saved.kind === "add_valve") {
+    const { valveId, roomId } = saved;
+    return { dialog, saved, valveId, areaId: roomId, name: undefined };
+  }
+  if (saved.kind !== "add_room") return undefined;
+  const { valveId, areaId, name } = saved.request;
+  const made = error.data.areaId;
+  return { dialog, saved, valveId, areaId: typeof made === "string" ? made : areaId, name };
+}
 
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
@@ -192,10 +218,12 @@ export class HmApp extends LitElement {
         border-bottom: 2px solid var(--hm-text-primary);
       }
       /* In view wherever the page is scrolled to, but under an open menu and the form bar. */
-      .connection {
+      .connection-region {
         position: sticky;
         top: 0;
         z-index: 10;
+      }
+      .connection {
         box-shadow: var(--hm-shadow);
       }
       .messages {
@@ -225,6 +253,7 @@ export class HmApp extends LitElement {
         outline: none;
       }
       /* Always there to be read out; while it is empty it takes no gap between its neighbours. */
+      .connection-region.empty,
       .kept-region.empty {
         position: absolute;
       }
@@ -307,6 +336,8 @@ export class HmApp extends LitElement {
   private unanswered = false;
   /** The schedule dialog whose last save was refused or found the config changed elsewhere. */
   private unsaved: OpenDialog | undefined = undefined;
+  /** What the open dialog's last call may still do, until another call starts. */
+  private awaited: Awaited | undefined = undefined;
   /** The state from before the connection was lost, until the first one after it. */
   private stale: StateView | undefined = undefined;
   /** The name each schedule had last, for one that is no longer in the state. */
@@ -573,8 +604,8 @@ export class HmApp extends LitElement {
   }
 
   /**
-   * Makes one call of the open dialog at a time. Success closes the dialog; a refusal keeps it
-   * open with the store's error.
+   * Makes one call of the open dialog at a time. Success closes the dialog; a failure keeps it
+   * open with the store's error, or until the state shows that the call was done all the same.
    */
   private dialogCall(saved: Saved, run: Action): void {
     const dialog = this.dialog;
@@ -583,8 +614,23 @@ export class HmApp extends LitElement {
     void this.act(saved, run).then((result) => {
       this.dialogBusy = false;
       if (result.ok && this.dialog === dialog) this.dialog = undefined;
+      if (!result.ok) this.awaited = awaitedMove(dialog, saved, result.error);
       this.closeOrphans();
+      this.followAwaited();
     });
+  }
+
+  /** Closes the dialog as its answer would have, once the state has its valve in its room. */
+  private followAwaited(): void {
+    const { awaited } = this;
+    if (awaited === undefined || awaited.dialog !== this.dialog) return;
+    const { valveId, areaId, name, saved } = awaited;
+    const room = this.snapshot?.state?.rooms.find((one) => one.valveIds.includes(valveId));
+    if (room === undefined) return;
+    if (areaId === undefined ? room.name !== name : room.roomId !== areaId) return;
+    this.awaited = undefined;
+    this.dialog = undefined;
+    this.announce(saved);
   }
 
   /**
@@ -701,6 +747,7 @@ export class HmApp extends LitElement {
       this.dropped = { unanswered: this.unanswered };
     } else if (wasGone && !gone) this.dropped = undefined;
     this.closeOrphans();
+    this.followAwaited();
   }
 
   /**
@@ -789,6 +836,7 @@ export class HmApp extends LitElement {
    * refusal takes an earlier notice away, so that "Saved" does not stand beside it.
    */
   private async act(saved: Saved, run: Action): Promise<Result<void>> {
+    this.awaited = undefined;
     const result = await this.call(run);
     if (result.ok) this.announce(saved);
     else this.clearSaved();
@@ -1022,6 +1070,13 @@ export class HmApp extends LitElement {
     } else if (this.kept.about !== before?.about) {
       this.renderRoot.querySelector(".kept")?.scrollIntoView({ block: "nearest" });
     }
+  }
+
+  /** The live region of the notice of a lost connection, always in the page as well. */
+  private connectionNotice(lost: boolean, t: Translate): TemplateResult {
+    return html`<div class="connection-region ${lost ? "" : "empty"}" role="status">
+      ${lost ? html`<p class="note bad connection">${t("panel.connection.lost")}</p>` : nothing}
+    </div>`;
   }
 
   /** The live region of the notice that stays, always in the page, as that of `savedNotice`. */
@@ -1298,11 +1353,7 @@ export class HmApp extends LitElement {
             >${t("panel.tabs.seasons")}</a
           >
         </nav>
-        ${
-          snapshot.status === "lost" || this.stale !== undefined
-            ? html`<p class="note bad connection" role="status">${t("panel.connection.lost")}</p>`
-            : nothing
-        }
+        ${this.connectionNotice(snapshot.status === "lost" || this.stale !== undefined, t)}
         ${
           snapshot.startError === undefined
             ? nothing

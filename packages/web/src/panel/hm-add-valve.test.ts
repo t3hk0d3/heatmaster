@@ -3,6 +3,7 @@ import type { ApiClient } from "../api.ts";
 import { configView, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
 import { find, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
+import { deepActive } from "./modal.ts";
 
 afterEach(unmountPanels);
 
@@ -41,6 +42,20 @@ describe("hm-add-valve", () => {
       find(dialog, "button.add").click();
       await settled(dialog);
       expect(maybe(app, "hm-add-valve", "dialog")).toBeUndefined();
+    });
+  });
+
+  describe("With the chosen valve no longer outside a room", () => {
+    it("cannot be added", async () => {
+      const { dialog, push } = await openAddValve();
+      find(dialog, `input.valve[value="${SPARE}"]`).click();
+      await settled(dialog);
+      const add = () => find(dialog, "button.add") as HTMLButtonElement;
+      expect(add().disabled).toBe(false);
+      add().focus();
+      await push(stateView({ rooms: [roomView({ roomId: "living", name: "Living room" })] }));
+      expect(add().disabled).toBe(true);
+      expect(deepActive(document)).toBe(find(dialog, "h2"));
     });
   });
 });

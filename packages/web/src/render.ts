@@ -12,7 +12,7 @@ import type {
   ValveView,
   WriteView,
 } from "@heatmaster/core";
-import { isUnanswered } from "./api.ts";
+import { isUnanswered, mayBeDone } from "./api.ts";
 import { canApply } from "./editor.ts";
 import type { EditorState } from "./editor.ts";
 import type { ConnectionStatus } from "./events.ts";
@@ -1081,11 +1081,15 @@ function issueLines(error: ApiError): readonly string[] {
   });
 }
 
-/** An error's text key: `error.<code>.contact` when the error names a contact and has one. */
+/**
+ * An error's text key: `error.<code>.contact` when the error names a contact and has one, or
+ * `error.<code>.<data.code>` when the cause that its data names has one.
+ */
 function errorKey(error: ApiError): string {
   const key = `error.${error.code}`;
-  const variant = `${key}.contact`;
-  return typeof error.data.contact === "string" && isTextKey(variant) ? variant : key;
+  const { contact, code } = error.data;
+  const variant = `${key}.${typeof contact === "string" ? "contact" : String(code)}`;
+  return isTextKey(variant) ? variant : key;
 }
 
 /** An error in words: its `error.<code>` text with its data, as the classic page shows it. */
@@ -1097,10 +1101,10 @@ export function errorText(error: ApiError, t: Translate): string {
   return error.message === "" ? error.code : error.message;
 }
 
-/** Why an action failed, in words: one that got no answer may be done all the same. */
+/** Why an action failed, in words: one that got no answer may still arrive. */
 export function actionErrorText(error: ApiError, t: Translate): string {
   const text = errorText(error, t);
-  return isUnanswered(error) ? `${text} ${t("error.may_arrive")}` : text;
+  return isUnanswered(error) && mayBeDone(error) ? `${text} ${t("error.may_arrive")}` : text;
 }
 
 /** The error in a box, with its config issues; `say`: `actionErrorText` for an action's. */

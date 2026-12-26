@@ -4,7 +4,7 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { codeText, translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { actionErrorText } from "../render.ts";
-import { Modal, modalStyles } from "./modal.ts";
+import { Modal, modalStyles, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
 
@@ -93,6 +93,10 @@ export function valveChoices(
   )}`;
 }
 
+/** Whether the valve is still outside any room; one that a call moved all the same is not. */
+export const isOutside = (valves: readonly UnassignedValveView[], valveId: string): boolean =>
+  valves.some((valve) => valve.valveId === valveId);
+
 /** A refusal in words; a missing Home Assistant link has its own text. */
 export function dialogError(error: ApiError, t: Translate): string {
   return error.code === "ha_link_missing"
@@ -147,13 +151,26 @@ export class HmAddValve extends LitElement {
     if (changed.has("open") && this.open) this.valveId = undefined;
   }
 
+  /** A picked valve that is no longer offered took its row and the Add button with it. */
+  protected override updated(): void {
+    if (this.busy || this.valveId === undefined) return;
+    if (isOutside(this.unassigned, this.valveId)) return;
+    takeLostFocus(this.renderRoot.querySelector("h2"));
+  }
+
+  /** The picked valve, while it can be added. */
+  private get addable(): string | undefined {
+    const { valveId } = this;
+    return valveId !== undefined && isOutside(this.unassigned, valveId) ? valveId : undefined;
+  }
+
   /** The Close button and `Modal` ask for it, neither while a call is in flight. */
   private readonly close = (): void => {
     emit(this, "hm-close-dialog", {});
   };
 
   private add(room: RoomView): void {
-    const valveId = this.valveId;
+    const valveId = this.addable;
     if (this.busy || valveId === undefined) return;
     emit(this, "hm-add-valve", { roomId: room.roomId, valveId });
   }
@@ -190,7 +207,7 @@ export class HmAddValve extends LitElement {
           <button
             type="button"
             class="add"
-            ?disabled=${this.busy || this.valveId === undefined}
+            ?disabled=${this.busy || this.addable === undefined}
             @click=${() => {
               this.add(room);
             }}

@@ -52,8 +52,10 @@ function roomName(state: StateView | undefined, roomId: string): string {
   return state?.rooms.find((room) => room.roomId === roomId)?.name ?? roomId;
 }
 
+/** The valve may be in its room by now: the state can come before the answer. */
 function valveName(state: StateView | undefined, valveId: string): string {
-  return state?.unassigned.find((valve) => valve.valveId === valveId)?.name ?? valveId;
+  const valves = [...(state?.unassigned ?? []), ...(state?.valves ?? [])];
+  return valves.find((valve) => valve.valveId === valveId)?.name ?? valveId;
 }
 
 /** The label the room page gives the choice. */
@@ -145,7 +147,8 @@ function what(saved: Saved, snapshot: PanelSnapshot): string {
     case "add_room": {
       const { areaId, name, valveId } = saved.request;
       const areas = snapshot.areas?.kind === "loaded" ? snapshot.areas.value : [];
-      const room = name ?? areas.find((area) => area.areaId === areaId)?.name ?? areaId;
+      const listed = areas.find((area) => area.areaId === areaId)?.name;
+      const room = name ?? listed ?? roomName(state, areaId);
       return t("panel.saved.moved", { valve: valveName(state, valveId), room });
     }
     case "add_valve":

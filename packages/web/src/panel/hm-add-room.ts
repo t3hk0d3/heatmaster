@@ -11,8 +11,8 @@ import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
-import { dialogError, dialogStyles, valveChoices } from "./hm-add-valve.ts";
-import { Modal, modalStyles } from "./modal.ts";
+import { dialogError, dialogStyles, isOutside, valveChoices } from "./hm-add-valve.ts";
+import { Modal, modalStyles, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Loaded } from "./store.ts";
 import { base } from "./theme.ts";
@@ -23,10 +23,10 @@ const NEW_AREA = "";
 /**
  * Add room: picks a Home Assistant area that holds no room and is not ignored, or a name for a
  * new one, and a valve outside any room, which moves into it. Opening it asks the store for the
- * areas (`hm-load-areas`). The picks are a draft, reset when the dialog opens. A refusal is the
- * store's `add_room` error, shown here; one that names an area this call created switches the
- * pick to that area, so a retry does not create a second one. `hm-app` marks the call in flight
- * (`busy`) and closes the dialog on success.
+ * areas (`hm-load-areas`), and so does a call that failed, as it may have made the area. The picks
+ * are a draft, reset when the dialog opens. A failure is the store's `add_room` error, shown here;
+ * one that names an area this call created switches the pick to that area, so a retry does not
+ * create a second one. `hm-app` marks the call in flight (`busy`) and closes the dialog on success.
  */
 export class HmAddRoom extends LitElement {
   static override properties = {
@@ -57,6 +57,8 @@ export class HmAddRoom extends LitElement {
   declare areaId: string;
   declare name: string;
   declare valveId: string | undefined;
+  /** The areas read last since the dialog opened: kept while they are read again. */
+  private known: readonly AreaView[] | undefined = undefined;
 
   constructor() {
     super();
@@ -82,14 +84,22 @@ export class HmAddRoom extends LitElement {
       this.areaId = NEW_AREA;
       this.name = "";
       this.valveId = undefined;
+      this.known = undefined;
       emit(this, "hm-load-areas", {});
       return;
     }
-    const created = this.error?.data.areaId;
-    if (changed.has("error") && this.open && typeof created === "string") {
-      this.areaId = created;
-      emit(this, "hm-load-areas", {});
-    }
+    if (this.areas?.kind === "loaded") this.known = this.areas.value;
+    if (!changed.has("error") || !this.open || this.error === undefined) return;
+    const created = this.error.data.areaId;
+    if (typeof created === "string") this.areaId = created;
+    emit(this, "hm-load-areas", {});
+  }
+
+  /** A picked valve that is no longer offered took its row and the Add button with it. */
+  protected override updated(): void {
+    if (this.busy || this.valveId === undefined) return;
+    if (isOutside(this.unassigned, this.valveId)) return;
+    takeLostFocus(this.renderRoot.querySelector("h2"));
   }
 
   /** The areas that may take a room: not ignored and holding no room yet. */
@@ -100,7 +110,7 @@ export class HmAddRoom extends LitElement {
 
   private request(): AddRoomRequest | undefined {
     const valveId = this.valveId;
-    if (valveId === undefined) return undefined;
+    if (valveId === undefined || !isOutside(this.unassigned, valveId)) return undefined;
     if (this.areaId !== NEW_AREA) return { valveId, areaId: this.areaId };
     const name = this.name.trim();
     return name === "" ? undefined : { valveId, name };
@@ -126,13 +136,13 @@ export class HmAddRoom extends LitElement {
   };
 
   private areaField(t: Translate): TemplateResult {
-    const areas = this.areas;
-    if (areas?.kind === "failed") {
+    const { areas, known } = this;
+    if (areas?.kind === "failed" && known === undefined) {
       return areas.error.code === "ha_link_missing"
         ? html`<p class="note bad link-down" role="alert">${t("panel.add_room.link_down")}</p>`
         : html`<p class="note bad" role="alert">${errorText(areas.error, t)}</p>`;
     }
-    const free = areas?.kind === "loaded" ? this.free(areas.value) : [];
+    const free = this.free(known ?? []);
     // An area this dialog created is picked even before the list shows it.
     const options =
       this.areaId === NEW_AREA || free.some((area) => area.areaId === this.areaId)

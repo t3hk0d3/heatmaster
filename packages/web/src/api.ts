@@ -124,6 +124,15 @@ function foreignFailure(status: number): Result<never> {
 export const isUnanswered = ({ code }: ApiError): boolean =>
   code === "network" || code.startsWith("http_");
 
+/** What a proxy answers when it did not let the call through to Heatmaster. */
+const NOT_LET_THROUGH: readonly string[] = ["http_401", "http_403", "http_404", "http_413"];
+
+/** The change may be made all the same: no answer came, or Home Assistant gave none in time. */
+export const mayBeDone = (error: ApiError): boolean =>
+  isUnanswered(error)
+    ? !NOT_LET_THROUGH.includes(error.code)
+    : error.code === "ha_write_failed" && error.data.code === "timeout";
+
 /**
  * The API under `base`. A call without its whole answer after `REQUEST_TIMEOUT_MS` is given up and
  * ends as `network`; the server may still do what it asked for.

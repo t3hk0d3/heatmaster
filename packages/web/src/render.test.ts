@@ -1241,6 +1241,30 @@ describe("render", () => {
         },
       );
     });
+    describe("With an answer of a proxy that did not let it through", () => {
+      it.each(["http_401", "http_403", "http_404", "http_413"])(
+        "does not say that it may still arrive (%s)",
+        (code) => {
+          const t = translator("en");
+          const error = { code, message: "", data: {} };
+          expect(actionErrorText(error, t)).toBe(errorText(error, t));
+        },
+      );
+    });
+    describe("With a write that Home Assistant did not answer in time", () => {
+      it("says so, and that the change may still be made, in en and ru", () => {
+        const late = apiError("ha_write_failed", { code: "timeout" });
+        for (const language of ["en", "ru"] as const) {
+          const t = translator(language);
+          expect(actionErrorText(late, t)).toBe(
+            DICTIONARIES[language]["error.ha_write_failed.timeout"],
+          );
+          expect(actionErrorText(apiError("ha_write_failed", { code: "unauthorized" }), t)).toBe(
+            t("error.ha_write_failed", { code: "unauthorized" }),
+          );
+        }
+      });
+    });
     describe("With a refusal", () => {
       it("says only why", () => {
         const t = translator("en");
