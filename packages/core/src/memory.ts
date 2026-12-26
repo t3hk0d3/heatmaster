@@ -76,13 +76,18 @@ export const EMPTY_HEAT_MEMORY: HeatMemory = {
   outputs: new Map(),
 };
 
-/** `trails` are the room sensors' short trails for the window drop rule (W5); never saved. */
+/**
+ * `trails` are the room sensors' short trails for the window drop rule (W5); never saved.
+ * `unseenSince` is since when nobody can be seen (`presenceUnseen`), undefined while somebody can;
+ * it starts again after a restart.
+ */
 export type Memory = Readonly<{
   valves: ReadonlyMap<string, ValveMemory>;
   rooms: ReadonlyMap<string, RoomMemory>;
   trails: Trails;
   heat: HeatMemory;
   health: HealthMemory;
+  unseenSince: number | undefined;
 }>;
 
 export const EMPTY_MEMORY: Memory = {
@@ -91,6 +96,7 @@ export const EMPTY_MEMORY: Memory = {
   trails: new Map(),
   heat: EMPTY_HEAT_MEMORY,
   health: EMPTY_HEALTH_MEMORY,
+  unseenSince: undefined,
 };
 
 /** Tokens a valve starts with in each bucket (*provisional*). */

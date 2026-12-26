@@ -2,9 +2,11 @@ import type { HouseInput } from "../house.ts";
 import type { Pending } from "../join.ts";
 import type { ConfigState, Ledger, StoredConfig } from "../ledger.ts";
 import type { Memory } from "../memory.ts";
+import type { Config } from "../model.ts";
 import type { NoticeEffect, NoticeOutcome } from "../notices.ts";
 import type { DeviceState } from "../observation.ts";
 import type { OutdoorReading } from "../outdoor.ts";
+import { PRESENCE_HOLD_MS, presenceUnseen } from "../presence.ts";
 import type { PresenceInput } from "../presence.ts";
 import { groupOf } from "../settings.ts";
 import type { Group, SettingKey, SettingValues, ValveSpec } from "../settings.ts";
@@ -188,6 +190,25 @@ export function transportFaulted(world: World, view: DeviceView, valveId: string
 /** The valve's link is up, its view usable and its transport without a fault. */
 export function transportUsable(world: World, view: DeviceView, valveId: string): boolean {
   return linkUp(world, transportOf(valveId)) && !transportFaulted(world, view, valveId);
+}
+
+/**
+ * Since when nobody can be seen at this tick, and whether that still counts as seen: `seen` is
+ * false once it is `PRESENCE_HOLD_MS` ago (K2). Without a readable config no room is planned, so no
+ * lock is either, and the time starts again.
+ */
+export function presenceSight(
+  world: World,
+  config: Config | undefined,
+  nowMs: number,
+): Readonly<{ unseenSince: number | undefined; seen: boolean }> {
+  if (config === undefined) return { unseenSince: undefined, seen: true };
+  const { presence } = config.settings.houseModes;
+  const unseenSince = presenceUnseen(presence, world.presence, world.memory.unseenSince, nowMs);
+  return {
+    unseenSince,
+    seen: unseenSince === undefined || nowMs - unseenSince < PRESENCE_HOLD_MS,
+  };
 }
 
 /**

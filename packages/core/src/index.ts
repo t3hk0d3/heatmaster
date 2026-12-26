@@ -150,7 +150,13 @@ export { seasonsAndModesToRaw } from "./config/settings.ts";
 export type { RawSeasonsAndModes, RawSettings } from "./config/settings.ts";
 export type { RawValveEntry } from "./config/valves.ts";
 export type { RawWindow, RawWindowTemperature } from "./config/window.ts";
-export { PRESENCE_HOLD_MS, presenceProblems, presenceStep, trackerHome } from "./presence.ts";
+export {
+  PRESENCE_HOLD_MS,
+  presenceProblems,
+  presenceStep,
+  presenceUnseen,
+  trackerHome,
+} from "./presence.ts";
 export type {
   PresenceInput,
   PresenceMemo,

@@ -341,6 +341,7 @@ const PUBLIC_VALUES: readonly string[] = [
   "planNotices",
   "presenceProblems",
   "presenceStep",
+  "presenceUnseen",
   "preview",
   "problemConfigUnreadable",
   "problemContactBatteryLow",

@@ -82,6 +82,13 @@ describe("i18n", () => {
         }
       });
     });
+    describe("The child lock of when_away", () => {
+      it("says in both languages that it opens after 10 minutes without Home Assistant", () => {
+        const key = "panel.choice.child_lock.when_away";
+        expect(DICTIONARIES.en[key]).toMatch(/opens after 10 minutes without Home Assistant/);
+        expect(DICTIONARIES.ru[key]).toMatch(/снимается через 10 минут без Home Assistant/);
+      });
+    });
     describe("Server codes that carry a data field", () => {
       it("io_failed, mqtt_refused and topic_invalid have a text in both languages", () => {
         for (const language of ["en", "ru"] as const) {

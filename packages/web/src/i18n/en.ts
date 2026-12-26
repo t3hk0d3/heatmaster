@@ -648,7 +648,8 @@ export const en = {
   "panel.choice.child_lock.default.house": "As the house says ({policy})",
   "panel.choice.child_lock.off": "Off",
   "panel.choice.child_lock.always": "Always",
-  "panel.choice.child_lock.when_away": "When away",
+  "panel.choice.child_lock.when_away":
+    "When away, but opens after 10 minutes without Home Assistant",
   "panel.choice.house_child_lock": "Child lock, whole house",
   "panel.choice.house_manual_change": "Change while away",
   "panel.choice.manual_change.resume_heating": "Heats until its end",

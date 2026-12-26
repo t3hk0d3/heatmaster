@@ -1944,7 +1944,8 @@ describe("hm-schedule-page", () => {
         expect(deepText(find(page(), ".outcome"))).toBe(
           `${en["panel.setup.not_saved"]} ${en["panel.followed.house"].replace("{what}", "Child lock")}`,
         );
-        expect(first(page())).toBe("As the house says (When away)");
+        const policy = en["panel.choice.child_lock.when_away"];
+        expect(first(page())).toBe(`As the house says (${policy})`);
         await click(".bar .save");
         expect(saved()).toEqual(WORK);
       });

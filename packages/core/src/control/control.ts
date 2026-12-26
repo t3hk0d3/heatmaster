@@ -81,7 +81,14 @@ import {
   withoutMark,
 } from "./valve.ts";
 import type { Context, ScheduleSight } from "./valve.ts";
-import { hasFault, isObservable, linkUp, transportOf, transportUsable } from "./world.ts";
+import {
+  hasFault,
+  isObservable,
+  linkUp,
+  presenceSight,
+  transportOf,
+  transportUsable,
+} from "./world.ts";
 import type { DeviceView, Effect, PlannedWrite, TickResult, World } from "./world.ts";
 
 export { THERMOSTAT_SETTLE_MS } from "../thermostat-rules.ts";
@@ -236,7 +243,8 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
   const judging = judgeRooms(world, planned, kinds, expired, nowMs);
   const plans = stepRooms(judging.plans, planned, nowMs);
   const roomOf = roomOfValves(resolved);
-  const ctx: Context = { world, nowMs, held, config, houseMode: house?.status.mode };
+  const { unseenSince, seen } = presenceSight(world, config, nowMs);
+  const ctx: Context = { world, nowMs, held, config, houseMode: house?.status.mode, seen };
   const expectations = new Map<string, ValveExpectation>();
   const originals = new Map<string, Toggle>();
   const lockEdits = new Map<string, OriginalsPatch>();
@@ -315,7 +323,8 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
       // `off` drops the original of a valve it cannot see too (C4).
       if (plan !== undefined) {
         const record = world.ledger?.records.get(valveId);
-        noteLockEdit(valveId, childLockFor(plan.room, ctx.houseMode, undefined, record).edit);
+        const lock = childLockFor(plan.room, ctx.houseMode, ctx.seen, undefined, record);
+        noteLockEdit(valveId, lock.edit);
       }
       const unsupported = view === undefined || spec === undefined;
       if (
@@ -507,6 +516,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
         schedule: scheduleStepped.memory,
         warming: warmingStepped.memory,
       },
+      unseenSince,
     },
     effects: orderEffects({
       saves,
@@ -564,6 +574,7 @@ export function preview(world: World): readonly PlannedWrite[] {
       : planRooms(config, resolved, world, nowMs, thermostats, view, occupied).plans;
   // The window step, the season hold and the house hold as in tick, with no change judged.
   const plans = stepRooms(planned, planned, nowMs);
+  const { seen } = presenceSight(world, config, nowMs);
   const roomOf = roomOfValves(resolved);
   const writes: PlannedWrite[] = [];
   for (const valveId of [...kinds.keys()].sort()) {
@@ -576,7 +587,9 @@ export function preview(world: World): readonly PlannedWrite[] {
     const record = world.ledger?.records.get(valveId);
     if (kind === "managed" ? plan === undefined : record === undefined) continue;
     const lock =
-      plan === undefined ? undefined : childLockFor(plan.room, house?.status.mode, view, record);
+      plan === undefined
+        ? undefined
+        : childLockFor(plan.room, house?.status.mode, seen, view, record);
     let state = view.state ?? newState(nowMs);
     // Groups asserted too long ago are marked, as in tick.
     let vm = markByAge(
