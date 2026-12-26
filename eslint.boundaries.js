@@ -45,6 +45,9 @@ function verdict(where, filename, specifier, typeOnly) {
       allowed.push(dir);
     }
     if (isTest) allowed.push(path.join(ROOT, "vitest.setup.ts"));
+    // A file there may hold values of the core, which none outside may take from it.
+    const contract = path.join(dir, "test", "contract");
+    if (pkg === "web" && !typeOnly && !isContract && isInside(target, contract)) return "webValue";
     return allowed.some((folder) => isInside(target, folder)) ? undefined : "relativeOutside";
   }
   if (specifier === CORE) {
@@ -73,7 +76,7 @@ const boundary = {
       workspace:
         "Another package is imported by its name, through its index, and only where the styleguide allows.",
       webValue:
-        "The web package imports only types from @heatmaster/core (use `import type`), except in test/contract.",
+        "The web package imports only types from @heatmaster/core (use `import type`), except in test/contract, from which nothing outside imports a value.",
       coreBare: "Nothing in core imports from outside core.",
     },
   },

@@ -674,7 +674,8 @@ describe("core package", () => {
         it.each(["vacation.test.ts", "helper.ts"])(
           "may import values from the core (%s)",
           async (name) => {
-            for (const code of [...VALUES, TYPE]) {
+            const beside = 'import { x } from "./core-config.ts";\nexport { x };\n';
+            for (const code of [...VALUES, TYPE, beside]) {
               expect(await lint(`packages/web/test/contract/${name}`, code), code).toEqual([]);
             }
           },
@@ -709,6 +710,19 @@ describe("core package", () => {
             expect(await lint(`packages/web/${name}`, code), code).toEqual(["heatmaster/boundary"]);
           }
           expect(await lint(`packages/web/${name}`, TYPE)).toEqual([]);
+        });
+        it.each([
+          ["src/panel/x.ts", "../../test/contract/core-config.ts"],
+          ["src/panel/x.test.ts", "../../test/contract/core-config.ts"],
+          ["test/x.test.ts", "./contract/core-config.ts"],
+        ])("may not take them through a file of that folder either (%s)", async (name, from) => {
+          for (const code of [
+            `import { x } from "${from}";\nexport { x };\n`,
+            `export { x } from "${from}";\n`,
+            `export const x = await import("${from}");\n`,
+          ]) {
+            expect(await lint(`packages/web/${name}`, code), code).toEqual(["heatmaster/boundary"]);
+          }
         });
       });
     });

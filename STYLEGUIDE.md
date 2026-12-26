@@ -24,7 +24,8 @@ commit first; do not mix conventions.
 - `server` may import `core`. `web` may import only types from `core` (`import type`).
   Its page code keeps copies of the core's rules, defaults and limits, and the files in
   `packages/web/test/contract/` compare them with the core: they alone in `web` may import its
-  values, by where they are and not because they are tests.
+  values, by where they are and not because they are tests, and no other file imports a value from
+  them.
 - Another package is imported by its name (`@heatmaster/core`), never by a relative path, and only
   through its `index.ts`.
 - Test files and everything under a `test/` folder may also import `vitest`, `@fast-check/vitest`,
