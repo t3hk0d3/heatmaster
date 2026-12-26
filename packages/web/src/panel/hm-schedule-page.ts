@@ -12,6 +12,7 @@ import type { PropertyValues, TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import { houseTracked } from "./child-lock-hint.ts";
 import { ConfigDraft } from "./config-draft.ts";
 import type { SaveOutcome } from "./draft-outcome.ts";
 import type { PlacedRefusal } from "./config-form.ts";
@@ -614,6 +615,7 @@ export class HmSchedulePage extends LitElement {
         // As the other two: what a save relies on is the form's config, not a later state.
         childLock: houseLock(config) ?? state.childLock,
       }}
+      .tracked=${houseTracked(state)}
       .ignoring=${ignoring}
       .locked=${this.locked}
       .language=${this.language}

@@ -83,10 +83,19 @@ describe("i18n", () => {
       });
     });
     describe("The child lock of when_away", () => {
-      it("says in both languages that it opens after 10 minutes without Home Assistant", () => {
+      it("has a short label, which reads well in the choice to follow the house", () => {
         const key = "panel.choice.child_lock.when_away";
-        expect(DICTIONARIES.en[key]).toMatch(/opens after 10 minutes without Home Assistant/);
-        expect(DICTIONARIES.ru[key]).toMatch(/снимается через 10 минут без Home Assistant/);
+        expect(DICTIONARIES.en[key]).toBe("When away");
+        expect(DICTIONARIES.ru[key]).toBe("Когда никого нет");
+      });
+      it("has a hint in both languages: when it opens, why, and when it locks again", () => {
+        const key = "panel.choice.child_lock.opens";
+        for (const part of [/10 minutes/, /Home Assistant/, /no tracker reports/, /locks again/i]) {
+          expect(DICTIONARIES.en[key]).toMatch(part);
+        }
+        for (const part of [/10 минут/, /Home Assistant/, /ни один трекер/, /снова/]) {
+          expect(DICTIONARIES.ru[key]).toMatch(part);
+        }
       });
     });
     describe("Server codes that carry a data field", () => {

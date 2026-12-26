@@ -5,8 +5,10 @@ import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
+import { childLockHint, houseTracked } from "./child-lock-hint.ts";
 import { emit } from "./panel-events.ts";
 import {
+  appliedChildLock,
   choiceActionKey,
   choiceRequest,
   draftDone,
@@ -69,6 +71,10 @@ export class HmRoomChoices extends LitElement {
         display: flex;
         width: fit-content;
         margin-top: var(--hm-space-1);
+        overflow-wrap: anywhere;
+      }
+      .lock-opens {
+        margin: var(--hm-space-1) 0 0;
         overflow-wrap: anywhere;
       }
       .choice-error {
@@ -137,7 +143,24 @@ export class HmRoomChoices extends LitElement {
     this.drafts = new Map(this.drafts).set(key, { value, errorBefore: this.error(key) });
   }
 
-  private input(control: ChoiceControl, shown: string | undefined, t: Translate): TemplateResult {
+  /** When the child lock chosen here opens by itself; undefined for any other choice. */
+  private lockHint(
+    control: ChoiceControl,
+    shown: string | undefined,
+    t: Translate,
+  ): string | undefined {
+    if (this.room === undefined) return undefined;
+    const policy = appliedChildLock(control.key, shown, this.room);
+    return childLockHint(policy, houseTracked(this.state), t);
+  }
+
+  /** `describedBy` is the id of the hint under the control, if it has one. */
+  private input(
+    control: ChoiceControl,
+    shown: string | undefined,
+    describedBy: string | undefined,
+    t: Translate,
+  ): TemplateResult {
     if (control.type === "switch") {
       return html`<label class="switch tap">
         <input
@@ -153,6 +176,7 @@ export class HmRoomChoices extends LitElement {
     return html`<label>
       ${control.label}
       <select
+        aria-describedby=${describedBy ?? nothing}
         @change=${(event: Event) => {
           this.choose(control, (event.target as HTMLSelectElement).value);
         }}
@@ -187,8 +211,11 @@ export class HmRoomChoices extends LitElement {
   private choice(control: ChoiceControl, t: Translate): TemplateResult {
     const shown = this.drafts.get(control.key)?.value ?? control.value;
     const error = this.error(control.key);
+    const hint = this.lockHint(control, shown, t);
+    const hintId = hint === undefined ? undefined : `${control.key}-hint`;
     return html`<div class="choice" data-key=${control.key}>
-      ${this.input(control, shown, t)}
+      ${this.input(control, shown, hintId, t)}
+      ${hintId === undefined ? nothing : html`<p class="lock-opens muted" id=${hintId}>${hint}</p>`}
       ${control.key === "schedule" ? this.scheduleLink(t) : nothing}
       ${
         error === undefined

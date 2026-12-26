@@ -9973,6 +9973,66 @@ describe("runtime", () => {
     });
   });
 
+  describe("the child lock while Home Assistant is gone", () => {
+    describe("With a planned Vacation, the lock of when_away and the link lost", () => {
+      /** Lets a minute pass at a time; valve A reports in each and shows what it was sent. */
+      async function pass(rig: Rig, minutes: number): Promise<void> {
+        for (let minute = 0; minute < minutes; minute += 1) {
+          const token = String(rig.clock.nowMs());
+          const sent = Object.assign({}, ...payloadsTo(rig, A)) as Record<string, unknown>;
+          rig.say(A, token, { ...trvzbMessage(token), child_lock: "UNLOCK", ...sent });
+          await rig.advance(MINUTE);
+        }
+      }
+
+      /** The child-lock payloads published to valve A, oldest first. */
+      function locks(rig: Rig): unknown[] {
+        return payloadsTo(rig, A)
+          .filter((payload) => Object.hasOwn(payload, "child_lock"))
+          .map((payload) => payload.child_lock);
+      }
+
+      /** Valve A, locked in a planned Vacation; then Home Assistant goes. */
+      async function lockedAndLost(): Promise<Rig & { stub: StubHaLink }> {
+        const stub = createStubHaLink();
+        stub.setPresence(presenceOf(EVERYBODY_OUT, T - HOUR));
+        const rig = await boot({ seed: lockSeed(houseSeed(), "when_away"), ha: stub });
+        await rig.rt.vacationCommand({ from: T, until: T + 7 * 24 * HOUR });
+        await pass(rig, 15);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "vacation", reason: "planned" });
+        expect(locks(rig)).toEqual(["LOCK"]);
+        const lost = { up: false, lostAt: rig.clock.nowMs() };
+        stub.setReady(true);
+        stub.setPresence(presenceOf(EVERYBODY_OUT, T - HOUR, lost));
+        stub.setState("down");
+        stub.emit({ kind: "link_down" });
+        return Object.assign(rig, { stub });
+      }
+
+      it("publishes the unlock after 10 minutes, and not before, while the Vacation goes on", async () => {
+        const rig = await lockedAndLost();
+        await pass(rig, 9);
+        expect(rig.rt.snapshot().house).toBe("frozen");
+        expect(locks(rig)).toEqual(["LOCK"]);
+        await pass(rig, 3);
+        expect(locks(rig)).toEqual(["LOCK", "UNLOCK"]);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "vacation" });
+      });
+
+      it("publishes the lock again once Home Assistant is back and nobody is home", async () => {
+        const rig = await lockedAndLost();
+        await pass(rig, 15);
+        expect(locks(rig)).toEqual(["LOCK", "UNLOCK"]);
+        rig.stub.setPresence(presenceOf(EVERYBODY_OUT, T - HOUR));
+        rig.stub.setState("up");
+        rig.stub.emit({ kind: "link_up" });
+        await pass(rig, 5);
+        expect(rig.rt.snapshot().houseMode).toMatchObject({ mode: "vacation" });
+        expect(locks(rig)).toEqual(["LOCK", "UNLOCK", "LOCK"]);
+      });
+    });
+  });
+
   describe("a command with a failing state save", () => {
     describe("With a room's temperature set", () => {
       it("accepts it", async () => {

@@ -104,6 +104,20 @@ function childLockControl(room: RoomView, t: Translate): ChoiceControl {
   };
 }
 
+/**
+ * The child-lock policy that applies where the control `key` shows `value`, also through Default;
+ * undefined for another control, and while what a Default just chosen falls back to is not known.
+ */
+export function appliedChildLock(
+  key: ChoiceKey,
+  value: string | undefined,
+  room: RoomView,
+): ChildLockPolicy | undefined {
+  if (value === undefined || (key !== "child_lock" && key !== "house_child_lock")) return undefined;
+  if (value !== DEFAULT) return houseChildLockPolicy(value);
+  return room.childLockSetting === undefined ? room.childLock : undefined;
+}
+
 /** The window limits Home Assistant offers, the room's own when it is off that list, and none. */
 function limitOptions(limitMs: number | null, t: Translate): readonly ChoiceOption[] {
   const limits =

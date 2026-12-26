@@ -5,6 +5,7 @@ import {
   configView,
   fail,
   houseHoldView,
+  houseView,
   ok,
   roomView,
   seasonView,
@@ -1948,6 +1949,23 @@ describe("hm-schedule-page", () => {
         expect(first(page())).toBe(`As the house says (${policy})`);
         await click(".bar .save");
         expect(saved()).toEqual(WORK);
+      });
+    });
+
+    describe("With the child lock as the house says, which is when_away", () => {
+      const HINT = en["panel.choice.child_lock.opens"];
+      const shown = async (tracked: boolean) => {
+        const { page } = await open({
+          config: { settings: { child_lock: "when_away" } },
+          state: { childLock: "when_away", houseMode: houseView({ tracked }) },
+        });
+        return deepText(find(page(), "hm-schedule-house"));
+      };
+      it("says when it opens by itself in a house with trackers", async () => {
+        expect(await shown(true)).toContain(HINT);
+      });
+      it("does not say so in a house without them", async () => {
+        expect(await shown(false)).not.toContain(HINT);
       });
     });
 

@@ -323,13 +323,19 @@ export function restoreThermostatGroup(current: ValveMemory, start: ValveMemory)
 /**
  * The memory of a valve to which nothing of a tick's effects went out: `start`, the one the tick
  * began with, so that nothing is owed for what waits behind a failed save (K1c). `ticked` is the
- * tick's own result. Where `current` is another one, a direct ask went out while the effects ran:
- * its stamp is kept, as it spaces the next request.
+ * tick's own result. Where `current` is another one, something happened while the effects ran, and
+ * that is kept: the stamp of a direct ask, as it spaces the next request, and the marks of a
+ * resync, as a person asked for them.
  */
 export function restoreUnsent(
   current: ValveMemory,
   ticked: ValveMemory | undefined,
   start: ValveMemory,
 ): ValveMemory {
-  return current === ticked ? start : { ...start, lastWriteAt: current.lastWriteAt };
+  if (current === ticked) return start;
+  const restored = mapGroups(start, (group, gm) => {
+    const kept = current.groups[group]?.mark;
+    return kept === undefined || kept === ticked?.groups[group]?.mark ? gm : { ...gm, mark: kept };
+  });
+  return { ...restored, lastWriteAt: current.lastWriteAt };
 }

@@ -441,5 +441,31 @@ describe("memory", () => {
         expect(restoreUnsent(current, ticked, start).lastWriteAt).toBe(T0 + MINUTE_MS);
       });
     });
+    describe("With a resync while the save is tried", () => {
+      const resyncAt = T0 + MINUTE_MS + 500;
+      // The tick wrote the week, so its own mark on it is acted on.
+      const written = charge(ticked, "schedule", T0 + MINUTE_MS, true);
+      it("its marks are kept on every group; the rest is the start's", () => {
+        const current = mark(written, ["schedule", "sensor_source"], resyncAt);
+        const restored = restoreUnsent(current, written, start);
+        const fresh = { at: resyncAt, askedAt: undefined, writtenAt: undefined };
+        expect(restored.groups.schedule).toEqual({ ...start.groups.schedule, mark: fresh });
+        expect(restored.groups.sensor_source).toEqual({
+          ...start.groups.sensor_source,
+          mark: fresh,
+        });
+        expect({ ...restored, groups: {}, lastWriteAt: 0 }).toEqual({
+          ...start,
+          groups: {},
+          lastWriteAt: 0,
+        });
+      });
+      it("the tick's own mark on a group the resync did not name is not kept", () => {
+        const current = mark(written, ["sensor_source"], resyncAt);
+        expect(restoreUnsent(current, written, start).groups.schedule).toEqual(
+          start.groups.schedule,
+        );
+      });
+    });
   });
 });

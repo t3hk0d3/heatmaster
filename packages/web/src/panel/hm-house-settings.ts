@@ -4,8 +4,10 @@ import type { TemplateResult } from "lit";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { AdvancedPart, advancedStyles } from "./advanced-part.ts";
+import { childLockHint, houseTracked } from "./child-lock-hint.ts";
 import { formStyles } from "./form-parts.ts";
 import {
+  CHILD_LOCK,
   HOUSE_FIELDS,
   HOUSE_GROUPS,
   LANGUAGE,
@@ -101,9 +103,15 @@ export class HmHouseSettings extends LitElement {
   private notes(form: SettingsForm, t: Translate): Readonly<Record<string, string>> {
     const { changed } = this.settings;
     const zone = this.state?.timeZone;
+    const lock = childLockHint(
+      form[CHILD_LOCK] === "when_away" ? "when_away" : undefined,
+      houseTracked(this.state),
+      t,
+    );
     return {
       ...(setTimeUsed(form) ? {} : { [SET_TIME]: t("panel.settings.set_time_rooms") }),
       ...(windowsOn(form) ? {} : { [WINDOWS_ON]: t("panel.settings.windows_off") }),
+      ...(lock === undefined ? {} : { [CHILD_LOCK]: lock }),
       ...(changed.has(LANGUAGE) ? { [LANGUAGE]: t("panel.settings.language_names") } : {}),
       ...(form[TIME_ZONE] === "" && zone !== undefined
         ? {

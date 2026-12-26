@@ -555,8 +555,9 @@ export const ru: Dictionary = {
   "panel.choice.child_lock.default.house": "Как для дома ({policy})",
   "panel.choice.child_lock.off": "Выкл.",
   "panel.choice.child_lock.always": "Всегда",
-  "panel.choice.child_lock.when_away":
-    "Когда никого нет, но снимается через 10 минут без Home Assistant",
+  "panel.choice.child_lock.when_away": "Когда никого нет",
+  "panel.choice.child_lock.opens":
+    "Снимается сама, если дом 10 минут не знает, есть ли кто-то дома: нет связи с Home Assistant или не сообщает ни один трекер. Включается снова, когда трекер что-то сообщит, а дома по-прежнему никого нет.",
   "panel.choice.house_child_lock": "Защита от детей, весь дом",
   "panel.choice.house_manual_change": "Изменение в отсутствие",
   "panel.choice.manual_change.resume_heating": "Греет до своего конца",
