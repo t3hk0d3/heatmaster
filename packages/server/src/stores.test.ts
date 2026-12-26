@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -39,12 +40,22 @@ import {
   createLedgerStore,
   createPacingStore,
   createThermostatStore,
+  errnoCode,
+  removeLeftovers,
+  writeAtomic,
 } from "./stores.ts";
 
 /** While `code` is set, the flush of a folder fails with it; everything else is the real one. */
 const folderFlush = vi.hoisted<{ code: string | undefined }>(() => ({ code: undefined }));
 /** While `code` is set, the next `stat` fails with it. */
 const nextStat = vi.hoisted<{ code: string | undefined }>(() => ({ code: undefined }));
+/** While `code` is set, a rename to a file whose name `to` holds fails with it. */
+const renaming = vi.hoisted<{ code: string | undefined; to: string }>(() => ({
+  code: undefined,
+  to: "",
+}));
+/** Whether taking a file away fails. */
+const unlinking = vi.hoisted<{ code: string | undefined }>(() => ({ code: undefined }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -64,6 +75,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       if (code !== undefined) throw Object.assign(new Error(code), { code });
       return fs.stat(file);
     },
+    rename: async (from: string, to: string) => {
+      const { code } = renaming;
+      if (code !== undefined && to.endsWith(renaming.to)) {
+        throw Object.assign(new Error(code), { code });
+      }
+      return fs.rename(from, to);
+    },
+    unlink: async (file: string) => {
+      const { code } = unlinking;
+      if (code !== undefined) throw Object.assign(new Error(code), { code });
+      return fs.unlink(file);
+    },
   };
 });
 
@@ -75,6 +98,8 @@ const folders: string[] = [];
 afterEach(() => {
   folderFlush.code = undefined;
   nextStat.code = undefined;
+  renaming.code = undefined;
+  unlinking.code = undefined;
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
@@ -231,6 +256,68 @@ function currentConfigFile(): Record<string, unknown> {
 function currentFile(name: string): Record<string, unknown> {
   return withoutVersion(fixtureJson(name));
 }
+
+/** Writing to `file` through its temporary file fails with ENOSPC, as on a full disk. */
+function noSpaceFor(file: string): void {
+  symlinkSync("/dev/full", `${file}.tmp`);
+}
+
+describe("writeAtomic", () => {
+  describe("When there is no space left", () => {
+    it("rejects with that, keeps the file and leaves nothing that holds space", async () => {
+      const w = world();
+      put(w.file("a.json"), "old");
+      noSpaceFor(w.file("a.json"));
+      expect(errnoCode(await rejectionOf(writeAtomic(w.file("a.json"), "new")))).toBe("ENOSPC");
+      expect(names(w.dataDir)).toEqual(["a.json"]);
+      expect(readFileSync(w.file("a.json"), "utf8")).toBe("old");
+    });
+
+    it("rejects with that also when the temporary file cannot be taken away", async () => {
+      const w = world();
+      noSpaceFor(w.file("a.json"));
+      unlinking.code = "EIO";
+      expect(errnoCode(await rejectionOf(writeAtomic(w.file("a.json"), "new")))).toBe("ENOSPC");
+    });
+  });
+
+  describe("When the file cannot be put in place", () => {
+    it("rejects with that, keeps the file and leaves nothing that holds space", async () => {
+      const w = world();
+      put(w.file("a.json"), "old");
+      Object.assign(renaming, { code: "EIO", to: "a.json" });
+      expect(errnoCode(await rejectionOf(writeAtomic(w.file("a.json"), "new")))).toBe("EIO");
+      expect(names(w.dataDir)).toEqual(["a.json"]);
+      expect(readFileSync(w.file("a.json"), "utf8")).toBe("old");
+    });
+  });
+});
+
+describe("removeLeftovers", () => {
+  describe("With temporary files of the stores and other files", () => {
+    it("removes those of the stores' files only", async () => {
+      const w = world();
+      const left = ["config.json", "ledger.json", "pacing.json", "state.json"];
+      for (const name of [...left, "mine.json"]) put(w.file(`${name}.tmp`), "part");
+      put(w.file("state.json"), "old");
+      put(w.copy("originals.json.tmp"), "part");
+      put(w.copy("notes.tmp"), "part");
+      await removeLeftovers(w.dirs());
+      expect(names(w.dataDir)).toEqual(["mine.json.tmp", "state.json"]);
+      expect(names(w.publicDir)).toEqual(["notes.tmp"]);
+    });
+  });
+
+  describe("With none, with a folder that is missing, or with one that cannot be removed", () => {
+    it("resolves", async () => {
+      const w = world();
+      await removeLeftovers({ dataDir: w.dataDir, publicDir: path.join(w.publicDir, "none") });
+      put(w.file("state.json.tmp"), "part");
+      unlinking.code = "EIO";
+      await expect(removeLeftovers(w.dirs())).resolves.toBeUndefined();
+    });
+  });
+});
 
 describe("ConfigStore", () => {
   describe("load", () => {
@@ -780,6 +867,57 @@ describe("LedgerStore", () => {
           Object.keys((jsonOf(w.copy(name)).data as { records: object }).records).length;
         expect(size("originals.json")).toBe(6);
         expect(size("originals.4.json")).toBe(2);
+      });
+    });
+
+    describe("With many tries that fail", () => {
+      const OLDER = ["originals.json", "originals.1.json", "originals.2.json", "originals.3.json"];
+
+      /** Five copies; `reads` gives how many records each holds, the newest first. */
+      async function fiveCopies() {
+        const w = world();
+        await w.ledger.load(false);
+        for (let n = 1; n <= 5; n += 1) await w.ledger.writeCopy(ledgerWith(n));
+        const reads = (): unknown[] =>
+          [...OLDER, "originals.4.json"].map((name) =>
+            existsSync(w.copy(name))
+              ? Object.keys((jsonOf(w.copy(name)).data as { records: object }).records).length
+              : undefined,
+          );
+        expect(reads()).toEqual([5, 4, 3, 2, 1]);
+        return { ...w, reads };
+      }
+
+      it("on a full disk every copy stays where it is", async () => {
+        const w = await fiveCopies();
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          noSpaceFor(w.copy("originals.json"));
+          expect(errnoCode(await rejectionOf(w.ledger.writeCopy(ledgerWith(6))))).toBe("ENOSPC");
+        }
+        expect(w.reads()).toEqual([5, 4, 3, 2, 1]);
+        await w.ledger.writeCopy(ledgerWith(6));
+        expect(w.reads()).toEqual([6, 5, 4, 3, 2]);
+      });
+
+      it("when the new one cannot be put in place, only the oldest goes, once", async () => {
+        const w = await fiveCopies();
+        Object.assign(renaming, { code: "EIO", to: "originals.json" });
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          expect(errnoCode(await rejectionOf(w.ledger.writeCopy(ledgerWith(6))))).toBe("EIO");
+        }
+        expect(w.reads()).toEqual([undefined, 5, 4, 3, 2]);
+        renaming.code = undefined;
+        await w.ledger.writeCopy(ledgerWith(6));
+        expect(w.reads()).toEqual([6, 5, 4, 3, 2]);
+      });
+
+      it("when the folder cannot be flushed, the same copy does not push the older ones out", async () => {
+        const w = await fiveCopies();
+        folderFlush.code = "EIO";
+        for (let attempt = 0; attempt < 6; attempt += 1) {
+          expect(errnoCode(await rejectionOf(w.ledger.writeCopy(ledgerWith(6))))).toBe("EIO");
+        }
+        expect(w.reads()).toEqual([6, 5, 4, 3, 2]);
       });
     });
 

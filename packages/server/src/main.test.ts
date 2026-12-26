@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -547,6 +547,20 @@ describe("main (runtime)", () => {
         const running = await start(options, createManualClock(T), false);
         live.push(() => running.stop());
         expect(running.runtime.snapshot().tickedAt).toBe(T);
+      });
+    });
+
+    describe("With what a save left behind when the process ended in the middle of it", () => {
+      it("has removed it before the runtime is built", async () => {
+        const options = optionsFor(await freePort());
+        writeFileSync(path.join(options.dataDir, "ledger.json.tmp"), "part of a ledger");
+        let left: boolean | undefined;
+        runtimeBuilt.mockImplementationOnce(() => {
+          left = existsSync(path.join(options.dataDir, "ledger.json.tmp"));
+        });
+        const running = await start(options, createManualClock(T), false);
+        live.push(() => running.stop());
+        expect(left).toBe(false);
       });
     });
 

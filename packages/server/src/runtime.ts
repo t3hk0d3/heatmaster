@@ -533,6 +533,8 @@ export type EffectContext = Readonly<{
 type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
 
 /**
+ * `error` is the first failure, whatever it was. `storeErrors` gives the failed saves by store, and
+ * `sendError` the first failure of anything else.
  * `unsent` and `unpushed` list the valves whose sends did not go out. `waiting` lists those that
  * wait as a whole for a save that failed, and to which nothing was sent (K1c): they are owed
  * nothing. `held` gives, by valve, the groups whose publish waits while the rest of the valve goes
@@ -541,6 +543,8 @@ type StoreName = "config" | "ledger" | "copy" | "pacing" | "state";
  */
 export type EffectOutcome = Readonly<{
   error: unknown;
+  storeErrors: Readonly<Partial<Record<StoreName, unknown>>>;
+  sendError: unknown;
   unsent: readonly string[];
   unpushed: readonly string[];
   waiting: readonly string[];
@@ -627,10 +631,14 @@ export async function executeEffects(
   const waiting: string[] = [];
   const held = new Map<string, ReadonlySet<Group>>();
   const stores: Partial<Record<StoreName, boolean>> = {};
+  const storeErrors: Partial<Record<StoreName, unknown>> = {};
+  let sendError: unknown;
 
-  const fail = (cause: unknown): void => {
+  const fail = (cause: unknown, store?: StoreName): void => {
     if (!failed) error = cause;
     failed = true;
+    if (store === undefined) sendError ??= cause;
+    else storeErrors[store] = cause;
   };
   const hold = (rests: Iterable<readonly [string, Resting]>): void => {
     for (const [valveId, more] of rests) {
@@ -676,7 +684,7 @@ export async function executeEffects(
               saved = true;
             } catch (cause) {
               stores[store] = false;
-              fail(cause);
+              fail(cause, store);
               ledgerFailed = store === "ledger";
             }
           }
@@ -744,7 +752,7 @@ export async function executeEffects(
               context.onThermostatsKept(effect.state, cause);
               continue;
             }
-            fail(cause);
+            fail(cause, "state");
             dropped = true;
             saveFailed = true;
             continue;
@@ -786,7 +794,7 @@ export async function executeEffects(
       fail(cause);
     }
   }
-  return { error, unsent, unpushed, waiting, held, stores };
+  return { error, storeErrors, sendError, unsent, unpushed, waiting, held, stores };
 }
 
 /** The temperature source a valve's last known values show; undefined: none. */
@@ -2100,15 +2108,33 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   }
 
   /**
-   * The tick's effects, and before them the save of a state that is not on the disk yet, when the
-   * tick asks for none itself (K1). `inForce` is the state the tick judged, which it leaves as is.
+   * The tick's effects, with the save of the state in force when the tick asks for none itself.
+   * `inForce` is the state the tick judged, which it leaves as is. One that is not on the disk yet
+   * is saved before the rest (K1). One that is, but behind a save that failed with nothing kept,
+   * such as a refused command's, is saved after the rest: nothing rests on it, so its failure must
+   * not hold anything, and only a save that works ends the problem.
    */
   function withStateSave(
     effects: readonly Effect[],
     inForce: ThermostatState | undefined,
   ): readonly Effect[] {
-    if (!unsaved || inForce === undefined || stateAsked(effects) !== undefined) return effects;
-    return [{ kind: "saveThermostats", state: inForce }, ...effects];
+    if (inForce === undefined || stateAsked(effects) !== undefined) return effects;
+    const save: Effect = { kind: "saveThermostats", state: inForce };
+    if (unsaved) return [save, ...effects];
+    return storeFailed.state === true ? [...effects, save] : effects;
+  }
+
+  /**
+   * The tick's effects, with the public copy of the saved ledger while its last save failed and
+   * they write none themselves: nothing else would write it before the ledger next changes. It
+   * comes behind the tick's save of the state, which needs the space more. A tick that saves the
+   * ledger writes the copy itself, so this one is never tried behind a failed save of the ledger.
+   */
+  function withCopySave(effects: readonly Effect[]): readonly Effect[] {
+    if (storeFailed.copy !== true || ledger === undefined) return effects;
+    if (effects.some(({ kind }) => kind === "writeOriginalsCopy")) return effects;
+    const at = effects.findIndex(({ kind }) => kind === "saveThermostats") + 1;
+    return [...effects.slice(0, at), { kind: "writeOriginalsCopy", ledger }, ...effects.slice(at)];
   }
 
   /** The state the effects save, if any. */
@@ -2175,14 +2201,56 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     inbox = { ...inbox, memory: { ...inbox.memory, valves } };
   }
 
+  /** Executes what a person asked for, who gets the error of a save that failed (`raise`). */
+  function executeAsked(
+    effects: readonly Effect[],
+    overwriteUnreadable: boolean,
+  ): Promise<EffectOutcome> {
+    return execute(effects, overwriteUnreadable, undefined, true);
+  }
+
+  /**
+   * Notes which saves worked. A failed save of the config or the ledger that a person `asked` for
+   * is refused to them and never tried again, so it is no problem that lasts. Each refusal is
+   * logged; of a problem that lasts, only its beginning and its end.
+   */
+  function noteStores(outcome: EffectOutcome, asked: boolean): void {
+    for (const name of STORE_NAMES) {
+      const saved = outcome.stores[name];
+      if (saved === undefined) continue;
+      const refused = asked && !saved && (name === "config" || name === "ledger");
+      const failedBefore = storeFailed[name] === true;
+      if (!refused) storeFailed[name] = !saved;
+      if (!saved && (refused || !failedBefore))
+        logFailure(outcome, outcome.storeErrors[name], name);
+      // The room states have a line of their own, see `stateSaves`.
+      if (saved && failedBefore && name !== "state") {
+        log.info("a file can be saved again", { store: name });
+      }
+    }
+  }
+
+  function logFailure(outcome: EffectOutcome, cause: unknown, store?: StoreName): void {
+    if (cause === undefined) return;
+    log.error("an effect failed", {
+      ...(store === undefined ? {} : { store }),
+      error: errorText(cause),
+      unsent: outcome.unsent,
+      unpushed: outcome.unpushed,
+      waiting: outcome.waiting,
+      held: [...outcome.held.keys()],
+    });
+  }
+
   /**
    * Executes effects; afterwards what is held or waits is taken back (`takeBack`), then come the
-   * failed-send rule, the stores' state and the queued events.
+   * failed-send rule, the stores' state and the queued events. `asked`: see `noteStores`.
    */
   async function execute(
     effects: readonly Effect[],
     overwriteUnreadable: boolean,
     run?: TickRun,
+    asked = false,
   ): Promise<EffectOutcome> {
     // Events stay queued until every await of this function is done: one that skipped the
     // queue would be applied before older ones and before the failed-send rule.
@@ -2201,21 +2269,10 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     } finally {
       executing = false;
     }
-    for (const name of STORE_NAMES) {
-      const result = outcome.stores[name];
-      if (result !== undefined) storeFailed[name] = !result;
-    }
     // Nothing below awaits: the queue is drained before any new event can arrive.
     const nowMs = clock.nowMs();
-    if (outcome.error !== undefined) {
-      log.error("an effect failed", {
-        error: errorText(outcome.error),
-        unsent: outcome.unsent,
-        unpushed: outcome.unpushed,
-        waiting: outcome.waiting,
-        held: [...outcome.held.keys()],
-      });
-    }
+    noteStores(outcome, asked);
+    logFailure(outcome, outcome.sendError);
     // Only a tick sends to valves: outside one there is no start to go back to.
     if (run !== undefined) takeBack(outcome, run.world, ticked);
     if (outcome.unsent.length > 0) {
@@ -2269,7 +2326,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
     const previous = lastTick;
     // The budget is saved before anything is sent: a crash after a send never loses a charge.
     // The buckets take the new stamps before the save is awaited: a direct ask may read them.
-    const effects = withStateSave(result.effects, world.thermostats);
+    const effects = withStateSave(withCopySave(result.effects), world.thermostats);
     const outcome = await execute(effects, false, {
       before: async () => {
         const pacing: PacingInputs = {
@@ -2421,7 +2478,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
 
   /** Executes a change's effects, then follows again and ticks; raises a failure afterwards. */
   async function carryOut(effects: readonly Effect[], overwriteUnreadable: boolean): Promise<void> {
-    const outcome = await execute(effects, overwriteUnreadable);
+    const outcome = await executeAsked(effects, overwriteUnreadable);
     refollow();
     await runTick();
     raise(outcome);
@@ -2436,7 +2493,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       if (current === undefined) throw new ChangeRefused("config_unreadable");
       const next = choose(current);
       if (next === current) return;
-      const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
+      const outcome = await executeAsked([{ kind: "saveConfig", stored: next }], false);
       refollow();
       await runTick();
       if (outcome.stores.config === true) mirrorApplied();
@@ -2454,8 +2511,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   }
 
   function storeProblems(): Problem[] {
+    // A hold or a disarm whose save failed is in force all the same, without being on the disk.
+    const forced = forcedHold || forcedDisarm.size > 0;
     const failed = (name: StoreName): boolean =>
-      name === "pacing" ? pacingSaver.failed() : storeFailed[name] === true;
+      name === "pacing"
+        ? pacingSaver.failed()
+        : storeFailed[name] === true || (name === "config" && forced);
     return STORE_NAMES.filter(failed).map((name) => problemStoreWriteFailed(name));
   }
 
@@ -2953,7 +3014,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       return withLock(async () => {
         requireStarted();
         const result = await plan(raw, options, false);
-        const outcome = await execute(result.effects, options.overwriteUnreadable);
+        const outcome = await executeAsked(result.effects, options.overwriteUnreadable);
         refollow();
         await runTick();
         if (outcome.stores.config === true) mirrorApplied();
@@ -3067,7 +3128,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           }
           return;
         }
-        const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
+        const outcome = await executeAsked([{ kind: "saveConfig", stored: next }], false);
         if (outcome.error === undefined) forcedHold = false;
         else if (on) forcedHold = true;
         await runTick();
@@ -3089,7 +3150,7 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
           if (armed && forcedDisarm.delete(networkId)) await runTick();
           return;
         }
-        const outcome = await execute([{ kind: "saveConfig", stored: next }], false);
+        const outcome = await executeAsked([{ kind: "saveConfig", stored: next }], false);
         if (outcome.error !== undefined && !armed) forcedDisarm.add(networkId);
         await runTick();
         raise(outcome);

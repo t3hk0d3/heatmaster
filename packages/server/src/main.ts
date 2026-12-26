@@ -15,6 +15,7 @@ import {
   createLedgerStore,
   createPacingStore,
   createThermostatStore,
+  removeLeftovers,
 } from "./stores.ts";
 import { stateView } from "./views.ts";
 import { buildTransports } from "./z2m.ts";
@@ -80,8 +81,8 @@ function lateRuntime(current: () => HeatmasterRuntime): ApiRuntime {
 }
 
 /**
- * Starts the API, with `ready` false, keeps the files of an older version, and starts the MQTT
- * client, the transports, the Home Assistant link, the stores and the runtime; `ready` turns true
+ * Starts the API, with `ready` false, removes what an interrupted save left behind, keeps the files
+ * of an older version, and starts the MQTT client, the transports, the Home Assistant link, the stores and the runtime; `ready` turns true
  * when all of that has started. `logger` false silences Fastify's logger (tests).
  */
 export async function start(
@@ -116,7 +117,8 @@ export async function start(
   );
   await startApi(app, options.port);
   const log = runtimeLog(app.log);
-  // Before the stores exist, so nothing can save yet.
+  // Before the stores exist, so nothing can save yet. The leftovers go first, as they hold space.
+  await removeLeftovers(options);
   await keepFilesOfOlderVersion(options, pkg.version, log);
   const mqtt = createMqttClient(options.mqtt, clock, DEFAULT_TUNING, log);
   late.mqtt = mqtt;

@@ -59,6 +59,10 @@ export type ConfigStore = Readonly<{
 export type LedgerStore = Readonly<{
   load(expected: boolean): Promise<Ledger | undefined>;
   save(ledger: Ledger): Promise<void>;
+  /**
+   * Writes the newest of the public copies; those before it move on by one, and the oldest goes. A
+   * failure, however often, costs none of them but at most that oldest one.
+   */
   writeCopy(ledger: Ledger): Promise<void>;
   importCopy(acceptEmpty?: boolean): Promise<Ledger>;
   copyRecords(): Promise<number>;
@@ -134,19 +138,55 @@ export function errnoCode(error: unknown): string | undefined {
     : undefined;
 }
 
-/** Writes `content` so that a reader sees the old file or the new one, and flushes it to disk. */
-export async function writeAtomic(file: string, content: string | Uint8Array): Promise<void> {
+/**
+ * Writes `content` so that a reader sees the old file or the new one, and flushes it to disk.
+ * `beforeReplace` runs once the new content is on the disk, before it takes the place of the old.
+ * A failure is the first one, and leaves no part of the new file: on a full disk the next saves,
+ * also of other files, need its space.
+ */
+export async function writeAtomic(
+  file: string,
+  content: string | Uint8Array,
+  beforeReplace: () => Promise<void> = () => Promise.resolve(),
+): Promise<void> {
   await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.tmp`;
-  const handle = await open(temporary, "w");
+  const temporary = temporaryOf(file);
   try {
-    await handle.writeFile(content, "utf8");
-    await handle.sync();
-  } finally {
+    const handle = await open(temporary, "w");
+    try {
+      await handle.writeFile(content, "utf8");
+      await handle.sync();
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
     await handle.close();
+    await beforeReplace();
+    await rename(temporary, file);
+  } catch (error) {
+    await unlink(temporary).catch(() => undefined);
+    throw error;
   }
-  await rename(temporary, file);
   await flushFolder(path.dirname(file));
+}
+
+function temporaryOf(file: string): string {
+  return `${file}.tmp`;
+}
+
+/**
+ * Removes what a save left behind when the process ended in the middle of it: the temporary files
+ * of the stores, by their names, and no other file. To be called before anything saves. Never
+ * rejects: one that stays is written over by the next save of its file.
+ */
+export async function removeLeftovers({ dataDir, publicDir }: StoreDirs): Promise<void> {
+  const files = [
+    ...["config.json", "ledger.json", "pacing.json", "state.json"].map((name) =>
+      path.join(dataDir, name),
+    ),
+    path.join(publicDir, "originals.json"),
+  ];
+  for (const file of files) await unlink(temporaryOf(file)).catch(() => undefined);
 }
 
 /** Flushes which files a folder holds, under which names, where the platform can. */
@@ -187,6 +227,16 @@ export function reasonOf(error: unknown): string {
 function jsonFaultOf(error: unknown): string {
   const reason = reasonOf(error);
   return reason.includes('"') ? "SyntaxError: the text is not valid JSON" : reason;
+}
+
+async function isThere(file: string): Promise<boolean> {
+  try {
+    await stat(file);
+    return true;
+  } catch (error) {
+    if (errnoCode(error) === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /** A file that does not exist is missing; one that exists but is not a JSON object is unreadable. */
@@ -364,6 +414,19 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
     return true;
   }
 
+  /**
+   * Moves the older copies on, to the first number that is free; without one the oldest goes. A
+   * try that failed in between leaves such a number, so that no number of tries costs a second
+   * copy.
+   */
+  async function moveCopiesOn(): Promise<void> {
+    let free = 0;
+    while (free < COPY_GENERATIONS - 1 && (await isThere(copyName(free)))) free += 1;
+    for (let generation = free; generation >= 1; generation -= 1) {
+      await rename(copyName(generation - 1), copyName(generation));
+    }
+  }
+
   async function saveLedger(ledger: Ledger): Promise<void> {
     await writeAtomic(file, render({ data: ledgerToRaw(ledger) }));
     holdsRecords = ledger.records.size > 0;
@@ -403,24 +466,18 @@ export function createLedgerStore(dirs: StoreDirs, clock: Clock, appVersion: str
 
     async writeCopy(ledger) {
       if (locked) throw new StoreLocked("ledger");
+      const data = ledgerToRaw(ledger);
       const text = render({
         written_at: new Date(clock.nowMs()).toISOString(),
         heatmaster: appVersion,
-        data: ledgerToRaw(ledger),
+        data,
       });
-      await mkdir(dirs.publicDir, { recursive: true });
-      await unlink(copyName(COPY_GENERATIONS - 1)).catch((error: unknown) => {
-        if (errnoCode(error) !== "ENOENT") throw error;
-      });
-      for (let generation = COPY_GENERATIONS - 1; generation >= 1; generation -= 1) {
-        const from = copyName(generation - 1);
-        try {
-          await rename(from, copyName(generation));
-        } catch (error) {
-          if (errnoCode(error) !== "ENOENT") throw error;
-        }
-      }
-      await writeAtomic(copyName(0), text);
+      // The older copies move on only once the new one is on the disk, and only for new content:
+      // a save that fails is tried at every tick, and must not push them out.
+      const newest = await readJson(copyName(0));
+      const same =
+        newest.kind === "ok" && JSON.stringify(newest.file.data) === JSON.stringify(data);
+      await writeAtomic(copyName(0), text, same ? undefined : moveCopiesOn);
     },
 
     async importCopy(acceptEmpty = false) {
