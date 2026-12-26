@@ -11,7 +11,7 @@ import { live } from "lit/directives/live.js";
 import { translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
-import { dialogError, dialogStyles, isOutside, valveChoices } from "./hm-add-valve.ts";
+import { dialogError, dialogStyles, doneNote, isOutside, valveChoices } from "./hm-add-valve.ts";
 import { Modal, modalStyles, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import type { Loaded } from "./store.ts";
@@ -23,6 +23,12 @@ const NEW_AREA = "";
 /** What a person picked and typed. */
 type Picks = Readonly<{ areaId: string; name: string; valveId: string | undefined }>;
 
+/** Whether Home Assistant takes the two for one name of an area: without case and spaces. */
+const sameName = (a: string, b: string): boolean => {
+  const plain = (name: string): string => name.toLowerCase().replaceAll(" ", "");
+  return plain(a) === plain(b);
+};
+
 const NO_PICKS: Picks = { areaId: NEW_AREA, name: "", valveId: undefined };
 
 /**
@@ -31,7 +37,8 @@ const NO_PICKS: Picks = { areaId: NEW_AREA, name: "", valveId: undefined };
  * areas (`hm-load-areas`), and so does a call that failed, as it may have made the area. The picks
  * are a draft, reset when the dialog opens. A failure is the store's `add_room` error, shown here;
  * one that names an area this call created switches the pick to that area, so a retry does not
- * create a second one; an area picked or a name typed meanwhile stays. `hm-app` marks the
+ * create a second one, and so does an area of the typed name that the list shows by then; an area
+ * picked or a name typed meanwhile stays. `hm-app` marks the
  * call in flight (`busy`) and closes the dialog on success, unless it `movedOn`.
  */
 export class HmAddRoom extends LitElement {
@@ -41,6 +48,7 @@ export class HmAddRoom extends LitElement {
     rooms: { attribute: false },
     unassigned: { attribute: false },
     error: { attribute: false },
+    done: { attribute: false },
     busy: { attribute: false },
     language: { attribute: false },
     areaId: { state: true },
@@ -57,6 +65,8 @@ export class HmAddRoom extends LitElement {
   declare unassigned: readonly UnassignedValveView[];
   /** The last refusal of Add room (`add_room` in the store), until it succeeds. */
   declare error: ApiError | undefined;
+  /** What a call did while something else was picked here; undefined: nothing to say of it. */
+  declare done: string | undefined;
   declare busy: boolean;
   declare language: Language;
   /** The picked area; `NEW_AREA`: a new one named `name`. */
@@ -67,6 +77,8 @@ export class HmAddRoom extends LitElement {
   private known: readonly AreaView[] | undefined = undefined;
   /** The picks that the last call was made with; those of the opening until there is one. */
   private sent: Picks = NO_PICKS;
+  /** The name of a new area that Home Assistant refused with the error shown. */
+  private refusedName: string | undefined = undefined;
 
   constructor() {
     super();
@@ -75,6 +87,7 @@ export class HmAddRoom extends LitElement {
     this.rooms = [];
     this.unassigned = [];
     this.error = undefined;
+    this.done = undefined;
     this.busy = false;
     this.language = "en";
     this.areaId = NEW_AREA;
@@ -98,20 +111,50 @@ export class HmAddRoom extends LitElement {
       return;
     }
     if (this.areas?.kind === "loaded") this.known = this.areas.value;
-    if (!changed.has("error") || !this.open || this.error === undefined) return;
-    const created = this.error.data.areaId;
+    if (!this.open) return;
+    if (changed.has("error")) this.takeError(this.error);
+    this.pickMade();
+  }
+
+  private takeError(error: ApiError | undefined): void {
+    this.refusedName = undefined;
+    if (error === undefined) return;
+    const { areaId, name } = this.sent;
+    const created = error.data.areaId;
     if (typeof created === "string") {
-      const { areaId, name } = this.sent;
       if (this.areaId === areaId && this.name === name) this.areaId = created;
       this.sent = { ...this.sent, areaId: created };
-    }
+    } else if (areaId === NEW_AREA && error.data.code === "invalid_info") this.refusedName = name;
     emit(this, "hm-load-areas", {});
   }
 
-  /** A picked valve that is no longer offered took its row and the Add button with it. */
-  protected override updated(): void {
-    if (this.busy || this.valveId === undefined) return;
-    if (isOutside(this.unassigned, this.valveId)) return;
+  /** Picks the area that a failed call was to make once the list has it: it would be refused again. */
+  private pickMade(): void {
+    const { sent } = this;
+    if (this.busy || this.error === undefined || sent.name.trim() === "") return;
+    if (sent.areaId !== NEW_AREA || this.areaId !== NEW_AREA) return;
+    if (this.name.trim() !== sent.name.trim()) return;
+    const made = this.free(this.known ?? []).find((area) => sameName(area.name, sent.name));
+    if (made === undefined) return;
+    this.areaId = made.areaId;
+    this.sent = { ...sent, areaId: made.areaId };
+  }
+
+  private errorText(error: ApiError, t: Translate): string {
+    const { refusedName } = this;
+    if (refusedName === undefined) return dialogError(error, t);
+    const picked = this.known?.find((area) => area.areaId === this.areaId);
+    const exists = picked !== undefined && sameName(picked.name, refusedName);
+    return t(exists ? "panel.add_room.area_exists" : "panel.add_room.name_refused");
+  }
+
+  /**
+   * The Add button is disabled while its call runs, and once the picked valve is no longer offered,
+   * which takes its row along: the focus then goes to the heading.
+   */
+  protected override updated(changed: PropertyValues<this>): void {
+    const usable = this.valveId === undefined || isOutside(this.unassigned, this.valveId);
+    if (usable && !changed.has("busy") && !changed.has("areaId")) return;
     takeLostFocus(this.renderRoot.querySelector("h2"));
   }
 
@@ -205,7 +248,7 @@ export class HmAddRoom extends LitElement {
             ${t("panel.add.close")}
           </button>
         </div>
-        ${this.areaField(t)}
+        ${doneNote(this.done)} ${this.areaField(t)}
         <div class="section">${t("panel.add.valve")}</div>
         ${valveChoices(
           this.unassigned,
@@ -218,7 +261,7 @@ export class HmAddRoom extends LitElement {
         ${
           this.error === undefined
             ? nothing
-            : html`<p class="error" role="alert">${dialogError(this.error, t)}</p>`
+            : html`<p class="error" role="alert">${this.errorText(this.error, t)}</p>`
         }
         <div class="row actions">
           <span class="muted">

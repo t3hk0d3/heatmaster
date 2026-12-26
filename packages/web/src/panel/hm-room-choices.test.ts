@@ -117,9 +117,15 @@ describe("hm-room-choices", () => {
         },
       );
 
-      it("is said also when the room follows the house or its schedule", async () => {
-        const element = await choices(following, tracked);
+      it("is said also when the room follows its schedule", async () => {
+        const element = await choices({ ...following, childLockSource: "schedule" }, tracked);
         expect(hint(element, "child_lock")).toBeDefined();
+      });
+
+      it("is said once, under the whole-house choice, when the room follows the house", async () => {
+        const element = await choices(following, { ...tracked, childLock: "when_away" });
+        expect(hint(element, "child_lock")).toBeUndefined();
+        expect(hint(element, "house_child_lock")).toBeDefined();
       });
 
       it("is said under the choice for the whole house, tied to that one", async () => {
@@ -127,6 +133,15 @@ describe("hm-room-choices", () => {
         const said = find(element, '.choice[data-key="house_child_lock"] .lock-opens');
         expect(select(element, "house_child_lock").getAttribute("aria-describedby")).toBe(said.id);
         expect(hint(element, "child_lock")).toBeUndefined();
+      });
+
+      it("is said of a room that has just chosen it for itself and followed the house", async () => {
+        const element = await choices(following, { ...tracked, childLock: "when_away" });
+        const lock = select(element, "child_lock");
+        lock.value = "when_away";
+        change(lock);
+        await settled(element);
+        expect(hint(element, "child_lock")).toBeDefined();
       });
 
       it("follows a choice that the house does not show yet", async () => {

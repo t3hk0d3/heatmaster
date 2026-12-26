@@ -55,7 +55,9 @@ async function addWorkshop(dialog: HTMLElement): Promise<void> {
   name.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
   find(dialog, `input.valve[value="${SPARE}"]`).click();
   await settled(dialog);
-  find(dialog, "button.add").click();
+  const add = find(dialog, "button.add");
+  add.focus();
+  add.click();
   await settled(dialog);
 }
 
@@ -158,7 +160,7 @@ describe("hm-add-room", () => {
     const areas = (dialog: HTMLElement) =>
       findAll(dialog, "select.area option").map((option) => (option as HTMLOptionElement).value);
 
-    it("reads the areas again, and offers one that was made", async () => {
+    it("reads the areas again, and picks the one that was made", async () => {
       const { dialog, client } = await openAddRoom(none);
       client.areas.mockResolvedValue(
         ok({ areas: [areaView({ areaId: "workshop", name: "Workshop" })] }),
@@ -166,7 +168,10 @@ describe("hm-add-room", () => {
       await addWorkshop(dialog);
       expect(client.areas).toHaveBeenCalledTimes(2);
       expect(areas(dialog)).toEqual(["", "workshop"]);
-      expect((find(dialog, "input.name") as HTMLInputElement).value).toBe("Workshop");
+      expect((find(dialog, "select.area") as HTMLSelectElement).value).toBe("workshop");
+      find(dialog, "button.add").click();
+      await settled(dialog);
+      expect(client.addRoom).toHaveBeenLastCalledWith({ areaId: "workshop", valveId: SPARE });
     });
     it("keeps the areas and the typed name when they cannot be read again", async () => {
       const { dialog, client } = await openAddRoom(none);
@@ -186,6 +191,73 @@ describe("hm-add-room", () => {
       find(dialog, "button.add").click();
       await settled(dialog);
       expect(client.areas).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe("With a name that Home Assistant refuses", () => {
+    const refuse = {
+      addRoom: vi.fn<ApiClient["addRoom"]>(() =>
+        Promise.resolve(fail("ha_write_failed", { code: "invalid_info" })),
+      ),
+    };
+    const said = (dialog: HTMLElement) => deepText(find(dialog, ".error"));
+    const picked = (dialog: HTMLElement) =>
+      (find(dialog, "select.area") as HTMLSelectElement).value;
+
+    it("picks the area that has the name already, and says so", async () => {
+      const { dialog, client } = await openAddRoom(refuse);
+      client.areas.mockResolvedValue(
+        ok({ areas: [areaView({ areaId: "workshop", name: "work shop" })] }),
+      );
+      await addWorkshop(dialog);
+      expect(picked(dialog)).toBe("workshop");
+      expect(said(dialog)).toBe(en["panel.add_room.area_exists"]);
+    });
+    it("says what may be wrong with the name while no such area is offered", async () => {
+      const { dialog } = await openAddRoom(refuse);
+      await addWorkshop(dialog);
+      expect(picked(dialog)).toBe("");
+      expect(said(dialog)).toBe(en["panel.add_room.name_refused"]);
+      const area = find(dialog, "select.area") as HTMLSelectElement;
+      area.value = "pantry";
+      area.dispatchEvent(new Event("change", { bubbles: true, composed: true }));
+      await settled(dialog);
+      expect(said(dialog)).toBe(en["panel.add_room.name_refused"]);
+    });
+    it("keeps another name typed while the call ran", async () => {
+      const answer = Promise.withResolvers<Result<never>>();
+      const { dialog, client } = await openAddRoom({ addRoom: vi.fn(() => answer.promise) });
+      client.areas.mockResolvedValue(
+        ok({ areas: [areaView({ areaId: "workshop", name: "Workshop" })] }),
+      );
+      await addWorkshop(dialog);
+      const name = () => find(dialog, "input.name") as HTMLInputElement;
+      name().value = "Attic";
+      name().dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      answer.resolve(fail("ha_write_failed", { code: "invalid_info" }));
+      await settled(dialog);
+      expect(name().value).toBe("Attic");
+      expect(picked(dialog)).toBe("");
+    });
+    it("shows a refusal to move the valve as such", async () => {
+      const refusal = fail("ha_write_failed", { code: "invalid_info", areaId: "workshop" });
+      const { dialog } = await openAddRoom({ addRoom: vi.fn(() => Promise.resolve(refusal)) });
+      await addWorkshop(dialog);
+      expect(said(dialog)).toBe(
+        errorText(apiError("ha_write_failed", { code: "invalid_info" }), translator("en")),
+      );
+    });
+  });
+
+  describe("While the call runs, and after a refusal", () => {
+    it("keeps the focus in the dialog", async () => {
+      const answer = Promise.withResolvers<Result<never>>();
+      const { dialog } = await openAddRoom({ addRoom: vi.fn(() => answer.promise) });
+      await addWorkshop(dialog);
+      expect(deepActive(document)).toBe(find(dialog, "h2"));
+      answer.resolve(fail("valve_not_unassigned", { valveId: SPARE }));
+      await settled(dialog);
+      expect(deepActive(document)).toBe(find(dialog, "h2"));
     });
   });
 

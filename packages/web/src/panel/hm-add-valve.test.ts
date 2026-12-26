@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../api.ts";
-import { configView, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
+import type { ApiClient, Result } from "../api.ts";
+import { configView, fail, ok, roomView, stateView, unassignedView } from "../../test/builders.ts";
 import { find, maybe, settled } from "../../test/dom.ts";
 import { mountTestPanel, unmountPanels } from "../../test/panel.ts";
 import { deepActive } from "./modal.ts";
@@ -42,6 +42,24 @@ describe("hm-add-valve", () => {
       find(dialog, "button.add").click();
       await settled(dialog);
       expect(maybe(app, "hm-add-valve", "dialog")).toBeUndefined();
+    });
+  });
+
+  describe("While the call runs, and after a refusal", () => {
+    it("keeps the focus in the dialog", async () => {
+      const answer = Promise.withResolvers<Result<never>>();
+      const { dialog, client } = await openAddValve();
+      client.addValve.mockReturnValue(answer.promise);
+      find(dialog, `input.valve[value="${SPARE}"]`).click();
+      await settled(dialog);
+      const add = find(dialog, "button.add");
+      add.focus();
+      add.click();
+      await settled(dialog);
+      expect(deepActive(document)).toBe(find(dialog, "h2"));
+      answer.resolve(fail("valve_not_unassigned", { valveId: SPARE }));
+      await settled(dialog);
+      expect(deepActive(document)).toBe(find(dialog, "h2"));
     });
   });
 

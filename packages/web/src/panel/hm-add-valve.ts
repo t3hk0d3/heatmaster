@@ -44,6 +44,17 @@ export const dialogStyles = css`
     margin: 0;
     color: var(--hm-text-danger);
   }
+  .done {
+    padding: var(--hm-space-2) var(--hm-space-3);
+    border-radius: var(--hm-radius);
+    background: var(--hm-bg-success);
+    color: var(--hm-text-success);
+  }
+  /* Always there to be read out; while it is empty it takes no gap between its neighbours. */
+  .done.empty {
+    position: absolute;
+    padding: 0;
+  }
   .add {
     background: var(--hm-bg-accent);
     color: var(--hm-text-accent);
@@ -93,6 +104,11 @@ export function valveChoices(
   )}`;
 }
 
+/** What the dialog's last call did, for one that stayed open; the page's own notice lies under it. */
+export function doneNote(done: string | undefined): TemplateResult {
+  return html`<p class="done ${done === undefined ? "empty" : ""}" role="status">${done}</p>`;
+}
+
 /** Whether the valve is still outside any room; one that a call moved all the same is not. */
 export const isOutside = (valves: readonly UnassignedValveView[], valveId: string): boolean =>
   valves.some((valve) => valve.valveId === valveId);
@@ -116,6 +132,7 @@ export class HmAddValve extends LitElement {
     room: { attribute: false },
     unassigned: { attribute: false },
     error: { attribute: false },
+    done: { attribute: false },
     busy: { attribute: false },
     language: { attribute: false },
     valveId: { state: true },
@@ -128,6 +145,8 @@ export class HmAddValve extends LitElement {
   declare unassigned: readonly UnassignedValveView[];
   /** The last refusal of Add valve (`add_valve` in the store), until it succeeds. */
   declare error: ApiError | undefined;
+  /** What a call did while something else was picked here; undefined: nothing to say of it. */
+  declare done: string | undefined;
   declare busy: boolean;
   declare language: Language;
   declare valveId: string | undefined;
@@ -140,6 +159,7 @@ export class HmAddValve extends LitElement {
     this.room = undefined;
     this.unassigned = [];
     this.error = undefined;
+    this.done = undefined;
     this.busy = false;
     this.language = "en";
     this.valveId = undefined;
@@ -156,10 +176,13 @@ export class HmAddValve extends LitElement {
     this.sent = undefined;
   }
 
-  /** A picked valve that is no longer offered took its row and the Add button with it. */
-  protected override updated(): void {
-    if (this.busy || this.valveId === undefined) return;
-    if (isOutside(this.unassigned, this.valveId)) return;
+  /**
+   * The Add button is disabled while its call runs, and once the picked valve is no longer offered,
+   * which takes its row along: the focus then goes to the heading.
+   */
+  protected override updated(changed: PropertyValues<this>): void {
+    const usable = this.valveId === undefined || isOutside(this.unassigned, this.valveId);
+    if (usable && !changed.has("busy")) return;
     takeLostFocus(this.renderRoot.querySelector("h2"));
   }
 
@@ -199,6 +222,7 @@ export class HmAddValve extends LitElement {
             ${t("panel.add.close")}
           </button>
         </div>
+        ${doneNote(this.done)}
         <div class="section">${t("panel.add.valve")}</div>
         ${valveChoices(
           this.unassigned,

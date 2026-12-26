@@ -201,7 +201,7 @@ describe("saved-text", () => {
         });
       it.each([
         [{ kind: "override", roomId: "living", request: { target: 22 } }],
-        [{ kind: "off", roomId: "living" }],
+        [{ kind: "off", roomId: "living", request: {} }],
         [{ kind: "resume", roomId: "living" }],
         [{ kind: "season", season: "winter" }],
         [{ kind: "house_mode", mode: "auto" }],

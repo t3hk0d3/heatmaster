@@ -9,6 +9,7 @@ import { translator } from "../i18n.ts";
 import type { TextKey, Translate } from "../i18n.ts";
 import { actionErrorText, errorText } from "../render.ts";
 import { sameEvent } from "../vacation.ts";
+import { arrivalKey, hasArrived } from "./arrived.ts";
 import type { DroppedDraft } from "./config-draft.ts";
 import type { EditOutcome } from "./config-form.ts";
 import { droppedText } from "./form-parts.ts";
@@ -110,6 +111,17 @@ function awaitedMove(dialog: OpenDialog, saved: Saved, error: ApiError): Awaited
   return { dialog, saved, valveId, areaId: typeof made === "string" ? made : areaId, name };
 }
 
+/** A change without an answer: with which error and state it was given up and sent. */
+type Late = Readonly<{ saved: Saved; error: ApiError; before: StateView | undefined }>;
+
+/**
+ * What the open dialog did before the person moved on in it: the last call that was done, until
+ * another starts, and the valves that were moved, which a state may still show outside.
+ */
+type DialogDone = Readonly<{ saved: Saved | undefined; valveIds: readonly string[] }>;
+
+const NOTHING_DONE: DialogDone = { saved: undefined, valveIds: [] };
+
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
 /** The page of each settings form, and the notice that it was saved. */
@@ -170,6 +182,7 @@ export class HmApp extends LitElement {
     quickChangeBusy: { state: true },
     dialog: { state: true },
     dialogBusy: { state: true },
+    dialogDone: { state: true },
     houseOpen: { state: true },
     houseBusy: { state: true },
     houseSaved: { state: true },
@@ -312,6 +325,7 @@ export class HmApp extends LitElement {
   declare dialog: OpenDialog | undefined;
   /** Whether the open dialog's call is in flight; another is not sent meanwhile. */
   declare dialogBusy: boolean;
+  declare dialogDone: DialogDone;
   /** Whether the Rooms tab shows the house mode panel. */
   declare houseOpen: boolean;
   /** Whether a call of the house mode panel is in flight; another is not sent meanwhile. */
@@ -338,6 +352,8 @@ export class HmApp extends LitElement {
   private unsaved: OpenDialog | undefined = undefined;
   /** What the open dialog's last call may still do, until another call starts. */
   private awaited: Awaited | undefined = undefined;
+  /** The changes without an answer whose arrival a state would show, by the key of their error. */
+  private readonly late = new Map<ActionKey, Late>();
   /** The state from before the connection was lost, until the first one after it. */
   private stale: StateView | undefined = undefined;
   /** The name each schedule had last, for one that is no longer in the state. */
@@ -387,6 +403,7 @@ export class HmApp extends LitElement {
     this.quickChangeBusy = false;
     this.dialog = undefined;
     this.dialogBusy = false;
+    this.dialogDone = NOTHING_DONE;
     this.houseOpen = false;
     this.houseBusy = false;
     this.houseSaved = undefined;
@@ -439,7 +456,9 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-turn-off-room", (event) => {
       const { roomId, request } = event.detail;
-      this.quickChangeCall(roomId, { kind: "off", roomId }, (store) => store.off(roomId, request));
+      this.quickChangeCall(roomId, { kind: "off", roomId, request }, (store) =>
+        store.off(roomId, request),
+      );
     });
     this.addEventListener("hm-resume-room", (event) => {
       const { roomId } = event.detail;
@@ -484,7 +503,7 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-house-child-lock", (event) => {
       const { policy } = event.detail;
-      void this.act({ kind: "house_child_lock" }, (store) => store.houseChildLock(policy));
+      void this.act({ kind: "house_child_lock", policy }, (store) => store.houseChildLock(policy));
     });
     this.addEventListener("hm-load-config", (event) => {
       void this.call((store) => store.loadConfig()).then(event.detail.done);
@@ -601,6 +620,7 @@ export class HmApp extends LitElement {
     // A refusal from an earlier opening is not the new draft's.
     if (dialog.kind !== "problems") this.panel?.store.dismissError(dialog.kind);
     this.dialog = dialog;
+    this.dialogDone = NOTHING_DONE;
   }
 
   /**
@@ -611,6 +631,7 @@ export class HmApp extends LitElement {
     const dialog = this.dialog;
     if (dialog === undefined || this.dialogBusy) return;
     this.dialogBusy = true;
+    this.dialogDone = { ...this.dialogDone, saved: undefined };
     void this.act(saved, run).then((result) => {
       this.dialogBusy = false;
       if (result.ok && this.dialog === dialog) this.closeDone(saved);
@@ -622,15 +643,21 @@ export class HmApp extends LitElement {
 
   /**
    * Closes the dialog whose call was done. One in which something else was picked or typed since stays
-   * open with that, without an error of the call.
+   * open with that, without an error of the call, and says what was done.
    */
   private closeDone(saved: Saved): void {
-    const key = saved.kind === "add_room" ? "add_room" : "add_valve";
+    if (saved.kind !== "add_room" && saved.kind !== "add_valve") return;
+    const key = saved.kind;
     const element = this.renderRoot.querySelector(
       key === "add_room" ? "hm-add-room" : "hm-add-valve",
     );
-    if (element?.movedOn === true) this.panel?.store.dismissError(key);
-    else this.dialog = undefined;
+    if (element?.movedOn !== true) {
+      this.dialog = undefined;
+      return;
+    }
+    const moved = saved.kind === "add_room" ? saved.request.valveId : saved.valveId;
+    this.dialogDone = { saved, valveIds: [...this.dialogDone.valveIds, moved] };
+    this.panel?.store.dismissError(key);
   }
 
   /** Closes the dialog as its answer would have, once the state has its valve in its room. */
@@ -644,6 +671,33 @@ export class HmApp extends LitElement {
     this.awaited = undefined;
     this.closeDone(saved);
     this.announce(saved);
+  }
+
+  /**
+   * Ends what is said of a change without an answer once a newer state shows it in force: its error
+   * goes, the notice says that it is saved, and its quick change closes, unless something else was
+   * picked there since.
+   */
+  private followLate(): void {
+    const store = this.panel?.store;
+    if (store === undefined) return;
+    for (const [key, { saved, error, before }] of [...this.late]) {
+      const { snapshot } = store;
+      // Dismissed since.
+      if (snapshot.errors.get(key) !== error) this.late.delete(key);
+      else if (snapshot.state !== before && hasArrived(saved, before, snapshot)) {
+        this.late.delete(key);
+        if (key === "quick_change") this.closeQuickChange(saved);
+        store.dismissError(key);
+        this.announce(saved);
+      }
+    }
+  }
+
+  private closeQuickChange(saved: Saved): void {
+    if (!("roomId" in saved) || saved.roomId !== this.quickChange) return;
+    if (this.renderRoot.querySelector("hm-quick-change")?.movedOn === true) return;
+    this.quickChange = undefined;
   }
 
   /**
@@ -761,6 +815,7 @@ export class HmApp extends LitElement {
     } else if (wasGone && !gone) this.dropped = undefined;
     this.closeOrphans();
     this.followAwaited();
+    this.followLate();
   }
 
   /**
@@ -850,9 +905,20 @@ export class HmApp extends LitElement {
    */
   private async act(saved: Saved, run: Action): Promise<Result<void>> {
     this.awaited = undefined;
+    // The error of the call before stays until this one is answered, but is no longer followed.
+    const key = arrivalKey(saved);
+    if (key !== undefined) this.late.delete(key);
+    const before = this.panel?.store.snapshot.state;
     const result = await this.call(run);
     if (result.ok) this.announce(saved);
-    else this.clearSaved();
+    else {
+      this.clearSaved();
+      if (key !== undefined && mayBeDone(result.error)) {
+        this.late.set(key, { saved, error: result.error, before });
+        // The state may have come before the call was given up.
+        this.followLate();
+      }
+    }
     return result;
   }
 
@@ -1256,6 +1322,9 @@ export class HmApp extends LitElement {
     const dialog = this.dialog;
     const roomId = dialog?.kind === "add_valve" ? dialog.roomId : undefined;
     const room = state.rooms.find((candidate) => candidate.roomId === roomId);
+    const { saved, valveIds } = this.dialogDone;
+    const done = saved === undefined ? undefined : savedText(saved, snapshot);
+    const unassigned = state.unassigned.filter(({ valveId }) => !valveIds.includes(valveId));
     return html`<hm-problems
         .open=${dialog?.kind === "problems"}
         .state=${state}
@@ -1265,7 +1334,8 @@ export class HmApp extends LitElement {
         .open=${dialog?.kind === "add_room"}
         .areas=${snapshot.areas}
         .rooms=${state.rooms}
-        .unassigned=${state.unassigned}
+        .unassigned=${unassigned}
+        .done=${done}
         .error=${snapshot.errors.get("add_room")}
         .busy=${this.dialogBusy}
         .language=${snapshot.language}
@@ -1273,7 +1343,8 @@ export class HmApp extends LitElement {
       <hm-add-valve
         .open=${room !== undefined}
         .room=${room}
-        .unassigned=${state.unassigned}
+        .unassigned=${unassigned}
+        .done=${done}
         .error=${snapshot.errors.get("add_valve")}
         .busy=${this.dialogBusy}
         .language=${snapshot.language}

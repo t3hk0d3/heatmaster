@@ -143,13 +143,18 @@ export class HmRoomChoices extends LitElement {
     this.drafts = new Map(this.drafts).set(key, { value, errorBefore: this.error(key) });
   }
 
-  /** When the child lock chosen here opens by itself; undefined for any other choice. */
+  /**
+   * When the child lock chosen here opens by itself; undefined for any other choice, and for a room
+   * that follows the house, as the whole-house choice says it.
+   */
   private lockHint(
     control: ChoiceControl,
     shown: string | undefined,
     t: Translate,
   ): string | undefined {
     if (this.room === undefined) return undefined;
+    const followed = control.key === "child_lock" && shown === control.value;
+    if (followed && this.room.childLockSource === "house") return undefined;
     const policy = appliedChildLock(control.key, shown, this.room);
     return childLockHint(policy, houseTracked(this.state), t);
   }

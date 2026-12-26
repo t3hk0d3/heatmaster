@@ -17,7 +17,7 @@ import { base } from "./theme.ts";
 const CHOICES: readonly SeasonChoice[] = ["auto", ...SEASONS];
 
 /** The choice that is in force; undefined while the state has no season. */
-function choiceInForce(state: StateView | undefined): SeasonChoice | undefined {
+export function choiceInForce(state: StateView | undefined): SeasonChoice | undefined {
   const season = state?.season;
   if (season === undefined) return undefined;
   return season.forced ? season.season : "auto";

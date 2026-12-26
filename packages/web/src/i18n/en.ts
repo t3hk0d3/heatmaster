@@ -773,6 +773,10 @@ export const en = {
   "panel.add_room.add": "Add room",
   "panel.add_room.link_down":
     "The Home Assistant link is down, so rooms cannot be added. Try again when it is back.",
+  "panel.add_room.area_exists":
+    "Home Assistant has an area with this name already. It is picked above now: press Add room again to move the valve into it.",
+  "panel.add_room.name_refused":
+    "Home Assistant did not take this name: an area may have it already. Pick that area if it is in the list above, or type another name.",
   "panel.add_valve.title": "Add a valve to {name}",
   "panel.add_valve.hint": "Moves the valve into the room's area.",
   "panel.add_valve.add": "Add valve",

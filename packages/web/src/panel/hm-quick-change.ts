@@ -178,6 +178,8 @@ export class HmQuickChange extends LitElement {
   private draftRoomId: string | undefined = undefined;
   /** Whether the person changed anything since the sheet opened. */
   private touched = false;
+  /** The picks that the last call was made with. */
+  private sent: string | undefined = undefined;
   private ticker: ReturnType<typeof setInterval> | undefined = undefined;
 
   constructor() {
@@ -225,6 +227,7 @@ export class HmQuickChange extends LitElement {
   /** A new draft from the room, and a clock that keeps the shown end current. */
   private reset(room: RoomView): void {
     this.draftRoomId = room.roomId;
+    this.sent = undefined;
     this.touched = false;
     this.now = this.clock();
     this.target = fitTarget(room.target ?? room.thermostat?.target ?? FALLBACK_TARGET, room);
@@ -264,6 +267,16 @@ export class HmQuickChange extends LitElement {
       case "cancel":
         return { kind: this.endKind };
     }
+  }
+
+  private get picks(): string {
+    const { target, preset, endKind, hours, untilTime, endChanged } = this;
+    return JSON.stringify([target, preset, endKind, hours, untilTime, endChanged]);
+  }
+
+  /** Whether something else was picked since the last call, which its late arrival must not drop. */
+  get movedOn(): boolean {
+    return this.picks !== this.sent;
   }
 
   private step(room: RoomView, delta: 1 | -1): void {
@@ -323,6 +336,7 @@ export class HmQuickChange extends LitElement {
     this.now = this.clock();
     const pick = this.pick(this.now);
     if (pick === undefined || resolvedEnd(pick, room, this.now).kind === "too_late") return;
+    this.sent = this.picks;
     emit(this, "hm-override-room", { roomId: room.roomId, request: this.request(pick) });
   }
 
@@ -335,6 +349,7 @@ export class HmQuickChange extends LitElement {
     this.now = this.clock();
     const pick = this.endChanged ? this.pick(this.now) : undefined;
     if (this.endChanged && pick === undefined) return;
+    this.sent = this.picks;
     emit(this, "hm-turn-off-room", {
       roomId: room.roomId,
       request: pick === undefined ? {} : { end: endRequest(pick) },
@@ -342,7 +357,9 @@ export class HmQuickChange extends LitElement {
   }
 
   private resume(room: RoomView): void {
-    if (!this.busy) emit(this, "hm-resume-room", { roomId: room.roomId });
+    if (this.busy) return;
+    this.sent = this.picks;
+    emit(this, "hm-resume-room", { roomId: room.roomId });
   }
 
   /** The Close button and `Modal` ask for it, neither while a call is in flight. */

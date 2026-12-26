@@ -1,7 +1,9 @@
 import type {
   AddRoomRequest,
+  ChildLockPolicy,
   HouseChoice,
   HouseModeRequest,
+  OffRequest,
   OverrideRequest,
   RoomChoiceRequest,
   SeasonChoice,
@@ -21,7 +23,8 @@ import type { PanelSnapshot } from "./store.ts";
 /** An action the server accepted, as the saved notice names it. */
 export type Saved =
   | Readonly<{ kind: "override"; roomId: string; request: OverrideRequest }>
-  | Readonly<{ kind: "off" | "resume" | "resync" | "room_setup"; roomId: string }>
+  | Readonly<{ kind: "off"; roomId: string; request: OffRequest }>
+  | Readonly<{ kind: "resume" | "resync" | "room_setup"; roomId: string }>
   | Readonly<{ kind: "room_choice"; roomId: string; choice: RoomChoiceRequest }>
   | Readonly<{ kind: "schedule"; scheduleId: string }>
   | Readonly<{
@@ -31,7 +34,7 @@ export type Saved =
       /** A room changed its schedule. */
       moved: boolean;
     }>
-  | Readonly<{ kind: "house_child_lock" }>
+  | Readonly<{ kind: "house_child_lock"; policy: ChildLockPolicy }>
   | Readonly<{ kind: "season"; season: SeasonChoice }>
   | (Readonly<{ kind: "house_mode" }> & HouseModeRequest)
   | Readonly<{ kind: "vacation"; from: string; until: string }>
@@ -82,7 +85,7 @@ type SavedNote = ReturnType<typeof savedNote>;
  */
 export function savedRange(
   sent: Readonly<{ from: string; until: string }>,
-  { state, nowMs }: PanelSnapshot,
+  { state, nowMs }: Pick<PanelSnapshot, "state" | "nowMs">,
 ): Readonly<{ from: number; until: number }> | undefined {
   const planned = state?.houseMode?.planned;
   if (planned?.until !== Date.parse(sent.until)) return undefined;
