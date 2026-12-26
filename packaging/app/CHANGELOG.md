@@ -1,5 +1,56 @@
 # Changelog
 
+## 0.13.1
+
+This version is about what happens when something fails: a full disk, a dead connection, Home Assistant gone.
+
+**Two things change by themselves:**
+
+- **A full disk no longer stops the heating.** Before, a house in Away stayed cold when you came home, and
+  every change was refused, for as long as `state.json` could not be saved. Now Heatmaster goes on with what it
+  has in memory, tries to save again every 30 seconds, and sends a notification that a save failed. Free some
+  space before you restart or update the app. **If it restarts before a save has worked, what was set in the
+  meantime is lost:** changes in rooms, the season, the house mode and the vacation. A Vacation that you cleared
+  in that time comes back, and the rooms cool down again. A turn of a knob in that time may be undone. On a
+  read-only disk, where nothing at all can be written, everything is held as before.
+- **The child lock `when_away` opens by itself when the house cannot see anyone** for 10 minutes, because Home
+  Assistant is gone or no tracker reports. The family may be back without the house noticing, and must be able
+  to turn the heating up at the valve. It locks again when a tracker reports and the house is still Away or
+  Vacation. **So a child who is alone at home during an outage can turn a knob.** Choose `always` if that must
+  not happen: it stays locked. Without trackers nothing changes.
+
+The config and `state.json` have no new keys.
+
+- **When the config, the valves' records or the copy of the originals cannot be saved,** only the valves that
+  need that save wait: one that joins, changes its room or is released. Before, no valve in the house got a
+  write.
+- **The panel says when a restart would lose a change:** "Accepted" instead of "Saved" while the disk is full.
+- **A dead connection to Home Assistant is noticed** after about two minutes, and Heatmaster connects again.
+  Before, a connection that was dead but never closed looked fine for hours. With a very slow Home Assistant the
+  link can drop and come back because of that.
+- **Old values no longer look live in the panel.** It notices a dead connection after about 75 seconds, also
+  after a phone has slept, and connects again. The notice about it stays in view while you scroll, until current
+  values are back.
+- **The panel waits at most 30 seconds for an answer.** Then it says that what you sent may still arrive.
+  Before, a request without an answer kept the buttons off. Add room and Add valve close by themselves if the
+  change arrives late.
+- **An administrator stays one in an open panel** while Home Assistant restarts. Before, the page could turn
+  into the family's and drop what was typed. Saving is refused until the role can be checked again.
+- **New problem `vacation_calendar_unread`,** a warning: the vacation calendar has given no reading for an hour.
+  An event found earlier still counts.
+- **Beside "Trackers" the panel says what happens to someone at home without a tracked phone:** which
+  temperatures Away and Vacation bring, and how to prevent it.
+- **API:** `GET /api/events` also sends `{"type": "ping"}` every 30 seconds, and `GET /api/me` has
+  `roleUnchecked` while Home Assistant cannot be asked for the role.
+
+Fixes:
+
+- The calendar's line on the Seasons and modes tab no longer says that no event matches when the calendar could
+  not be read.
+- When Home Assistant does not answer in time, the panel no longer says that the change was not made, but that
+  it may still be made.
+- A typed number that is almost on a step, such as 20.0000001, is refused at once and not only by the save.
+
 ## 0.13.0
 
 **Two things change by themselves in a house with trackers that plans vacations by hand:**

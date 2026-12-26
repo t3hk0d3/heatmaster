@@ -115,7 +115,8 @@ Known follow-ups left after 0.6.0.
 ## Code
 
 - `runtime.ts`: the import-then-mirror sequence is written three times; `carryOut` hides its outcome, so `apply`
-  re-implements it. `executeEffects` drops the rest of the list after a failed reconciliation save (documented only).
+  re-implements it. ~~`executeEffects` drops the rest of the list after a failed reconciliation save (documented
+  only).~~ Done in 0.13.1: only what rests on the failed save is held.
 - Core: `Reconciliation.released` has no production consumer; the sensor-ref check in `failedSensorCheck` duplicates
   validation; a v2 room with `area_id: "__proto__"` vanishes without a report.
 - ~~`control.ts` ↔ `join.ts` import cycle (accepted).~~ Done in 0.10.0: no value-import cycles, enforced by a test.
@@ -139,8 +140,8 @@ Known follow-ups left after 0.7.0.
 - **Per-valve schedules and overrides are dropped from the roadmap** (user decision). A valve that needs
   its own week or its own child-lock policy goes into a room of its own. The main design's §5.3 and §5.3a no longer
   list them.
-- **A ledger save that keeps failing** while a lock edit is pending drops that tick's later effects (same as a
-  pending join).
+- ~~**A ledger save that keeps failing** while a lock edit is pending drops that tick's later effects (same as a
+  pending join).~~ Done in 0.13.1: only the write of that lock waits, or the valve that joins.
 - **A person unlocking counts toward "does not keep its child lock".** Three re-locks in 24 hours raise the
   problem, as for `open_window`; Heatmaster cannot tell a person from a fault.
 
@@ -172,7 +173,8 @@ Known follow-ups left after 0.8.0.
 - **A forced disarm does not survive a restart** (in memory only): write it to a sidecar, or refuse to drive
   a network whose last disarm failed.
 - **A dropped "on" command still counts as sent** (`lastCommand`, `unfollowed`), so
-  `heat_output_not_following` can be raised on top of a store problem while saves fail.
+  `heat_output_not_following` can be raised on top of a store problem while saves fail. Since 0.13.1 one is dropped
+  only where the state can be neither saved nor marked, as on a read-only disk.
 - **A downgrade leaves the network devices** (`<prefix>/device/heatmaster/network_*/config`) retained in the
   broker; say in "Upgrading to 0.8.0" how to clear them.
 - **Network ids `__proto__` and `constructor`** pass validation; every consumer is safe today, refusing them
@@ -213,14 +215,15 @@ Known follow-ups left after 0.9.0.
   drop that Heatmaster saw; if Home Assistant restarted while Heatmaster was down, its lost bells are not
   shown again until their problem clears and comes back. Listing Home Assistant's persistent notifications
   on load would close this.
-- **Store save failures don't notify.** `store_write_failed` for `config.json`, the ledger, `state.json` or
+- ~~**Store save failures don't notify.** `store_write_failed` for `config.json`, the ledger, `state.json` or
   the originals copy never reaches the bell: notice effects run only after the tick's saves succeed, and the
-  failing save is retried every tick. Send notices that report a failed save outside the save guard (or plan
-  them on the `noticeOutsideCore` route). While any save keeps failing, no notices go out at all.
-- **A stalled Home Assistant WebSocket is not detected.** The link has no ping: a socket that stays open but stops
+  failing save is retried every tick.~~ Done in 0.13.1. Left: where the state can be neither saved nor marked, as
+  on a read-only disk, still no notice goes out at all.
+- ~~**A stalled Home Assistant WebSocket is not detected.** The link has no ping: a socket that stays open but stops
   answering keeps the link `up`, calls time out one by one and state events stop. Fits the 0.9.0 live check's bell
-  that came 5 h late and only after a reconnect (`docs/plan-1-verification.md`). Ping every minute and reconnect
-  when it goes unanswered; log each notice attempt at debug so the next case can be traced.
+  that came 5 h late and only after a reconnect (`docs/plan-1-verification.md`).~~ Done in 0.13.1: a ping every
+  minute, and a new connection after two without an answer. Left: log each notice attempt at debug, so the next case
+  can be traced.
 - **Zigbee2MQTT availability.** A valve Zigbee2MQTT reports `offline` is only `valve_silent` 2 h after
   Heatmaster's start; reading the availability topic would raise it at once.
 - **Settling after a reconnect.** The start grace covers only a start; after a Zigbee2MQTT or HA reconnect a
@@ -258,8 +261,8 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **UX-14, rest:** the list of problems (0.13.0) mends nothing: its buttons are only on the Classic page, and some
   texts name controls that only that page has. They come with the Health tab. A room without a sensor shows "—",
   although its valve reports a temperature (review of 0.13.0).
-- **UX-15:** a failed `/api/me` shows an admin as family until a reload, without House settings, and a restart of Home
-  Assistant is enough for that; read the role again when the link is back (review of 0.13.0).
+- ~~**UX-15:** a failed `/api/me` shows an admin as family until a reload, without House settings, and a restart of Home
+  Assistant is enough for that; read the role again when the link is back (review of 0.13.0).~~ Done in 0.13.1.
 - **UX-16:** nothing shows that a card's temperature can be tapped, and tiles have no quick change.
 - **UX-18:** "Turn off" in the quick change acts at once and does not state its end; make it a choice that Save
   applies.
@@ -271,7 +274,8 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **UX-24:** the house-wide child lock sits among one room's choices, and arrowing through a closed select can
   save several times.
 - **UX-25:** Add room and Add valve offer valves that must be refused, and do not say what adding one starts.
-- **UX-26:** with the connection lost, old values look live, the notice scrolls away and ages stop.
+- ~~**UX-26:** with the connection lost, old values look live, the notice scrolls away and ages stop.~~ Done in 0.13.1:
+  the notice stays in view and says that values may be old. Since when they are old it does not say.
 - **UX-27:** valve rows on a phone have no labels, and the valve grid has no table roles. Without a label the valve's
   mode "heat" («нагрев») reads as if it were heating, as the badge has the same word (review of 0.13.0).
 - **UX-29:** Russian dates on another day use the wrong case ("27 май").
@@ -314,9 +318,9 @@ From the UX review of 0.11.0, not fixed in 0.11.1:
 - **A room that is gone** is still named by its id in the panel's note (`panel.room_not_found`).
 - **Yes or no questions use the browser's `confirm`.** Where a frame or an app blocks it, Discard and leaving do
   nothing; then the panel should draw the question itself.
-- **The panel repeats the core's defaults** (`DEFAULTS` in `packages/web/src/panel/settings-form.ts`), as it may
-  import only types from the core. A default changed in the core is not noticed there; it only matters for a config
-  without the key, and the server writes every default.
+- ~~**The panel repeats the core's defaults** (`DEFAULTS` in `packages/web/src/panel/settings-form.ts`), as it may
+  import only types from the core. A default changed in the core is not noticed there.~~ Done in 0.13.1: the copy stays,
+  and `test/contract/settings.test.ts` compares it with the core.
 
 ## Web panel, Seasons and modes and House settings (plan 5c, 0.13.0)
 
@@ -342,8 +346,8 @@ Open decisions of the owner, from the browser review:
 House modes and the calendar:
 
 - **The first day of an event** (coming home only pauses its Vacation) is one rule, `arrivalOnlyStops`. Keep it or
-  drop it after the first real trips. The panel has its own copy, in `packages/web/src/vacation.ts`: drop both, as the
-  core alone would leave wrong texts in the panel with every test green.
+  drop it after the first real trips. The panel has its own copy, in `packages/web/src/vacation.ts`: drop both. Since
+  0.13.1 a contract test fails when only one changes.
 - **The absence is measured to the step,** not to the arrival inside a lost link. A Vacation can go on as Away for
   that trip.
 - **An absence wholly inside a lost link** is no arrival, so it does not end an `either` or `arrival` range.
@@ -365,14 +369,14 @@ House modes and the calendar:
   1,024 characters. They go when they are over, and a usual calendar gives a handful. Save a shorter title, or set a
   limit.
 - **People without a phone.** With the defaults the last phone that leaves cools a house with a grandparent in it:
-  `eco` after 30 minutes, `frost` a day later. Say it beside "Trackers", and think about no Vacation after Away by
-  default, or a warmer one.
-- **A calendar that never answers** raises no problem; only the log and the calendar's own line in the panel say it.
-  Give a warning after some failed readings (`ha-calendar.ts`).
-- **The child lock while Home Assistant is down.** A planned vacation cannot see the family come back then, and
-  `when_away` keeps the knobs locked. Unlock once the link has been lost for more than 10 minutes.
-- **A failed save of `state.json`** also holds the heating as it is: the house stays in Away when the family comes
-  home, and commands are refused. Keep the new state in memory, go on, and try the save again.
+  `eco` after 30 minutes, `frost` a day later. ~~Say it beside "Trackers",~~ done in 0.13.1. Left: think about no
+  Vacation after Away by default, or a warmer one.
+- ~~**A calendar that never answers** raises no problem; only the log and the calendar's own line in the panel say
+  it.~~ Done in 0.13.1: `vacation_calendar_unread` after an hour.
+- ~~**The child lock while Home Assistant is down.** A planned vacation cannot see the family come back then, and
+  `when_away` keeps the knobs locked.~~ Done in 0.13.1: it opens once nobody could be seen for 10 minutes.
+- ~~**A failed save of `state.json`** also holds the heating as it is: the house stays in Away when the family comes
+  home, and commands are refused.~~ Done in 0.13.1: the new state is in force in memory, and the save is tried again.
 - **The house mode as a list of claims.** Who wins is spread over many functions (`house-mode.ts`). One list in a
   fixed order, each claim with its end, would also give the panel its texts. A phase of its own, after the contract
   test.
@@ -392,10 +396,10 @@ The copies of the older version's files (`older-version.ts`):
 
 The panel:
 
-- **A dead connection looks live.** `/api/events` has no ping, so a socket left half open keeps old values and says
-  nothing. Send a message every 30 s, and open the socket again when none comes (`events.ts`).
-- **No request has a time limit.** One that hangs keeps the quick change open and the Save buttons off. Add one in
-  `createClient` (`api.ts`).
+- ~~**A dead connection looks live.** `/api/events` has no ping, so a socket left half open keeps old values and says
+  nothing.~~ Done in 0.13.1: a ping every 30 s, and a new socket after 75 s without a message.
+- ~~**No request has a time limit.** One that hangs keeps the quick change open and the Save buttons off.~~ Done in
+  0.13.1: 30 s.
 - **Leaving through Home Assistant's sidebar** drops unsaved changes without a question, as the browser does not ask
   for a removed frame. Keep the draft in the browser and offer it on return.
 - **Seasons and modes for the family.** The page is long and most of it is locked for them. Put the house mode and the
@@ -449,10 +453,13 @@ Tests:
   an edge by touch, type a date, save.
 - **The longest simulator properties** took up to 213 s of their 240 s limit on a busy machine. Watch the CI time, and
   split them before raising the limit again.
-- **The panel repeats rules of the core** in `packages/web/src/vacation.ts` and
+- ~~**The panel repeats rules of the core** in `packages/web/src/vacation.ts` and
   `packages/web/src/panel/house-notes.ts`. They agree today, but no test compares them, so a change in the core alone
-  makes the panel's texts wrong unnoticed. The four hours after a vacation are a copy too (`WARM_AFTER_VACATION_MS`).
-  Add a contract test that reads both.
+  makes the panel's texts wrong unnoticed. The four hours after a vacation are a copy too
+  (`WARM_AFTER_VACATION_MS`).~~ Done in 0.13.1 for `vacation.ts`, the four hours, the defaults, the limits and the
+  rules of schedules, seasons and rooms: the tests in `packages/web/test/contract/` compare them. Left: what
+  `house-notes.ts`, `outdoor-notes.ts` and a part of `room-line.ts` say in words about what will happen. A change of
+  `forceStep`, `houseStep` or `gateStep` in the core still leaves those texts wrong unnoticed.
 - **The vacation form under a Home by hand in an empty house** says above the dates that the rooms cool down, and below
   Save that the house is heated through the vacation. The second is what happens (`rangeEffect` in `house-notes.ts`).
 - With an Away delay of 0 the note at "Clear vacation" says "heated only until" the present minute. No test looks at
@@ -475,9 +482,30 @@ Tests:
 - **`taken !== undefined`** in `calendarStep` (`vacation-calendar.ts`) has no test. It keeps a newly chosen calendar from
   taking over the Vacation of the old one in the same step: change the calendar while a Vacation runs.
 
+## Failures: a full disk, a dead connection, an outage (plan 5d, 0.13.1)
+
+- **A Vacation cleared on a full disk comes back after a restart,** if no save has worked by then, and the rooms go
+  cold again. Every other change of that time is lost too. The file on the disk cannot say more; the panel says it when
+  the change is made.
+- **An opened child lock can close again during an outage.** A restart of Heatmaster or a clock set back starts the 10
+  minutes of `when_away` again, so a valve that was open is locked for up to 10 minutes. Leaving the lock as it is in
+  that time would need a third value beside seen and not seen, and would leave a real new Away unlocked.
+- **A Home Assistant socket that was given up** stays in "closing" when the other side completes the upgrade and then
+  ignores everything, the close too. Each try then leaves one more open. The `ws` package's socket ends such a close
+  after 30 s by itself; use it in `logIn` (`ha-link.ts`). It is in the app already.
+- **`ha_write_failed` with `link_down`** says that Home Assistant did not make the change, although a write under way
+  when the link broke may have been made.
+- **The four warm hours start one step late** (`warmUntil`) when somebody comes home at the moment a range by hand ends
+  and Heatmaster restarts within 2 minutes. It errs on the warm side. Found by the property test in
+  `house-mode.test.ts` with seed 1, after 4,200 runs.
+- **A pause near home can end earlier than it says,** with a short range by hand: said to end at 10:01, it ended at
+  09:20. The property test "the pause ends when it says, or sooner when it says nothing" in `house-mode.test.ts` finds
+  it with seed -184227446. Older than 0.13.1.
+
 ## Docs
 
-- `README.md`: the "While the config cannot be saved" paragraph swallowed the next one; several lines are not wrapped.
+- `README.md`: ~~the "While the config cannot be saved" paragraph swallowed the next one;~~ done in 0.13.1. Left: several
+  lines are not wrapped.
 - The page's Russian text reads oddly; it is to be rewritten with the full web UI, not piecemeal.
 - **Implausible valve sensor (0.8.1):** the 8 °C limit has no hysteresis, so the warning can flap at the edge; the
   HA heat-request entity does not list the implausible valves (the problem and the API do); the simulator has no

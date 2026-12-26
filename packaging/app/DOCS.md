@@ -47,6 +47,7 @@ Zigbee2MQTT; since 0.3.0 each room is one thermostat. The full documentation is 
 - [Rollback](https://github.com/t3hk0d3/heatmaster#rollback)
 - [What uninstall deletes and keeps](https://github.com/t3hk0d3/heatmaster#what-uninstall-deletes-and-keeps)
 - [When a file cannot be read](https://github.com/t3hk0d3/heatmaster#when-a-file-cannot-be-read)
+- [When the disk is full](https://github.com/t3hk0d3/heatmaster#when-the-disk-is-full)
 - [One instance only](https://github.com/t3hk0d3/heatmaster#one-instance-only)
 
 **Valve modes.** From 0.3.0 Heatmaster sets the mode of every valve it manages. An override is held in
@@ -84,7 +85,10 @@ event. **A downgrade to 0.12.0 needs the app's backup restored,** so take one be
 touched), `always`, or `when_away` (locked while the house is Away or Vacation). Set it per room, per
 schedule or for the house (`child_lock` in the config, or the "Child lock" selects); a room takes its
 own value, else its schedule's, else the house's. A locked valve ignores its knob and buttons, while
-changes through Home Assistant or Zigbee2MQTT still work. The valve's own lock is saved when a policy
+changes through Home Assistant or Zigbee2MQTT still work. From 0.13.1 `when_away` opens by itself once the
+house could not see anyone for 10 minutes, because Home Assistant is gone or no tracker reports: the family
+may be back and must be able to turn the heating up. So a child who is alone at home during an outage can turn
+a knob; `always` stays locked. The valve's own lock is saved when a policy
 first applies and put back when the valve leaves Heatmaster. A lock undone three times within 24 hours,
 by a person too, raises "does not keep its child lock". With many Away/Home changes in a short time a
 valve may stay unlocked while you are away, but it is unlocked promptly when you come home. With no policy
@@ -118,6 +122,11 @@ curve, a week per season, Away, Vacation and child lock), assign schedules to ro
 From 0.13.0 it has a Seasons and modes tab, and a House settings page behind the gear for administrators.
 The earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app's
 backup restored.**
+
+**When the disk is full.** From 0.13.1 the heating goes on from memory, a problem and a notification say that
+a save failed, and Heatmaster tries again every 30 seconds. Free some space before you restart or update the
+app. If it restarts before a save has worked, what was set in the meantime is lost, also a cleared Vacation,
+which then comes back, and a turn of a knob in that time may be undone.
 
 **When the app halts.** If the server fails five times within 15 minutes the container stops (exit
 code 1). With the app's Watchdog switch on it is started again and halts again at once until 15
