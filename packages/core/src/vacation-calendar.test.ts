@@ -383,6 +383,32 @@ describe("vacation-calendar", () => {
       });
     });
 
+    describe("With a range by hand over two events of one title and start", () => {
+      const planned = { from: NOW_MS + 2 * DAY_MS, until: NOW_MS + 9 * DAY_MS };
+      const [short, long] = [event(1, 4), event(1, 6)];
+      it("dismisses them as one, the one that ends last, and a second step changes nothing", () => {
+        for (const events of [
+          [short, long],
+          [long, short],
+        ]) {
+          const memo = step(undefined, read(events), { planned });
+          expect(memo).toEqual(makeCalendarMemo({ dismissed: [long] }));
+          expect(step(memo, read(events), { planned })).toBe(memo);
+          expect(step(memo, read(events))).toBe(memo);
+        }
+      });
+      it("does so with one of them taken before", () => {
+        const memo = step(taken(short), read([short, long]), { planned });
+        expect(memo).toEqual(makeCalendarMemo({ dismissed: [long] }));
+      });
+      it("makes one of two that were saved, also without a reading", () => {
+        const memo = makeCalendarMemo({ dismissed: [short, event(2, 3), long] });
+        const tidy = makeCalendarMemo({ dismissed: [long, event(2, 3)] });
+        expect(step(memo, undefined)).toEqual(tidy);
+        expect(step(memo, read([short, event(2, 3), long]))).toEqual(tidy);
+      });
+    });
+
     describe("With a range by hand that overlaps the event while its Vacation runs", () => {
       const planned = { from: NOW_MS + 4 * DAY_MS, until: NOW_MS + 9 * DAY_MS };
       const memo = taken(event(-2, 5), RAN);

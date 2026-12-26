@@ -122,6 +122,12 @@ function lastOf(events: readonly CalendarEvent[]): CalendarEvent | undefined {
   return best;
 }
 
+/** The events with one for each title and start, the one that ends last. */
+function onePerKey(events: readonly CalendarEvent[]): readonly CalendarEvent[] {
+  const best = events.map((event) => firstOf(events.filter((other) => isSame(other, event))));
+  return [...new Set(best.filter((event) => event !== undefined))];
+}
+
 /** When the Vacation of the event taken is over by the calendar: at the end of `next`, if any (H12). */
 export function vacationUntil(event: CalendarEvent, { next }: Pick<CalendarMemo, "next">): number {
   return (next ?? event).until;
@@ -214,7 +220,7 @@ function nextStep(
  * - An event that overlaps the range by hand is dismissed for good, however far ahead it is, as soon
  *   as a reading shows it (H13). A dismissed one follows its end in the calendar, and is forgotten
  *   once a reading `CALENDAR_MISS_MS` or more after its end does not show it longer: the calendar may
- *   tell of a new end late.
+ *   tell of a new end late. Of two with one title and start, only the one that ends last is saved.
  * - No event is taken that had begun when an arrival ended a Vacation for good, but for one on its
  *   first day then (H14, `arrivalOnlyStops`).
  * - Until its Vacation begins, the event taken gives way to one that starts earlier. While it runs,
@@ -254,11 +260,14 @@ export function calendarStep(
     event !== undefined && matches(event.title, match) ? event : undefined;
   const taken = matched(saved?.event);
   const savedNext = matched(saved?.next);
-  const kept = (saved?.dismissed ?? [])
-    .map((event) => followed(event, events))
-    .filter(
-      ({ until }) => readAt === undefined || Math.min(readAt, nowMs) < until + CALENDAR_MISS_MS,
-    );
+  /** Dismissed events with their present ends, without those that are over. */
+  const present = (dismissed: readonly CalendarEvent[]): readonly CalendarEvent[] =>
+    dismissed
+      .map((event) => followed(event, events))
+      .filter(
+        ({ until }) => readAt === undefined || Math.min(readAt, nowMs) < until + CALENDAR_MISS_MS,
+      );
+  const kept = present(saved?.dismissed ?? []);
   const isKept = (event: CalendarEvent): boolean => kept.some((other) => isSame(other, event));
   const current = matching.filter((event) => event.until > nowMs && !isKept(event));
   // Those saved count as well, as the calendar may not be readable now.
@@ -318,7 +327,8 @@ export function calendarStep(
     missedAt,
     next: event === undefined ? undefined : after(event),
     arrivedAt,
-    dismissed,
+    // As the next step would have them, so that it changes nothing.
+    dismissed: onePerKey(present(dismissed)),
   };
   return memo !== undefined && sameMemo(memo, stepped) ? memo : stepped;
 }
