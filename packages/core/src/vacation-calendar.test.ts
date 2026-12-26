@@ -3,8 +3,13 @@ import { makeCalendarMemo, makeCalendarReading } from "../test/builders.ts";
 import type { PlannedVacation } from "./house-mode.ts";
 import { DEFAULT_HOUSE_MODES } from "./model.ts";
 import type { VacationSettings } from "./model.ts";
-import { problemVacationCalendarMissing } from "./status.ts";
-import { calendarProblems, calendarRead, calendarStep } from "./vacation-calendar.ts";
+import { problemVacationCalendarMissing, problemVacationCalendarUnread } from "./status.ts";
+import {
+  CALENDAR_UNREAD_AFTER_MS,
+  calendarProblems,
+  calendarRead,
+  calendarStep,
+} from "./vacation-calendar.ts";
 import type { CalendarEvent, CalendarMemo, CalendarReading } from "./vacation-calendar.ts";
 
 const MINUTE_MS = 60 * 1000;
@@ -542,22 +547,65 @@ describe("vacation-calendar", () => {
 
   describe("calendarProblems", () => {
     const missing = makeCalendarReading({ state: "missing", readAt: undefined });
+    /** The calendar with no reading for so long, by failed questions or as it shows no value. */
+    const unread = (ms: number): readonly CalendarReading[] => {
+      const unreadSince = NOW_MS - ms;
+      return [
+        makeCalendarReading({ readAt: unreadSince - HOUR_MS, unreadSince }),
+        makeCalendarReading({ readAt: undefined, unreadSince }),
+        makeCalendarReading({ state: "unavailable", readAt: undefined, unreadSince }),
+      ];
+    };
     describe("With the calendar missing in Home Assistant", () => {
       it("raises vacation_calendar_missing for its ref", () => {
-        expect(calendarProblems(SETTINGS, missing, false)).toEqual([
+        expect(calendarProblems(SETTINGS, missing, false, NOW_MS)).toEqual([
           problemVacationCalendarMissing(REF),
         ]);
+      });
+    });
+    describe("With no reading for less than an hour", () => {
+      it("no problem", () => {
+        for (const reading of unread(CALENDAR_UNREAD_AFTER_MS - 1)) {
+          expect(calendarProblems(SETTINGS, reading, false, NOW_MS)).toEqual([]);
+        }
+      });
+    });
+    describe("With no reading for an hour", () => {
+      it("vacation_calendar_unread, a warning", () => {
+        expect(CALENDAR_UNREAD_AFTER_MS).toBe(HOUR_MS);
+        for (const reading of unread(HOUR_MS)) {
+          const problems = calendarProblems(SETTINGS, reading, false, NOW_MS);
+          expect(problems).toEqual([problemVacationCalendarUnread(REF)]);
+          expect(problems[0]?.severity).toBe("warning");
+        }
+      });
+    });
+    describe("With a calendar that Home Assistant does not have", () => {
+      it("only vacation_calendar_missing", () => {
+        const reading = { ...missing, unreadSince: NOW_MS - 2 * HOUR_MS };
+        expect(calendarProblems(SETTINGS, reading, false, NOW_MS)).toEqual([
+          problemVacationCalendarMissing(REF),
+        ]);
+      });
+    });
+    describe("With the house frozen, or no calendar set", () => {
+      it("no problem", () => {
+        for (const reading of unread(2 * HOUR_MS)) {
+          expect(calendarProblems(SETTINGS, reading, true, NOW_MS)).toEqual([]);
+          const none = { ...SETTINGS, calendar: undefined };
+          expect(calendarProblems(none, reading, false, NOW_MS)).toEqual([]);
+        }
       });
     });
     describe("With the house frozen, no reading, one of another calendar, or none set", () => {
       it("raises none", () => {
         expect([
-          ...calendarProblems(SETTINGS, missing, true),
-          ...calendarProblems(SETTINGS, undefined, false),
-          ...calendarProblems(SETTINGS, { ...missing, ref: "ha:calendar.work" }, false),
-          ...calendarProblems({ ...SETTINGS, calendar: undefined }, missing, false),
-          ...calendarProblems(SETTINGS, { ...missing, state: "unavailable" }, false),
-          ...calendarProblems(SETTINGS, { ...missing, state: "unknown" }, false),
+          ...calendarProblems(SETTINGS, missing, true, NOW_MS),
+          ...calendarProblems(SETTINGS, undefined, false, NOW_MS),
+          ...calendarProblems(SETTINGS, { ...missing, ref: "ha:calendar.work" }, false, NOW_MS),
+          ...calendarProblems({ ...SETTINGS, calendar: undefined }, missing, false, NOW_MS),
+          ...calendarProblems(SETTINGS, { ...missing, state: "unavailable" }, false, NOW_MS),
+          ...calendarProblems(SETTINGS, { ...missing, state: "unknown" }, false, NOW_MS),
         ]).toEqual([]);
       });
     });

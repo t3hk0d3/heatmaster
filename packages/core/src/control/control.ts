@@ -435,7 +435,7 @@ function control(world: World, clamped: boolean, pending: readonly Pending[]): T
     houseProblems.push(...outdoorProblems(outdoor, world.outdoor, houseFrozen(world), nowMs));
     const { presence, vacation } = config.settings.houseModes;
     houseProblems.push(...presenceProblems(presence, world.presence, houseFrozen(world)));
-    houseProblems.push(...calendarProblems(vacation, world.calendar, houseFrozen(world)));
+    houseProblems.push(...calendarProblems(vacation, world.calendar, houseFrozen(world), nowMs));
   }
 
   const prune =

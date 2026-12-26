@@ -125,6 +125,7 @@ import {
   problemHeatOutputNotArmed,
   problemTrackerMissing,
   problemVacationCalendarMissing,
+  problemVacationCalendarUnread,
   problemValveNoHeatNetwork,
   problemValveTemperatureImplausible,
 } from "../status.ts";
@@ -7096,6 +7097,19 @@ describe("control", () => {
         expect(tick(frozen).problems).not.toContainEqual(problem);
         const down = calendarWorld({ state: "unknown", readAt: undefined });
         expect(tick(down).problems).not.toContainEqual(problem);
+      });
+    });
+
+    describe("With no reading of the calendar for an hour", () => {
+      it("reports vacation_calendar_unread, not a moment earlier and not while frozen", () => {
+        const unread = calendarWorld({ readAt: undefined, unreadSince: NOW_MS - HOUR_MS });
+        const problem = problemVacationCalendarUnread(BUILDER_CALENDAR);
+        expect(tick(unread).problems).toContainEqual(problem);
+        const early = calendarWorld({ readAt: undefined, unreadSince: NOW_MS - HOUR_MS + 1 });
+        expect(tick(early).problems).not.toContainEqual(problem);
+        const { membership } = storedOf(unread);
+        const house: HouseInput = { kind: "frozen", membership, reason: "link_down" };
+        expect(tick({ ...unread, house }).problems).not.toContainEqual(problem);
       });
     });
 

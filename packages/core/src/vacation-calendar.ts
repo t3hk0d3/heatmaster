@@ -1,6 +1,6 @@
 import type { PlannedVacation } from "./house-mode.ts";
 import type { VacationSettings } from "./model.ts";
-import { problemVacationCalendarMissing } from "./status.ts";
+import { problemVacationCalendarMissing, problemVacationCalendarUnread } from "./status.ts";
 import type { Problem } from "./status.ts";
 
 /** How far ahead an event is taken (H12). */
@@ -8,6 +8,9 @@ export const CALENDAR_AHEAD_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** How far apart two readings that lack the event taken are before it is dropped (H15). */
 export const CALENDAR_MISS_MS = 10 * 60 * 1000;
+
+/** How long the calendar set gives no reading, with the link up, before that is a problem. */
+export const CALENDAR_UNREAD_AFTER_MS = 60 * 60 * 1000;
 
 /** How long the first day of an event is at least, for one that begins late in the evening (H11a). */
 const FIRST_DAY_MS = 12 * 60 * 60 * 1000;
@@ -20,11 +23,14 @@ export type CalendarEvent = Readonly<{ title: string; from: number; until: numbe
  * undefined while none were read. `state`: the entity's (`unknown` while the Home Assistant link is
  * down, `missing` when Home Assistant does not have it). `readAt` is undefined again from when the
  * entity stops showing a value until the next reading, so that no old one counts as new (H15).
+ * `unreadSince`: since when it has given no reading while the link was up, by a question that failed
+ * or an entity that shows no value; undefined after a reading and while the link is down.
  */
 export type CalendarReading = Readonly<{
   ref: string;
   state: "available" | "unavailable" | "missing" | "unknown";
   readAt: number | undefined;
+  unreadSince: number | undefined;
   events: readonly CalendarEvent[];
 }>;
 
@@ -328,15 +334,22 @@ export function calendarRead(
 }
 
 /**
- * `vacation_calendar_missing` while Home Assistant does not have the calendar set. None while the
- * house is frozen, or while the link is down, as the calendar is `unknown` then.
+ * `vacation_calendar_missing` while Home Assistant does not have the calendar set, else
+ * `vacation_calendar_unread` once it has given no reading for `CALENDAR_UNREAD_AFTER_MS`. None while
+ * the house is frozen, or while the link is down, as the calendar is `unknown` then and has no
+ * `unreadSince`.
  */
 export function calendarProblems(
   settings: VacationSettings,
   reading: CalendarReading | undefined,
   frozen: boolean,
+  nowMs: number,
 ): readonly Problem[] {
   const { calendar: ref } = settings;
-  if (ref === undefined || reading?.ref !== ref || reading.state !== "missing" || frozen) return [];
-  return [problemVacationCalendarMissing(ref)];
+  if (ref === undefined || reading?.ref !== ref || frozen) return [];
+  if (reading.state === "missing") return [problemVacationCalendarMissing(ref)];
+  const { unreadSince } = reading;
+  return unreadSince !== undefined && nowMs - unreadSince >= CALENDAR_UNREAD_AFTER_MS
+    ? [problemVacationCalendarUnread(ref)]
+    : [];
 }

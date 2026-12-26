@@ -2824,6 +2824,7 @@ describe("ha-link", () => {
               ref: "ha:calendar.family",
               state: "unavailable",
               readAt: undefined,
+              unreadSince: T,
               events: [TRIP_READ],
             });
           });
@@ -3039,6 +3040,7 @@ describe("ha-link", () => {
           ref: "ha:calendar.work",
           state: "unavailable",
           readAt: undefined,
+          unreadSince: T,
           events: [],
         });
         expect(w.warnings).toEqual([]);
@@ -3052,6 +3054,7 @@ describe("ha-link", () => {
           ref: "ha:calendar.family",
           state: "missing",
           readAt: undefined,
+          unreadSince: T,
           events: [],
         });
         await w.sync();

@@ -159,6 +159,7 @@ describe("i18n", () => {
             "zone_missing",
             "zone_missing.near_home",
             "vacation_calendar_missing",
+            "vacation_calendar_unread",
             "frost_floor",
             "heat_fail_safe",
             "heat_output_max_on",

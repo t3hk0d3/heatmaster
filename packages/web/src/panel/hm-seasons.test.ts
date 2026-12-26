@@ -33,6 +33,8 @@ const TRACKER_LIST = "settings.house_modes.presence.trackers";
 const HOME_ZONES = "settings.house_modes.presence.home_zones";
 const NEAR_ZONES = "settings.house_modes.presence.near_zones";
 const KEEP_HOME = "settings.house_modes.presence.keep_home";
+const AWAY_TARGET = "settings.house_modes.away.target";
+const AFTER_AWAY = "settings.house_modes.vacation.after_away_h";
 const DELAY = "settings.house_modes.away.delay_min";
 const END_DELAY = "settings.house_modes.away.end_delay_min";
 const FORCED_UNTIL = "settings.house_modes.forced_until";
@@ -474,6 +476,55 @@ describe("hm-seasons", () => {
         expect(deepText(panel.row(TRACKER_LIST))).not.toContain(note);
         await panel.press(find(panel.row(TRACKER_LIST), ".remove"));
         expect(deepText(panel.row(TRACKER_LIST))).toContain(note);
+      });
+    });
+    describe("Trackers", () => {
+      const presets = { presets: SETTINGS_SAMPLE.presets };
+      const note = (panel: SeasonsPanel) => deepText(panel.row(TRACKER_LIST));
+      describe("With trackers set", () => {
+        it("says that someone at home without a tracked phone counts as away", async () => {
+          const says =
+            "Someone at home without a tracked phone counts as away: once all tracked phones are away, the house goes to Away.";
+          expect(note(await mountSeasonsPanel())).toContain(says);
+          expect(note(await mountSeasonsPanel(FAMILY))).toContain(says);
+        });
+        it("names what the house does then, from the settings: Away's temperature, and Vacation's after its hours", async () => {
+          for (const who of [{}, FAMILY]) {
+            const panel = await mountSeasonsPanel({ ...who, state: presets });
+            expect(note(panel)).toContain(
+              "The temperature in Away is 16.5 °C. " +
+                "After 48 h of Away, Vacation starts; the temperature in Vacation is Eco 18.0 °C. " +
+                "A schedule or a room can have a setting of its own.",
+            );
+          }
+        });
+        it("follows a draft of these settings", async () => {
+          const panel = await mountSeasonsPanel({
+            config: { [AWAY_TARGET]: "eco" },
+            state: presets,
+          });
+          expect(note(panel)).toContain("The temperature in Away is Eco 18.0 °C.");
+          await panel.type(AFTER_AWAY, "72");
+          expect(note(panel)).toContain("After 72 h of Away");
+        });
+        it("names a keep-home entity as the way out", async () => {
+          expect(note(await mountSeasonsPanel())).toContain(
+            "To prevent this, turn on an entity that keeps the house occupied: while it is on, Away does not start by itself.",
+          );
+        });
+      });
+      describe("With Vacation after Away switched off", () => {
+        it("does not speak of Vacation", async () => {
+          const panel = await mountSeasonsPanel({ config: { [AFTER_AWAY]: "off" } });
+          expect(note(panel)).toContain("The temperature in Away is 16.5 °C. A schedule or a room");
+          expect(note(panel)).not.toContain("Vacation");
+        });
+      });
+      describe("With no tracker", () => {
+        it("says nothing of a tracked phone", async () => {
+          const panel = await mountSeasonsPanel({ config: { [TRACKER_LIST]: undefined } });
+          expect(note(panel)).not.toContain("tracked phone");
+        });
       });
     });
     describe("With entities that keep the house at Home", () => {

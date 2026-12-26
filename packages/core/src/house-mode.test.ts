@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   BUILDER_CALENDAR,
   makeCalendarMemo,
+  makeCalendarReading,
   makeConfig,
   makeHouseState,
   makePresenceInput,
@@ -247,13 +248,8 @@ function household(options: HouseholdOptions = {}) {
   const readCalendar = (): void => {
     reading =
       shown === undefined
-        ? { ref: BUILDER_CALENDAR, state: "unavailable", readAt: undefined, events: [] }
-        : {
-            ref: BUILDER_CALENDAR,
-            state: "available",
-            readAt: now.epochMilliseconds,
-            events: shown,
-          };
+        ? makeCalendarReading({ state: "unavailable", readAt: undefined })
+        : makeCalendarReading({ readAt: now.epochMilliseconds, events: shown });
   };
   const stamp = (): string =>
     `${String(now.day)}T${now.toPlainTime().toString({ smallestUnit: "minute" })}`;
@@ -4407,7 +4403,7 @@ describe("house-mode", () => {
           }) ?? events;
         const reading: CalendarReading | undefined = item.restart
           ? undefined
-          : { ref: BUILDER_CALENDAR, state: item.calendar, readAt: nowMs, events };
+          : makeCalendarReading({ state: item.calendar, readAt: nowMs, events });
         const { verdict, memo } = presenceStep(settings.presence, input, given.presence, nowMs);
         const { calendar: taken, planned } = given;
         const calendar = calendarStep(taken, reading, settings.vacation, planned, now);

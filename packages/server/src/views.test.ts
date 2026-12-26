@@ -1273,6 +1273,7 @@ describe("views", () => {
       tracker_missing: true,
       zone_missing: true,
       vacation_calendar_missing: true,
+      vacation_calendar_unread: true,
       frost_floor: true,
       heat_fail_safe: true,
       heat_output_max_on: true,

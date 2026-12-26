@@ -930,6 +930,14 @@ export const en = {
   "panel.presence.unsaved": "Not counted until you save.",
   "panel.presence.no_trackers":
     "Without a tracker the house always counts as occupied, so Away never starts by itself.",
+  "panel.presence.untracked":
+    "Someone at home without a tracked phone counts as away: once all tracked phones are away, the house goes to Away.",
+  "panel.presence.untracked_away": "The temperature in Away is {away}.",
+  "panel.presence.untracked_vacation":
+    "After {hours} of Away, Vacation starts; the temperature in Vacation is {vacation}.",
+  "panel.presence.untracked_differ": "A schedule or a room can have a setting of its own.",
+  "panel.presence.untracked_keep":
+    "To prevent this, turn on an entity that keeps the house occupied: while it is on, Away does not start by itself.",
   "panel.presence.none_counts":
     "No tracker counts now. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
   "panel.presence.link_down":
@@ -1613,6 +1621,8 @@ export const en = {
     "The near-home zone {name} does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
   "problem.vacation_calendar_missing":
     "The vacation calendar {name} does not exist in Home Assistant, so it plans no vacation",
+  "problem.vacation_calendar_unread":
+    "The vacation calendar {name} has been unreadable for over an hour, so new and changed events are not known; an event found earlier still counts",
   "problem.frost_floor": "{name} is below the frost floor, so it calls for heat",
   "problem.heat_fail_safe":
     "The inputs of heat network {name} are stale, so its demand follows the fail-safe",

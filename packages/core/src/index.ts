@@ -186,6 +186,7 @@ export type {
 export {
   CALENDAR_AHEAD_MS,
   CALENDAR_MISS_MS,
+  CALENDAR_UNREAD_AFTER_MS,
   calendarProblems,
   calendarStep,
 } from "./vacation-calendar.ts";
@@ -381,6 +382,7 @@ export {
   problemFeedLost,
   problemContactBatteryLow,
   problemVacationCalendarMissing,
+  problemVacationCalendarUnread,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,

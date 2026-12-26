@@ -1181,7 +1181,7 @@ function calendarOf(
   readAt: number | undefined,
   state: CalendarReading["state"] = "available",
 ): CalendarReading {
-  return { ref: CALENDAR_REF, state, readAt, events };
+  return { ref: CALENDAR_REF, state, readAt, unreadSince: undefined, events };
 }
 
 /** The `house` of state.json, as written. */
@@ -6006,6 +6006,26 @@ describe("runtime", () => {
         const result = rig.rt.diagnostics();
         expect(result.problems).toContainEqual(
           expect.objectContaining({ kind: "vacation_calendar_missing" }),
+        );
+        expect(JSON.stringify(result)).not.toContain("calendar.family");
+      });
+    });
+
+    describe("With a calendar that gives no reading", () => {
+      it("redacts its name in the problem", async () => {
+        const ha = createStubHaLink();
+        ha.setCalendar({ ...calendarOf([], undefined, "unavailable"), unreadSince: T - HOUR });
+        const seed = houseSeed({ vacation: { end: "date", calendar: CALENDAR_REF } });
+        const rig = await boot({ seed, ha });
+        // As above, so that the config no longer names the calendar.
+        tickFault.message = "broken";
+        await rig.rt.apply(houseSeed().config, APPLY).catch(() => undefined);
+        const result = rig.rt.diagnostics();
+        expect(result.problems).toContainEqual(
+          expect.objectContaining({
+            kind: "vacation_calendar_unread",
+            subject: { kind: "sensor", id: "ha:calendar.<redacted>" },
+          }),
         );
         expect(JSON.stringify(result)).not.toContain("calendar.family");
       });

@@ -889,6 +889,7 @@ const REDACTED = "<redacted>";
 const PRIVATE_SUBJECTS: readonly Problem["kind"][] = [
   "notify_service_missing",
   "vacation_calendar_missing",
+  "vacation_calendar_unread",
 ];
 
 /**

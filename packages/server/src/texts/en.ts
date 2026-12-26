@@ -148,6 +148,11 @@ export const en: ServerTexts = {
       description:
         "The vacation calendar does not exist in Home Assistant, so it plans no vacation",
     },
+    vacation_calendar_unread: {
+      title: "Vacation calendar not answering",
+      description:
+        "The vacation calendar has been unreadable for over an hour, so new and changed events are not known",
+    },
     frost_floor: {
       title: "Below the frost floor",
       description: "The room is below the frost floor, so it calls for heat",

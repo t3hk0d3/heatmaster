@@ -220,7 +220,8 @@ export type HaLink = Readonly<{
    * is not up, `missing` with neither a state nor a registry entry, `available` while the entity is
    * `on` or `off`, else `unavailable`. The events of a failed or unanswered question are those read
    * before it; so are they from when the entity stops showing a value, then without `readAt` until
-   * the next answer. They hold titles, which are private (H16): never log them.
+   * the next answer. `unreadSince` is when either began, until the next answer or a lost link. The
+   * events hold titles, which are private (H16): never log them.
    */
   calendar(): CalendarReading | undefined;
   /** Areas, device areas and labels as loaded; undefined before `ready()`, the last value while down. */
