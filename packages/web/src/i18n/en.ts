@@ -938,6 +938,8 @@ export const en = {
   "panel.presence.untracked_differ": "A schedule or a room can have a setting of its own.",
   "panel.presence.untracked_keep":
     "To prevent this, turn on an entity that keeps the house occupied: while it is on, Away does not start by itself.",
+  "panel.presence.untracked_choose":
+    "To prevent this, an entity has to be chosen under “Entities that keep the house occupied”: while it is on, Away does not start by itself.",
   "panel.presence.none_counts":
     "No tracker counts now. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
   "panel.presence.link_down":
@@ -974,7 +976,7 @@ export const en = {
   "panel.vacation.calendar_link_down":
     "The Home Assistant link is down, so the calendar cannot be read now.",
   "panel.vacation.calendar_unread":
-    "The calendar has not been read yet, so its events are not known.",
+    "There is no current reading of the calendar, so its events are not known.",
   "panel.vacation.calendar_unavailable":
     "The calendar is unavailable in Home Assistant now, so its events cannot be read.",
   "panel.vacation.calendar_unsaved": "The calendar is read with these settings once you save.",

@@ -620,7 +620,10 @@ export class HmApp extends LitElement {
     });
   }
 
-  /** Closes the dialog as its answer would have, once the state has its valve in its room. */
+  /**
+   * Closes the dialog as its answer would have, once the state has its valve in its room. One in which
+   * something else was picked or typed since stays open with that, without the error of the call.
+   */
   private followAwaited(): void {
     const { awaited } = this;
     if (awaited === undefined || awaited.dialog !== this.dialog) return;
@@ -629,7 +632,12 @@ export class HmApp extends LitElement {
     if (room === undefined) return;
     if (areaId === undefined ? room.name !== name : room.roomId !== areaId) return;
     this.awaited = undefined;
-    this.dialog = undefined;
+    const key = saved.kind === "add_room" ? "add_room" : "add_valve";
+    const element = this.renderRoot.querySelector(
+      key === "add_room" ? "hm-add-room" : "hm-add-valve",
+    );
+    if (element?.movedOn === true) this.panel?.store.dismissError(key);
+    else this.dialog = undefined;
     this.announce(saved);
   }
 

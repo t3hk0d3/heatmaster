@@ -259,8 +259,8 @@ export type SeasonStatus = Readonly<{
  * planned Vacation ended on its date. `vacationEnd`: the setting `vacation.end` of this tick.
  * `calendar`: the event taken from the calendar, beside the range by hand (H13), since when its
  * Vacation runs (H11), and until when it lasts by the calendar: to the end of the event that takes
- * over from it, if any (H12). `calendarRead`: whether the calendar set was read (H15), so that no
- * event in it can be told from nobody having looked. Each is undefined when none.
+ * over from it, if any (H12). `calendarRead`: whether the calendar set has a current reading
+ * (H15), so that no event in it can be told from nobody having looked. Each is undefined when none.
  */
 export type HouseStatus = Readonly<{
   mode: HouseMode;

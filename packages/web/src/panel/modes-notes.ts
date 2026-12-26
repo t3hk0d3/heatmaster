@@ -116,6 +116,7 @@ function untrackedNote(
   t: Translate,
 ): string {
   const { presets } = state;
+  const chosen = refsOf(form[KEEP_HOME]).length > 0;
   const shown = (id: string): string => {
     const field = MODES_FIELDS.find((one) => one.id === id);
     const value = form[id];
@@ -134,7 +135,7 @@ function untrackedNote(
           }),
         ]),
     t("panel.presence.untracked_differ"),
-    t("panel.presence.untracked_keep"),
+    t(chosen ? "panel.presence.untracked_keep" : "panel.presence.untracked_choose"),
   ].join(" ");
 }
 

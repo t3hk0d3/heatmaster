@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiClient } from "../api.ts";
+import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, translator } from "../i18n.ts";
 import { errorText } from "../render.ts";
 import {
@@ -139,6 +139,17 @@ describe("hm-add-room", () => {
       find(dialog, "button.add").click();
       await settled(dialog);
       expect(client.addRoom).toHaveBeenLastCalledWith({ areaId: "workshop", valveId: SPARE });
+    });
+    it("keeps a name typed while the call ran", async () => {
+      const answer = Promise.withResolvers<Result<never>>();
+      const { dialog } = await openAddRoom({ addRoom: vi.fn(() => answer.promise) });
+      await addWorkshop(dialog);
+      const name = () => find(dialog, "input.name") as HTMLInputElement;
+      name().value = "Attic";
+      name().dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+      answer.resolve(fail("ha_write_failed", { code: "timeout", areaId: "workshop" }));
+      await settled(dialog);
+      expect(name().value).toBe("Attic");
     });
   });
 

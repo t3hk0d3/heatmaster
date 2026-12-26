@@ -130,6 +130,8 @@ export class HmAddValve extends LitElement {
   declare busy: boolean;
   declare language: Language;
   declare valveId: string | undefined;
+  /** The valve that the last call was made with; none since the opening until there is one. */
+  private sent: string | undefined = undefined;
 
   constructor() {
     super();
@@ -148,7 +150,9 @@ export class HmAddValve extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("open") && this.open) this.valveId = undefined;
+    if (!changed.has("open") || !this.open) return;
+    this.valveId = undefined;
+    this.sent = undefined;
   }
 
   /** A picked valve that is no longer offered took its row and the Add button with it. */
@@ -156,6 +160,11 @@ export class HmAddValve extends LitElement {
     if (this.busy || this.valveId === undefined) return;
     if (isOutside(this.unassigned, this.valveId)) return;
     takeLostFocus(this.renderRoot.querySelector("h2"));
+  }
+
+  /** Whether another valve was picked since the last call, which a late answer must not drop. */
+  get movedOn(): boolean {
+    return this.valveId !== this.sent;
   }
 
   /** The picked valve, while it can be added. */
@@ -172,6 +181,7 @@ export class HmAddValve extends LitElement {
   private add(room: RoomView): void {
     const valveId = this.addable;
     if (this.busy || valveId === undefined) return;
+    this.sent = valveId;
     emit(this, "hm-add-valve", { roomId: room.roomId, valveId });
   }
 

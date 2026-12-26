@@ -1555,6 +1555,82 @@ describe("hm-app", () => {
         expect(isOpen(app)).toBe(false);
         expect(notice(app)).toContain("Spare valve moved to Study");
       });
+
+      describe("With something else picked or typed since the call", () => {
+        const other = unassignedView({ valveId: "z2m:0x02", name: "Other valve" });
+        const both = { ...spare, unassigned: [...spare.unassigned, other] };
+        const late = (state: ReturnType<typeof moved>) => ({ ...state, unassigned: [other] });
+        const pick = async (app: HTMLElement, tag: string, valveId: string) => {
+          find(app, tag, `input.valve[value="${valveId}"]`).click();
+          await settled(app);
+        };
+        const type = async (app: HTMLElement, name: string) => {
+          const field = find(app, "hm-add-room", "input.name") as HTMLInputElement;
+          field.value = name;
+          field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          await settled(app);
+        };
+        const pressAdd = async (app: HTMLElement, tag: string) => {
+          find(app, tag, "button.add").click();
+          await settled(app);
+        };
+        /** Add room for the spare valve in "Study", which nobody answered. */
+        const asked = async (answer: Result<never> = LATE[0]) => {
+          const panel = await noAnswer({
+            state: both,
+            client: { addRoom: vi.fn(() => Promise.resolve(answer)) },
+          });
+          await send(panel.app, "hm-open-add-room", {});
+          await type(panel.app, "Study");
+          await pick(panel.app, "hm-add-room", "z2m:0x01");
+          await pressAdd(panel.app, "hm-add-room");
+          expect(maybe(panel.app, "hm-add-room", ".error")).toBeDefined();
+          return panel;
+        };
+
+        it("says that Add room is saved, and keeps the dialog with what was typed", async () => {
+          const { app, push } = await asked();
+          await type(app, "Attic");
+          await pick(app, "hm-add-room", "z2m:0x02");
+          await push(late(moved("study", "Study")));
+          expect(isOpen(app)).toBe(true);
+          expect(notice(app)).toContain("Spare valve moved to Study");
+          expect(maybe(app, "hm-add-room", ".error")).toBeUndefined();
+          const typed = find(app, "hm-add-room", "input.name") as HTMLInputElement;
+          const picked = find(app, "hm-add-room", "input.valve:checked") as HTMLInputElement;
+          expect([typed.value, picked.value]).toEqual(["Attic", "z2m:0x02"]);
+        });
+        it("closes Add room when it holds again what was sent", async () => {
+          const { app, push } = await asked();
+          await type(app, "Attic");
+          await type(app, "Study");
+          await push(late(moved("study", "Study")));
+          expect(isOpen(app)).toBe(false);
+        });
+        it("closes Add room when only the call picked the area it had made", async () => {
+          const { app, push } = await asked(
+            fail("ha_write_failed", { code: "timeout", areaId: "study" }),
+          );
+          await push(late(moved("study", "Study")));
+          expect(isOpen(app)).toBe(false);
+        });
+        it("does the same for Add valve", async () => {
+          const { app, push } = await noAnswer({
+            state: both,
+            client: { addValve: vi.fn(() => Promise.resolve(LATE[0])) },
+          });
+          await send(app, "hm-open-add-valve", { roomId: "living" });
+          await pick(app, "hm-add-valve", "z2m:0x01");
+          await pressAdd(app, "hm-add-valve");
+          await pick(app, "hm-add-valve", "z2m:0x02");
+          await push(late(moved("living", "Living")));
+          expect(isOpen(app)).toBe(true);
+          expect(notice(app)).toContain("Spare valve moved to Living");
+          expect(maybe(app, "hm-add-valve", ".error")).toBeUndefined();
+          const picked = find(app, "hm-add-valve", "input.valve:checked") as HTMLInputElement;
+          expect(picked.value).toBe("z2m:0x02");
+        });
+      });
       it.each([
         ["the valve in another room", moved("attic", "Attic")],
         [

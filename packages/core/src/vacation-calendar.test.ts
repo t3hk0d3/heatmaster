@@ -535,6 +535,13 @@ describe("vacation-calendar", () => {
         ]).toEqual(["unread", "unread", "unread", "unread"]);
       });
     });
+    describe("With questions that failed since the last reading", () => {
+      it("is `unread`, until one is answered", () => {
+        const failing = { ...read([event(1, 2)]), unreadSince: NOW_MS + 30 * MINUTE_MS };
+        expect(of(failing)).toBe("unread");
+        expect(of({ ...failing, unreadSince: undefined })).toBe("read");
+      });
+    });
     describe("With one that shows no value, or that Home Assistant does not have", () => {
       it("is `unavailable`, also with events of an earlier reading", () => {
         for (const state of ["unavailable", "missing"] as const) {

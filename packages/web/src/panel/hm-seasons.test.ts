@@ -513,6 +513,17 @@ describe("hm-seasons", () => {
           );
         });
       });
+      describe("With no keep-home entity chosen", () => {
+        it("says that one has to be chosen, not that one is to be turned on", async () => {
+          for (const who of [{}, FAMILY]) {
+            const panel = await mountSeasonsPanel({ ...who, config: { [KEEP_HOME]: [] } });
+            expect(note(panel)).toContain(
+              "To prevent this, an entity has to be chosen under “Entities that keep the house occupied”: while it is on, Away does not start by itself.",
+            );
+            expect(note(panel)).not.toContain("turn on an entity");
+          }
+        });
+      });
       describe("With Vacation after Away switched off", () => {
         it("does not speak of Vacation", async () => {
           const panel = await mountSeasonsPanel({ config: { [AFTER_AWAY]: "off" } });
@@ -701,18 +712,33 @@ describe("hm-seasons", () => {
         await panel.arrive(house({ calendar: EVENT, calendarRead: "read" }));
         expect(warns()).toBe(false);
       });
-      it("says that it is not read yet, from its save until the first reading", async () => {
+      it("says that there is no current reading, from its save until the first one", async () => {
         const panel = await mountSeasonsPanel({ config: { [CALENDAR]: undefined } });
         const note = () => deepText(find(panel.row(CALENDAR), ".about"));
         const calendar = "ha:calendar.family";
         // The state has the new setting before the house has looked at it, and then after.
         panel.elsewhere({ [CALENDAR]: calendar });
         await panel.arrive(house({}));
-        expect(note()).toBe("The calendar has not been read yet, so its events are not known.");
+        expect(note()).toBe(
+          "There is no current reading of the calendar, so its events are not known.",
+        );
         await panel.arrive(house({ calendarRead: "unread" }));
-        expect(note()).toBe("The calendar has not been read yet, so its events are not known.");
+        expect(note()).toBe(
+          "There is no current reading of the calendar, so its events are not known.",
+        );
         await panel.arrive(house({ calendarRead: "read" }));
         expect(note()).toContain("No event of the next 14 days");
+      });
+      it("says so too once questions fail, and that an event found earlier still counts", async () => {
+        const panel = await mountSeasonsPanel({ state: house({ calendarRead: "read" }) });
+        const note = () => find(panel.row(CALENDAR), ".about");
+        await panel.arrive(house({ calendarRead: "unread" }));
+        expect(deepText(note())).toBe(
+          "There is no current reading of the calendar, so its events are not known.",
+        );
+        expect(note().matches(".warns")).toBe(false);
+        await panel.arrive(house({ calendarRead: "unread", calendar: EVENT }));
+        expect(deepText(note())).toContain("This is from an earlier reading and still counts");
       });
       it("says that it gives no events now, and still shows one of an earlier reading", async () => {
         const panel = await mountSeasonsPanel({ state: house({ calendarRead: "unavailable" }) });

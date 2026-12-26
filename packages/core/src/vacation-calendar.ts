@@ -35,8 +35,9 @@ export type CalendarReading = Readonly<{
 }>;
 
 /**
- * Whether the calendar set was read (H15): `unread` also after it came back, until its next reading,
- * and while the link is down; `unavailable` while it shows no value or Home Assistant lacks it.
+ * Whether there is a current reading of the calendar set (H15): `unread` also after it came back,
+ * until its next reading, while the link is down, and from a question that failed until one is
+ * answered; `unavailable` while it shows no value or Home Assistant lacks it.
  */
 export type CalendarRead = "read" | "unread" | "unavailable";
 
@@ -322,7 +323,7 @@ export function calendarStep(
   return memo !== undefined && sameMemo(memo, stepped) ? memo : stepped;
 }
 
-/** Whether the calendar set was read, by what the link has of it; undefined with none set. */
+/** Whether the calendar set has a current reading, by what the link has; undefined with none set. */
 export function calendarRead(
   settings: VacationSettings,
   reading: CalendarReading | undefined,
@@ -330,7 +331,9 @@ export function calendarRead(
   if (settings.calendar === undefined) return undefined;
   if (reading?.ref !== settings.calendar) return "unread";
   if (reading.state === "unavailable" || reading.state === "missing") return "unavailable";
-  return reading.state === "available" && reading.readAt !== undefined ? "read" : "unread";
+  const { state, readAt, unreadSince } = reading;
+  const current = state === "available" && readAt !== undefined && unreadSince === undefined;
+  return current ? "read" : "unread";
 }
 
 /**

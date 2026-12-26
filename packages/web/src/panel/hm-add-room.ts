@@ -20,13 +20,19 @@ import { base } from "./theme.ts";
 /** The area pick that creates a new area by name. */
 const NEW_AREA = "";
 
+/** What a person picked and typed. */
+type Picks = Readonly<{ areaId: string; name: string; valveId: string | undefined }>;
+
+const NO_PICKS: Picks = { areaId: NEW_AREA, name: "", valveId: undefined };
+
 /**
  * Add room: picks a Home Assistant area that holds no room and is not ignored, or a name for a
  * new one, and a valve outside any room, which moves into it. Opening it asks the store for the
  * areas (`hm-load-areas`), and so does a call that failed, as it may have made the area. The picks
  * are a draft, reset when the dialog opens. A failure is the store's `add_room` error, shown here;
  * one that names an area this call created switches the pick to that area, so a retry does not
- * create a second one. `hm-app` marks the call in flight (`busy`) and closes the dialog on success.
+ * create a second one; an area picked or a name typed meanwhile stays. `hm-app` marks the
+ * call in flight (`busy`) and closes the dialog on success.
  */
 export class HmAddRoom extends LitElement {
   static override properties = {
@@ -59,6 +65,8 @@ export class HmAddRoom extends LitElement {
   declare valveId: string | undefined;
   /** The areas read last since the dialog opened: kept while they are read again. */
   private known: readonly AreaView[] | undefined = undefined;
+  /** The picks that the last call was made with; those of the opening until there is one. */
+  private sent: Picks = NO_PICKS;
 
   constructor() {
     super();
@@ -85,13 +93,18 @@ export class HmAddRoom extends LitElement {
       this.name = "";
       this.valveId = undefined;
       this.known = undefined;
+      this.sent = NO_PICKS;
       emit(this, "hm-load-areas", {});
       return;
     }
     if (this.areas?.kind === "loaded") this.known = this.areas.value;
     if (!changed.has("error") || !this.open || this.error === undefined) return;
     const created = this.error.data.areaId;
-    if (typeof created === "string") this.areaId = created;
+    if (typeof created === "string") {
+      const { areaId, name } = this.sent;
+      if (this.areaId === areaId && this.name === name) this.areaId = created;
+      this.sent = { ...this.sent, areaId: created };
+    }
     emit(this, "hm-load-areas", {});
   }
 
@@ -108,6 +121,13 @@ export class HmAddRoom extends LitElement {
     return areas.filter((area) => !area.ignored && !taken.has(area.areaId));
   }
 
+  /** Whether something else was picked or typed since the last call: a late answer must keep it. */
+  get movedOn(): boolean {
+    const { areaId, name, valveId, sent } = this;
+    if (areaId !== sent.areaId || valveId !== sent.valveId) return true;
+    return areaId === NEW_AREA && name.trim() !== sent.name.trim();
+  }
+
   private request(): AddRoomRequest | undefined {
     const valveId = this.valveId;
     if (valveId === undefined || !isOutside(this.unassigned, valveId)) return undefined;
@@ -119,6 +139,7 @@ export class HmAddRoom extends LitElement {
   private readonly add = (): void => {
     const request = this.request();
     if (this.busy || request === undefined) return;
+    this.sent = { areaId: this.areaId, name: this.name, valveId: this.valveId };
     emit(this, "hm-add-room", { request });
   };
 

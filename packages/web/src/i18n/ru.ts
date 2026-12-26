@@ -851,6 +851,8 @@ export const ru: Dictionary = {
   "panel.presence.untracked_differ": "У расписания или комнаты может быть своя настройка.",
   "panel.presence.untracked_keep":
     "Чтобы этого не было, включите объект, который удерживает режим «Дома»: пока он включён, «Нет дома» само не начинается.",
+  "panel.presence.untracked_choose":
+    "Чтобы этого не было, в настройке «Объекты, которые удерживают режим „Дома“» нужно выбрать объект: пока он включён, «Нет дома» само не начинается.",
   "panel.presence.none_counts":
     "Сейчас ни один трекер не учитывается. Ещё 10 минут действует то, что дом знал последним; потом он считается занятым.",
   "panel.presence.link_down":
@@ -886,7 +888,8 @@ export const ru: Dictionary = {
   "panel.vacation.calendar_missing": "Нет в Home Assistant, поэтому отпуск по нему не планируется.",
   "panel.vacation.calendar_link_down":
     "Связи с Home Assistant нет, поэтому календарь сейчас не прочитать.",
-  "panel.vacation.calendar_unread": "Календарь ещё не прочитан, поэтому его события неизвестны.",
+  "panel.vacation.calendar_unread":
+    "Свежих данных из календаря нет, поэтому его события неизвестны.",
   "panel.vacation.calendar_unavailable":
     "Календарь сейчас недоступен в Home Assistant, поэтому его события не прочитать.",
   "panel.vacation.calendar_unsaved":
@@ -1537,7 +1540,7 @@ export const ru: Dictionary = {
   "problem.vacation_calendar_missing":
     "Календаря отпуска {name} нет в Home Assistant, поэтому отпуск по нему не планируется",
   "problem.vacation_calendar_unread":
-    "Календарь отпуска {name} не удаётся прочитать больше часа, поэтому новые и изменённые события неизвестны; событие, найденное раньше, по-прежнему учитывается",
+    "Календарь отпуска {name} уже больше часа не удаётся прочитать, поэтому новые и изменённые события неизвестны; событие, найденное раньше, по-прежнему учитывается",
   "problem.frost_floor":
     "В комнате {name} температура ниже порога защиты от замерзания, поэтому комната запрашивает тепло",
   "problem.heat_fail_safe":
