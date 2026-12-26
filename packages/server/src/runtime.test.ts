@@ -392,7 +392,7 @@ interface StoreControl {
   sendsSoFar: () => number;
   expected: boolean[];
   overwrite: boolean[];
-  /** `mark`: the mark of an unsaved state cannot be set; `marker`: nor can the marker be put back. */
+  /** `mark`: the mark of an unsaved state cannot be set; `marker`: it cannot be taken back. */
   fail: Record<"config" | "ledger" | "copy" | "pacing" | "state" | "mark" | "marker", number>;
   /**
    * The state file's saves ("state.save", "state.fail"), apart from `calls`: ticks save the valve
@@ -9178,6 +9178,29 @@ describe("runtime", () => {
       });
     });
 
+    describe("With a mark that fails first and works at a later try", () => {
+      it("logs that writes are held, that the state is in force, and the end, each once", async () => {
+        const rig = await boot({ seed: managedSeed([A]) });
+        await inSync(rig, [A]);
+        fillDisk(rig);
+        rig.stores.fail.mark = 3;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const refused = await rejectionOf(rig.rt.roomCommand("living", setTarget(22), API));
+          expect(codeOf(refused)).toBe("io_failed");
+        }
+        await rig.rt.roomCommand("living", setTarget(22), API);
+        await rig.advance(5 * MINUTE);
+        rig.stores.fail.state = 0;
+        await rig.advance(5 * MINUTE);
+        const about = rig.logged.filter(({ message }) => message.includes("room states"));
+        expect(about.map(({ message }) => message)).toEqual([
+          "the mark of unsaved room states could not be set; valve writes are held",
+          "the room states cannot be saved; they stay in force in memory only",
+          "the room states are saved again",
+        ]);
+      });
+    });
+
     const LINK = "heatmaster_problem_link_down_system_z2m";
     const creates = (rig: Rig, id: string): number =>
       (rig.ha?.notices() ?? []).filter((n) => n.service === "create" && n.id === id).length;
@@ -9396,6 +9419,36 @@ describe("runtime", () => {
           target: 23,
           origin: { source: "valve", valveId: A },
         });
+      });
+    });
+  });
+
+  describe("a start that finds no mark", () => {
+    describe("With a knob turned while Heatmaster was down", () => {
+      it.each([
+        ["the marker there", ["state.saved"]],
+        ["neither file, as after an update", []],
+      ] as const)("adopts it and takes nothing over (%s)", async (_, files) => {
+        const before = await boot({ seed: managedSeed([A]) });
+        await inSync(before, [A]);
+        await before.advance(TICK_INTERVAL_MS);
+        const rig = await boot({ after: before, start: false });
+        if (files.length === 0) rmSync(path.join(rig.dataDir, "state.saved"));
+        expect(markers(rig)).toEqual(files);
+        await rig.rt.start();
+        await rig.rt.settled();
+        expect(tickWorlds.at(-1)?.thermostats?.valves.get(A)).toMatchObject({
+          confirmed: { mode: "auto" },
+        });
+        rig.say(A, "knob", heatMessage("knob", 23));
+        await rig.advance(TICK_INTERVAL_MS);
+        expect(roomStatus(rig, "living")?.thermostat).toMatchObject({
+          kind: "override",
+          target: 23,
+          origin: { source: "valve", valveId: A },
+        });
+        expect(modeWrites(rig)).toEqual([]);
+        expect(markers(rig)).toEqual(["state.saved"]);
       });
     });
   });

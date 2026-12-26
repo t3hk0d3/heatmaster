@@ -206,11 +206,46 @@ describe("saved-text", () => {
         [{ kind: "season", season: "winter" }],
         [{ kind: "house_mode", mode: "auto" }],
         [{ kind: "vacation_cleared" }],
+        [{ kind: "event_ignored", event: { title: "Vacation in Rome", from: 0 }, running: true }],
       ] as const)("says that the change is in force but is lost in a restart (%o)", (done) => {
         const text = savedText(done, failed("state"));
         expect(text).toContain(en["panel.saved.lost_on_restart"]);
         expect(text).not.toContain("Saved");
       });
+      const dates = {
+        kind: "vacation",
+        from: new Date(3_600_000).toISOString(),
+        until: new Date(9e7).toISOString(),
+      } as const;
+      it.each(["en", "ru"] as const)(
+        "says of planned dates that they are lost in a restart, not that they are in force (%s)",
+        (language) => {
+          const words = DICTIONARIES[language];
+          expect(savedText(dates, { ...failed("state"), language })).toBe(
+            `${words["panel.saved.kept"].replace("{what}", words["panel.house.vacation_range"])}. ${words["panel.saved.dates_lost_on_restart"]}`,
+          );
+        },
+      );
+      it.each(["en", "ru"] as const)(
+        "says of blocked dates that they are accepted and will not begin yet (%s)",
+        (language) => {
+          const words = DICTIONARIES[language];
+          const forced = {
+            mode: "home",
+            reason: "forced",
+            forced: true,
+            forcedRule: "cleared",
+          } as const;
+          const { problems } = failed("state").state ?? {};
+          const text = savedText(dates, {
+            ...snapshot({ ...(problems && { problems }), houseMode: houseView(forced) }),
+            language,
+          });
+          expect(text).toBe(
+            `${words["panel.saved.kept_blocked"].replace("{what}", words["panel.house.vacation_range"])}. ${words["panel.house.blocked"].replace("{mode}", words["house.mode.home"])} ${words["panel.saved.dates_lost_on_restart"]}`,
+          );
+        },
+      );
       it.each([
         [saved, "state"],
         [{ kind: "modes" }, "state"],

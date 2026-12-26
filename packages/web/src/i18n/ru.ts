@@ -146,8 +146,11 @@ export const ru: Dictionary = {
   "panel.saved": "Сохранено · {what}",
   "panel.saved.blocked": "Сохранено, но пока не начнётся · {what}",
   "panel.saved.kept": "Принято · {what}",
+  "panel.saved.kept_blocked": "Принято, но пока не начнётся · {what}",
   "panel.saved.lost_on_restart":
     "Это действует, но записать на диск не удалось: при перезапуске Heatmaster это пропадёт",
+  "panel.saved.dates_lost_on_restart":
+    "Записать даты на диск не удалось: при перезапуске Heatmaster они пропадут",
   "panel.saved.close": "Закрыть сообщение",
   "panel.saved.unsent": "В клапаны пока ничего не отправлено",
   "panel.saved.off": "выключено",

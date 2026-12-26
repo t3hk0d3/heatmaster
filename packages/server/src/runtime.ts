@@ -1031,6 +1031,11 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
   let thermostats: ThermostatState | undefined = EMPTY_THERMOSTAT_STATE;
   /** Whether `thermostats` is not what `state.json` holds: every tick then tries to save it. */
   let unsaved = false;
+  /**
+   * What the log last said of the saves of the state: that they work, that what depends on them is
+   * held, or that the state is in force in memory only. Each change is logged once, not each try.
+   */
+  let stateSaves: "work" | "held" | "kept" = "work";
   const storeFailed: Partial<Record<StoreName, boolean>> = {};
   /**
    * The write budget. `buckets` is what a valve with no memory starts with: the stamps known for
@@ -1975,17 +1980,18 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       onThermostatsSaved: (saved) => {
         thermostats = saved;
         unsaved = false;
-        if (storeFailed.state === true) log.info("the room states are saved again");
+        if (stateSaves !== "work") log.info("the room states are saved again");
+        stateSaves = "work";
       },
       onThermostatsKept: (kept, cause) => {
         thermostats = kept;
         unsaved = true;
-        // Once, not at every try: `storeFailed` still says how the save before this one ended.
-        if (storeFailed.state !== true) {
+        if (stateSaves !== "kept") {
           log.error("the room states cannot be saved; they stay in force in memory only", {
             error: errorText(cause),
           });
         }
+        stateSaves = "kept";
       },
       markAhead,
       clearAhead,
@@ -2006,12 +2012,12 @@ export function createRuntime(deps: RuntimeDeps): HeatmasterRuntime {
       await deps.thermostatStore.markAhead();
       return true;
     } catch (error) {
-      // Once, as in `onThermostatsKept`; what is held is logged at every try.
-      if (storeFailed.state !== true) {
+      if (stateSaves !== "held") {
         log.error("the mark of unsaved room states could not be set; valve writes are held", {
           error: errorText(error),
         });
       }
+      stateSaves = "held";
       return false;
     }
   }

@@ -43,6 +43,8 @@ import {
 
 /** While `code` is set, the flush of a folder fails with it; everything else is the real one. */
 const folderFlush = vi.hoisted<{ code: string | undefined }>(() => ({ code: undefined }));
+/** While `code` is set, the next `stat` fails with it. */
+const nextStat = vi.hoisted<{ code: string | undefined }>(() => ({ code: undefined }));
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs/promises")>();
@@ -56,6 +58,12 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       return handle;
     },
+    stat: async (file: string) => {
+      const { code } = nextStat;
+      nextStat.code = undefined;
+      if (code !== undefined) throw Object.assign(new Error(code), { code });
+      return fs.stat(file);
+    },
   };
 });
 
@@ -66,6 +74,7 @@ const STAMP = "20231114T221320Z";
 const folders: string[] = [];
 afterEach(() => {
   folderFlush.code = undefined;
+  nextStat.code = undefined;
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 
@@ -1566,6 +1575,28 @@ describe("stores", () => {
           for (let attempt = 0; attempt < 2; attempt += 1) {
             expect(await rejectionOf(w.state.markAhead())).toMatchObject({ code: "EIO" });
           }
+          folderFlush.code = undefined;
+          await w.state.markAhead();
+          expect(names(w.dataDir)).toEqual(["state.ahead"]);
+        });
+      });
+
+      describe("With a load that could not look for the mark", () => {
+        it("sets the mark all the same", async () => {
+          const w = marked("state.saved");
+          nextStat.code = "EIO";
+          expect((await w.state.load()).ahead).toBe(true);
+          await w.state.markAhead();
+          expect(names(w.dataDir)).toEqual(["state.ahead"]);
+        });
+      });
+
+      describe("With the mark found at the start", () => {
+        it("flushes it, as the process before may have failed at that", async () => {
+          const w = marked("state.ahead");
+          expect((await w.state.load()).ahead).toBe(true);
+          folderFlush.code = "EIO";
+          expect(await rejectionOf(w.state.markAhead())).toMatchObject({ code: "EIO" });
           folderFlush.code = undefined;
           await w.state.markAhead();
           expect(names(w.dataDir)).toEqual(["state.ahead"]);

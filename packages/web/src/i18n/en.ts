@@ -247,8 +247,11 @@ export const en = {
   "panel.saved": "Saved · {what}",
   "panel.saved.blocked": "Saved, but it will not begin yet · {what}",
   "panel.saved.kept": "Accepted · {what}",
+  "panel.saved.kept_blocked": "Accepted, but it will not begin yet · {what}",
   "panel.saved.lost_on_restart":
     "It is in force, but Heatmaster could not write it to the disk: a restart would lose it",
+  "panel.saved.dates_lost_on_restart":
+    "Heatmaster could not write the dates to the disk: a restart would lose them",
   "panel.saved.close": "Close this message",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
   "panel.saved.off": "turned off",

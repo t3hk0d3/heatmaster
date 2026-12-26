@@ -88,11 +88,11 @@ export type PacingStore = Readonly<{
  * calendar part of the house that does not read is left out of the state, which the next `save` then
  * writes without it.
  *
- * `markAhead` sets the mark that the state in memory is ahead of `state.json`, for a start after it:
+ * `markAhead` sets the mark that the state in memory is ahead of `state.json`, for a later start:
  * it renames the marker `state.saved` to `state.ahead`, which needs no space on the disk, or makes
  * `state.ahead` when there is no marker, and flushes the folder. It rejects when the mark could not
  * be set and flushed. `clearAhead` puts the marker back, or makes it when neither file is there.
- * Each does nothing while it is known that nothing is to do.
+ * Each does nothing when it was the last of the two to work since the `load`.
  */
 export type ThermostatStore = Readonly<{
   /**
@@ -510,7 +510,10 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
   let locked = true;
   const savedMarker = path.join(dataDir, "state.saved");
   const aheadMarker = path.join(dataDir, "state.ahead");
-  /** The marker known to be in place; undefined before that is known and after a failure. */
+  /**
+   * The marker this process put in place and flushed; undefined before that and after a failure.
+   * One that `load` finds does not count: the look may have failed, or the flush before a restart.
+   */
   let marker: string | undefined;
 
   async function write(thermostats: ThermostatState): Promise<void> {
@@ -550,7 +553,7 @@ export function createThermostatStore(dataDir: string, clock: Clock): Thermostat
   return {
     async load() {
       const ahead = await markFound();
-      marker = ahead ? aheadMarker : undefined;
+      marker = undefined;
       const read = await readJson(file);
       if (read.kind === "missing") {
         locked = false;

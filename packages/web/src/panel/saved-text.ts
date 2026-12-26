@@ -184,7 +184,7 @@ const IN_ROOM_STATES: readonly Saved["kind"][] = [
   "event_ignored",
 ];
 
-/** Whether the change is in force in the server's memory only, as the room states cannot be saved. */
+/** Whether the server has the change in its memory only, as the room states cannot be saved. */
 function lostOnRestart(saved: Saved, state: StateView | undefined): boolean {
   return (
     IN_ROOM_STATES.includes(saved.kind) &&
@@ -228,9 +228,10 @@ export function showsWarned(saved: Saved, snapshot: PanelSnapshot): boolean {
 /**
  * The saved notice: "Saved", what was saved and, while writes are held or the valves cannot be
  * reached, that nothing was sent yet. It never says that a valve has the change. While the server
- * cannot save the room states, it says of a change to them that a restart would lose it. `choiceOpen`: a
- * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`: as
- * it was found before, for a text that is made again later.
+ * cannot save the room states, it says "Accepted" of a change to them, and that a restart would
+ * lose it; planned dates are then not called in force, as they may lie ahead. `choiceOpen`: a
+ * season, a mode or dates stand beside the saved settings that have a Save of their own. `unsent`:
+ * as it was found before, for a text that is made again later.
  */
 export function savedText(
   saved: Saved,
@@ -242,12 +243,15 @@ export function savedText(
   // A mode set by hand can matter more to saved dates than that they are saved.
   const note = datesNote(saved, snapshot);
   const lost = lostOnRestart(saved, snapshot.state);
-  const accepted = lost ? "panel.saved.kept" : "panel.saved";
-  const key = note?.blocked === true ? "panel.saved.blocked" : accepted;
-  const parts = [t(key, { what: what(saved, snapshot) })];
+  const plain = lost ? "panel.saved.kept" : "panel.saved";
+  const blocked = lost ? "panel.saved.kept_blocked" : "panel.saved.blocked";
+  const parts = [t(note?.blocked === true ? blocked : plain, { what: what(saved, snapshot) })];
   if (note !== undefined) parts.push(note.text);
   if (choiceOpen && saved.kind === "modes") parts.push(t("panel.saved.choice_open"));
-  if (lost) parts.push(t("panel.saved.lost_on_restart"));
+  if (lost) {
+    const dates = saved.kind === "vacation";
+    parts.push(t(dates ? "panel.saved.dates_lost_on_restart" : "panel.saved.lost_on_restart"));
+  }
   if (unsent) parts.push(t("panel.saved.unsent"));
   return parts.reduce((text, part) => `${text}${text.endsWith(".") ? "" : "."} ${part}`);
 }
