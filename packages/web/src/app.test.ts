@@ -411,6 +411,27 @@ describe("app", () => {
       });
     });
 
+    describe("With no answer", () => {
+      it("says of Apply that it may still arrive, and not of Preview", async () => {
+        const page = await typed();
+        page.client.preview.mockResolvedValueOnce(fail("network"));
+        page.button("preview").click();
+        await settle();
+        expect(page.text()).toContain(en["error.network"]);
+        expect(page.text()).not.toContain(en["error.may_arrive"]);
+        page.client.apply.mockResolvedValueOnce(fail("network"));
+        page.button("preview").click();
+        await settle();
+        page.button("apply").click();
+        await settle();
+        expect(page.text()).toContain(en["error.may_arrive"]);
+        page.client.preview.mockResolvedValueOnce(fail("network"));
+        page.button("preview").click();
+        await settle();
+        expect(page.text()).not.toContain(en["error.may_arrive"]);
+      });
+    });
+
     describe("With preview refused as schedule_in_use", () => {
       it("the text that asks for at least one schedule is shown", async () => {
         const page = await typed();
@@ -749,6 +770,16 @@ describe("app", () => {
         page.button("restore", ID).click();
         await settle();
         expect(page.text()).toContain("is in a room");
+      });
+    });
+    describe("With an action that gets no answer", () => {
+      it("says that it may still arrive", async () => {
+        const page = setup({ client: { restore: vi.fn(() => Promise.resolve(fail("network"))) } });
+        await settle();
+        page.emit(stateView({ valves: [valveView({ valveId: ID, membership: "orphan" })] }));
+        page.button("restore", ID).click();
+        await settle();
+        expect(page.text()).toContain(`${en["error.network"]} ${en["error.may_arrive"]}`);
       });
     });
     describe("With refresh refused as ask_limited", () => {

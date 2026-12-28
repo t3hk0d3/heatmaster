@@ -47,7 +47,7 @@ import { base } from "./theme.ts";
 const HOUR_MS = 3_600_000;
 
 /** The longest-override choices, in whole hours (1–168). */
-const LONGEST_HOURS: readonly number[] = [1, 2, 3, 4, 6, 8, 12, 24, 48, 72, 168];
+export const LONGEST_HOURS: readonly number[] = [1, 2, 3, 4, 6, 8, 12, 24, 48, 72, 168];
 
 const PICKERS = {
   sensor: { domain: "sensor", deviceClass: ["temperature"] },

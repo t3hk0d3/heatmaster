@@ -7,7 +7,7 @@ describe("properties (fast-check, each over arbitrary fault plans with one TRVZB
       describe("After quiesce, with writes not held and both stores readable", () => {
         lockPropertyTest("every valve of a room on always shows LOCK", "lock.always", lockReportOf);
         lockPropertyTest(
-          "every valve of a room on when_away shows LOCK while the house is away or vacation, else UNLOCK",
+          "every valve of a room on when_away shows LOCK while the house is away or vacation and a tracker reports, else UNLOCK",
           "lock.whenAway",
           lockReportOf,
         );

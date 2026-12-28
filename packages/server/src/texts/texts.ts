@@ -80,6 +80,10 @@ export type ServerTexts = Readonly<{
   notices: Readonly<Record<ProblemKind, NoticeWords>>;
   /** Instead of `notices.zone_missing` for a near-home zone (the problem's data has `zone`). */
   nearZoneMissing: NoticeWords;
+  /** Instead of `notices.store_write_failed` for the room states, which are in force in memory. */
+  stateSaveFailed: NoticeWords;
+  /** The same while they are not in force either (the problem's data has `writes`). */
+  stateSaveHeld: NoticeWords;
   /** The names and options of the Home Assistant entities. */
   entities: EntityTexts;
   /** The Away notice (H14). */

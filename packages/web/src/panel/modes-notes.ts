@@ -3,6 +3,8 @@ import { formatRangeIn } from "../house-time.ts";
 import type { Language, Translate } from "../i18n.ts";
 import { calendarEvent, shortTitle } from "../vacation.ts";
 import {
+  AFTER_AWAY,
+  AWAY_TARGET,
   CALENDAR,
   CALENDAR_MATCH,
   FORCED_UNTIL,
@@ -14,8 +16,10 @@ import {
   TRACKERS,
   UNREPORTING,
   VACATION_END,
+  VACATION_TARGET,
 } from "./modes-fields.ts";
-import { refsOf, textOf } from "./settings-form.ts";
+import { settingText } from "./setting-text.ts";
+import { NO_LIMIT, refsOf, textOf } from "./settings-form.ts";
 import type { SettingsForm } from "./settings-form.ts";
 
 /*
@@ -98,6 +102,53 @@ function noneCounts(state: StateView, t: Translate): string | undefined {
   if (house.trackers.some(({ countsHome }) => countsHome !== undefined)) return undefined;
   if (house.keepHome.some(({ on }) => on === true)) return undefined;
   return t(state.links.ha === true ? "panel.presence.none_counts" : "panel.presence.link_down");
+}
+
+/**
+ * That a person at home without a tracked phone counts as away, what the house does then, and the way
+ * out. The temperatures are named as the house's settings, not as what each room gets: a schedule or
+ * a room may differ.
+ */
+function untrackedNote(
+  state: StateView,
+  form: SettingsForm,
+  language: Language,
+  t: Translate,
+): string {
+  const { presets } = state;
+  const chosen = refsOf(form[KEEP_HOME]).length > 0;
+  const shown = (id: string): string => {
+    const field = MODES_FIELDS.find((one) => one.id === id);
+    const value = form[id];
+    if (field === undefined || value === undefined) throw new Error(`the form has no ${id}`);
+    return settingText(field, value, { nameOf: (ref) => ref, presets, language });
+  };
+  return [
+    t("panel.presence.untracked"),
+    t("panel.presence.untracked_away", { away: shown(AWAY_TARGET) }),
+    ...(form[AFTER_AWAY] === NO_LIMIT
+      ? []
+      : [
+          t("panel.presence.untracked_vacation", {
+            hours: shown(AFTER_AWAY),
+            vacation: shown(VACATION_TARGET),
+          }),
+        ]),
+    t("panel.presence.untracked_differ"),
+    t(chosen ? "panel.presence.untracked_keep" : "panel.presence.untracked_choose"),
+  ].join(" ");
+}
+
+/** What stands under the trackers: what holds now, if none counts, and who has no phone. */
+function trackersNote(
+  state: StateView,
+  form: SettingsForm,
+  language: Language,
+  t: Translate,
+): string {
+  const now = noneCounts(state, t);
+  const untracked = untrackedNote(state, form, language, t);
+  return now === undefined ? untracked : `${now} ${untracked}`;
 }
 
 /** What an entry into a near-home zone does (H1, H2); with one that is missing there is none. */
@@ -184,7 +235,9 @@ export function modesNotes(
   const silent = form[UNREPORTING] === "ignore" ? "ignore" : "kept";
   const notes: Readonly<Record<string, string | undefined>> = {
     [OUTDOOR_THRESHOLDS]: t("panel.outdoor.between"),
-    [TRACKERS]: tracked ? noneCounts(state, t) : t("panel.presence.no_trackers"),
+    [TRACKERS]: tracked
+      ? trackersNote(state, form, context.language, t)
+      : t("panel.presence.no_trackers"),
     [KEEP_HOME]: refsOf(form[KEEP_HOME]).length === 0 ? undefined : t("panel.presence.keep_home"),
     [HOME_ZONES]: tracked ? t("panel.presence.home_zones") : undefined,
     [NEAR_ZONES]: tracked ? entryNote(state, form, t) : undefined,

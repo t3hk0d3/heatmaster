@@ -55,6 +55,7 @@ import {
   problemOutdoorSourceMissing,
   problemTrackerMissing,
   problemVacationCalendarMissing,
+  problemVacationCalendarUnread,
   problemZoneMissing,
   problemOutdoorUnavailable,
   problemWindowOpenTooLong,
@@ -630,6 +631,13 @@ describe("status", () => {
             "warning",
             [],
           ],
+          [
+            problemVacationCalendarUnread("ha:calendar.family"),
+            "vacation_calendar_unread",
+            "sensor",
+            "warning",
+            [],
+          ],
           [problemFrostFloor("living"), "frost_floor", "room", "critical", []],
           [problemHeatFailSafe("a", true), "heat_fail_safe", "heat_network", "critical", []],
           [problemHeatOutputMaxOn("a"), "heat_output_max_on", "heat_network", "error", []],
@@ -686,7 +694,7 @@ describe("status", () => {
             ["expected", "shown"],
           ],
         ];
-        expect(new Set(table.map((row) => row[1])).size).toBe(50);
+        expect(new Set(table.map((row) => row[1])).size).toBe(51);
         for (const [problem, kind, subjectKind, severity, dataKeys] of table) {
           expect(problem.kind).toBe(kind);
           expect(problem.subject.kind).toBe(subjectKind);

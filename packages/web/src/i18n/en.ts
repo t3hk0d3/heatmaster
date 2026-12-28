@@ -246,6 +246,14 @@ export const en = {
   "panel.connection.lost": "Connection lost. Values may be old; reconnecting…",
   "panel.saved": "Saved · {what}",
   "panel.saved.blocked": "Saved, but it will not begin yet · {what}",
+  "panel.saved.kept": "Accepted · {what}",
+  "panel.saved.kept_blocked": "Accepted, but it will not begin yet · {what}",
+  "panel.saved.lost_on_restart":
+    "It is in force, but Heatmaster could not write it to the disk: a restart would lose it",
+  "panel.saved.dates_lost_on_restart":
+    "Heatmaster could not write the dates to the disk: a restart would lose them",
+  "panel.saved.cleared_lost_on_restart":
+    "It is in force, but Heatmaster could not write it to the disk: after a restart the vacation may come back and the rooms cool down",
   "panel.saved.close": "Close this message",
   "panel.saved.unsent": "Nothing was sent to the valves yet",
   "panel.saved.off": "turned off",
@@ -643,6 +651,8 @@ export const en = {
   "panel.choice.child_lock.off": "Off",
   "panel.choice.child_lock.always": "Always",
   "panel.choice.child_lock.when_away": "When away",
+  "panel.choice.child_lock.opens":
+    "Opens by itself after 10 minutes in which the house cannot see whether anyone is home, because Home Assistant is gone or no tracker reports. Locks again when a tracker reports and the house is still away.",
   "panel.choice.house_child_lock": "Child lock, whole house",
   "panel.choice.house_manual_change": "Change while away",
   "panel.choice.manual_change.resume_heating": "Heats until its end",
@@ -690,6 +700,8 @@ export const en = {
   "panel.setup.unsaved": "Changes are not saved",
   "panel.setup.unsaved_in": "Changes are not saved: {parts}",
   "panel.setup.refused": "Not saved. The room setup shows why.",
+  // After error.admin_only.role_unchecked, in a form.
+  "panel.setup.role_unchecked": "Your changes stay on this page: save them again then.",
   "panel.setup.new": "not saved",
   "panel.setup.leave_question":
     "Leave this room without saving? Your changes to its setup are lost.",
@@ -761,6 +773,10 @@ export const en = {
   "panel.add_room.add": "Add room",
   "panel.add_room.link_down":
     "The Home Assistant link is down, so rooms cannot be added. Try again when it is back.",
+  "panel.add_room.area_exists":
+    "Home Assistant has an area with this name already. It is picked above now: press Add room again to move the valve into it.",
+  "panel.add_room.name_refused":
+    "Home Assistant did not take this name: an area may have it already. Pick that area if it is in the list above, or type another name.",
   "panel.add_valve.title": "Add a valve to {name}",
   "panel.add_valve.hint": "Moves the valve into the room's area.",
   "panel.add_valve.add": "Add valve",
@@ -922,6 +938,16 @@ export const en = {
   "panel.presence.unsaved": "Not counted until you save.",
   "panel.presence.no_trackers":
     "Without a tracker the house always counts as occupied, so Away never starts by itself.",
+  "panel.presence.untracked":
+    "Someone at home without a tracked phone counts as away: once all tracked phones are away, the house goes to Away.",
+  "panel.presence.untracked_away": "The temperature in Away is {away}.",
+  "panel.presence.untracked_vacation":
+    "After {hours} of Away, Vacation starts; the temperature in Vacation is {vacation}.",
+  "panel.presence.untracked_differ": "A schedule or a room can have a setting of its own.",
+  "panel.presence.untracked_keep":
+    "To prevent this, turn on an entity that keeps the house occupied: while it is on, Away does not start by itself.",
+  "panel.presence.untracked_choose":
+    "To prevent this, an entity has to be chosen under “Entities that keep the house occupied”: while it is on, Away does not start by itself.",
   "panel.presence.none_counts":
     "No tracker counts now. The house keeps what it last knew for 10 minutes; after that it counts as occupied.",
   "panel.presence.link_down":
@@ -958,7 +984,7 @@ export const en = {
   "panel.vacation.calendar_link_down":
     "The Home Assistant link is down, so the calendar cannot be read now.",
   "panel.vacation.calendar_unread":
-    "The calendar has not been read yet, so its events are not known.",
+    "There is no current reading of the calendar, so its events are not known.",
   "panel.vacation.calendar_unavailable":
     "The calendar is unavailable in Home Assistant now, so its events cannot be read.",
   "panel.vacation.calendar_unsaved": "The calendar is read with these settings once you save.",
@@ -1548,7 +1574,11 @@ export const en = {
   "problem.state_unreadable":
     "The saved room states cannot be read. Heatmaster writes no mode or setpoint to any valve until you start over",
   "problem.store_write_failed":
-    "Heatmaster could not save {store}. Check the disk; writes to valves may be stopped until the save works",
+    "Heatmaster could not save {store}. Check the disk. Only valves that need this save may have to wait; it holds up no others",
+  "problem.store_write_failed.state":
+    "Heatmaster could not save the room states. This does not stop the heating. Check the disk and free some space before you restart Heatmaster: a restart loses what was set since, such as a room's temperature or the house mode",
+  "problem.store_write_failed.state_held":
+    "Heatmaster cannot save the room states. Until it can, no change to a room or the house mode takes effect, and writes to the valves may be stopped. Check the disk",
   "problem.tick_failed":
     "Heatmaster failed inside while deciding what to send, so valves get no writes and no room temperature. See its log",
   "problem.sensor_label_unused":
@@ -1605,6 +1635,8 @@ export const en = {
     "The near-home zone {name} does not exist in Home Assistant. No near-home zone works until it is back or removed from the settings",
   "problem.vacation_calendar_missing":
     "The vacation calendar {name} does not exist in Home Assistant, so it plans no vacation",
+  "problem.vacation_calendar_unread":
+    "The vacation calendar {name} has been unreadable for over an hour, so new and changed events are not known; an event found earlier still counts",
   "problem.frost_floor": "{name} is below the frost floor, so it calls for heat",
   "problem.heat_fail_safe":
     "The inputs of heat network {name} are stale, so its demand follows the fail-safe",
@@ -1681,9 +1713,13 @@ export const en = {
   "error.override_until_invalid":
     "The end {until} must be after now and within the room's longest change.",
   "error.admin_only": "Only a Home Assistant administrator can do this.",
+  "error.admin_only.role_unchecked":
+    "Heatmaster cannot ask Home Assistant right now whether you are an administrator, so this was not done. Try again when Home Assistant is back.",
   "error.valve_not_unassigned": "Valve {valveId} is already in a room.",
   "error.area_unknown": "Home Assistant has no area {areaId}.",
   "error.ha_write_failed": "Home Assistant did not make the change ({code}).",
+  "error.ha_write_failed.timeout":
+    "Home Assistant did not answer in time. The change may still be made.",
   "error.config_missing": "There is no configuration yet.",
   "error.ask_limited": "Valve {valveId} was asked a moment ago. Try again in a minute.",
   "error.not_started": "Heatmaster has not finished starting.",
@@ -1700,6 +1736,8 @@ export const en = {
   "error.io_failed": "Heatmaster could not read or write its files. Check the disk.",
   "error.network": "Heatmaster cannot be reached.",
   "error.http": "Heatmaster did not answer (status {status}).",
+  // After one of these two, where an action was sent and may have been done.
+  "error.may_arrive": "What you sent may still arrive.",
 
   // Why the configuration refuses a value of a settings form.
   "issue.type_invalid": "This value cannot be used here.",

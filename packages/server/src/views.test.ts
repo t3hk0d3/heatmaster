@@ -1273,6 +1273,7 @@ describe("views", () => {
       tracker_missing: true,
       zone_missing: true,
       vacation_calendar_missing: true,
+      vacation_calendar_unread: true,
       frost_floor: true,
       heat_fail_safe: true,
       heat_output_max_on: true,
@@ -1349,6 +1350,31 @@ describe("views", () => {
           expect(text.title).toBe(`Heatmaster: ${words.title}`);
           expect(text.message).toMatch(new RegExp(`: ${words.description}$`));
         }
+      });
+    });
+
+    describe("With a store that could not be saved", () => {
+      const failed = (data: Readonly<Record<string, string>>) =>
+        problem("store_write_failed", { kind: "system", id: "heatmaster" }, data);
+      it("of the room states, says what a restart costs, in either language", () => {
+        for (const language of ["en", "ru"] as const) {
+          const text = noticeText(failed({ store: "state" }), named(language));
+          const words = TEXTS[language].stateSaveFailed;
+          expect(text.title).toBe(`Heatmaster: ${words.title}`);
+          expect(text.message).toContain(words.description);
+        }
+      });
+
+      it("of the room states while writes are held, promises no heating", () => {
+        for (const language of ["en", "ru"] as const) {
+          const text = noticeText(failed({ store: "state", writes: "held" }), named(language));
+          expect(text.message).toContain(TEXTS[language].stateSaveHeld.description);
+        }
+      });
+
+      it("of another store, names it", () => {
+        const text = noticeText(failed({ store: "ledger" }), named("en"));
+        expect(text.message).toContain("could not save ledger");
       });
     });
 

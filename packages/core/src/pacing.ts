@@ -187,6 +187,27 @@ export function chargeUncounted(vm: ValveMemory, group: Group, nowMs: number): V
   });
 }
 
+/**
+ * `current` with the writes of `groups` charged since `start` no longer counted toward not holding:
+ * they were held behind a failed save (K1c), so the valve never refused them. Their times still
+ * count for the backoff, which spaces the tries.
+ */
+export function uncountHeld(
+  current: ValveMemory,
+  start: ValveMemory,
+  groups: Iterable<Group>,
+): ValveMemory {
+  let next = current;
+  for (const group of groups) {
+    const gm = next.groups[group];
+    if (gm === undefined) continue;
+    const before = start.groups[group]?.writes ?? [];
+    const writes = gm.writes.map((w) => (before.includes(w) ? w : { ...w, marked: true }));
+    next = withGroup(next, group, { ...gm, writes });
+  }
+  return next;
+}
+
 /** Groups with `NOT_HOLDING_AFTER` or more unmarked writes in the window. */
 export function notHolding(vm: ValveMemory, nowMs: number): readonly Group[] {
   const groups: Group[] = [];

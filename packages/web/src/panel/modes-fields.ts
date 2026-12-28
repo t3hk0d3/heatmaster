@@ -91,6 +91,9 @@ export const KEEP_HOME = "settings.house_modes.presence.keep_home";
 export const HOME_ZONES = "settings.house_modes.presence.home_zones";
 export const NEAR_ZONES = "settings.house_modes.presence.near_zones";
 export const UNREPORTING = "settings.house_modes.presence.unreporting";
+export const AWAY_TARGET = "settings.house_modes.away.target";
+export const AFTER_AWAY = "settings.house_modes.vacation.after_away_h";
+export const VACATION_TARGET = "settings.house_modes.vacation.target";
 /** When a vacation planned by hand ends. */
 export const VACATION_END = "settings.house_modes.vacation.end";
 export const CALENDAR = "settings.house_modes.vacation.calendar";
@@ -126,7 +129,7 @@ export const MODES_GROUPS = {
   away: [
     numberField("settings.house_modes.away.delay_min", "panel.setting.away.delay", range(0, 240)),
     quietHoursField,
-    targetField("settings.house_modes.away.target", "panel.setting.away.target"),
+    targetField(AWAY_TARGET, "panel.setting.away.target"),
     toggleField("settings.house_modes.away.notify", "panel.setting.away.notify"),
     numberField(
       "settings.house_modes.away.end_delay_min",
@@ -135,13 +138,8 @@ export const MODES_GROUPS = {
     ),
   ],
   vacation: [
-    limitField(
-      "settings.house_modes.vacation.after_away_h",
-      "panel.setting.vacation.after_away",
-      "off",
-      range(1, 336),
-    ),
-    targetField("settings.house_modes.vacation.target", "panel.setting.vacation.target"),
+    limitField(AFTER_AWAY, "panel.setting.vacation.after_away", "off", range(1, 336)),
+    targetField(VACATION_TARGET, "panel.setting.vacation.target"),
     choiceField(VACATION_END, "panel.setting.vacation.end"),
     choiceField(CALENDAR, "panel.setting.vacation.calendar"),
     textField(CALENDAR_MATCH, "panel.setting.vacation.calendar_match"),

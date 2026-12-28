@@ -15,6 +15,7 @@ import type {
   SeasonChoice,
   StateView,
 } from "@heatmaster/core";
+import { isRoleUnchecked } from "../api.ts";
 import type { EntityFilter, Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ConnectionStatus } from "../events.ts";
@@ -130,7 +131,9 @@ export function shownInPlace(key: ActionKey): boolean {
 
 /**
  * What the panel shows. `me` is family until `GET /api/me` answers, and stays family when it
- * fails (fail closed). `startError` is the failure of the first state read, until a state comes.
+ * fails (fail closed). A known admin stays one while the role cannot be checked: the server refuses
+ * what an admin may do all the same, and the page keeps its drafts. `startError` is the failure of
+ * the first state read, until a state comes.
  * `errors` holds each action's last error, the latest last. `nowMs` is the time of the last change.
  * `roomsView` is the stored choice, cards when none is stored or storage cannot be read.
  * `entities` holds the entity lists the pickers asked for, by `entityListKey`; `areas` Home
@@ -153,14 +156,18 @@ export type PanelSnapshot = Readonly<{
 
 /**
  * The panel's one link to the API. Every action that changes the house keeps its last error under
- * its key, until it next succeeds. Reading the config and previewing a change change nothing: they
- * only return their `Result`, which the editor shows itself. Applying returns its plan as well.
+ * its key, until it next succeeds, or until the role is checked when only that was missing. Reading
+ * the config and previewing a change change nothing: they only return their `Result`, which the
+ * editor shows itself. Applying returns its plan as well.
  */
 export type PanelStore = Readonly<{
   readonly snapshot: PanelSnapshot;
   /** Calls `listener` after every change; returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
-  /** Follows the event stream and reads the state and the viewer. */
+  /**
+   * Follows the event stream and reads the state and the viewer. The viewer is asked for again when
+   * the connection or Home Assistant's link comes back, and with later states until it is checked.
+   */
   start(): void;
   stop(): void;
   /** Keeps the choice in browser storage (a storage that throws is ignored). */
@@ -213,6 +220,9 @@ export type PanelStore = Readonly<{
 }>;
 
 const FAMILY: MeView = { role: "family" };
+
+/** The server gives the same answer for this long after it could not check the role. */
+const ROLE_RETRY_MS = 30 * 1000;
 
 function stored(storage: StoreDeps["storage"], key: string): string | null {
   try {
@@ -276,6 +286,11 @@ export function createStore(deps: StoreDeps): PanelStore {
   /** A function, so that the compiler does not take `stopped` as unchanged across an await. */
   const halted = (): boolean => stopped;
   let eventSeen = false;
+  let askingRole = false;
+  /** Something came back while a question was open, which may have been asked before that. */
+  let askRoleAgain = false;
+  /** From when and after how long a new state asks again; undefined: the role was checked. */
+  let roleRetry: Readonly<{ sinceMs: number; afterMs: number }> | undefined;
 
   function change(fields: Partial<PanelSnapshot>): void {
     snapshot = { ...snapshot, ...fields, nowMs: deps.nowMs() };
@@ -291,6 +306,54 @@ export function createStore(deps: StoreDeps): PanelStore {
     errors.delete(key);
     if (error !== undefined) errors.set(key, error);
     return errors;
+  }
+
+  /** The errors without the refusals that only a role not checked was the reason for. */
+  function withoutUnchecked(): ReadonlyMap<ActionKey, ApiError> {
+    return new Map([...snapshot.errors].filter(([, error]) => !isRoleUnchecked(error)));
+  }
+
+  /** Keeps an action's error; one for want of the role has it asked for again. */
+  function keepError(key: ActionKey, error: ApiError | undefined): void {
+    if (error !== undefined && isRoleUnchecked(error)) {
+      roleRetry ??= { sinceMs: deps.nowMs(), afterMs: ROLE_RETRY_MS };
+    }
+    change({ errors: withError(key, error) });
+  }
+
+  /** Asks who is looking, one question at a time. */
+  function askRole(): void {
+    if (askingRole) {
+      askRoleAgain = true;
+      return;
+    }
+    askingRole = true;
+    askRoleAgain = false;
+    void client.me().then((result) => {
+      askingRole = false;
+      if (halted()) return;
+      const unchecked = result.ok && result.value.roleUnchecked === true;
+      roleRetry =
+        result.ok && !unchecked
+          ? undefined
+          : { sinceMs: deps.nowMs(), afterMs: unchecked ? ROLE_RETRY_MS : 0 };
+      // `family` that was not checked is no answer to a known admin.
+      if (result.ok && !(unchecked && snapshot.me.role === "admin")) {
+        change({ me: result.value, errors: unchecked ? snapshot.errors : withoutUnchecked() });
+      }
+      if (askRoleAgain && roleRetry !== undefined) askRole();
+    });
+  }
+
+  /** Asks again with a state that shows Home Assistant's link back, or once the last try is old. */
+  function followRole(before: StateView | undefined, state: StateView): void {
+    const linkBack = before?.links.ha === false && state.links.ha === true;
+    // Also with a clock that was put back meanwhile.
+    const due =
+      roleRetry !== undefined &&
+      Math.abs(deps.nowMs() - roleRetry.sinceMs) >= roleRetry.afterMs &&
+      !askingRole;
+    if (linkBack || due) askRole();
   }
 
   /** Counts the reads of each list; an answer to a read that a newer one replaced is dropped. */
@@ -316,7 +379,7 @@ export function createStore(deps: StoreDeps): PanelStore {
 
   async function act<T>(key: ActionKey, call: () => Promise<Result<T>>): Promise<Result<T>> {
     const result = await call();
-    if (!halted()) change({ errors: withError(key, result.ok ? undefined : result.error) });
+    if (!halted()) keepError(key, result.ok ? undefined : result.error);
     return result;
   }
 
@@ -335,10 +398,15 @@ export function createStore(deps: StoreDeps): PanelStore {
         onState(state) {
           if (halted()) return;
           eventSeen = true;
+          const before = snapshot.state;
           change({ state, startError: undefined });
+          followRole(before, state);
         },
         onStatus(status) {
-          if (!halted()) change({ status });
+          if (halted()) return;
+          const cameBack = snapshot.status === "lost" && status === "live";
+          change({ status });
+          if (cameBack) askRole();
         },
       });
       void client.state().then((result) => {
@@ -348,9 +416,7 @@ export function createStore(deps: StoreDeps): PanelStore {
         if (result.ok) change({ state: result.value });
         else change({ startError: result.error });
       });
-      void client.me().then((result) => {
-        if (!halted() && result.ok) change({ me: result.value });
-      });
+      askRole();
     },
     stop() {
       stopped = true;
@@ -386,9 +452,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     applyConfig: (request) => act("config_apply", () => client.apply(request)),
     async saveConfig(key, base, edit) {
       const outcome = await saveEdit(client, base, edit);
-      if (!halted()) {
-        change({ errors: withError(key, outcome.kind === "refused" ? outcome.error : undefined) });
-      }
+      if (!halted()) keepError(key, outcome.kind === "refused" ? outcome.error : undefined);
       return outcome;
     },
     loadEntities(filter) {

@@ -14,7 +14,11 @@ export type SeasonEffect = Readonly<{ text: string; goesOff: boolean }>;
  * What turns off the room's heating in the season (`heldReason` of the core): its schedule, or the
  * outdoor rule, as it is warm outside now. Undefined when it is heated.
  */
-function heldBy(room: RoomView, season: Season, state: StateView): "schedule" | "warm" | undefined {
+export function heldBy(
+  room: RoomView,
+  season: Season,
+  state: StateView,
+): "schedule" | "warm" | undefined {
   const schedule = state.schedules.find(({ id }) => id === room.scheduleId)?.document;
   if (!room.managed || schedule === undefined) return undefined;
   const setting = schedule.seasons?.[season] ?? (season === "summer" ? "off" : "default");

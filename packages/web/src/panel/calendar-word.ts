@@ -6,7 +6,7 @@ import { CALENDAR, CALENDAR_MATCH } from "./modes-fields.ts";
 import type { SettingsForm } from "./settings-form.ts";
 
 /** The word that the core looks for in the titles of events while nobody set another. */
-const DEFAULT_WORD = "Vacation";
+export const DEFAULT_WORD = "Vacation";
 
 /** What the form holds, what it would hold without changes, and the document it is based on. */
 type About = Readonly<{ base: RawDocument; form: SettingsForm; saved: SettingsForm }>;

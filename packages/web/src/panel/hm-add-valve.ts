@@ -3,8 +3,8 @@ import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { codeText, translator } from "../i18n.ts";
 import type { Language, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
-import { Modal, modalStyles } from "./modal.ts";
+import { actionErrorText } from "../render.ts";
+import { Modal, modalStyles, takeLostFocus } from "./modal.ts";
 import { emit } from "./panel-events.ts";
 import { base } from "./theme.ts";
 
@@ -43,6 +43,17 @@ export const dialogStyles = css`
   .error {
     margin: 0;
     color: var(--hm-text-danger);
+  }
+  .done {
+    padding: var(--hm-space-2) var(--hm-space-3);
+    border-radius: var(--hm-radius);
+    background: var(--hm-bg-success);
+    color: var(--hm-text-success);
+  }
+  /* Always there to be read out; while it is empty it takes no gap between its neighbours. */
+  .done.empty {
+    position: absolute;
+    padding: 0;
   }
   .add {
     background: var(--hm-bg-accent);
@@ -93,15 +104,27 @@ export function valveChoices(
   )}`;
 }
 
+/** What the dialog's last call did, for one that stayed open; the page's own notice lies under it. */
+export function doneNote(done: string | undefined): TemplateResult {
+  return html`<p class="done ${done === undefined ? "empty" : ""}" role="status">${done}</p>`;
+}
+
+/** Whether the valve is still outside any room; one that a call moved all the same is not. */
+export const isOutside = (valves: readonly UnassignedValveView[], valveId: string): boolean =>
+  valves.some((valve) => valve.valveId === valveId);
+
 /** A refusal in words; a missing Home Assistant link has its own text. */
 export function dialogError(error: ApiError, t: Translate): string {
-  return error.code === "ha_link_missing" ? t("panel.add_room.link_down") : errorText(error, t);
+  return error.code === "ha_link_missing"
+    ? t("panel.add_room.link_down")
+    : actionErrorText(error, t);
 }
 
 /**
  * Add valve, for one room: picks a valve outside any room and puts it in the room's area. The
  * pick is a draft, reset when the dialog opens. A refusal is the store's `add_valve` error, shown
- * here; `hm-app` marks the call in flight (`busy`) and closes the dialog on success.
+ * here; `hm-app` marks the call in flight (`busy`) and closes the dialog on success, unless it
+ * `movedOn`.
  */
 export class HmAddValve extends LitElement {
   static override properties = {
@@ -109,6 +132,7 @@ export class HmAddValve extends LitElement {
     room: { attribute: false },
     unassigned: { attribute: false },
     error: { attribute: false },
+    done: { attribute: false },
     busy: { attribute: false },
     language: { attribute: false },
     valveId: { state: true },
@@ -121,9 +145,13 @@ export class HmAddValve extends LitElement {
   declare unassigned: readonly UnassignedValveView[];
   /** The last refusal of Add valve (`add_valve` in the store), until it succeeds. */
   declare error: ApiError | undefined;
+  /** What a call did while something else was picked here; undefined: nothing to say of it. */
+  declare done: string | undefined;
   declare busy: boolean;
   declare language: Language;
   declare valveId: string | undefined;
+  /** The valve that the last call was made with; none since the opening until there is one. */
+  private sent: string | undefined = undefined;
 
   constructor() {
     super();
@@ -131,6 +159,7 @@ export class HmAddValve extends LitElement {
     this.room = undefined;
     this.unassigned = [];
     this.error = undefined;
+    this.done = undefined;
     this.busy = false;
     this.language = "en";
     this.valveId = undefined;
@@ -142,7 +171,30 @@ export class HmAddValve extends LitElement {
   }
 
   protected override willUpdate(changed: PropertyValues<this>): void {
-    if (changed.has("open") && this.open) this.valveId = undefined;
+    if (!changed.has("open") || !this.open) return;
+    this.valveId = undefined;
+    this.sent = undefined;
+  }
+
+  /**
+   * The Add button is disabled while its call runs, and once the picked valve is no longer offered,
+   * which takes its row along: the focus then goes to the heading.
+   */
+  protected override updated(changed: PropertyValues<this>): void {
+    const usable = this.valveId === undefined || isOutside(this.unassigned, this.valveId);
+    if (usable && !changed.has("busy")) return;
+    takeLostFocus(this.renderRoot.querySelector("h2"));
+  }
+
+  /** Whether another valve was picked since the last call, which its answer must not drop. */
+  get movedOn(): boolean {
+    return this.valveId !== this.sent;
+  }
+
+  /** The picked valve, while it can be added. */
+  private get addable(): string | undefined {
+    const { valveId } = this;
+    return valveId !== undefined && isOutside(this.unassigned, valveId) ? valveId : undefined;
   }
 
   /** The Close button and `Modal` ask for it, neither while a call is in flight. */
@@ -151,8 +203,9 @@ export class HmAddValve extends LitElement {
   };
 
   private add(room: RoomView): void {
-    const valveId = this.valveId;
+    const valveId = this.addable;
     if (this.busy || valveId === undefined) return;
+    this.sent = valveId;
     emit(this, "hm-add-valve", { roomId: room.roomId, valveId });
   }
 
@@ -169,6 +222,7 @@ export class HmAddValve extends LitElement {
             ${t("panel.add.close")}
           </button>
         </div>
+        ${doneNote(this.done)}
         <div class="section">${t("panel.add.valve")}</div>
         ${valveChoices(
           this.unassigned,
@@ -188,7 +242,7 @@ export class HmAddValve extends LitElement {
           <button
             type="button"
             class="add"
-            ?disabled=${this.busy || this.valveId === undefined}
+            ?disabled=${this.busy || this.addable === undefined}
             @click=${() => {
               this.add(room);
             }}

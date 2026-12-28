@@ -84,24 +84,29 @@ describe("modes-notes", () => {
   });
 
   describe("trackers", () => {
+    /** Nothing before what is said of people without a tracked phone. */
+    const untracked = new RegExp(`^${en["panel.presence.untracked"]}`);
     describe("With one that counts", () => {
-      it("adds nothing", () => {
+      it("speaks only of people without a tracked phone", () => {
         const trackers = [silent("ha:person.one"), ...SAMPLE_TRACKERS.slice(1)];
-        expect(notes(stateOf({ trackers }))).not.toHaveProperty([TRACKERS]);
+        expect(notes(stateOf({ trackers }))[TRACKERS]).toMatch(untracked);
       });
     });
     describe("With none that counts", () => {
       const trackers = [silent("ha:person.one"), silent("ha:person.two")];
       it("says what holds until one does", () => {
-        expect(notes(stateOf({ trackers }))[TRACKERS]).toBe(en["panel.presence.none_counts"]);
+        const note = notes(stateOf({ trackers }))[TRACKERS] ?? "";
+        const now = `${en["panel.presence.none_counts"]} `;
+        expect(note.startsWith(now)).toBe(true);
+        expect(note.slice(now.length)).toMatch(untracked);
       });
       it("names the lost link as the reason", () => {
         const state = stateOf({ trackers }, { links: { z2m: true, ha: false } });
-        expect(notes(state)[TRACKERS]).toBe(en["panel.presence.link_down"]);
+        expect(notes(state)[TRACKERS]).toContain(en["panel.presence.link_down"]);
       });
       it("leaves it out while something keeps the house at Home", () => {
         const keepHome = [{ ref: "ha:input_boolean.guests", on: true }];
-        expect(notes(stateOf({ trackers, keepHome }))).not.toHaveProperty([TRACKERS]);
+        expect(notes(stateOf({ trackers, keepHome }))[TRACKERS]).toMatch(untracked);
       });
     });
   });

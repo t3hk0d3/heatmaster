@@ -71,8 +71,8 @@ const FIRST_DAY_MS = 12 * 60 * 60 * 1000;
  * Whether somebody who comes home at `nowMs` only stops the event's Vacation, so that it waits for an
  * empty house again: on the event's first day in the house's zone, and in its first 12 hours.
  *
- * It repeats `arrivalOnlyStops` of the core (`house-mode.ts`), as the panel takes only types from
- * there. No test compares the two: who changes one changes both.
+ * It repeats `arrivalOnlyStops` of the core (`vacation-calendar.ts`), as the panel takes only types
+ * from there; `test/contract/vacation.test.ts` compares the two.
  */
 export function arrivalOnlyStops(event: EventKey, nowMs: number, timeZone: string): boolean {
   if (nowMs < event.from + FIRST_DAY_MS) return true;

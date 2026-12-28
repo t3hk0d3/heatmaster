@@ -150,7 +150,13 @@ export { seasonsAndModesToRaw } from "./config/settings.ts";
 export type { RawSeasonsAndModes, RawSettings } from "./config/settings.ts";
 export type { RawValveEntry } from "./config/valves.ts";
 export type { RawWindow, RawWindowTemperature } from "./config/window.ts";
-export { PRESENCE_HOLD_MS, presenceProblems, presenceStep, trackerHome } from "./presence.ts";
+export {
+  PRESENCE_HOLD_MS,
+  presenceProblems,
+  presenceStep,
+  presenceUnseen,
+  trackerHome,
+} from "./presence.ts";
 export type {
   PresenceInput,
   PresenceMemo,
@@ -167,6 +173,7 @@ export {
   houseStep,
   pausedUntil,
   vacationSpans,
+  warmEndsAt,
 } from "./house-mode.ts";
 export type {
   ForcedMode,
@@ -180,6 +187,8 @@ export type {
 export {
   CALENDAR_AHEAD_MS,
   CALENDAR_MISS_MS,
+  CALENDAR_UNREAD_AFTER_MS,
+  arrivalOnlyStops,
   calendarProblems,
   calendarStep,
 } from "./vacation-calendar.ts";
@@ -299,6 +308,7 @@ export {
   newValveMemory,
   noteHeard,
   restoreThermostatGroup,
+  restoreUnsent,
 } from "./memory.ts";
 export type {
   GroupMemory,
@@ -330,6 +340,7 @@ export {
   noteDesired,
   notHolding,
   spend,
+  uncountHeld,
 } from "./pacing.ts";
 export {
   FEED_LOST_AFTER_MS,
@@ -373,6 +384,7 @@ export {
   problemFeedLost,
   problemContactBatteryLow,
   problemVacationCalendarMissing,
+  problemVacationCalendarUnread,
   problemValveBatteryLow,
   problemFrostFloor,
   problemHaLinkRequired,
@@ -506,6 +518,7 @@ export {
   RELEASE_STALLED_AFTER_MS,
   candidates,
   confirmedWeek,
+  startMemory,
 } from "./control/valve.ts";
 export {
   isObservable,
@@ -521,6 +534,7 @@ export type {
   PlannedWrite,
   Selection,
   TickResult,
+  ValveEffect,
   World,
 } from "./control/world.ts";
 export {
@@ -578,6 +592,7 @@ export {
   recorded,
   savedWeek,
   scheduledAuto,
+  takenOver,
 } from "./adopt.ts";
 export type { Adoption, AdoptInput, JudgedValve, PersonChange } from "./adopt.ts";
 export { ChangeRefused } from "./refusal.ts";
@@ -593,6 +608,7 @@ export {
 } from "./change.ts";
 export type { ChangeOptions, ChangePlan, ContactInfo, SensorInfo } from "./change.ts";
 export { acceptUnknownOriginals, capture, reconcile } from "./join.ts";
+export { restsOnConfig, restsOnLedger, settingsWritten } from "./unsaved.ts";
 export type { Capture, Pending, PendingReason, Reconciliation } from "./join.ts";
 export { PROFILES, findProfile, validateProfile } from "./profiles/index.ts";
 export type { Binding, Profile } from "./profiles/index.ts";

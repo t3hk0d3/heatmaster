@@ -1557,6 +1557,7 @@ export function makeCalendarReading(options: Partial<CalendarReading> = {}): Cal
     ref: BUILDER_CALENDAR,
     state: "available",
     readAt: BUILDER_NOW_MS,
+    unreadSince: undefined,
     events: [],
     ...options,
   };

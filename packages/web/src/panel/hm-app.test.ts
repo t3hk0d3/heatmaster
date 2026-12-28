@@ -1,4 +1,4 @@
-import type { ConfigView } from "@heatmaster/core";
+import type { AddRoomRequest, ConfigView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, Result } from "../api.ts";
 import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
@@ -8,11 +8,14 @@ import {
   fail,
   houseView,
   ok,
+  planView,
+  problemView,
   roomView,
   scheduleView,
   seasonView,
   stateView,
   unassignedView,
+  valveView,
 } from "../../test/builders.ts";
 import type { ClientMocks } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, scrolledBy, settled } from "../../test/dom.ts";
@@ -30,6 +33,8 @@ import type { SettingsForm } from "./settings-form.ts";
 import { roomSetupKey } from "./store.ts";
 
 const en = DICTIONARIES.en;
+/** What an action says that got no answer. */
+const NO_ANSWER = `${en["error.network"]} ${en["error.may_arrive"]}`;
 
 afterEach(() => {
   vi.useRealTimers();
@@ -140,7 +145,7 @@ describe("hm-app", () => {
         });
         find(app, "hm-header", "button.stop").click();
         await settled(app);
-        expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+        expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
       });
     });
   });
@@ -267,6 +272,57 @@ describe("hm-app", () => {
         // A later state changes a notice that is right no more.
         await push(house);
         expect(shown(app)).toContain("20 Dec 10:00 – 27 Dec 16:00");
+      });
+    });
+
+    describe("With a state that says only later that the room states could not be saved", () => {
+      const unsaved = {
+        ...house,
+        problems: [
+          problemView({
+            kind: "store_write_failed",
+            subject: { kind: "system", id: "heatmaster" },
+            data: { store: "state" },
+          }),
+        ],
+      };
+      const lost = en["panel.saved.lost_on_restart"];
+      const resume = (app: HTMLElement) => act(app, "hm-resume-room", { roomId: "living" });
+      it("says it too, and no longer “Saved”", async () => {
+        const { app, push } = await setup({ state: house });
+        await resume(app);
+        expect(shown(app)).toContain("Saved");
+        await push(unsaved);
+        expect(shown(app)).toContain(lost);
+        expect(shown(app)).not.toContain("Saved");
+      });
+      it("still says whether it was sent as it was when the change was accepted", async () => {
+        const { app, push } = await setup({ state: { ...house, held: true } });
+        await resume(app);
+        await push(unsaved);
+        expect(shown(app)).toContain(lost);
+        expect(shown(app)).toContain(en["panel.saved.unsent"]);
+        await resume(app);
+        await push({ ...unsaved, held: true });
+        expect(shown(app)).not.toContain(en["panel.saved.unsent"]);
+      });
+      it("goes no later than it would have", async () => {
+        const { app, push } = await setup({ state: house });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        await resume(app);
+        vi.advanceTimersByTime(LAST - 1);
+        await push(unsaved);
+        expect(shown(app)).toContain(lost);
+        vi.advanceTimersByTime(1);
+        await settled(app);
+        expect(shown(app)).toBe("");
+      });
+      it("leaves alone what is not kept with the room states", async () => {
+        const { app, push } = await setup({ state: house });
+        await act(app, "hm-resync-room", { roomId: "living" });
+        const before = shown(app);
+        await push(unsaved);
+        expect(shown(app)).toBe(before);
       });
     });
 
@@ -743,7 +799,7 @@ describe("hm-app", () => {
       emit(app, "hm-set-house-mode", { mode: "away" });
       await settled(app);
       expect(deepText(find(app, ".saved-region"))).toBe("");
-      expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+      expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
     });
     it("the notice of an earlier action goes", async () => {
       const { app } = await setup({
@@ -878,7 +934,7 @@ describe("hm-app", () => {
       expect(maybe(app, ...quick)).toBeDefined();
       answer(fail("network"));
       await settled(app);
-      expect(deepText(find(app, "hm-quick-change", ".error"))).toBe(en["error.network"]);
+      expect(deepText(find(app, "hm-quick-change", ".error"))).toBe(NO_ANSWER);
     });
   });
 
@@ -1192,30 +1248,661 @@ describe("hm-app", () => {
     });
   });
 
-  describe("route change with a draft", () => {
-    const drafted = async (yes: boolean, client: Partial<ClientMocks> = {}) => {
-      const confirm = vi.fn(() => yes);
-      const panel = await setup({
-        me: { role: "admin" },
-        state: living,
-        hash: "#/rooms/living",
-        confirm,
-        client: {
-          config: vi.fn(() =>
-            Promise.resolve(ok(configView({ config: { rooms: { living: {} } } }))),
-          ),
-          ...client,
-        },
-      });
-      const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
-      max.value = "24";
-      max.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-      await settled(panel.app);
-      return { ...panel, confirm };
-    };
-    const typed = (app: HTMLElement): string =>
-      (find(app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement).value;
+  /** An admin on the page of a room, with a changed limit that is not saved. */
+  const drafted = async (yes: boolean, client: Partial<ClientMocks> = {}, clock = Date.now) => {
+    const confirm = vi.fn(() => yes);
+    const panel = await setup({
+      me: { role: "admin" },
+      state: living,
+      hash: "#/rooms/living",
+      confirm,
+      clock,
+      client: {
+        config: vi.fn(() => Promise.resolve(ok(configView({ config: { rooms: { living: {} } } })))),
+        ...client,
+      },
+    });
+    const max = find(panel.app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement;
+    max.value = "24";
+    max.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+    await settled(panel.app);
+    return { ...panel, confirm };
+  };
+  const typed = (app: HTMLElement): string =>
+    (find(app, "hm-room-page", "hm-room-setup", "input.max") as HTMLInputElement).value;
 
+  describe("a lost connection", () => {
+    const padding = () => document.documentElement.style.getPropertyValue("scroll-padding-top");
+    describe("On a page scrolled down", () => {
+      it("keeps the notice in view", async () => {
+        const { app, status } = await setup({ state: living });
+        await status("lost");
+        const { position, top } = getComputedStyle(find(app, ".connection-region"));
+        expect({ position, top }).toEqual({ position: "sticky", top: "0px" });
+      });
+      it("keeps a control reached with Tab from under it, until it goes", async () => {
+        const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(56);
+        const { app, status, push } = await setup({ state: living });
+        expect(padding()).toBe("");
+        await status("lost");
+        expect(padding()).toBe("64px");
+        await status("live");
+        await push({ ...living });
+        expect(padding()).toBe("");
+        await status("lost");
+        app.remove();
+        expect(padding()).toBe("");
+        height.mockRestore();
+      });
+    });
+    describe("In the region of the page that is read out", () => {
+      it("is put into it, and taken out, while the region stays", async () => {
+        const { app, status, push } = await setup({ state: living });
+        const region = find(app, ".connection-region");
+        expect(region.getAttribute("role")).toBe("status");
+        expect(deepText(region)).toBe("");
+        // An empty one takes no gap between its neighbours.
+        expect(getComputedStyle(region).position).toBe("absolute");
+        await status("lost");
+        expect(find(app, ".connection-region")).toBe(region);
+        expect(deepText(region)).toBe(en["panel.connection.lost"]);
+        await status("live");
+        await push({ ...living });
+        expect(find(app, ".connection-region")).toBe(region);
+        expect(deepText(region)).toBe("");
+      });
+    });
+    describe("With a new socket open and no state yet", () => {
+      it("still says that the values may be old", async () => {
+        const { app, status, push } = await setup({ state: living });
+        await status("lost");
+        await status("live");
+        expect(maybe(app, ".connection")).toBeDefined();
+        await push({ ...living });
+        expect(maybe(app, ".connection")).toBeUndefined();
+      });
+    });
+  });
+
+  describe("an open draft, while Home Assistant restarts and answers slowly", () => {
+    const linked = (ha: boolean) => ({ ...living, links: { z2m: true, ha } });
+    /** The panel after the restart: the link went and came back, and the role stays unchecked. */
+    const restarted = async (client: Partial<ClientMocks> = {}) => {
+      let nowMs = Date.UTC(2026, 11, 17, 12);
+      const me = vi
+        .fn<ApiClient["me"]>()
+        .mockResolvedValueOnce(ok({ role: "admin" }))
+        .mockResolvedValue(ok({ role: "family", roleUnchecked: true }));
+      const panel = await drafted(true, { me, ...client }, () => nowMs);
+      const { push } = panel;
+      await push(linked(false));
+      await push(linked(true));
+      /** The next state, and a question for the role with it. */
+      const later = async (): Promise<void> => {
+        const before = me.mock.calls.length;
+        nowMs += 30_000;
+        await push(linked(true));
+        expect(me).toHaveBeenCalledTimes(before + 1);
+      };
+      await later();
+      return { ...panel, later };
+    };
+    const save = (app: HTMLElement) =>
+      maybe(app, "hm-room-page", "hm-room-setup", ".bar .save") as HTMLButtonElement | undefined;
+
+    it("keeps the page and the draft", async () => {
+      const { app, hash } = await restarted();
+      expect(hash.get()).toBe("#/rooms/living");
+      expect(typed(app)).toBe("24");
+      expect(save(app)?.disabled).toBe(false);
+    });
+    it("keeps the draft also when a save is refused meanwhile", async () => {
+      const apply = vi
+        .fn<ApiClient["apply"]>()
+        .mockResolvedValueOnce(fail("admin_only", { code: "role_unchecked" }))
+        .mockResolvedValue(ok(planView({ revision: 4 })));
+      const { app, later } = await restarted({ apply });
+      save(app)?.click();
+      await settled(app);
+      const shown = deepText(find(app, "hm-room-page", "hm-room-setup"));
+      expect(shown).toContain(en["error.admin_only.role_unchecked"]);
+      expect(shown).toContain(en["panel.setup.role_unchecked"]);
+      expect(shown).not.toContain(en["error.admin_only"]);
+      await later();
+      expect(typed(app)).toBe("24");
+      save(app)?.click();
+      await settled(app);
+      expect(apply).toHaveBeenCalledTimes(2);
+      expect(apply.mock.lastCall?.[0].config).toMatchObject({ rooms: { living: {} } });
+      expect(JSON.stringify(apply.mock.lastCall?.[0].config)).toContain("24");
+    });
+    it("takes the refusal away once the role is checked, and keeps the draft", async () => {
+      const apply = vi.fn(() => Promise.resolve(fail("admin_only", { code: "role_unchecked" })));
+      const { app, client, later } = await restarted({ apply });
+      save(app)?.click();
+      await settled(app);
+      client.me.mockResolvedValue(ok({ role: "admin" }));
+      await later();
+      const setup = deepText(find(app, "hm-room-page", "hm-room-setup"));
+      expect(setup).not.toContain(en["error.admin_only.role_unchecked"]);
+      expect(setup).not.toContain(en["panel.setup.role_unchecked"]);
+      expect(typed(app)).toBe("24");
+    });
+    it("keeps the draft while the connection is lost and comes back", async () => {
+      const { app, status, push } = await restarted();
+      await status("lost");
+      expect(typed(app)).toBe("24");
+      await status("live");
+      await push(linked(true));
+      expect(typed(app)).toBe("24");
+      expect(save(app)?.disabled).toBe(false);
+    });
+  });
+
+  describe("an action other than a save, without an answer", () => {
+    const none = () => Promise.resolve(fail("network"));
+    const spare = {
+      ...living,
+      unassigned: [unassignedView({ valveId: "z2m:0x01", name: "Spare valve" })],
+    };
+    const noAnswer = (over: PanelOptions = {}) =>
+      setup({
+        me: { role: "admin" },
+        state: spare,
+        client: {
+          stopWriting: vi.fn(none),
+          override: vi.fn(none),
+          addRoom: vi.fn(none),
+          addValve: vi.fn(none),
+          season: vi.fn(none),
+          houseMode: vi.fn(none),
+          clearVacation: vi.fn(none),
+          ignoreEvent: vi.fn(none),
+          houseChildLock: vi.fn(none),
+          roomChoice: vi.fn(none),
+        },
+        ...over,
+      });
+    const send = async <K extends keyof PanelEvents>(
+      app: HTMLElement,
+      name: K,
+      detail: PanelEvents[K],
+    ): Promise<void> => {
+      emit(app, name, detail);
+      await settled(app);
+    };
+    const request = { valveId: "z2m:0x01", name: "Study" };
+
+    it.each<
+      readonly [string, string, (app: HTMLElement) => Promise<void>, readonly [string, ...string[]]]
+    >([
+      ["Stop writing", "", (app) => send(app, "hm-stop-writing", {}), [".toast p"]],
+      [
+        "Quick change",
+        "",
+        async (app) => {
+          await send(app, "hm-quick-change", { roomId: "living" });
+          await send(app, "hm-override-room", { roomId: "living", request: { target: 21 } });
+        },
+        ["hm-quick-change", ".error"],
+      ],
+      [
+        "Add room",
+        "",
+        async (app) => {
+          await send(app, "hm-open-add-room", {});
+          await send(app, "hm-add-room", { request });
+        },
+        ["hm-add-room", ".error"],
+      ],
+      [
+        "Add valve",
+        "",
+        async (app) => {
+          await send(app, "hm-open-add-valve", { roomId: "living" });
+          await send(app, "hm-add-valve", { roomId: "living", valveId: "z2m:0x01" });
+        },
+        ["hm-add-valve", ".error"],
+      ],
+      [
+        "Season",
+        "#/seasons",
+        (app) => send(app, "hm-set-season", { season: "summer" }),
+        ["hm-seasons", "hm-season-force", ".refused"],
+      ],
+      [
+        "House mode",
+        "#/seasons",
+        (app) => send(app, "hm-set-house-mode", { mode: "away" }),
+        ["hm-seasons", "hm-house-mode", ".mode-error"],
+      ],
+      [
+        "Vacation",
+        "#/seasons",
+        (app) => send(app, "hm-clear-vacation", {}),
+        ["hm-seasons", "hm-house-mode", ".vacation-error"],
+      ],
+      [
+        "Room choice",
+        "#/rooms/living",
+        (app) =>
+          send(app, "hm-room-choice", {
+            roomId: "living",
+            choice: { kind: "child_lock", policy: "always" },
+          }),
+        ["hm-room-page", "hm-room-choices", ".choice-error"],
+      ],
+    ])("says that it may still arrive (%s)", async (_, hash, act, at) => {
+      const { app } = await noAnswer({ hash });
+      await act(app);
+      expect(deepText(find(app, ...at))).toBe(NO_ANSWER);
+      find(app, "hm-header", 'button[data-language="ru"]').click();
+      await settled(app);
+      expect(deepText(find(app, ...at))).toContain(DICTIONARIES.ru["error.may_arrive"]);
+    });
+
+    describe("Once a state shows that it arrived", () => {
+      const overridden = (target: number): StateView => ({
+        ...living,
+        rooms: living.rooms.map((room) => ({
+          ...room,
+          thermostat: { kind: "override", target, rule: "next_change", since: 1 },
+        })),
+      });
+      /** The sheet's own target of a room that has none, 20 °C, until the next change. */
+      const quickChange = async (app: HTMLElement) => {
+        await send(app, "hm-quick-change", { roomId: "living" });
+        find(app, "hm-quick-change", "button.save").click();
+        await settled(app);
+      };
+      const lock = { roomId: "living", choice: { kind: "child_lock", policy: "always" } } as const;
+      const arrivals: readonly (readonly [
+        string,
+        string,
+        (app: HTMLElement) => Promise<void>,
+        readonly [string, ...string[]],
+        StateView,
+        string,
+      ])[] = [
+        [
+          "House mode",
+          "#/seasons",
+          (app) => send(app, "hm-set-house-mode", { mode: "away", until: "cleared" }),
+          ["hm-seasons", "hm-house-mode", ".mode-error"],
+          {
+            ...living,
+            houseMode: houseView({ mode: "away", forced: true, forcedRule: "cleared" }),
+          },
+          "Away",
+        ],
+        [
+          "Season",
+          "#/seasons",
+          (app) => send(app, "hm-set-season", { season: "summer" }),
+          ["hm-seasons", "hm-season-force", ".refused"],
+          { ...living, season: seasonView({ season: "summer", forced: true }) },
+          "Summer",
+        ],
+        [
+          "Room's child lock",
+          "#/rooms/living",
+          (app) => send(app, "hm-room-choice", lock),
+          ["hm-room-page", "hm-room-choices", ".choice-error"],
+          {
+            ...living,
+            rooms: living.rooms.map((room) => ({
+              ...room,
+              childLock: "always",
+              childLockSetting: "always",
+            })),
+          },
+          "Child lock",
+        ],
+        [
+          "House's child lock",
+          "#/rooms/living",
+          (app) => send(app, "hm-house-child-lock", { policy: "always" }),
+          ["hm-room-page", "hm-room-choices", ".choice-error"],
+          { ...living, childLock: "always" },
+          "Child lock",
+        ],
+      ];
+      it.each(arrivals)(
+        "takes the error away and says that it is saved (%s)",
+        async (_, hash, act, at, state, what) => {
+          const { app, push } = await noAnswer({ hash });
+          await act(app);
+          await push({ ...living });
+          expect(deepText(find(app, ...at))).toBe(NO_ANSWER);
+          await push(state);
+          expect(maybe(app, ...at)).toBeUndefined();
+          expect(deepText(find(app, ".saved-region"))).toContain(what);
+        },
+      );
+      it("closes the quick change that waited for it", async () => {
+        const { app, push } = await noAnswer();
+        await quickChange(app);
+        await push(overridden(21));
+        expect(deepText(find(app, "hm-quick-change", ".error"))).toBe(NO_ANSWER);
+        await push(overridden(20));
+        expect(maybe(app, "hm-quick-change", "dialog")).toBeUndefined();
+        expect(deepText(find(app, ".saved-region"))).toContain("20");
+      });
+      it("keeps a quick change in which something else was picked since, without the error", async () => {
+        const { app, push } = await noAnswer();
+        await quickChange(app);
+        find(app, "hm-quick-change", "button.lower").click();
+        await settled(app);
+        await push(overridden(20));
+        expect(maybe(app, "hm-quick-change", "dialog")).toBeDefined();
+        expect(maybe(app, "hm-quick-change", ".error")).toBeUndefined();
+      });
+      it("does so at once when that state came before the call was given up", async () => {
+        const gaveUp = Promise.withResolvers<Result<never>>();
+        const { app, push } = await noAnswer({ client: { override: vi.fn(() => gaveUp.promise) } });
+        await quickChange(app);
+        await push(overridden(20));
+        gaveUp.resolve(fail("network"));
+        await settled(app);
+        expect(maybe(app, "hm-quick-change", "dialog")).toBeUndefined();
+      });
+      it("leaves it to the next call once that is on its way", async () => {
+        const { app, client, push } = await noAnswer();
+        await quickChange(app);
+        client.override.mockReturnValue(new Promise(() => undefined));
+        find(app, "hm-quick-change", "button.raise").click();
+        find(app, "hm-quick-change", "button.save").click();
+        await settled(app);
+        await push(overridden(20));
+        expect(maybe(app, "hm-quick-change", "dialog")).toBeDefined();
+        expect(deepText(find(app, ".saved-region"))).toBe("");
+      });
+      it("keeps a refusal, whatever the state shows", async () => {
+        const { app, push } = await noAnswer({
+          client: { override: vi.fn(() => Promise.resolve(fail("store_locked"))) },
+        });
+        await quickChange(app);
+        await push(overridden(20));
+        expect(maybe(app, "hm-quick-change", ".error")).toBeDefined();
+      });
+      it("says nothing of a call whose error was dismissed", async () => {
+        const { app, push } = await noAnswer();
+        await quickChange(app);
+        await send(app, "hm-dismiss-error", { key: "quick_change" });
+        await push(overridden(20));
+        expect(deepText(find(app, ".saved-region"))).toBe("");
+      });
+    });
+
+    describe("With Add room or Add valve open", () => {
+      const LATE = [fail("network"), fail("ha_write_failed", { code: "timeout" })] as const;
+      const valves = [valveView({ valveId: "z2m:0x01", name: "Spare valve" })];
+      /** The state once the valve is in the room `roomId`, a new one unless it is the living room. */
+      const moved = (roomId: string, name: string) => ({
+        ...living,
+        rooms: [
+          ...living.rooms.filter((room) => room.roomId !== roomId),
+          roomView({ roomId, name, valveIds: ["z2m:0x01"] }),
+        ],
+        valves,
+      });
+      const isOpen = (app: HTMLElement) =>
+        ["hm-add-room", "hm-add-valve"].some((tag) => maybe(app, tag, "dialog") !== undefined);
+      const notice = (app: HTMLElement) => deepText(find(app, ".saved-region"));
+      const addRoom = async (answer: Result<never> = LATE[0], asked: AddRoomRequest = request) => {
+        const call = vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(answer));
+        const panel = await noAnswer({ client: { addRoom: call } });
+        await send(panel.app, "hm-open-add-room", {});
+        await send(panel.app, "hm-add-room", { request: asked });
+        expect(isOpen(panel.app)).toBe(true);
+        return { ...panel, call };
+      };
+
+      it.each(LATE)("closes Add room once the state has the valve there (%o)", async (answer) => {
+        const { app, push } = await addRoom(answer);
+        await push({ ...spare });
+        expect(isOpen(app)).toBe(true);
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(false);
+        expect(notice(app)).toContain("Saved");
+        expect(notice(app)).toContain("Spare valve moved to Study");
+        expect(deepText(find(app, "hm-rooms"))).toContain("Study");
+      });
+      it("does so for an area that was picked, and for one the answer names", async () => {
+        const picked = await addRoom(LATE[0], { valveId: "z2m:0x01", areaId: "study" });
+        await picked.push(moved("study", "The study"));
+        expect(isOpen(picked.app)).toBe(false);
+        expect(notice(picked.app)).toContain("Spare valve moved to The study");
+        const named = await addRoom(fail("ha_write_failed", { code: "timeout", areaId: "study" }));
+        await named.push(moved("study", "Renamed since"));
+        expect(isOpen(named.app)).toBe(false);
+      });
+      it.each(LATE)("closes Add valve once the state has the valve there (%o)", async (answer) => {
+        const { app, push } = await noAnswer({
+          client: { addValve: vi.fn(() => Promise.resolve(answer)) },
+        });
+        await send(app, "hm-open-add-valve", { roomId: "living" });
+        await send(app, "hm-add-valve", { roomId: "living", valveId: "z2m:0x01" });
+        await push(moved("living", "Living"));
+        expect(isOpen(app)).toBe(false);
+        expect(notice(app)).toContain("Spare valve moved to Living");
+      });
+      it("closes it at once when the state had it before the call was given up", async () => {
+        const gaveUp = Promise.withResolvers<Result<never>>();
+        const { app, push } = await noAnswer({
+          client: { addRoom: vi.fn(() => gaveUp.promise) },
+        });
+        await send(app, "hm-open-add-room", {});
+        await send(app, "hm-add-room", { request });
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+        gaveUp.resolve(LATE[0]);
+        await settled(app);
+        expect(isOpen(app)).toBe(false);
+        expect(notice(app)).toContain("Spare valve moved to Study");
+      });
+
+      describe("With something else picked or typed since the call", () => {
+        const other = unassignedView({ valveId: "z2m:0x02", name: "Other valve" });
+        const both = { ...spare, unassigned: [...spare.unassigned, other] };
+        const late = (state: ReturnType<typeof moved>) => ({ ...state, unassigned: [other] });
+        const pick = async (app: HTMLElement, tag: string, valveId: string) => {
+          find(app, tag, `input.valve[value="${valveId}"]`).click();
+          await settled(app);
+        };
+        const type = async (app: HTMLElement, name: string) => {
+          const field = find(app, "hm-add-room", "input.name") as HTMLInputElement;
+          field.value = name;
+          field.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+          await settled(app);
+        };
+        const pressAdd = async (app: HTMLElement, tag: string) => {
+          find(app, tag, "button.add").click();
+          await settled(app);
+        };
+        /** Add room for the spare valve in "Study", which nobody answered. */
+        const asked = async (answer: Result<never> = LATE[0]) => {
+          const panel = await noAnswer({
+            state: both,
+            client: { addRoom: vi.fn(() => Promise.resolve(answer)) },
+          });
+          await send(panel.app, "hm-open-add-room", {});
+          await type(panel.app, "Study");
+          await pick(panel.app, "hm-add-room", "z2m:0x01");
+          await pressAdd(panel.app, "hm-add-room");
+          expect(maybe(panel.app, "hm-add-room", ".error")).toBeDefined();
+          return panel;
+        };
+
+        it("says that Add room is saved, and keeps the dialog with what was typed", async () => {
+          const { app, push } = await asked();
+          await type(app, "Attic");
+          await pick(app, "hm-add-room", "z2m:0x02");
+          await push(late(moved("study", "Study")));
+          expect(isOpen(app)).toBe(true);
+          expect(notice(app)).toContain("Spare valve moved to Study");
+          expect(maybe(app, "hm-add-room", ".error")).toBeUndefined();
+          const typed = find(app, "hm-add-room", "input.name") as HTMLInputElement;
+          const picked = find(app, "hm-add-room", "input.valve:checked") as HTMLInputElement;
+          expect([typed.value, picked.value]).toEqual(["Attic", "z2m:0x02"]);
+        });
+        it("closes Add room when it holds again what was sent", async () => {
+          const { app, push } = await asked();
+          await type(app, "Attic");
+          await type(app, "Study");
+          await push(late(moved("study", "Study")));
+          expect(isOpen(app)).toBe(false);
+        });
+        it("closes Add room when only the call picked the area it had made", async () => {
+          const { app, push } = await asked(
+            fail("ha_write_failed", { code: "timeout", areaId: "study" }),
+          );
+          await push(late(moved("study", "Study")));
+          expect(isOpen(app)).toBe(false);
+        });
+        it("does the same for Add valve", async () => {
+          const { app, push } = await noAnswer({
+            state: both,
+            client: { addValve: vi.fn(() => Promise.resolve(LATE[0])) },
+          });
+          await send(app, "hm-open-add-valve", { roomId: "living" });
+          await pick(app, "hm-add-valve", "z2m:0x01");
+          await pressAdd(app, "hm-add-valve");
+          await pick(app, "hm-add-valve", "z2m:0x02");
+          await push(late(moved("living", "Living")));
+          expect(isOpen(app)).toBe(true);
+          expect(notice(app)).toContain("Spare valve moved to Living");
+          expect(maybe(app, "hm-add-valve", ".error")).toBeUndefined();
+          const picked = find(app, "hm-add-valve", "input.valve:checked") as HTMLInputElement;
+          expect(picked.value).toBe("z2m:0x02");
+        });
+        describe("With the answer that it was done", () => {
+          it("says that Add room is saved, and keeps the dialog with what was typed", async () => {
+            const done = Promise.withResolvers<Result<void>>();
+            const { app } = await noAnswer({
+              state: both,
+              client: { addRoom: vi.fn(() => done.promise) },
+            });
+            await send(app, "hm-open-add-room", {});
+            await type(app, "Study");
+            await pick(app, "hm-add-room", "z2m:0x01");
+            await pressAdd(app, "hm-add-room");
+            await type(app, "Attic");
+            done.resolve(ok(undefined));
+            await settled(app);
+            expect(notice(app)).toContain("Spare valve moved to Study");
+            expect(isOpen(app)).toBe(true);
+            const typed = find(app, "hm-add-room", "input.name") as HTMLInputElement;
+            expect(typed.value).toBe("Attic");
+          });
+          it("says in the dialog what was made, and offers that valve no more", async () => {
+            const done = Promise.withResolvers<Result<void>>();
+            const { app, push, client } = await noAnswer({
+              state: both,
+              client: { addRoom: vi.fn(() => done.promise) },
+            });
+            await send(app, "hm-open-add-room", {});
+            await type(app, "Study");
+            await pick(app, "hm-add-room", "z2m:0x01");
+            await pressAdd(app, "hm-add-room");
+            await type(app, "Attic");
+            done.resolve(ok(undefined));
+            await settled(app);
+            const said = () => deepText(find(app, "hm-add-room", ".done"));
+            const offered = () =>
+              findAll(app, "hm-add-room", "input.valve").map(
+                (radio) => (radio as HTMLInputElement).value,
+              );
+            const add = () => find(app, "hm-add-room", "button.add") as HTMLButtonElement;
+            expect(said()).toContain("Spare valve moved to Study");
+            expect(offered()).toEqual(["z2m:0x02"]);
+            expect(add().disabled).toBe(true);
+            // Still from before the move.
+            await push({ ...both });
+            expect(offered()).toEqual(["z2m:0x02"]);
+            await pick(app, "hm-add-room", "z2m:0x02");
+            client.addRoom.mockReturnValue(new Promise(() => undefined));
+            await pressAdd(app, "hm-add-room");
+            expect(said()).toBe("");
+            expect(offered()).toEqual(["z2m:0x02"]);
+          });
+          it("says nothing of it when the dialog opens again", async () => {
+            const { app } = await noAnswer({
+              state: both,
+              client: { addRoom: vi.fn(() => Promise.resolve(ok(undefined))) },
+            });
+            await send(app, "hm-open-add-room", {});
+            await type(app, "Study");
+            await send(app, "hm-add-room", { request });
+            expect(deepText(find(app, "hm-add-room", ".done"))).not.toBe("");
+            await send(app, "hm-close-dialog", {});
+            await send(app, "hm-open-add-room", {});
+            expect(deepText(find(app, "hm-add-room", ".done"))).toBe("");
+          });
+          it("does the same for Add valve", async () => {
+            const done = Promise.withResolvers<Result<void>>();
+            const { app } = await noAnswer({
+              state: both,
+              client: { addValve: vi.fn(() => done.promise) },
+            });
+            await send(app, "hm-open-add-valve", { roomId: "living" });
+            await pick(app, "hm-add-valve", "z2m:0x01");
+            await pressAdd(app, "hm-add-valve");
+            await pick(app, "hm-add-valve", "z2m:0x02");
+            done.resolve(ok(undefined));
+            await settled(app);
+            expect(notice(app)).toContain("Spare valve moved to Living");
+            expect(isOpen(app)).toBe(true);
+            const picked = find(app, "hm-add-valve", "input.valve:checked") as HTMLInputElement;
+            expect(picked.value).toBe("z2m:0x02");
+            expect(deepText(find(app, "hm-add-valve", ".done"))).toContain(
+              "Spare valve moved to Living",
+            );
+            expect(findAll(app, "hm-add-valve", "input.valve")).toHaveLength(1);
+          });
+        });
+      });
+      it.each([
+        ["the valve in another room", moved("attic", "Attic")],
+        [
+          "another valve in that room",
+          {
+            ...spare,
+            rooms: [...living.rooms, roomView({ roomId: "study", name: "Study", valveIds: ["b"] })],
+          },
+        ],
+        ["the valve gone", living],
+      ])("stays open with %s", async (_, state) => {
+        const { app, push } = await addRoom();
+        await push(state);
+        expect(isOpen(app)).toBe(true);
+        expect(notice(app)).toBe("");
+      });
+      it("stays open after a refusal, whatever the state shows", async () => {
+        const { app, push } = await addRoom(fail("admin_only"));
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+      });
+      it("forgets it once another call has started", async () => {
+        const { app, push, call } = await addRoom();
+        call.mockResolvedValue(fail("admin_only"));
+        await send(app, "hm-add-room", { request });
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+        expect(notice(app)).toBe("");
+      });
+      it("forgets it once the dialog is closed", async () => {
+        const { app, push } = await addRoom();
+        await send(app, "hm-close-dialog", {});
+        await send(app, "hm-open-add-room", {});
+        await push(moved("study", "Study"));
+        expect(isOpen(app)).toBe(true);
+        expect(notice(app)).toBe("");
+      });
+    });
+  });
+
+  describe("route change with a draft", () => {
     describe("Confirmed", () => {
       it("opens the new route", async () => {
         const { app, hash, confirm } = await drafted(true);
@@ -1618,16 +2305,14 @@ describe("hm-app", () => {
         const { app } = await open("#/seasons");
         emit(app, name, detail);
         await settled(app);
-        expect(deepText(find(app, "hm-seasons", element, "[role=alert]"))).toBe(
-          en["error.network"],
-        );
+        expect(deepText(find(app, "hm-seasons", element, "[role=alert]"))).toBe(NO_ANSWER);
         expect(maybe(app, ".toast")).toBeUndefined();
       });
       it.each(calls)("shows it in the toast on another tab (%s)", async (name, detail) => {
         const { app } = await open("#/schedules");
         emit(app, name, detail);
         await settled(app);
-        expect(deepText(find(app, ".toast p"))).toBe(en["error.network"]);
+        expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
       });
       it("takes it neither to another tab nor back", async () => {
         const { app, hash } = await open("#/seasons");

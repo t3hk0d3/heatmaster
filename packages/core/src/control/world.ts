@@ -2,9 +2,11 @@ import type { HouseInput } from "../house.ts";
 import type { Pending } from "../join.ts";
 import type { ConfigState, Ledger, StoredConfig } from "../ledger.ts";
 import type { Memory } from "../memory.ts";
+import type { Config } from "../model.ts";
 import type { NoticeEffect, NoticeOutcome } from "../notices.ts";
 import type { DeviceState } from "../observation.ts";
 import type { OutdoorReading } from "../outdoor.ts";
+import { PRESENCE_HOLD_MS, presenceUnseen } from "../presence.ts";
 import type { PresenceInput } from "../presence.ts";
 import { groupOf } from "../settings.ts";
 import type { Group, SettingKey, SettingValues, ValveSpec } from "../settings.ts";
@@ -122,6 +124,9 @@ export type Effect =
     }>
   | NoticeEffect;
 
+/** An effect that sends something to a valve. */
+export type ValveEffect = Extract<Effect, { valveId: string }>;
+
 /**
  * `pending` lists the valves that wait to join, in valve-id order (see `reconcile`).
  * `thermostats` is the thermostat state after this tick (undefined: the state file is unreadable).
@@ -188,8 +193,27 @@ export function transportUsable(world: World, view: DeviceView, valveId: string)
 }
 
 /**
- * A publish of the `thermostat` group: one that carries a mode or a setpoint. The runtime holds
- * these, not unsends them, when a save before them failed (R20).
+ * Since when nobody can be seen at this tick, and whether that still counts as seen: `seen` is
+ * false once it is `PRESENCE_HOLD_MS` ago (K2). Without a readable config no room is planned, so no
+ * lock is either, and the time starts again.
+ */
+export function presenceSight(
+  world: World,
+  config: Config | undefined,
+  nowMs: number,
+): Readonly<{ unseenSince: number | undefined; seen: boolean }> {
+  if (config === undefined) return { unseenSince: undefined, seen: true };
+  const { presence } = config.settings.houseModes;
+  const unseenSince = presenceUnseen(presence, world.presence, world.memory.unseenSince, nowMs);
+  return {
+    unseenSince,
+    seen: unseenSince === undefined || nowMs - unseenSince < PRESENCE_HOLD_MS,
+  };
+}
+
+/**
+ * A publish of the `thermostat` group: one that carries a mode or a setpoint. The runtime lists
+ * these as held, not unsent, when they rest on a save that failed (R20).
  */
 export function isThermostatWrite(effect: Effect): boolean {
   return (

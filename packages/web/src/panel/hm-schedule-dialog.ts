@@ -2,6 +2,7 @@ import type { ApiError, RoomView, ScheduleView, StateView } from "@heatmaster/co
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { live } from "lit/directives/live.js";
+import { isRoleUnchecked } from "../api.ts";
 import { translator } from "../i18n.ts";
 import type { Language, TextKey, Translate } from "../i18n.ts";
 import { errorText } from "../render.ts";
@@ -658,6 +659,8 @@ export class HmScheduleDialog extends LitElement {
     const { refused } = this;
     const error = this.error ?? this.unanswered;
     if (error === undefined) return { name: [], other: [] };
+    // Without what a form's page adds: a dialog may hold no changes.
+    if (isRoleUnchecked(error)) return { name: [], other: [errorText(error, t)] };
     const { fields, general } = placeScheduleRefusal(refused?.id ?? "", refused?.config, error, t);
     const other = [...fields].flatMap(([field, lines]) => (field === "name" ? [] : lines));
     const name = fields.get("name") ?? [];

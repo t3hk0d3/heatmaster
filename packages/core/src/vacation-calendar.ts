@@ -1,6 +1,6 @@
 import type { PlannedVacation } from "./house-mode.ts";
 import type { VacationSettings } from "./model.ts";
-import { problemVacationCalendarMissing } from "./status.ts";
+import { problemVacationCalendarMissing, problemVacationCalendarUnread } from "./status.ts";
 import type { Problem } from "./status.ts";
 
 /** How far ahead an event is taken (H12). */
@@ -8,6 +8,9 @@ export const CALENDAR_AHEAD_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** How far apart two readings that lack the event taken are before it is dropped (H15). */
 export const CALENDAR_MISS_MS = 10 * 60 * 1000;
+
+/** How long the calendar set gives no reading, with the link up, before that is a problem. */
+export const CALENDAR_UNREAD_AFTER_MS = 60 * 60 * 1000;
 
 /** How long the first day of an event is at least, for one that begins late in the evening (H11a). */
 const FIRST_DAY_MS = 12 * 60 * 60 * 1000;
@@ -20,17 +23,21 @@ export type CalendarEvent = Readonly<{ title: string; from: number; until: numbe
  * undefined while none were read. `state`: the entity's (`unknown` while the Home Assistant link is
  * down, `missing` when Home Assistant does not have it). `readAt` is undefined again from when the
  * entity stops showing a value until the next reading, so that no old one counts as new (H15).
+ * `unreadSince`: since when it has given no reading while the link was up, by a question that failed
+ * or an entity that shows no value; undefined after a reading and while the link is down.
  */
 export type CalendarReading = Readonly<{
   ref: string;
   state: "available" | "unavailable" | "missing" | "unknown";
   readAt: number | undefined;
+  unreadSince: number | undefined;
   events: readonly CalendarEvent[];
 }>;
 
 /**
- * Whether the calendar set was read (H15): `unread` also after it came back, until its next reading,
- * and while the link is down; `unavailable` while it shows no value or Home Assistant lacks it.
+ * Whether there is a current reading of the calendar set (H15): `unread` also after it came back,
+ * until its next reading, while the link is down, and from a question that failed until one is
+ * answered; `unavailable` while it shows no value or Home Assistant lacks it.
  */
 export type CalendarRead = "read" | "unread" | "unavailable";
 
@@ -58,8 +65,8 @@ export type CalendarMemo = Readonly<{
  * once the event was moved. Later an arrival ends it for good, and no event that had begun by then
  * is taken any more (H14). With `false` here that holds for an arrival on any day.
  *
- * The panel repeats this rule in `packages/web/src/vacation.ts`, and no test compares the two: who
- * changes one changes both.
+ * The panel repeats this rule in `packages/web/src/vacation.ts`; `test/contract/vacation.test.ts`
+ * there compares the two.
  */
 export function arrivalOnlyStops(event: CalendarEvent, atMs: number, timeZone: string): boolean {
   const dateOf = (ms: number): Temporal.PlainDate =>
@@ -113,6 +120,12 @@ function lastOf(events: readonly CalendarEvent[]): CalendarEvent | undefined {
     }
   }
   return best;
+}
+
+/** The events with one for each title and start, the one that ends last. */
+function onePerKey(events: readonly CalendarEvent[]): readonly CalendarEvent[] {
+  const best = events.map((event) => firstOf(events.filter((other) => isSame(other, event))));
+  return [...new Set(best.filter((event) => event !== undefined))];
 }
 
 /** When the Vacation of the event taken is over by the calendar: at the end of `next`, if any (H12). */
@@ -207,7 +220,7 @@ function nextStep(
  * - An event that overlaps the range by hand is dismissed for good, however far ahead it is, as soon
  *   as a reading shows it (H13). A dismissed one follows its end in the calendar, and is forgotten
  *   once a reading `CALENDAR_MISS_MS` or more after its end does not show it longer: the calendar may
- *   tell of a new end late.
+ *   tell of a new end late. Of two with one title and start, only the one that ends last is saved.
  * - No event is taken that had begun when an arrival ended a Vacation for good, but for one on its
  *   first day then (H14, `arrivalOnlyStops`).
  * - Until its Vacation begins, the event taken gives way to one that starts earlier. While it runs,
@@ -247,11 +260,14 @@ export function calendarStep(
     event !== undefined && matches(event.title, match) ? event : undefined;
   const taken = matched(saved?.event);
   const savedNext = matched(saved?.next);
-  const kept = (saved?.dismissed ?? [])
-    .map((event) => followed(event, events))
-    .filter(
-      ({ until }) => readAt === undefined || Math.min(readAt, nowMs) < until + CALENDAR_MISS_MS,
-    );
+  /** Dismissed events with their present ends, without those that are over. */
+  const present = (dismissed: readonly CalendarEvent[]): readonly CalendarEvent[] =>
+    dismissed
+      .map((event) => followed(event, events))
+      .filter(
+        ({ until }) => readAt === undefined || Math.min(readAt, nowMs) < until + CALENDAR_MISS_MS,
+      );
+  const kept = present(saved?.dismissed ?? []);
   const isKept = (event: CalendarEvent): boolean => kept.some((other) => isSame(other, event));
   const current = matching.filter((event) => event.until > nowMs && !isKept(event));
   // Those saved count as well, as the calendar may not be readable now.
@@ -311,12 +327,13 @@ export function calendarStep(
     missedAt,
     next: event === undefined ? undefined : after(event),
     arrivedAt,
-    dismissed,
+    // As the next step would have them, so that it changes nothing.
+    dismissed: onePerKey(present(dismissed)),
   };
   return memo !== undefined && sameMemo(memo, stepped) ? memo : stepped;
 }
 
-/** Whether the calendar set was read, by what the link has of it; undefined with none set. */
+/** Whether the calendar set has a current reading, by what the link has; undefined with none set. */
 export function calendarRead(
   settings: VacationSettings,
   reading: CalendarReading | undefined,
@@ -324,19 +341,28 @@ export function calendarRead(
   if (settings.calendar === undefined) return undefined;
   if (reading?.ref !== settings.calendar) return "unread";
   if (reading.state === "unavailable" || reading.state === "missing") return "unavailable";
-  return reading.state === "available" && reading.readAt !== undefined ? "read" : "unread";
+  const { state, readAt, unreadSince } = reading;
+  const current = state === "available" && readAt !== undefined && unreadSince === undefined;
+  return current ? "read" : "unread";
 }
 
 /**
- * `vacation_calendar_missing` while Home Assistant does not have the calendar set. None while the
- * house is frozen, or while the link is down, as the calendar is `unknown` then.
+ * `vacation_calendar_missing` while Home Assistant does not have the calendar set, else
+ * `vacation_calendar_unread` once it has given no reading for `CALENDAR_UNREAD_AFTER_MS`. None while
+ * the house is frozen, or while the link is down, as the calendar is `unknown` then and has no
+ * `unreadSince`.
  */
 export function calendarProblems(
   settings: VacationSettings,
   reading: CalendarReading | undefined,
   frozen: boolean,
+  nowMs: number,
 ): readonly Problem[] {
   const { calendar: ref } = settings;
-  if (ref === undefined || reading?.ref !== ref || reading.state !== "missing" || frozen) return [];
-  return [problemVacationCalendarMissing(ref)];
+  if (ref === undefined || reading?.ref !== ref || frozen) return [];
+  if (reading.state === "missing") return [problemVacationCalendarMissing(ref)];
+  const { unreadSince } = reading;
+  return unreadSince !== undefined && nowMs - unreadSince >= CALENDAR_UNREAD_AFTER_MS
+    ? [problemVacationCalendarUnread(ref)]
+    : [];
 }

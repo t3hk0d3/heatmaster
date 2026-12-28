@@ -33,6 +33,8 @@ const TRACKER_LIST = "settings.house_modes.presence.trackers";
 const HOME_ZONES = "settings.house_modes.presence.home_zones";
 const NEAR_ZONES = "settings.house_modes.presence.near_zones";
 const KEEP_HOME = "settings.house_modes.presence.keep_home";
+const AWAY_TARGET = "settings.house_modes.away.target";
+const AFTER_AWAY = "settings.house_modes.vacation.after_away_h";
 const DELAY = "settings.house_modes.away.delay_min";
 const END_DELAY = "settings.house_modes.away.end_delay_min";
 const FORCED_UNTIL = "settings.house_modes.forced_until";
@@ -476,6 +478,66 @@ describe("hm-seasons", () => {
         expect(deepText(panel.row(TRACKER_LIST))).toContain(note);
       });
     });
+    describe("Trackers", () => {
+      const presets = { presets: SETTINGS_SAMPLE.presets };
+      const note = (panel: SeasonsPanel) => deepText(panel.row(TRACKER_LIST));
+      describe("With trackers set", () => {
+        it("says that someone at home without a tracked phone counts as away", async () => {
+          const says =
+            "Someone at home without a tracked phone counts as away: once all tracked phones are away, the house goes to Away.";
+          expect(note(await mountSeasonsPanel())).toContain(says);
+          expect(note(await mountSeasonsPanel(FAMILY))).toContain(says);
+        });
+        it("names what the house does then, from the settings: Away's temperature, and Vacation's after its hours", async () => {
+          for (const who of [{}, FAMILY]) {
+            const panel = await mountSeasonsPanel({ ...who, state: presets });
+            expect(note(panel)).toContain(
+              "The temperature in Away is 16.5 °C. " +
+                "After 48 h of Away, Vacation starts; the temperature in Vacation is Eco 18.0 °C. " +
+                "A schedule or a room can have a setting of its own.",
+            );
+          }
+        });
+        it("follows a draft of these settings", async () => {
+          const panel = await mountSeasonsPanel({
+            config: { [AWAY_TARGET]: "eco" },
+            state: presets,
+          });
+          expect(note(panel)).toContain("The temperature in Away is Eco 18.0 °C.");
+          await panel.type(AFTER_AWAY, "72");
+          expect(note(panel)).toContain("After 72 h of Away");
+        });
+        it("names a keep-home entity as the way out", async () => {
+          expect(note(await mountSeasonsPanel())).toContain(
+            "To prevent this, turn on an entity that keeps the house occupied: while it is on, Away does not start by itself.",
+          );
+        });
+      });
+      describe("With no keep-home entity chosen", () => {
+        it("says that one has to be chosen, not that one is to be turned on", async () => {
+          for (const who of [{}, FAMILY]) {
+            const panel = await mountSeasonsPanel({ ...who, config: { [KEEP_HOME]: [] } });
+            expect(note(panel)).toContain(
+              "To prevent this, an entity has to be chosen under “Entities that keep the house occupied”: while it is on, Away does not start by itself.",
+            );
+            expect(note(panel)).not.toContain("turn on an entity");
+          }
+        });
+      });
+      describe("With Vacation after Away switched off", () => {
+        it("does not speak of Vacation", async () => {
+          const panel = await mountSeasonsPanel({ config: { [AFTER_AWAY]: "off" } });
+          expect(note(panel)).toContain("The temperature in Away is 16.5 °C. A schedule or a room");
+          expect(note(panel)).not.toContain("Vacation");
+        });
+      });
+      describe("With no tracker", () => {
+        it("says nothing of a tracked phone", async () => {
+          const panel = await mountSeasonsPanel({ config: { [TRACKER_LIST]: undefined } });
+          expect(note(panel)).not.toContain("tracked phone");
+        });
+      });
+    });
     describe("With entities that keep the house at Home", () => {
       it("says whether each is on", async () => {
         const refs = ["ha:input_boolean.guests", "ha:switch.party", "ha:switch.gone"];
@@ -650,18 +712,33 @@ describe("hm-seasons", () => {
         await panel.arrive(house({ calendar: EVENT, calendarRead: "read" }));
         expect(warns()).toBe(false);
       });
-      it("says that it is not read yet, from its save until the first reading", async () => {
+      it("says that there is no current reading, from its save until the first one", async () => {
         const panel = await mountSeasonsPanel({ config: { [CALENDAR]: undefined } });
         const note = () => deepText(find(panel.row(CALENDAR), ".about"));
         const calendar = "ha:calendar.family";
         // The state has the new setting before the house has looked at it, and then after.
         panel.elsewhere({ [CALENDAR]: calendar });
         await panel.arrive(house({}));
-        expect(note()).toBe("The calendar has not been read yet, so its events are not known.");
+        expect(note()).toBe(
+          "There is no current reading of the calendar, so its events are not known.",
+        );
         await panel.arrive(house({ calendarRead: "unread" }));
-        expect(note()).toBe("The calendar has not been read yet, so its events are not known.");
+        expect(note()).toBe(
+          "There is no current reading of the calendar, so its events are not known.",
+        );
         await panel.arrive(house({ calendarRead: "read" }));
         expect(note()).toContain("No event of the next 14 days");
+      });
+      it("says so too once questions fail, and that an event found earlier still counts", async () => {
+        const panel = await mountSeasonsPanel({ state: house({ calendarRead: "read" }) });
+        const note = () => find(panel.row(CALENDAR), ".about");
+        await panel.arrive(house({ calendarRead: "unread" }));
+        expect(deepText(note())).toBe(
+          "There is no current reading of the calendar, so its events are not known.",
+        );
+        expect(note().matches(".warns")).toBe(false);
+        await panel.arrive(house({ calendarRead: "unread", calendar: EVENT }));
+        expect(deepText(note())).toContain("This is from an earlier reading and still counts");
       });
       it("says that it gives no events now, and still shows one of an earlier reading", async () => {
         const panel = await mountSeasonsPanel({ state: house({ calendarRead: "unavailable" }) });

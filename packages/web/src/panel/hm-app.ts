@@ -2,12 +2,14 @@ import type { ApiError, ScheduleView, StateView } from "@heatmaster/core";
 import { LitElement, css, html, nothing } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { keyed } from "lit/directives/keyed.js";
+import { mayBeDone } from "../api.ts";
 import type { Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import { translator } from "../i18n.ts";
 import type { TextKey, Translate } from "../i18n.ts";
-import { errorText } from "../render.ts";
+import { actionErrorText, errorText } from "../render.ts";
 import { sameEvent } from "../vacation.ts";
+import { arrivalKey, hasArrived } from "./arrived.ts";
 import type { DroppedDraft } from "./config-draft.ts";
 import type { EditOutcome } from "./config-form.ts";
 import { droppedText } from "./form-parts.ts";
@@ -30,7 +32,14 @@ import { emit } from "./panel-events.ts";
 import type { ScheduleAction } from "./panel-events.ts";
 import { parseRoute, routeHash, samePage } from "./router.ts";
 import type { Route } from "./router.ts";
-import { savedRange, savedText, savedUnsent, savedWarns, showsWarned } from "./saved-text.ts";
+import {
+  lostOnRestart,
+  savedRange,
+  savedText,
+  savedUnsent,
+  savedWarns,
+  showsWarned,
+} from "./saved-text.ts";
 import type { Saved } from "./saved-text.ts";
 import {
   HOUSE_PANEL_KEYS,
@@ -74,8 +83,44 @@ export type OpenDialog =
 const SAVED_MS = 6000;
 /** How long an edit of a form leaves it, unless it is about that form: it may still be read. */
 const READ_MS = 3000;
-/** What the page scrolls to stays this far above the form bar, with its focus ring. */
-const BAR_GAP_PX = 8;
+/** What the page scrolls to stays this far from the bar and the notice, for its focus ring. */
+const EDGE_GAP_PX = 8;
+
+/**
+ * A call of the open dialog that failed and may be done all the same. `areaId`: the area it moves
+ * the valve to; undefined: a new one, known by its name only.
+ */
+type Awaited = Readonly<{
+  dialog: OpenDialog;
+  saved: Saved;
+  valveId: string;
+  areaId: string | undefined;
+  name: string | undefined;
+}>;
+
+/** What to wait for after such a call; undefined: nothing that the state could show for sure. */
+function awaitedMove(dialog: OpenDialog, saved: Saved, error: ApiError): Awaited | undefined {
+  if (!mayBeDone(error)) return undefined;
+  if (saved.kind === "add_valve") {
+    const { valveId, roomId } = saved;
+    return { dialog, saved, valveId, areaId: roomId, name: undefined };
+  }
+  if (saved.kind !== "add_room") return undefined;
+  const { valveId, areaId, name } = saved.request;
+  const made = error.data.areaId;
+  return { dialog, saved, valveId, areaId: typeof made === "string" ? made : areaId, name };
+}
+
+/** A change without an answer: with which error and state it was given up and sent. */
+type Late = Readonly<{ saved: Saved; error: ApiError; before: StateView | undefined }>;
+
+/**
+ * What the open dialog did before the person moved on in it: the last call that was done, until
+ * another starts, and the valves that were moved, which a state may still show outside.
+ */
+type DialogDone = Readonly<{ saved: Saved | undefined; valveIds: readonly string[] }>;
+
+const NOTHING_DONE: DialogDone = { saved: undefined, valveIds: [] };
 
 type Action = (store: PanelStore) => Promise<Result<void>>;
 
@@ -137,6 +182,7 @@ export class HmApp extends LitElement {
     quickChangeBusy: { state: true },
     dialog: { state: true },
     dialogBusy: { state: true },
+    dialogDone: { state: true },
     houseOpen: { state: true },
     houseBusy: { state: true },
     houseSaved: { state: true },
@@ -184,6 +230,15 @@ export class HmApp extends LitElement {
         font-weight: 500;
         border-bottom: 2px solid var(--hm-text-primary);
       }
+      /* In view wherever the page is scrolled to, but under an open menu and the form bar. */
+      .connection-region {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+      }
+      .connection {
+        box-shadow: var(--hm-shadow);
+      }
       .messages {
         position: fixed;
         left: 50%;
@@ -211,6 +266,7 @@ export class HmApp extends LitElement {
         outline: none;
       }
       /* Always there to be read out; while it is empty it takes no gap between its neighbours. */
+      .connection-region.empty,
       .kept-region.empty {
         position: absolute;
       }
@@ -269,6 +325,7 @@ export class HmApp extends LitElement {
   declare dialog: OpenDialog | undefined;
   /** Whether the open dialog's call is in flight; another is not sent meanwhile. */
   declare dialogBusy: boolean;
+  declare dialogDone: DialogDone;
   /** Whether the Rooms tab shows the house mode panel. */
   declare houseOpen: boolean;
   /** Whether a call of the house mode panel is in flight; another is not sent meanwhile. */
@@ -293,6 +350,10 @@ export class HmApp extends LitElement {
   private unanswered = false;
   /** The schedule dialog whose last save was refused or found the config changed elsewhere. */
   private unsaved: OpenDialog | undefined = undefined;
+  /** What the open dialog's last call may still do, until another call starts. */
+  private awaited: Awaited | undefined = undefined;
+  /** The changes without an answer whose arrival a state would show, by the key of their error. */
+  private readonly late = new Map<ActionKey, Late>();
   /** The state from before the connection was lost, until the first one after it. */
   private stale: StateView | undefined = undefined;
   /** The name each schedule had last, for one that is no longer in the state. */
@@ -305,8 +366,19 @@ export class HmApp extends LitElement {
   private listTop = 0;
   /** "All rooms" was followed, which leads back to that place as the browser's Back does. */
   private toList = false;
-  /** The saved notice shown now; a new object for each action. */
-  declare saved: Readonly<{ text: string; about: Saved; since: number }> | undefined;
+  /**
+   * The saved notice shown now; a new object for each text. `choiceOpen` and `unsent` are as they
+   * were when the change was accepted, for a text that is made again.
+   */
+  declare saved:
+    | Readonly<{
+        text: string;
+        about: Saved;
+        since: number;
+        choiceOpen: boolean;
+        unsent: boolean;
+      }>
+    | undefined;
   /**
    * The saved notice that warns of a planned Vacation. It stays in the page until it is closed, the
    * page changes or it is true no more. `shown`: the state has shown what it speaks of; `unsent`:
@@ -316,6 +388,11 @@ export class HmApp extends LitElement {
     Readonly<{ text: string; about: Saved; shown: boolean; unsent: boolean }> | undefined;
   private savedTimer: ReturnType<typeof setTimeout> | undefined = undefined;
   private unsubscribe: readonly (() => void)[] = [];
+  /** The notice of a lost connection as last rendered. */
+  private notice: HTMLElement | undefined = undefined;
+  private readonly noticeSize = new ResizeObserver(() => {
+    this.makeRoom("top", this.notice?.offsetHeight);
+  });
 
   constructor() {
     super();
@@ -326,6 +403,7 @@ export class HmApp extends LitElement {
     this.quickChangeBusy = false;
     this.dialog = undefined;
     this.dialogBusy = false;
+    this.dialogDone = NOTHING_DONE;
     this.houseOpen = false;
     this.houseBusy = false;
     this.houseSaved = undefined;
@@ -378,7 +456,9 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-turn-off-room", (event) => {
       const { roomId, request } = event.detail;
-      this.quickChangeCall(roomId, { kind: "off", roomId }, (store) => store.off(roomId, request));
+      this.quickChangeCall(roomId, { kind: "off", roomId, request }, (store) =>
+        store.off(roomId, request),
+      );
     });
     this.addEventListener("hm-resume-room", (event) => {
       const { roomId } = event.detail;
@@ -423,7 +503,7 @@ export class HmApp extends LitElement {
     });
     this.addEventListener("hm-house-child-lock", (event) => {
       const { policy } = event.detail;
-      void this.act({ kind: "house_child_lock" }, (store) => store.houseChildLock(policy));
+      void this.act({ kind: "house_child_lock", policy }, (store) => store.houseChildLock(policy));
     });
     this.addEventListener("hm-load-config", (event) => {
       void this.call((store) => store.loadConfig()).then(event.detail.done);
@@ -540,21 +620,84 @@ export class HmApp extends LitElement {
     // A refusal from an earlier opening is not the new draft's.
     if (dialog.kind !== "problems") this.panel?.store.dismissError(dialog.kind);
     this.dialog = dialog;
+    this.dialogDone = NOTHING_DONE;
   }
 
   /**
-   * Makes one call of the open dialog at a time. Success closes the dialog; a refusal keeps it
-   * open with the store's error.
+   * Makes one call of the open dialog at a time. Success closes the dialog (`closeDone`); a failure
+   * keeps it open with the store's error, or until the state shows that the call was done all the same.
    */
   private dialogCall(saved: Saved, run: Action): void {
     const dialog = this.dialog;
     if (dialog === undefined || this.dialogBusy) return;
     this.dialogBusy = true;
+    this.dialogDone = { ...this.dialogDone, saved: undefined };
     void this.act(saved, run).then((result) => {
       this.dialogBusy = false;
-      if (result.ok && this.dialog === dialog) this.dialog = undefined;
+      if (result.ok && this.dialog === dialog) this.closeDone(saved);
+      if (!result.ok) this.awaited = awaitedMove(dialog, saved, result.error);
       this.closeOrphans();
+      this.followAwaited();
     });
+  }
+
+  /**
+   * Closes the dialog whose call was done. One in which something else was picked or typed since stays
+   * open with that, without an error of the call, and says what was done.
+   */
+  private closeDone(saved: Saved): void {
+    if (saved.kind !== "add_room" && saved.kind !== "add_valve") return;
+    const key = saved.kind;
+    const element = this.renderRoot.querySelector(
+      key === "add_room" ? "hm-add-room" : "hm-add-valve",
+    );
+    if (element?.movedOn !== true) {
+      this.dialog = undefined;
+      return;
+    }
+    const moved = saved.kind === "add_room" ? saved.request.valveId : saved.valveId;
+    this.dialogDone = { saved, valveIds: [...this.dialogDone.valveIds, moved] };
+    this.panel?.store.dismissError(key);
+  }
+
+  /** Closes the dialog as its answer would have, once the state has its valve in its room. */
+  private followAwaited(): void {
+    const { awaited } = this;
+    if (awaited === undefined || awaited.dialog !== this.dialog) return;
+    const { valveId, areaId, name, saved } = awaited;
+    const room = this.snapshot?.state?.rooms.find((one) => one.valveIds.includes(valveId));
+    if (room === undefined) return;
+    if (areaId === undefined ? room.name !== name : room.roomId !== areaId) return;
+    this.awaited = undefined;
+    this.closeDone(saved);
+    this.announce(saved);
+  }
+
+  /**
+   * Ends what is said of a change without an answer once a newer state shows it in force: its error
+   * goes, the notice says that it is saved, and its quick change closes, unless something else was
+   * picked there since.
+   */
+  private followLate(): void {
+    const store = this.panel?.store;
+    if (store === undefined) return;
+    for (const [key, { saved, error, before }] of [...this.late]) {
+      const { snapshot } = store;
+      // Dismissed since.
+      if (snapshot.errors.get(key) !== error) this.late.delete(key);
+      else if (snapshot.state !== before && hasArrived(saved, before, snapshot)) {
+        this.late.delete(key);
+        if (key === "quick_change") this.closeQuickChange(saved);
+        store.dismissError(key);
+        this.announce(saved);
+      }
+    }
+  }
+
+  private closeQuickChange(saved: Saved): void {
+    if (!("roomId" in saved) || saved.roomId !== this.quickChange) return;
+    if (this.renderRoot.querySelector("hm-quick-change")?.movedOn === true) return;
+    this.quickChange = undefined;
   }
 
   /**
@@ -663,7 +806,7 @@ export class HmApp extends LitElement {
     this.snapshot = snapshot;
     for (const { id, name } of snapshot.state?.schedules ?? []) this.names.set(id, name);
     const gone = this.routeGone(snapshot.state);
-    this.nameSavedRange(snapshot);
+    this.followSaved(snapshot);
     this.followKept(snapshot, wasStale && this.stale === undefined);
     if (gone) this.barHeight = undefined;
     if (gone && this.drafted) {
@@ -671,13 +814,21 @@ export class HmApp extends LitElement {
       this.dropped = { unanswered: this.unanswered };
     } else if (wasGone && !gone) this.dropped = undefined;
     this.closeOrphans();
+    this.followAwaited();
+    this.followLate();
   }
 
-  /** The notice of saved vacation dates names them once the state shows what the server made of them. */
-  private nameSavedRange(snapshot: PanelSnapshot): void {
+  /**
+   * The saved notice follows two things that the state may show only after the answer: the vacation
+   * dates as the server took them, and that it cannot save the room states.
+   */
+  private followSaved(snapshot: PanelSnapshot): void {
     const { saved } = this;
-    if (saved?.about.kind !== "vacation" || savedRange(saved.about, snapshot) === undefined) return;
-    const text = savedText(saved.about, snapshot);
+    if (saved === undefined) return;
+    const { about, choiceOpen, unsent } = saved;
+    const dated = about.kind === "vacation" && savedRange(about, snapshot) !== undefined;
+    if (!dated && !lostOnRestart(about, snapshot.state)) return;
+    const text = savedText(about, snapshot, choiceOpen, unsent);
     if (text !== saved.text) this.saved = { ...saved, text };
   }
 
@@ -753,9 +904,21 @@ export class HmApp extends LitElement {
    * refusal takes an earlier notice away, so that "Saved" does not stand beside it.
    */
   private async act(saved: Saved, run: Action): Promise<Result<void>> {
+    this.awaited = undefined;
+    // The error of the call before stays until this one is answered, but is no longer followed.
+    const key = arrivalKey(saved);
+    if (key !== undefined) this.late.delete(key);
+    const before = this.panel?.store.snapshot.state;
     const result = await this.call(run);
     if (result.ok) this.announce(saved);
-    else this.clearSaved();
+    else {
+      this.clearSaved();
+      if (key !== undefined && mayBeDone(result.error)) {
+        this.late.set(key, { saved, error: result.error, before });
+        // The state may have come before the call was given up.
+        this.followLate();
+      }
+    }
     return result;
   }
 
@@ -788,14 +951,15 @@ export class HmApp extends LitElement {
     const snapshot = this.panel?.store.snapshot;
     if (snapshot === undefined || !this.isConnected) return;
     this.clearSaved();
-    const text = savedText(saved, snapshot, this.holdsChoice);
+    const choiceOpen = this.holdsChoice;
+    const unsent = savedUnsent(saved, snapshot.state);
+    const text = savedText(saved, snapshot, choiceOpen, unsent);
     if (savedWarns(saved, snapshot)) {
-      const unsent = savedUnsent(saved, snapshot.state);
       this.kept = { text, about: saved, shown: false, unsent };
       this.followKept(snapshot);
       return;
     }
-    this.saved = { text, about: saved, since: this.clock() };
+    this.saved = { text, about: saved, since: this.clock(), choiceOpen, unsent };
     this.savedTimer = setTimeout(() => {
       this.saved = undefined;
     }, SAVED_MS);
@@ -896,7 +1060,8 @@ export class HmApp extends LitElement {
     for (const stop of this.unsubscribe) stop();
     this.unsubscribe = [];
     this.barHeight = undefined;
-    this.makeRoom(undefined);
+    this.makeRoom("bottom", undefined);
+    this.watchNotice(undefined);
   }
 
   /**
@@ -924,11 +1089,24 @@ export class HmApp extends LitElement {
     });
   }
 
-  /** Keeps what the page scrolls to, such as a control reached with Tab, above the form bar. */
-  private makeRoom(barHeight: number | undefined): void {
+  /**
+   * Keeps what the page scrolls to, such as a control reached with Tab, from under what lies over
+   * that edge of the window: the notice of a lost connection, or the form bar.
+   */
+  private makeRoom(edge: "top" | "bottom", height: number | undefined): void {
     const { style } = this.ownerDocument.documentElement;
-    if (barHeight === undefined) style.removeProperty("scroll-padding-bottom");
-    else style.setProperty("scroll-padding-bottom", `${String(barHeight + BAR_GAP_PX)}px`);
+    const property = `scroll-padding-${edge}`;
+    if (height === undefined) style.removeProperty(property);
+    else style.setProperty(property, `${String(height + EDGE_GAP_PX)}px`);
+  }
+
+  /** Follows the notice of a lost connection, which takes more lines in a narrower window. */
+  private watchNotice(notice: HTMLElement | undefined): void {
+    if (notice === this.notice) return;
+    this.noticeSize.disconnect();
+    this.notice = notice;
+    this.makeRoom("top", notice?.offsetHeight);
+    if (notice !== undefined) this.noticeSize.observe(notice);
   }
 
   /** Asks the browser to warn before the page goes with a draft or a choice in it. */
@@ -954,7 +1132,8 @@ export class HmApp extends LitElement {
   }
 
   protected override updated(changed: PropertyValues<this>): void {
-    if (changed.has("barHeight")) this.makeRoom(this.barHeight);
+    if (changed.has("barHeight")) this.makeRoom("bottom", this.barHeight);
+    this.watchNotice(this.renderRoot.querySelector<HTMLElement>(".connection") ?? undefined);
     void this.land();
     // The focus of a page that was left is not this notice's.
     if (changed.has("kept") && !changed.has("route")) this.showKept(changed.get("kept"));
@@ -970,6 +1149,13 @@ export class HmApp extends LitElement {
     } else if (this.kept.about !== before?.about) {
       this.renderRoot.querySelector(".kept")?.scrollIntoView({ block: "nearest" });
     }
+  }
+
+  /** The live region of the notice of a lost connection, always in the page as well. */
+  private connectionNotice(lost: boolean, t: Translate): TemplateResult {
+    return html`<div class="connection-region ${lost ? "" : "empty"}" role="status">
+      ${lost ? html`<p class="note bad connection">${t("panel.connection.lost")}</p>` : nothing}
+    </div>`;
   }
 
   /** The live region of the notice that stays, always in the page, as that of `savedNotice`. */
@@ -1136,6 +1322,9 @@ export class HmApp extends LitElement {
     const dialog = this.dialog;
     const roomId = dialog?.kind === "add_valve" ? dialog.roomId : undefined;
     const room = state.rooms.find((candidate) => candidate.roomId === roomId);
+    const { saved, valveIds } = this.dialogDone;
+    const done = saved === undefined ? undefined : savedText(saved, snapshot);
+    const unassigned = state.unassigned.filter(({ valveId }) => !valveIds.includes(valveId));
     return html`<hm-problems
         .open=${dialog?.kind === "problems"}
         .state=${state}
@@ -1145,7 +1334,8 @@ export class HmApp extends LitElement {
         .open=${dialog?.kind === "add_room"}
         .areas=${snapshot.areas}
         .rooms=${state.rooms}
-        .unassigned=${state.unassigned}
+        .unassigned=${unassigned}
+        .done=${done}
         .error=${snapshot.errors.get("add_room")}
         .busy=${this.dialogBusy}
         .language=${snapshot.language}
@@ -1153,7 +1343,8 @@ export class HmApp extends LitElement {
       <hm-add-valve
         .open=${room !== undefined}
         .room=${room}
-        .unassigned=${state.unassigned}
+        .unassigned=${unassigned}
+        .done=${done}
         .error=${snapshot.errors.get("add_valve")}
         .busy=${this.dialogBusy}
         .language=${snapshot.language}
@@ -1191,7 +1382,7 @@ export class HmApp extends LitElement {
     const last = lastError(snapshot.errors, this.shownElsewhere);
     if (last === undefined) return nothing;
     return html`<div class="toast" role="alert">
-      <p>${errorText(last.error, t)}</p>
+      <p>${actionErrorText(last.error, t)}</p>
       <button
         type="button"
         @click=${() => {
@@ -1246,11 +1437,7 @@ export class HmApp extends LitElement {
             >${t("panel.tabs.seasons")}</a
           >
         </nav>
-        ${
-          snapshot.status === "lost"
-            ? html`<p class="note bad connection" role="status">${t("panel.connection.lost")}</p>`
-            : nothing
-        }
+        ${this.connectionNotice(snapshot.status === "lost" || this.stale !== undefined, t)}
         ${
           snapshot.startError === undefined
             ? nothing

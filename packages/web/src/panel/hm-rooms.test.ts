@@ -116,7 +116,7 @@ describe("hm-rooms", () => {
         find(app, "hm-rooms", "hm-house-mode", "button.event-ignore").click();
         await settled(app);
         expect(deepText(find(app, "hm-rooms", "hm-house-mode", ".event-error"))).toBe(
-          en["error.network"],
+          `${en["error.network"]} ${en["error.may_arrive"]}`,
         );
         expect(maybe(app, ".toast")).toBeUndefined();
       });
@@ -315,7 +315,7 @@ describe("hm-rooms", () => {
           await press("button.mode-save");
           expect(isOpen()).toBe(true);
           expect(deepText(find(app, "hm-rooms", "hm-house-mode", ".mode-error"))).toBe(
-            en["error.network"],
+            `${en["error.network"]} ${en["error.may_arrive"]}`,
           );
           expect(maybe(app, ".toast")).toBeUndefined();
         });

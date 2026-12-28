@@ -70,7 +70,7 @@ const WINDOW_ENDS: Readonly<Record<WindowEnd, TextKey>> = {
 };
 
 /** The core's `WINDOW_LIMIT_CHOICES_MS`: the limits Home Assistant's select offers. */
-const WINDOW_LIMITS_MS: readonly number[] = [30, 60, 120, 240, 480].map((m) => m * 60_000);
+export const WINDOW_LIMITS_MS: readonly number[] = [30, 60, 120, 240, 480].map((m) => m * 60_000);
 
 const NO_LIMIT = "none";
 const ON = "on";
@@ -102,6 +102,20 @@ function childLockControl(room: RoomView, t: Translate): ChoiceControl {
     value: own ?? (room.childLock === undefined ? undefined : DEFAULT),
     options: [{ value: DEFAULT, label: defaultLabel }, ...options(CHILD_LOCKS, t)],
   };
+}
+
+/**
+ * The child-lock policy that applies where the control `key` shows `value`, also through Default;
+ * undefined for another control, and while what a Default just chosen falls back to is not known.
+ */
+export function appliedChildLock(
+  key: ChoiceKey,
+  value: string | undefined,
+  room: RoomView,
+): ChildLockPolicy | undefined {
+  if (value === undefined || (key !== "child_lock" && key !== "house_child_lock")) return undefined;
+  if (value !== DEFAULT) return houseChildLockPolicy(value);
+  return room.childLockSetting === undefined ? room.childLock : undefined;
 }
 
 /** The window limits Home Assistant offers, the room's own when it is off that list, and none. */

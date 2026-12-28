@@ -3,7 +3,7 @@
  * refuses what a newer one saves. `version.json` `{heatmaster}` holds the version that ran last.
  */
 
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { RuntimeLog } from "./runtime.ts";
 import { errnoCode, readJson, reasonOf, render, writeAtomic, type StoreDirs } from "./stores.ts";
@@ -18,22 +18,11 @@ async function ifThere<T>(read: Promise<T>): Promise<T | undefined> {
   }
 }
 
-/** `writeAtomic` that leaves nothing when it fails: on a full disk, later saves need the space. */
-async function write(file: string, content: string | Uint8Array): Promise<void> {
-  try {
-    await writeAtomic(file, content);
-  } catch (error) {
-    // The first failure is the one to tell.
-    await rm(`${file}.tmp`, { force: true }).catch(() => undefined);
-    throw error;
-  }
-}
-
 /** Copies `source` byte for byte. A copy that is there stays, and a missing source has none. */
 async function keep(source: string, copy: string): Promise<void> {
   if ((await ifThere(stat(copy))) !== undefined) return;
   const bytes = await ifThere(readFile(source));
-  if (bytes !== undefined) await write(copy, bytes);
+  if (bytes !== undefined) await writeAtomic(copy, bytes);
 }
 
 /** `keep` for the public folder: an empty copy only holds a name (`claim`) and is not passed on. */
@@ -93,7 +82,7 @@ export async function keepFilesOfOlderVersion(
   // In the start in which the copy failed, the config itself is still the older version's.
   await attempt(publicCopy, publish(copied ? configCopy : config, publicCopy));
   if (failed.length === 0) {
-    await attempt(versionFile, write(versionFile, render({ heatmaster: appVersion })));
+    await attempt(versionFile, writeAtomic(versionFile, render({ heatmaster: appVersion })));
   }
   if (failed.length > 0) {
     await claim(configCopy);

@@ -21,6 +21,7 @@ export const SET_TIME = "settings.override_duration_min";
 /** The services for a push, which the page lists itself (`hm-push-list`). */
 export const PUSH_SERVICES = "settings.notifications.push";
 export const LANGUAGE = "settings.language";
+export const CHILD_LOCK = "settings.child_lock";
 
 /** The groups of the House settings page, in its order; `advanced` is closed at first. */
 export const HOUSE_GROUPS = {
@@ -66,7 +67,7 @@ export const HOUSE_GROUPS = {
     refsField(PUSH_SERVICES, "panel.setting.notifications.push"),
   ],
   house: [
-    choiceField("settings.child_lock", "panel.choice.child_lock"),
+    choiceField(CHILD_LOCK, "panel.choice.child_lock"),
     numberField("settings.frost_floor_c", "panel.setting.frost_floor", range(3, 10, 0.1)),
     choiceField(LANGUAGE, "panel.setting.language"),
     choiceField(TIME_ZONE, "panel.setting.timezone"),

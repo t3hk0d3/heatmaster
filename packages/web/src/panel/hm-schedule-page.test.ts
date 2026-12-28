@@ -5,6 +5,7 @@ import {
   configView,
   fail,
   houseHoldView,
+  houseView,
   ok,
   roomView,
   seasonView,
@@ -1944,9 +1945,27 @@ describe("hm-schedule-page", () => {
         expect(deepText(find(page(), ".outcome"))).toBe(
           `${en["panel.setup.not_saved"]} ${en["panel.followed.house"].replace("{what}", "Child lock")}`,
         );
-        expect(first(page())).toBe("As the house says (When away)");
+        const policy = en["panel.choice.child_lock.when_away"];
+        expect(first(page())).toBe(`As the house says (${policy})`);
         await click(".bar .save");
         expect(saved()).toEqual(WORK);
+      });
+    });
+
+    describe("With the child lock as the house says, which is when_away", () => {
+      const HINT = en["panel.choice.child_lock.opens"];
+      const shown = async (tracked: boolean) => {
+        const { page } = await open({
+          config: { settings: { child_lock: "when_away" } },
+          state: { childLock: "when_away", houseMode: houseView({ tracked }) },
+        });
+        return deepText(find(page(), "hm-schedule-house"));
+      };
+      it("says when it opens by itself in a house with trackers", async () => {
+        expect(await shown(true)).toContain(HINT);
+      });
+      it("does not say so in a house without them", async () => {
+        expect(await shown(false)).not.toContain(HINT);
       });
     });
 

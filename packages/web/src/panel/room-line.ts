@@ -433,7 +433,8 @@ export function savesNothing(request: OverrideRequest, room: RoomView, nowMs: nu
   return thermostat.rule === (preset === "boost" ? "timer" : room.overrideEnd);
 }
 
-function roundToStep(celsius: number): number {
+/** A temperature as the core rounds it. */
+export function roundToStep(celsius: number): number {
   return Math.round(celsius / TARGET_STEP) * TARGET_STEP;
 }
 

@@ -125,6 +125,7 @@ import {
   problemHeatOutputNotArmed,
   problemTrackerMissing,
   problemVacationCalendarMissing,
+  problemVacationCalendarUnread,
   problemValveNoHeatNetwork,
   problemValveTemperatureImplausible,
 } from "../status.ts";
@@ -377,6 +378,7 @@ function hear(world: World, values: SettingValues = {}, atMs = nowOf(world), val
   return withView(
     { ...world, memory: inbox.memory },
     { ...view, state: inbox.states.get(valveId) },
+    valveId,
   );
 }
 
@@ -747,6 +749,7 @@ const arbRun: fc.Arbitrary<Run> = arbConfig.chain((config) =>
           trails: new Map(),
           heat: EMPTY_MEMORY.heat,
           health: EMPTY_MEMORY.health,
+          unseenSince: undefined,
         };
         for (const [index, group] of r.marks) {
           const id = ids[index];
@@ -6534,11 +6537,10 @@ describe("control", () => {
         const world = { ...held, stored: { ...stored, config: { ...stored.config, schedules } } };
         const [, effects] = drive(world, 6, 5 * SECOND_MS);
         const own = effects.filter((e) => "valveId" in e && e.valveId === V);
-        // The summer week's value in force (15) comes with the mode.
-        expect(publishes(thermostatWrites(own))).toContainEqual({
-          system_mode: "auto",
-          setpoint: 15,
-        });
+        expect(publishes(thermostatWrites(own))).toEqual([{ system_mode: "auto" }]);
+        // Only the TRV-ZBT takes the summer week's value in force (15) with the mode.
+        const other = effects.filter((e) => "valveId" in e && e.valveId === V2);
+        expect(publishes(thermostatWrites(other))).toEqual([{ system_mode: "auto", setpoint: 15 }]);
         const summer = fitted(everyDay(summerDay), TRVZB).days.mon;
         expect(publishes(dayWrites(own))).toContainEqual(
           expect.objectContaining({ day_mon: summer }),
@@ -7095,6 +7097,19 @@ describe("control", () => {
         expect(tick(frozen).problems).not.toContainEqual(problem);
         const down = calendarWorld({ state: "unknown", readAt: undefined });
         expect(tick(down).problems).not.toContainEqual(problem);
+      });
+    });
+
+    describe("With no reading of the calendar for an hour", () => {
+      it("reports vacation_calendar_unread, not a moment earlier and not while frozen", () => {
+        const unread = calendarWorld({ readAt: undefined, unreadSince: NOW_MS - HOUR_MS });
+        const problem = problemVacationCalendarUnread(BUILDER_CALENDAR);
+        expect(tick(unread).problems).toContainEqual(problem);
+        const early = calendarWorld({ readAt: undefined, unreadSince: NOW_MS - HOUR_MS + 1 });
+        expect(tick(early).problems).not.toContainEqual(problem);
+        const { membership } = storedOf(unread);
+        const house: HouseInput = { kind: "frozen", membership, reason: "link_down" };
+        expect(tick({ ...unread, house }).problems).not.toContainEqual(problem);
       });
     });
 
@@ -8212,6 +8227,103 @@ describe("control", () => {
     return withValues(locked, { child_lock: shown, setpoint: 20 }, V2);
   }
 
+  /** The presence settings changed by `patch`. */
+  function withPresenceSettings(
+    world: World,
+    patch: Partial<HouseModeSettings["presence"]>,
+  ): World {
+    const stored = storedOf(world);
+    const { settings } = stored.config;
+    const presence = { ...settings.houseModes.presence, ...patch };
+    const houseModes = { ...settings.houseModes, presence };
+    const config = { ...stored.config, settings: { ...settings, houseModes } };
+    return { ...world, stored: { ...stored, config } };
+  }
+
+  /**
+   * The pair of `goingAway` on `when_away` in a house empty since 11:30, locked in `house`'s mode
+   * and with originals unlocked. Its schedule ignores Away and Vacation, so only the lock follows
+   * the house.
+   */
+  function lockedIn(house: Partial<HouseState>): World {
+    const ignore = { kind: "ignore" } as const;
+    let world = withPolicy(goingAway({ away: ignore, vacation: ignore }), "when_away");
+    world = withValues(world, { child_lock: "locked" }, V);
+    world = withValues(world, { child_lock: "locked", setpoint: 20 }, V2);
+    for (const id of [V, V2]) world = withLockOriginal(world, "unlocked", id);
+    const saved = makeHouseState({
+      since: msOf("2026-11-16T08:00"),
+      emptySince: msOf("2026-11-16T11:30"),
+      presence: makePresenceMemo(),
+      ...house,
+    });
+    // The pair settled without a Home Assistant link; since then Igor's tracker has reported.
+    const memory = { ...world.memory, unseenSince: undefined };
+    return withHouse({ ...world, memory }, saved);
+  }
+
+  /** `lockedIn` a planned Vacation that runs. */
+  function lockedInVacation(): World {
+    const planned = { from: msOf("2026-11-16T08:00"), until: msOf("2026-11-20T18:00") };
+    return lockedIn({ mode: "vacation", reason: "planned", planned });
+  }
+
+  /** `lockedIn` a mode set by hand at 08:00 until it is cleared. */
+  function lockedByHand(mode: HouseMode): World {
+    const at = msOf("2026-11-16T08:00");
+    return lockedIn({
+      mode,
+      reason: "forced",
+      forced: { mode, at, rule: "cleared", occupied: true },
+    });
+  }
+
+  /** The Home Assistant link lost now; what it last read of the entities is kept. */
+  function linkLost(world: World): World {
+    const { readings } = world.presence ?? makePresenceInput();
+    const presence = makePresenceInput({ up: false, lostAt: nowOf(world), readings });
+    return { ...world, presence };
+  }
+
+  /** Igor's tracker silent, last heard at home, with silent trackers counted as home. */
+  function trackersSilent(world: World): World {
+    const silent = makeTrackerReading("unavailable", undefined, { lastState: "home" });
+    const readings = new Map([[IGOR, silent]]);
+    return {
+      ...withPresenceSettings(world, { unreporting: "home" }),
+      presence: makePresenceInput({ readings }),
+    };
+  }
+
+  /**
+   * Ticks every minute from now until `minutes` from now, each write answered. The world must stay
+   * in its mode, as a house that comes Home unlocks in any case. Returns the world a minute after
+   * the last tick and each lock write with its minute.
+   */
+  function locksOver(
+    world: World,
+    minutes: number,
+  ): readonly [World, readonly (readonly [minute: number, valveId: string, lock: unknown])[]] {
+    const mode = world.thermostats?.house.mode;
+    let current = world;
+    const writes: (readonly [number, string, unknown])[] = [];
+    for (let minute = 0; minute <= minutes; minute++) {
+      const [after, effects] = drive(current, 1, MINUTE_MS);
+      if (after.thermostats?.house.mode !== mode) throw new Error("the house changed its mode");
+      for (const id of [V, V2]) {
+        for (const lock of lockWrites(effects, id)) writes.push([minute, id, lock]);
+      }
+      current = after;
+    }
+    return [current, writes];
+  }
+
+  /** Both valves unlocked at the tenth minute, and nothing before or after it. */
+  const UNLOCKED_AT_10 = [
+    [10, V, "unlocked"],
+    [10, V2, "unlocked"],
+  ];
+
   /** The pair of `lockGoingAway`, locked while the house was away, with Igor just home again. */
   function lockComingHome(): World {
     let world = lockGoingAway("locked");
@@ -8587,9 +8699,79 @@ describe("control", () => {
         expect(problemsOf(tick(off), "setting_not_holding")).toEqual([]);
       });
     });
+
+    describe("With when_away and a planned Vacation", () => {
+      describe("When the Home Assistant link has been lost for 9 minutes", () => {
+        it("writes no lock", () => {
+          expect(locksOver(linkLost(lockedInVacation()), 9)[1]).toEqual([]);
+        });
+      });
+      describe("When it has been lost for more than 10 minutes", () => {
+        it("unlocks the valves", () => {
+          expect(locksOver(linkLost(lockedInVacation()), 15)[1]).toEqual(UNLOCKED_AT_10);
+        });
+      });
+      describe("When the link is back and nobody is home", () => {
+        it("locks them again", () => {
+          const [open] = locksOver(linkLost(lockedInVacation()), 15);
+          const back = withIgor(open, "not_home", msOf("2026-11-16T11:30"));
+          expect(locksOver(back, 5)[1]).toEqual([
+            [0, V, "locked"],
+            [0, V2, "locked"],
+          ]);
+        });
+      });
+    });
+
+    describe("With no trackers set, in an Away set by hand", () => {
+      it("stays locked", () => {
+        const world = withPresenceSettings(lockedByHand("away"), { trackers: [] });
+        expect(locksOver(linkLost(world), 15)[1]).toEqual([]);
+      });
+    });
+
+    describe("With every tracker silent for more than 10 minutes and unreporting set to home", () => {
+      it("unlocks", () => {
+        expect(locksOver(trackersSilent(lockedInVacation()), 15)[1]).toEqual(UNLOCKED_AT_10);
+      });
+    });
+
+    describe("With a keep-home entity that was on when the link was lost", () => {
+      it("unlocks after 10 minutes", () => {
+        const guests = "ha:input_boolean.guests";
+        const base = withPresenceSettings(lockedByHand("vacation"), { keepHome: [guests] });
+        const readings = new Map([
+          [IGOR, makeTrackerReading("not_home")],
+          [guests, makeTrackerReading("on")],
+        ]);
+        const world = { ...base, presence: makePresenceInput({ readings }) };
+        expect(locksOver(linkLost(world), 15)[1]).toEqual(UNLOCKED_AT_10);
+      });
+    });
+
+    describe("With trackers set and no Home Assistant link configured", () => {
+      it("unlocks 10 minutes after the start, not at once", () => {
+        const world = { ...lockedInVacation(), presence: undefined, memory: EMPTY_MEMORY };
+        expect(locksOver(world, 15)[1]).toEqual(UNLOCKED_AT_10);
+      });
+    });
   });
 
   describe("preview — child lock", () => {
+    describe("With nobody to be seen for more than 10 minutes", () => {
+      it("plans the unlock that the tick writes", () => {
+        const [ready] = locksOver(trackersSilent(lockedInVacation()), 9);
+        const world = later(ready, MINUTE_MS);
+        const planned = [V, V2].map((valveId) => ({
+          valveId,
+          values: { child_lock: "unlocked" },
+          current: { child_lock: "locked" },
+        }));
+        expect(preview(world)).toEqual(planned);
+        const { effects } = tick(world);
+        for (const id of [V, V2]) expect(lockWrites(effects, id)).toEqual(["unlocked"]);
+      });
+    });
     describe("With always, no original, a valve showing unlocked", () => {
       it("lists a child_lock locked write for the valve", () => {
         expect(preview(lockWorld("always", "unlocked"))).toContainEqual({

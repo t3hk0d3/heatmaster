@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient, NotifyServices, Result } from "../api.ts";
-import { fail, ok } from "../../test/builders.ts";
+import { fail, houseView, ok } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
 import { mountHousePanel } from "../../test/house-panel.ts";
 import { unmountPanels } from "../../test/panel.ts";
@@ -22,6 +22,7 @@ const LANGUAGE = "settings.language";
 const ZONE = "settings.timezone";
 const STALE = "settings.sensor_stale_min";
 const FLOOR = "settings.frost_floor_c";
+const CHILD_LOCK = "settings.child_lock";
 
 type HousePanel = Awaited<ReturnType<typeof mountHousePanel>>;
 
@@ -103,6 +104,51 @@ describe("hm-house-settings", () => {
         await panel.save();
         expect(panel.saved(ENDS)).toBe("manual");
         expect(panel.saved("settings")).not.toHaveProperty("override_duration_min");
+      });
+    });
+  });
+
+  describe("child lock", () => {
+    const tracked = { houseMode: houseView({ tracked: true }) };
+    describe("With when_away in a house with trackers", () => {
+      it.each(["en", "ru"] as const)(
+        "a note tied to the choice says when it opens by itself, in %s",
+        async (language) => {
+          const panel = await mountHousePanel({
+            config: { [CHILD_LOCK]: "when_away" },
+            state: tracked,
+          });
+          if (language === "ru") {
+            find(panel.app, "hm-header", 'button[data-language="ru"]').click();
+            await settled(panel.app);
+          }
+          const note = find(panel.row(CHILD_LOCK), ".about");
+          expect(deepText(note)).toBe(DICTIONARIES[language]["panel.choice.child_lock.opens"]);
+          expect(find(panel.row(CHILD_LOCK), "select").getAttribute("aria-describedby")).toBe(
+            note.id,
+          );
+        },
+      );
+    });
+    describe("With another policy chosen, and when_away chosen again", () => {
+      it("the note goes and comes with the choice", async () => {
+        const panel = await mountHousePanel({
+          config: { [CHILD_LOCK]: "when_away" },
+          state: tracked,
+        });
+        await panel.choose(CHILD_LOCK, "always");
+        expect(maybe(panel.row(CHILD_LOCK), ".about")).toBeUndefined();
+        await panel.choose(CHILD_LOCK, "when_away");
+        expect(maybe(panel.row(CHILD_LOCK), ".about")).toBeDefined();
+      });
+    });
+    describe("With when_away in a house without trackers", () => {
+      it("has no note, as the lock never opens by itself", async () => {
+        const panel = await mountHousePanel({
+          config: { [CHILD_LOCK]: "when_away" },
+          state: { houseMode: houseView({ tracked: false }) },
+        });
+        expect(maybe(panel.row(CHILD_LOCK), ".about")).toBeUndefined();
       });
     });
   });

@@ -12,6 +12,9 @@ import { base } from "./theme.ts";
 
 const DASH = "–";
 
+/** The weights that the field offers. */
+export const WEIGHTS = { min: 0.5, max: 10, step: 0.5 } as const;
+
 /**
  * A room's temperature sensors with the room's temperature in the title, one row each: name and
  * entity, value, weight, when it was last seen, and "left out" when the room's temperature does
@@ -186,9 +189,9 @@ export class HmRoomSensors extends LitElement {
         <input
           type="number"
           class="weight"
-          min="0.5"
-          max="10"
-          step="0.5"
+          min=${WEIGHTS.min}
+          max=${WEIGHTS.max}
+          step=${WEIGHTS.step}
           .value=${String(entry.weight)}
           aria-label=${t("panel.sensors.weight_of", { name })}
           ?disabled=${this.locked}

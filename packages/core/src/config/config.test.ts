@@ -1,6 +1,6 @@
 import { fc, test as fcTest } from "@fast-check/vitest";
 import { describe, expect, it } from "vitest";
-import { arbConfig, validRaw } from "../../test/builders.ts";
+import { arbConfig, makeCalendarReading, validRaw } from "../../test/builders.ts";
 import {
   ConfigError,
   EMPTY_CONFIG,
@@ -3043,7 +3043,7 @@ describe("house-mode settings in the config", () => {
         const from = now.epochMilliseconds;
         const event = { title: "Trip", from, until: from + 60 * 60 * 1000 };
         const ref = "ha:calendar.family";
-        const reading = { ref, state: "available", readAt: from, events: [event] } as const;
+        const reading = makeCalendarReading({ ref, readAt: from, events: [event] });
         const settings = { ...DEFAULT_HOUSE_MODES.vacation, calendar: ref, calendarMatch };
         expect(calendarStep(undefined, reading, settings, undefined, now)?.event).toEqual(event);
       });

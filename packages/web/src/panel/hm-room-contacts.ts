@@ -10,7 +10,7 @@ import { badges, base } from "./theme.ts";
 
 const DASH = "–";
 
-const ROLES: readonly ContactRole[] = ["window", "inner_door"];
+export const ROLES: readonly ContactRole[] = ["window", "inner_door"];
 
 /**
  * A room's window and door contacts, one row each: name, open or closed, battery and role. An open

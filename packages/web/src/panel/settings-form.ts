@@ -411,8 +411,9 @@ export function limitsText(limits: NumberLimits, t: Translate): string {
 /** Whether the core takes the number: it lies in the range, on one of its steps. */
 function takes({ min, max, step }: NumberLimits, value: unknown): boolean {
   if (typeof value !== "number" || value < min || value > max) return false;
-  const steps = value / step;
-  return Math.abs(steps - Math.round(steps)) < 1e-6;
+  const steps = value * Math.round(1 / step);
+  // Tenths are not exact in binary, whole numbers and halves are; the core's rules say the same.
+  return step === 0.1 ? Math.abs(steps - Math.round(steps)) < 1e-9 : Number.isInteger(steps);
 }
 
 /** The first limits of the field that the core would refuse this value for. */

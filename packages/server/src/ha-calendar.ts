@@ -137,6 +137,7 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
   let readTo: number | undefined;
   let state: CalendarReading["state"] = "unknown";
   let readAt: number | undefined;
+  let unreadSince: number | undefined;
   let events: readonly CalendarEvent[] = [];
   // When the last question was asked, and how far it went.
   let askedAt = 0;
@@ -174,7 +175,9 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
       return was;
     };
     const fail = (code: string): void => {
-      if (close()) deps.failed(code);
+      if (!close()) return;
+      unreadSince ??= clock.nowMs();
+      deps.failed(code);
     };
     const cancelTimeout = clock.after(CALENDAR_TIMEOUT_MS, () => {
       fail("timeout");
@@ -192,6 +195,7 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
         events = found;
         // When it was asked: the calendar may have changed since.
         readAt = from;
+        unreadSince = undefined;
         deps.changed();
       },
       (error: unknown) => {
@@ -210,6 +214,8 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
       // What was read before does not count as read once the calendar comes back (H15).
       quiet();
       readAt = undefined;
+      // Without the link nobody can tell whether the calendar answers.
+      unreadSince = state === "unknown" ? undefined : (unreadSince ?? clock.nowMs());
     }
     return true;
   }
@@ -225,6 +231,8 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
       }
       // The instants of all-day events belong to the zone they were read in.
       quiet();
+      // The same calendar in another zone has still given no reading.
+      if (nextId !== entityId) unreadSince = undefined;
       entityId = nextId;
       timeZone = nextZone;
       state = "unknown";
@@ -234,7 +242,9 @@ export function createCalendarWatch(deps: CalendarWatchDeps): CalendarWatch {
     },
     refresh,
     reading() {
-      return entityId === undefined ? undefined : { ref: `ha:${entityId}`, state, readAt, events };
+      return entityId === undefined
+        ? undefined
+        : { ref: `ha:${entityId}`, state, readAt, unreadSince, events };
     },
   };
 }

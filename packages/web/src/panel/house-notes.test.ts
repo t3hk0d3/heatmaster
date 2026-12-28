@@ -660,6 +660,17 @@ describe("house-notes", () => {
       const view = { ...state({ ...warm, ...over, ...house }), seasonsAndModes };
       expect(modeNote(view, "en", NOW, t)).toBe(note);
     });
+    it("finds the end of the quiet hours by the date when the next day has only 23 hours", () => {
+      // The clock goes forward in the night to 29 March 2026.
+      const nowMs = Date.UTC(2026, 2, 28, 19);
+      const warmUntil = Date.UTC(2026, 2, 28, 22, 30);
+      const house = { ...warm, warmUntil, emptySince: warmUntil - 4 * HOUR };
+      const night = { delay_min: 30, quiet_hours: { from: "22:00", to: "06:00" } };
+      const view = { ...state(house), seasonsAndModes: modes(night, 24) };
+      expect(modeNote(view, "en", nowMs, t)).toBe(
+        t("panel.house.warm", { at: "23:30", mode: AWAY }),
+      );
+    });
     it("leaves the note of a vacation to come", () => {
       const planned = { from: NOW + 3 * HOUR, until: NOW + 9 * HOUR };
       expect(roomsNote(state({ ...warm, planned }), "en", NOW, t)).toBe(

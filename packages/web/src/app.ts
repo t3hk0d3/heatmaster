@@ -17,6 +17,8 @@ import { fromLocalField } from "./house-time.ts";
 import { LANGUAGE_KEY, isLanguage, pickLanguage, translator } from "./i18n.ts";
 import type { Language } from "./i18n.ts";
 import {
+  actionErrorText,
+  errorText,
   renderConfigUnreadable,
   renderEditorControls,
   renderError,
@@ -83,6 +85,8 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
   const halted = (): boolean => stopped;
   let offerEmpty = false;
   let actionError: ApiError | undefined;
+  /** The last failure of Apply; the editor may show a later one of a preview or a read. */
+  let applyError: ApiError | undefined;
   /** The vacation fields as typed, kept while state messages redraw the header. */
   let vacationDraft: VacationDraft | undefined;
   /** The failure of the first state read. A state message proves it is over, so it clears it. */
@@ -131,7 +135,7 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     noticeBox.replaceChildren(
       ...(state === undefined ? [renderPlaceholder(t("app.loading"))] : []),
       ...(startError === undefined ? [] : [renderError(startError, t)]),
-      ...(actionError === undefined ? [] : [renderError(actionError, t)]),
+      ...(actionError === undefined ? [] : [renderError(actionError, t, actionErrorText)]),
     );
     if (state === undefined) {
       houseBox.replaceChildren();
@@ -158,7 +162,11 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     controlsBox.replaceChildren(renderEditorControls(editor, state, busy, t));
     planBox.replaceChildren(...(editor.plan === undefined ? [] : [renderPlan(editor.plan, t)]));
     editorErrorBox.replaceChildren(
-      ...(editor.error === undefined ? [] : [renderError(editor.error, t)]),
+      ...(editor.error === undefined
+        ? []
+        : [
+            renderError(editor.error, t, editor.error === applyError ? actionErrorText : errorText),
+          ]),
     );
     if (busy) {
       for (const control of root.querySelectorAll("button, input")) {
@@ -354,8 +362,10 @@ export function mount(root: HTMLElement, deps: AppDeps): Readonly<{ stop(): void
     const sent = request(editor);
     const result = await run<PlanView>(() => (apply ? client.apply(sent) : client.preview(sent)));
     if (result === undefined || halted()) return;
-    if (!result.ok) editor = refused(editor, result.error);
-    else {
+    if (!result.ok) {
+      editor = refused(editor, result.error);
+      if (apply) applyError = result.error;
+    } else {
       editor = apply ? applied(editor, sent, result.value) : previewed(editor, sent, result.value);
     }
     render();

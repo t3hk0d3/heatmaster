@@ -288,13 +288,17 @@ function valuesOf(desired: Desired, keys: readonly SettingKey[]): SettingValues 
 
 // One valve --------------------------------------------------------------------------------------
 
-/** `houseMode` is the house's mode after its step; undefined when it did not step. */
+/**
+ * `houseMode` is the house's mode after its step; undefined when it did not step. `seen` is
+ * `presenceSight`'s.
+ */
 export type Context = Readonly<{
   world: World;
   nowMs: number;
   held: boolean;
   config: Config | undefined;
   houseMode: HouseMode | undefined;
+  seen: boolean;
 }>;
 
 /**
@@ -709,6 +713,7 @@ export function lockOf(state: DeviceState | undefined): LockState | undefined {
 export function childLockFor(
   room: Room,
   houseMode: HouseMode | undefined,
+  seen: boolean,
   view: DeviceView | undefined,
   record: ValveRecord | undefined,
 ): ChildLockStep {
@@ -717,6 +722,7 @@ export function childLockFor(
   return childLockStep(
     room.childLock,
     houseMode,
+    seen,
     shown,
     isLockState(original) ? original : undefined,
   );
@@ -900,7 +906,7 @@ export function runValve(
   const lock =
     managedPlan === undefined
       ? undefined
-      : childLockFor(managedPlan.room, ctx.houseMode, view, record);
+      : childLockFor(managedPlan.room, ctx.houseMode, ctx.seen, view, record);
   const lockEdit: LockEdit = lock?.edit ?? { kind: "keep" };
   const released: Desired =
     kind === "releasing" && record !== undefined ? releaseDesired(spec, record) : {};

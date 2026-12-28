@@ -10,6 +10,7 @@ import {
   PRESENCE_HOLD_MS,
   presenceProblems,
   presenceStep,
+  presenceUnseen,
   trackerHome,
   type PresenceInput,
   type PresenceMemo,
@@ -1014,6 +1015,63 @@ describe("presence", () => {
           { at: 1, states: { lost: 1 } },
         ]);
         expect(verdict.lastLeftAt).toBeUndefined();
+      });
+    });
+  });
+
+  describe("presenceUnseen", () => {
+    const EARLIER = NOW - 4 * MINUTE_MS;
+    const silent = input({ [IGOR]: "unavailable", [YULIA]: "unknown" });
+    describe("With no trackers set", () => {
+      it("gives undefined, also with the link lost", () => {
+        const lost = makePresenceInput({ up: false, lostAt: EARLIER });
+        expect(presenceUnseen(UNTRACKED, lost, EARLIER, NOW)).toBeUndefined();
+      });
+    });
+    describe("With the link up and one of two trackers reporting", () => {
+      it("gives undefined, wherever that tracker is", () => {
+        for (const state of ["home", "not_home"]) {
+          const seen = input({ [IGOR]: "unavailable", [YULIA]: state });
+          expect(presenceUnseen(SETTINGS, seen, EARLIER, NOW)).toBeUndefined();
+        }
+      });
+    });
+    describe("With the link lost", () => {
+      const readings = input({ [IGOR]: "home", [YULIA]: "home" }).readings;
+      it("gives when it was lost", () => {
+        const lost = makePresenceInput({ up: false, lostAt: EARLIER, readings });
+        expect(presenceUnseen(SETTINGS, lost, undefined, NOW)).toBe(EARLIER);
+      });
+      it("gives now where it has not loaded since the start", () => {
+        const starting = makePresenceInput({ up: false, readings });
+        expect(presenceUnseen(SETTINGS, starting, undefined, NOW)).toBe(NOW);
+      });
+    });
+    describe("With the link up and every tracker silent or missing", () => {
+      it("gives now at the first step, and keeps that time after it", () => {
+        for (const now of [silent, input({})]) {
+          expect(presenceUnseen(SETTINGS, now, undefined, NOW)).toBe(NOW);
+          expect(presenceUnseen(SETTINGS, now, EARLIER, NOW)).toBe(EARLIER);
+        }
+      });
+      it("gives the same where silent trackers count as home", () => {
+        expect(presenceUnseen(COUNT_HOME, silent, EARLIER, NOW)).toBe(EARLIER);
+      });
+    });
+    describe("With silent trackers and then the link lost", () => {
+      it("keeps the time from the silence", () => {
+        const lost = makePresenceInput({ up: false, lostAt: NOW - MINUTE_MS });
+        expect(presenceUnseen(SETTINGS, lost, EARLIER, NOW)).toBe(EARLIER);
+      });
+    });
+    describe("With no Home Assistant link configured", () => {
+      it("gives now at the first step", () => {
+        expect(presenceUnseen(SETTINGS, undefined, undefined, NOW)).toBe(NOW);
+      });
+    });
+    describe("With a kept time later than now, as after a clock set back", () => {
+      it("gives now", () => {
+        expect(presenceUnseen(SETTINGS, silent, NOW + 60 * MINUTE_MS, NOW)).toBe(NOW);
       });
     });
   });
