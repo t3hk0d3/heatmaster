@@ -115,7 +115,7 @@ export const en = {
   "panel.dry_run.title": "Dry run mode",
   "panel.dry_run.on": "Turn on dry run",
   "panel.dry_run.on_question":
-    "Turn on dry run mode for the whole house? Heatmaster then sends nothing to the valves and switches no heat source. Each valve goes on with the settings it has now, and changes are only saved.",
+    "Turn on dry run mode for the whole house? Heatmaster then writes nothing to the valves and switches no heat source. Each valve goes on with the settings it has now, and changes are only saved.",
   "panel.role.admin": "admin",
   "panel.role.family": "family",
   "panel.admin.menu": "Admin menu",
@@ -1086,9 +1086,9 @@ export const en = {
   "panel.settings.timezone_missing": "Choose a time zone here: Home Assistant has not given one.",
   "panel.settings.timezone_now": "The time zone in force is {zone}.",
   "panel.settings.timezone_until_saved": "Until you save, the time zone in force is {zone}.",
-  "panel.dry_run.is_on": "On: Heatmaster sends nothing to the valves and switches no heat source.",
+  "panel.dry_run.is_on": "On: Heatmaster writes nothing to the valves and switches no heat source.",
   "panel.dry_run.is_off":
-    "Off. When it is on, Heatmaster sends nothing to the valves and switches no heat source.",
+    "Off. When it is on, Heatmaster writes nothing to the valves and switches no heat source.",
   "panel.settings.advanced_holds":
     "This is about silent sensors and contacts, calls for heat, and windows noticed by a falling temperature.",
   "panel.settings.advanced_waits":
@@ -1209,7 +1209,7 @@ export const en = {
   "header.status.connecting": "Connecting to Heatmaster…",
   "header.status.live": "Connected to Heatmaster",
   "header.status.lost": "The connection to Heatmaster is lost. Trying again…",
-  "header.held": "Dry run mode is on: nothing is sent to the valves",
+  "header.held": "Dry run mode is on: nothing is written to the valves",
   "header.not_held": "Heatmaster is writing to valves",
   "header.stop": "Turn on dry run",
   "header.release": "Turn off dry run",

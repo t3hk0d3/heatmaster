@@ -2417,9 +2417,9 @@ same line and says where the log is.
 
 ## Dry run mode
 
-In dry run mode Heatmaster works everything out as usual and saves every change, but sends nothing to any
-valve and switches no heat source. Each valve goes on with the settings it has. In the config it is the key
-`hold_writes`.
+In dry run mode Heatmaster works everything out as usual and saves every change, but writes nothing to any
+valve and switches no heat source: no settings, and no room temperature either. It still asks the valves for
+their readings. Each valve goes on with the settings it has. In the config it is the key `hold_writes`.
 
 An administrator turns it on and off on the House settings page, which asks first. While it is on, the panel
 says so above every page, for everyone; an administrator can turn it off there and in the admin menu too.

@@ -119,7 +119,8 @@ everyone sees each schedule's week, and administrators edit it (presets or a cur
 Vacation and child lock), assign schedules to rooms and choose the default.
 From 0.13.0 it has a Seasons and modes tab, and a House settings page behind the gear for administrators.
 Since 0.13.1 "Stop writing" is called dry run mode and is on that page: it asks first, and while it is on
-nothing is sent to any valve. The panel speaks the language of your profile in Home Assistant.
+nothing is written to any valve; their readings still come in. The panel speaks the language of your profile
+in Home Assistant if that is English or Russian, else a language of your browser that it knows, else English.
 The earlier page stays at `classic.html`. **A downgrade to 0.10.x needs the app's
 backup restored.**
 
