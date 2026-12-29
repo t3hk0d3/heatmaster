@@ -49,6 +49,13 @@ async function openAddRoom(client: Partial<ClientMocks> = {}) {
   return { ...panel, dialog: find(panel.app, "hm-add-room") };
 }
 
+/** The areas that can be picked; "" is a new one. */
+const offered = (dialog: HTMLElement): readonly string[] =>
+  findAll(dialog, "select.area option")
+    .map((option) => option as HTMLOptionElement)
+    .filter((option) => !option.disabled)
+    .map((option) => option.value);
+
 async function addWorkshop(dialog: HTMLElement): Promise<void> {
   const name = find(dialog, "input.name") as HTMLInputElement;
   name.value = "Workshop";
@@ -79,10 +86,35 @@ describe("hm-add-room", () => {
   describe("With an existing area picked", () => {
     it("offers only the areas that hold no room and are not ignored", async () => {
       const { dialog } = await openAddRoom();
-      const values = findAll(dialog, "select.area option").map(
-        (option) => (option as HTMLOptionElement).value,
-      );
-      expect(values).toEqual(["", "pantry"]);
+      expect(offered(dialog)).toEqual(["", "pantry"]);
+    });
+
+    it("shows the other areas too, under the reason why they cannot be picked", async () => {
+      const { dialog } = await openAddRoom();
+      const groups = findAll(dialog, "select.area optgroup").map((group) => ({
+        reason: (group as HTMLOptGroupElement).label,
+        names: [...group.querySelectorAll("option")].map((option) => deepText(option)),
+        disabled: [...group.querySelectorAll("option")].every((option) => option.disabled),
+      }));
+      expect(groups).toEqual([
+        { reason: en["panel.add_room.are_rooms"], names: ["Living room"], disabled: true },
+        { reason: en["panel.add_room.are_ignored"], names: ["Garage"], disabled: true },
+      ]);
+    });
+
+    it("says how an ignored area becomes a room", async () => {
+      const { dialog } = await openAddRoom();
+      expect(deepText(find(dialog, ".ignored-note"))).toBe(en["panel.add_room.ignored_note"]);
+    });
+
+    it("says nothing of ignored areas when there are none", async () => {
+      const { dialog } = await openAddRoom({
+        areas: vi.fn<ApiClient["areas"]>(() =>
+          Promise.resolve(ok({ areas: [areaView({ areaId: "pantry", name: "Pantry" })] })),
+        ),
+      });
+      expect(maybe(dialog, ".ignored-note")).toBeUndefined();
+      expect(maybe(dialog, "select.area optgroup")).toBeUndefined();
     });
 
     it("calls addRoom { areaId, valveId }", async () => {
@@ -157,8 +189,6 @@ describe("hm-add-room", () => {
 
   describe("With no answer to the call", () => {
     const none = { addRoom: vi.fn<ApiClient["addRoom"]>(() => Promise.resolve(fail("network"))) };
-    const areas = (dialog: HTMLElement) =>
-      findAll(dialog, "select.area option").map((option) => (option as HTMLOptionElement).value);
 
     it("reads the areas again, and picks the one that was made", async () => {
       const { dialog, client } = await openAddRoom(none);
@@ -167,7 +197,7 @@ describe("hm-add-room", () => {
       );
       await addWorkshop(dialog);
       expect(client.areas).toHaveBeenCalledTimes(2);
-      expect(areas(dialog)).toEqual(["", "workshop"]);
+      expect(offered(dialog)).toEqual(["", "workshop"]);
       expect((find(dialog, "select.area") as HTMLSelectElement).value).toBe("workshop");
       find(dialog, "button.add").click();
       await settled(dialog);
@@ -177,7 +207,7 @@ describe("hm-add-room", () => {
       const { dialog, client } = await openAddRoom(none);
       client.areas.mockResolvedValue(fail("network"));
       await addWorkshop(dialog);
-      expect(areas(dialog)).toEqual(["", "pantry"]);
+      expect(offered(dialog)).toEqual(["", "pantry"]);
       expect((find(dialog, "input.name") as HTMLInputElement).value).toBe("Workshop");
       expect(findAll(dialog, "[role=alert]")).toHaveLength(1);
     });

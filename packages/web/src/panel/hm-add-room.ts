@@ -33,7 +33,7 @@ const NO_PICKS: Picks = { areaId: NEW_AREA, name: "", valveId: undefined };
 
 /**
  * Add room: picks a Home Assistant area that holds no room and is not ignored, or a name for a
- * new one, and a valve outside any room, which moves into it. Opening it asks the store for the
+ * new one (the other areas are listed with the reason why they cannot be picked), and a valve outside any room, which moves into it. Opening it asks the store for the
  * areas (`hm-load-areas`), and so does a call that failed, as it may have made the area. The picks
  * are a draft, reset when the dialog opens. A failure is the store's `add_room` error, shown here;
  * one that names an area this call created switches the pick to that area, so a retry does not
@@ -164,6 +164,24 @@ export class HmAddRoom extends LitElement {
     return areas.filter((area) => !area.ignored && !taken.has(area.areaId));
   }
 
+  /** The areas that cannot be picked, by the reason; the one picked is shown with the free ones. */
+  private blocked(areas: readonly AreaView[]): Readonly<Record<"rooms" | "ignored", AreaView[]>> {
+    const free = new Set(this.free(areas));
+    const others = areas.filter((area) => !free.has(area) && area.areaId !== this.areaId);
+    return {
+      rooms: others.filter((area) => !area.ignored),
+      ignored: others.filter((area) => area.ignored),
+    };
+  }
+
+  /** Areas that are listed so that nobody misses them, but cannot be picked. */
+  private group(reason: string, areas: readonly AreaView[]): TemplateResult | typeof nothing {
+    if (areas.length === 0) return nothing;
+    return html`<optgroup label=${reason}>
+      ${areas.map((area) => html`<option value=${area.areaId} disabled>${area.name}</option>`)}
+    </optgroup>`;
+  }
+
   /** Whether something else was picked or typed since the last call: its answer must keep it. */
   get movedOn(): boolean {
     const { areaId, name, valveId, sent } = this;
@@ -207,6 +225,7 @@ export class HmAddRoom extends LitElement {
         : html`<p class="note bad" role="alert">${errorText(areas.error, t)}</p>`;
     }
     const free = this.free(known ?? []);
+    const { rooms, ignored } = this.blocked(known ?? []);
     // An area this dialog created is picked even before the list shows it.
     const options =
       this.areaId === NEW_AREA || free.some((area) => area.areaId === this.areaId)
@@ -224,8 +243,15 @@ export class HmAddRoom extends LitElement {
                 ${area.name}
               </option>`,
           )}
+          ${this.group(t("panel.add_room.are_rooms"), rooms)}
+          ${this.group(t("panel.add_room.are_ignored"), ignored)}
         </select>
       </label>
+      ${
+        ignored.length === 0
+          ? nothing
+          : html`<p class="muted ignored-note">${t("panel.add_room.ignored_note")}</p>`
+      }
       ${
         this.areaId === NEW_AREA
           ? html`<label class="field">
