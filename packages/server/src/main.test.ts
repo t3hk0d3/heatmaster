@@ -22,7 +22,7 @@ import { API_HOST, type Options } from "./options.ts";
 import { systemClock } from "./clock.ts";
 import { createMqttClient } from "./mqtt.ts";
 import { start, type Running } from "./main.ts";
-import type { DeviceSnapshot } from "./runtime.ts";
+import { EVENT_DEBOUNCE_MS, type DeviceSnapshot } from "./runtime.ts";
 import { stateView } from "./views.ts";
 
 const stopOrder: string[] = [];
@@ -882,7 +882,8 @@ describe("main (runtime)", () => {
 
       /**
        * `settled()` also waits for an armed debounce. A message of the fake can arrive while it
-       * waits and arm one; then the clock is moved a second at a time until its tick has run.
+       * waits and arm one; then the clock is moved until its tick has run. It stands still while
+       * no timer is that near: a slow disk must not make the story's time pass.
        */
       async function settle(): Promise<void> {
         let done = false;
@@ -894,7 +895,8 @@ describe("main (runtime)", () => {
           polls += 1;
           if (!done && polls > 1) {
             await quiet();
-            world.clock.advance(1000);
+            const next = world.clock.dueIn()[0];
+            if (next !== undefined && next <= EVENT_DEBOUNCE_MS) world.clock.advance(next);
           }
           expect(done).toBe(true);
         }, WAIT);
@@ -920,9 +922,13 @@ describe("main (runtime)", () => {
         });
       }
 
-      /** Advances in steps of at most 30 s, letting the runtime settle after each. */
+      /**
+       * Advances in steps of at most 30 s, letting the runtime settle after each. What the settling
+       * moves the clock counts as part of `ms`.
+       */
       async function advance(ms: number): Promise<void> {
-        for (let left = ms; left > 0; left -= 30 * 1000) {
+        const until = world.clock.nowMs() + ms;
+        for (let left = ms; left > 0; left = until - world.clock.nowMs()) {
           await quiet();
           world.clock.advance(Math.min(left, 30 * 1000));
           await settle();
