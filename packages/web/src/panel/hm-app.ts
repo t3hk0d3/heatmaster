@@ -414,9 +414,6 @@ export class HmApp extends LitElement {
     this.barHeight = undefined;
     this.saved = undefined;
     this.kept = undefined;
-    this.addEventListener("hm-language", (event) => {
-      this.panel?.store.setLanguage(event.detail.language);
-    });
     this.addEventListener("hm-navigate", (event) => {
       this.panel?.hash.set(routeHash(event.detail.route));
     });
@@ -1127,7 +1124,7 @@ export class HmApp extends LitElement {
     const panel = this.panel;
     const language = this.snapshot?.language ?? "en";
     if (panel === undefined) return;
-    if (!panel.confirm(translator(language)("panel.header.stop_question"))) return;
+    if (!panel.confirm(translator(language)("panel.dry_run.on_question"))) return;
     void this.act({ kind: "stop" }, (store) => store.stopWriting());
   }
 

@@ -19,7 +19,7 @@ import { isRoleUnchecked } from "../api.ts";
 import type { EntityFilter, Result } from "../api.ts";
 import type { AppDeps } from "../app.ts";
 import type { ConnectionStatus } from "../events.ts";
-import { LANGUAGE_KEY, pickLanguage } from "../i18n.ts";
+import { pickLanguage } from "../i18n.ts";
 import type { Language } from "../i18n.ts";
 import type { EventKey } from "../vacation.ts";
 import { saveEdit } from "./config-form.ts";
@@ -171,8 +171,6 @@ export type PanelStore = Readonly<{
   start(): void;
   stop(): void;
   /** Keeps the choice in browser storage (a storage that throws is ignored). */
-  setLanguage(language: Language): void;
-  /** Keeps the choice in browser storage (a storage that throws is ignored). */
   setRoomsView(view: RoomsView): void;
   stopWriting(): Promise<Result<void>>;
   releaseWrites(): Promise<Result<void>>;
@@ -272,7 +270,7 @@ export function createStore(deps: StoreDeps): PanelStore {
     state: undefined,
     me: FAMILY,
     status: "connecting",
-    language: pickLanguage(stored(deps.storage, LANGUAGE_KEY), deps.browserLanguages),
+    language: pickLanguage(null, deps.browserLanguages),
     roomsView: stored(deps.storage, ROOMS_VIEW_KEY) === "tiles" ? "tiles" : "cards",
     nowMs: deps.nowMs(),
     startError: undefined,
@@ -422,10 +420,6 @@ export function createStore(deps: StoreDeps): PanelStore {
       stopped = true;
       events?.close();
       listeners.clear();
-    },
-    setLanguage(language) {
-      keep(deps.storage, LANGUAGE_KEY, language);
-      change({ language });
     },
     setRoomsView(view) {
       keep(deps.storage, ROOMS_VIEW_KEY, view);

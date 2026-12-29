@@ -112,16 +112,16 @@ export const en = {
   // The Lit panel (index.html).
   "panel.header.problems": "Problems: {n}",
   "panel.header.viewer": "{name} · {role}",
-  "panel.header.stop": "Stop writing",
-  "panel.header.stop_question":
-    "Stop writing to every valve in the whole house? The valves keep the settings they have now, changes are only saved, and heat sources are no longer switched. Only an admin can start it again.",
-  "panel.header.stopped": "Writes stopped",
+  "panel.dry_run.title": "Dry run mode",
+  "panel.dry_run.on": "Turn on dry run",
+  "panel.dry_run.on_question":
+    "Turn on dry run mode for the whole house? Heatmaster then sends nothing to the valves and switches no heat source. Each valve goes on with the settings it has now, and changes are only saved.",
   "panel.role.admin": "admin",
   "panel.role.family": "family",
   "panel.admin.menu": "Admin menu",
   "panel.admin.editor": "Edit config as YAML",
   "panel.admin.diagnostics": "Download diagnostics",
-  "panel.admin.release": "Release writes",
+  "panel.dry_run.off": "Turn off dry run",
   "panel.admin.classic": "Classic page",
   "panel.editor.discard_question": "Discard your changes to the text? They have not been applied.",
   "panel.editor.close": "Close",
@@ -272,16 +272,16 @@ export const en = {
   "panel.saved.modes": "settings of Seasons and modes",
   "panel.saved.choice_open":
     "The season, mode or vacation dates you chose there are not saved yet.",
-  "panel.saved.stop": "Writing is stopped for the whole house",
-  "panel.saved.release": "Writing is allowed again",
+  "panel.saved.stop": "Dry run mode is on for the whole house",
+  "panel.saved.release": "Dry run mode is off, Heatmaster controls the valves again",
   "panel.toast.dismiss": "Dismiss",
   "panel.notice.config_unreadable":
     "The saved configuration cannot be read. Heatmaster controls no room, leaves the valves as they are and cannot save changes until an admin repairs it.",
   "panel.notice.unlinked": "No Home Assistant link is set up, so Heatmaster controls no room.",
   "panel.notice.held":
-    "Writing is stopped for the whole house. Changes are saved, but not sent to the valves, and heat sources are not switched. Only an admin can start it again.",
+    "Dry run mode is on for the whole house. Changes are saved, but not sent to the valves, and heat sources are not switched. Only an admin can turn it off.",
   "panel.notice.held.unreadable":
-    "Writing is stopped for the whole house. Only an admin can start it again.",
+    "Dry run mode is on for the whole house. Only an admin can turn it off.",
   "panel.notice.link_down.fault": "The valves cannot be reached: the link to Zigbee2MQTT is down.",
   "panel.notice.link_fault.fault": "Nothing can be sent to the valves: {reason}.",
   "panel.notice.ha_down.fault": "The link to Home Assistant is down.",
@@ -583,8 +583,8 @@ export const en = {
   "panel.quick.waits.meanwhile": "the room is held at {celsius}",
   "panel.quick.waits.meanwhile_low": "its heating is turned down",
   "panel.unsent.held":
-    "Writing is stopped: the change is saved, but not sent to the valves until an admin starts it again.",
-  "panel.unsent.held.fault": "Writing is stopped, and only an admin can start it again.",
+    "Dry run mode is on: the change is saved, but not sent to the valves until an admin turns it off.",
+  "panel.unsent.held.fault": "Dry run mode is on, and only an admin can turn it off.",
   "panel.unsent.link_down.fault": "The valves cannot be reached now.",
   "panel.unsent.link_down":
     "The valves cannot be reached now: the change is saved and sent once they can.",
@@ -1086,8 +1086,9 @@ export const en = {
   "panel.settings.timezone_missing": "Choose a time zone here: Home Assistant has not given one.",
   "panel.settings.timezone_now": "The time zone in force is {zone}.",
   "panel.settings.timezone_until_saved": "Until you save, the time zone in force is {zone}.",
-  "panel.settings.writes_held": "Writing to the valves is stopped for the whole house.",
-  "panel.settings.writes_running": "Writing to the valves is allowed.",
+  "panel.dry_run.is_on": "On: Heatmaster sends nothing to the valves and switches no heat source.",
+  "panel.dry_run.is_off":
+    "Off. When it is on, Heatmaster sends nothing to the valves and switches no heat source.",
   "panel.settings.advanced_holds":
     "This is about silent sensors and contacts, calls for heat, and windows noticed by a falling temperature.",
   "panel.settings.advanced_waits":
@@ -1208,12 +1209,12 @@ export const en = {
   "header.status.connecting": "Connecting to Heatmaster…",
   "header.status.live": "Connected to Heatmaster",
   "header.status.lost": "The connection to Heatmaster is lost. Trying again…",
-  "header.held": "Writes to valves are stopped",
+  "header.held": "Dry run mode is on: nothing is sent to the valves",
   "header.not_held": "Heatmaster is writing to valves",
-  "header.stop": "Stop writing",
-  "header.release": "Release writes",
+  "header.stop": "Turn on dry run",
+  "header.release": "Turn off dry run",
   "header.release_question":
-    "Release writes? Heatmaster will write to the valves again, and can change their settings.",
+    "Turn off dry run mode? Heatmaster will write to the valves again, and can change their settings.",
   "header.revision": "Configuration revision {revision}",
   "header.diagnostics": "Diagnostics",
   "header.language": "Language",
@@ -1490,18 +1491,18 @@ export const en = {
   "plan.unreadable": "{setting}: could not be read",
   "plan.writes": "Writes to valves",
   "plan.nothing": "Nothing will be written.",
-  "plan.held": "Writes stay held after this change.",
+  "plan.held": "Dry run mode stays on after this change.",
   "plan.not_held": "After this change Heatmaster will write to the valves.",
 
   "sync.in_sync": "in sync",
   "sync.pending": "waiting for the valve",
   "sync.not_holding": "the valve does not keep it",
   "sync.unverified": "not checked yet",
-  "sync.held": "held",
+  "sync.held": "dry run",
   "sync.frozen": "frozen",
 
   "sync_reason.frozen": "the room is frozen",
-  "sync_reason.writes_held": "writes to valves are stopped",
+  "sync_reason.writes_held": "dry run mode is on",
   "sync_reason.not_heard": "not heard from the valve yet",
   "sync_reason.not_taken": "the valve did not take the setting",
   "sync_reason.waiting_for_budget": "waiting for the write budget",

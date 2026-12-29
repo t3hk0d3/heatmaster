@@ -94,8 +94,7 @@ There are two roles. Every request has one:
 A family member can open the panel and see every room and schedule, and the settings of the Seasons and
 modes tab. They can change what a household changes day to day: a room's temperature (set, boost, off,
 resume the schedule, its room options), the house mode and the vacation range, ignoring an event of the
-vacation calendar, the season, the house child lock, and "Stop writing" (anyone can start the hold, only
-an admin can end it). The parts that change the setup are admin-only and shown locked: room setup, the
+vacation calendar, the season and the house child lock. The parts that change the setup are admin-only and shown locked: room setup, the
 schedules, the settings of Seasons and modes, adding a room or a valve, the YAML editor and the config,
 releasing and forgetting valves, arming a heat network, resync, diagnostics and restoring originals. The
 House settings page opens for an admin only. Roles are fixed; making them configurable is planned.
@@ -167,7 +166,7 @@ valve turns up in its room after all.
   areas with the label `heatmaster_ignore` are listed too, but cannot be picked. **Add valve** (admin)
   puts a valve into a room.
 - **The admin menu** (the gear, admin): "House settings", "Edit config as YAML", "Download diagnostics",
-  "Release writes" while writes are stopped, and "Classic page".
+  "Turn off dry run" while dry run mode is on, and "Classic page".
 
 ### The Schedules tab
 
@@ -233,7 +232,8 @@ editor is the same.
 - **A changed preset** changes every schedule and room that uses it, except rooms with a temperature of
   their own for it.
 - **Push critical problems to** lists Home Assistant's notify services, so you need not type their names.
-- **"Stop writing" and "Release writes"** are here too. They act at once and are not part of what you save.
+- **Dry run mode** is here too (see [Dry run mode](#dry-run-mode)). Its button asks, acts at once and is not
+  part of what you save.
 - **The heat source** is not here yet: its networks, outputs and arming are on the Classic page and in the
   config editor.
 
@@ -1472,7 +1472,7 @@ policy goes into a room of its own.
   the original is dropped and nothing is written, under `always` or `when_away` it is kept.
 - **Unlocked by hand.** Someone who unlocks a valve in Zigbee2MQTT sees it locked again when Heatmaster
   next sees it unlocked; the lock is also written again after a rejoin and a Home Assistant restart.
-  "Stop writing" holds these writes. The original is still saved while writes are held.
+  Dry run mode holds these writes. The original is still saved while writes are held.
 - **Lock writes never delay the heating.** They have a write budget of their own (see
   [What Heatmaster does to a valve](#what-heatmaster-does-to-a-valve)), and part of it is kept for
   unlocking. With many Away/Home changes in a short time a valve may stay unlocked while you are away,
@@ -1941,7 +1941,7 @@ A document in the 0.1 shape (a `default_week` with a list per day) is refused.
 
 Home Assistant gets, through MQTT discovery, one device per room (temperature, target
 temperature, problem and sync entities) and one "Heatmaster" device (problem, problem count,
-writes held, and the "Stop writing" button). The room device also holds the room's thermostat and
+dry run mode, and the "Turn on dry run" button). The room device also holds the room's thermostat and
 two selects, see [The room thermostat](#the-room-thermostat).
 Their entity ids are `<platform>.heatmaster_<room id>_<kind>` (for example
 `sensor.heatmaster_living_room_temperature`); this needs Home Assistant 2025.10 or newer, which
@@ -1952,8 +1952,8 @@ their names.
 
 1. The page shows the rooms Home Assistant gives (and the valves in no room), and whether each
    valve has reported yet.
-2. Write the config: the schedules and a `default_schedule`. A new config holds writes unless it
-   says otherwise (`hold_writes`). The first start of a fresh install holds writes too, so no valve
+2. Write the config: the schedules and a `default_schedule`. A new config starts in dry run mode unless it
+   says otherwise (`hold_writes`). The first start of a fresh install does so too, so no valve
    is written before you have seen every room. Labels are still mirrored and the one-time sensor
    import still runs while writes are held, because they are not valve writes.
 3. Preview: check the valves that join, their captured originals and the planned writes. The
@@ -1961,7 +1961,7 @@ their names.
    joining valve to report, so preview once more before applying if a value looks wrong.
 4. Apply. No valve is written yet; Heatmaster only asks the valves to report.
 5. Check the rooms, the problems and the diagnostics.
-6. Press "Release writes".
+6. Press "Turn off dry run".
 
 This is the only confirmation Heatmaster asks for. After it, rooms and their changes follow Home
 Assistant with no Apply.
@@ -2054,7 +2054,7 @@ converts the old config, and 0.10.0 then reads the result. The notes below descr
   differed from its area's got new Home Assistant entity ids (`<platform>.heatmaster_<area id>_<kind>`); the old
   ones stay in Home Assistant until deleted there.
 - **The first start after a conversion is held** (no valve is written), like a fresh install, because it may
-  adopt valves you left out on purpose. Look at the rooms, then press "Release writes" once.
+  adopt valves you left out on purpose. Look at the rooms, then press "Turn off dry run" once.
 
 **Sensors, once per room.** The first time a room exists while Home Assistant is loaded (on a
 fresh install, after a conversion, or when a room appears later, for example once Zigbee2MQTT lists
@@ -2382,7 +2382,7 @@ write and no room temperature, and one that has a room temperature already falls
   forgetting a valve. The panel says that the files could not be written, and to check the disk. Nothing of it
   is in force and Heatmaster does not try it again by itself, so it is no problem that stays: save again once
   there is space.
-- **Stop writing** is in force at once, also when it could not be saved. Then the problem stays, as a restart
+- **Dry run mode** is in force at once when it is turned on, also when it could not be saved. Then the problem stays, as a restart
   would lose it.
 - **A change of the config that Heatmaster makes itself,** for example from a label in Home Assistant, is not
   tried again at every tick. Its problem ends with the next save of the config that works, or with a restart.
@@ -2415,15 +2415,26 @@ until 15 minutes have passed since the first of the five starts. The valves then
 temperature feed and fall back to their own sensor. The app's log says why; `DOCS.md` carries the
 same line and says where the log is.
 
-## Stop writing
+## Dry run mode
 
-The "Stop writing" button in Home Assistant holds all writes. It cannot release the valves:
-releasing needs the page, because it needs a look at what each valve will get back.
+In dry run mode Heatmaster works everything out as usual and saves every change, but sends nothing to any
+valve and switches no heat source. Each valve goes on with the settings it has. In the config it is the key
+`hold_writes`.
 
-The panel has the same button for everyone. It asks first, because it stops the writes to every valve
-in the house and only an administrator can start them again. While writes are stopped, changes are
-saved but not sent, and the panel says so above the rooms. An administrator starts them again with "Release
-writes": in that notice, in the admin menu, or on the House settings page.
+An administrator turns it on and off on the House settings page, which asks first. While it is on, the panel
+says so above every page, for everyone; an administrator can turn it off there and in the admin menu too.
+
+In Home Assistant the button "Turn on dry run" (`button.heatmaster_stop_writing`) turns it on. It cannot turn it
+off: that needs the page, because it needs a look at what each valve will get back. Put the button on a dashboard
+if the family should be able to stop Heatmaster. Before 0.13.1 all this was called "Stop writing" and "Release
+writes", and the panel had a button for it in its header.
+
+## Language
+
+The panel speaks the language of your own profile in Home Assistant, English or Russian. For any other language
+it takes the first of the browser's languages that it knows, else English. The names and notices that Heatmaster
+makes in Home Assistant have a setting of their own: "Language of names and notices in Home Assistant" on the
+House settings page. The Classic page still has its own switch.
 
 ## Time zone
 

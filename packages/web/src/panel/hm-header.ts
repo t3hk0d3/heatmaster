@@ -27,8 +27,8 @@ function viewerText(me: MeView, t: Translate): string {
 }
 
 /**
- * The panel's header: the name, the count of problems, which opens their list, who is looking, the
- * language switch, Stop writing (anyone may pull it) and, for admins, the admin menu.
+ * The panel's header: the name, the count of problems, which opens their list, who is looking and,
+ * for admins, the admin menu.
  */
 export class HmHeader extends LitElement {
   static override properties = {
@@ -59,10 +59,6 @@ export class HmHeader extends LitElement {
       .viewer {
         margin-left: auto;
       }
-      .languages {
-        display: flex;
-        gap: var(--hm-space-1);
-      }
     `,
   ];
 
@@ -83,7 +79,6 @@ export class HmHeader extends LitElement {
     const t = translator(this.language);
     const problems = this.state?.problems ?? [];
     const severity = worst(problems);
-    const held = this.state?.held === true;
     return html`
       <h1>${t("app.title")}</h1>
       ${
@@ -101,31 +96,6 @@ export class HmHeader extends LitElement {
             </button>`
       }
       <span class="viewer muted">${viewerText(this.me, t)}</span>
-      <div class="languages" role="group" aria-label=${t("header.language")}>
-        ${(["en", "ru"] as const).map(
-          (code) =>
-            html`<button
-              type="button"
-              data-language=${code}
-              aria-pressed=${code === this.language ? "true" : "false"}
-              @click=${() => {
-                emit(this, "hm-language", { language: code });
-              }}
-            >
-              ${t(`header.language_${code}`)}
-            </button>`,
-        )}
-      </div>
-      <button
-        type="button"
-        class="stop"
-        ?disabled=${held}
-        @click=${() => {
-          emit(this, "hm-stop-writing", {});
-        }}
-      >
-        ${t(held ? "panel.header.stopped" : "panel.header.stop")}
-      </button>
       ${
         this.me.role === "admin"
           ? html`<hm-admin-menu

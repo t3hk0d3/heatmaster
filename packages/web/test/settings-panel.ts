@@ -18,6 +18,7 @@ export type SettingsOptions = Readonly<{
   hash?: string;
   nowMs?: number;
   confirm?: PanelOptions["confirm"];
+  languages?: PanelOptions["languages"];
   client?: Partial<ClientMocks>;
 }>;
 
@@ -64,6 +65,7 @@ export async function mountSettingsPanel(shown: SettingsPage, options: SettingsO
     hash: options.hash ?? shown.hash,
     ...(options.nowMs === undefined ? {} : { nowMs: options.nowMs }),
     ...(options.confirm === undefined ? {} : { confirm: options.confirm }),
+    ...(options.languages === undefined ? {} : { languages: options.languages }),
     client: {
       config: vi.fn<ApiClient["config"]>(() =>
         Promise.resolve(ok(configView({ revision: held.revision, config: held.config }))),

@@ -12,7 +12,7 @@ import { base } from "./theme.ts";
 
 /**
  * The gear in the header, for admins: House settings, the YAML editor, diagnostics (a plain download
- * link, F11), Release writes while writes are held, and the classic page until plan 5d. A plain
+ * link, F11), Turn off dry run while it is on, and the classic page until plan 5d. A plain
  * disclosure: its links and buttons are ordinary ones, and Escape or a tap outside closes it.
  */
 export class HmAdminMenu extends LitElement {
@@ -157,7 +157,7 @@ export class HmAdminMenu extends LitElement {
                 state?.held === true
                   ? html`<hr />
                       <button type="button" class="release" @click=${this.release}>
-                        ${t("panel.admin.release")}
+                        ${t("panel.dry_run.off")}
                       </button>`
                   : nothing
               }
