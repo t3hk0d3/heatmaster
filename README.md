@@ -163,8 +163,9 @@ valve turns up in its room after all.
 - **Room setup** (admin): the limits of a change, the longest change, whether the room follows the house
   modes, its heat network, whether it counts for the heat request, its own presets, and its sensors and
   contacts, picked from Home Assistant's entities.
-- **Add room** (admin): pick a Home Assistant area, or create one. **Add valve** (admin) puts a valve
-  into a room.
+- **Add room** (admin): pick a Home Assistant area, or create one. Areas that are rooms already and
+  areas with the label `heatmaster_ignore` are listed too, but cannot be picked. **Add valve** (admin)
+  puts a valve into a room.
 - **The admin menu** (the gear, admin): "House settings", "Edit config as YAML", "Download diagnostics",
   "Release writes" while writes are stopped, and "Classic page".
 

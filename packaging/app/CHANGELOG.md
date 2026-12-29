@@ -54,6 +54,9 @@ Fixes:
   not be read.
 - When Home Assistant does not answer in time, the panel no longer says that the change was not made, but that
   it may still be made.
+- Add room lists every Home Assistant area. Those that are rooms already or carry the label `heatmaster_ignore`
+  cannot be picked, and the dialog says why and how to change it. Before, they were missing without a word: in a
+  house where every other area has the label, only "Create a new area" was left.
 - Add room: when Home Assistant has an area with the typed name already, the panel picks that area and says so.
   Before, it showed only "invalid_info".
 - Add room and Add valve: the keyboard focus stays in the dialog while it works.

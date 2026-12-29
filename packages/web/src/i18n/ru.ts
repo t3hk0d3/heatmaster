@@ -674,6 +674,10 @@ export const ru: Dictionary = {
   "panel.add_room.title": "Добавить комнату",
   "panel.add_room.area": "Пространство Home Assistant",
   "panel.add_room.new_area": "Создать новое пространство…",
+  "panel.add_room.are_rooms": "Уже комната",
+  "panel.add_room.are_ignored": "Метка heatmaster_ignore",
+  "panel.add_room.ignored_note":
+    "Пространства с меткой heatmaster_ignore Heatmaster не трогает. Снимите метку с пространства в Home Assistant: если в нём есть клапаны, оно само станет комнатой, а если нет, его можно будет выбрать здесь.",
   "panel.add_room.name": "Название",
   "panel.add_room.hint_new": "Создаёт пространство и переносит в него клапан.",
   "panel.add_room.hint_area": "Переносит клапан в это пространство.",
@@ -683,7 +687,7 @@ export const ru: Dictionary = {
   "panel.add_room.area_exists":
     "В Home Assistant уже есть пространство с таким названием. Оно выбрано выше: нажмите «Добавить комнату» ещё раз, чтобы перенести в него клапан.",
   "panel.add_room.name_refused":
-    "Home Assistant не принял это название: возможно, такое пространство уже есть. Выберите его в списке выше, если оно там есть, или введите другое название.",
+    "Home Assistant не принял это название: возможно, такое пространство уже есть. Выберите его в списке выше, если это возможно, или введите другое название.",
   "panel.add_valve.title": "Добавить клапан: {name}",
   "panel.add_valve.hint": "Переносит клапан в пространство комнаты.",
   "panel.add_valve.add": "Добавить клапан",

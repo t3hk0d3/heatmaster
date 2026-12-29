@@ -767,6 +767,10 @@ export const en = {
   "panel.add_room.title": "Add room",
   "panel.add_room.area": "Home Assistant area",
   "panel.add_room.new_area": "Create a new area…",
+  "panel.add_room.are_rooms": "Already a room",
+  "panel.add_room.are_ignored": "Label heatmaster_ignore",
+  "panel.add_room.ignored_note":
+    "Heatmaster leaves areas with the label heatmaster_ignore alone. Remove the label from an area in Home Assistant: if it holds valves, it becomes a room by itself; otherwise you can pick it here.",
   "panel.add_room.name": "Name",
   "panel.add_room.hint_new": "Creates the area and moves the valve into it.",
   "panel.add_room.hint_area": "Moves the valve into the area.",
@@ -776,7 +780,7 @@ export const en = {
   "panel.add_room.area_exists":
     "Home Assistant has an area with this name already. It is picked above now: press Add room again to move the valve into it.",
   "panel.add_room.name_refused":
-    "Home Assistant did not take this name: an area may have it already. Pick that area if it is in the list above, or type another name.",
+    "Home Assistant did not take this name: an area may have it already. Pick that area above if you can, or type another name.",
   "panel.add_valve.title": "Add a valve to {name}",
   "panel.add_valve.hint": "Moves the valve into the room's area.",
   "panel.add_valve.add": "Add valve",
