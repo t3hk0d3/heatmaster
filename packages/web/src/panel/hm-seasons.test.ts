@@ -17,7 +17,6 @@ import { unmountPanels } from "../../test/panel.ts";
 import { NAMES, TRACKERS, mountSeasonsPanel } from "../../test/seasons-panel.ts";
 import { SETTINGS_SAMPLE } from "../../test/settings-sample.ts";
 import { deepActive } from "./modal.ts";
-import { emit } from "./panel-events.ts";
 
 const { en } = DICTIONARIES;
 
@@ -643,8 +642,10 @@ describe("hm-seasons", () => {
       const chosen = async (
         config: Readonly<Record<string, unknown>>,
         act?: (panel: SeasonsPanel) => Promise<void>,
+        languages: readonly string[] = ["en"],
       ) => {
         const panel = await mountSeasonsPanel({
+          languages,
           config: { ...none, ...config },
           client: entities(["ha:calendar.family", "Family"]),
         });
@@ -666,10 +667,7 @@ describe("hm-seasons", () => {
         expect(word(await chosen({ "settings.language": "en" }))).toBe("Vacation");
       });
       it("takes the panel's language when the house has none set", async () => {
-        const panel = await chosen({ "settings.language": undefined }, async ({ app }) => {
-          emit(app, "hm-language", { language: "ru" });
-          await settled(app);
-        });
+        const panel = await chosen({ "settings.language": undefined }, undefined, ["ru"]);
         expect(word(panel)).toBe("Отпуск");
       });
       it("keeps a word that somebody saved or typed", async () => {

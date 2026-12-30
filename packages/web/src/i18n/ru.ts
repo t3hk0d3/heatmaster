@@ -7,16 +7,16 @@ export const ru: Dictionary = {
   // The Lit panel (index.html).
   "panel.header.problems": "Проблем: {n}",
   "panel.header.viewer": "{name} · {role}",
-  "panel.header.stop": "Остановить запись",
-  "panel.header.stop_question":
-    "Остановить запись во все клапаны в доме? Клапаны сохранят текущие настройки, изменения будут только сохраняться, а источники тепла перестанут переключаться. Снова разрешить запись сможет только администратор.",
-  "panel.header.stopped": "Запись остановлена",
+  "panel.dry_run.title": "Пробный режим",
+  "panel.dry_run.on": "Включить пробный режим",
+  "panel.dry_run.on_question":
+    "Включить пробный режим для всего дома? Heatmaster перестанет писать в клапаны и переключать источники тепла. Каждый клапан продолжит работать с теми настройками, которые есть в нём сейчас, а изменения будут только сохраняться.",
   "panel.role.admin": "администратор",
   "panel.role.family": "семья",
   "panel.admin.menu": "Меню администратора",
   "panel.admin.editor": "Изменить конфигурацию в YAML",
   "panel.admin.diagnostics": "Скачать диагностику",
-  "panel.admin.release": "Разрешить запись",
+  "panel.dry_run.off": "Выключить пробный режим",
   "panel.admin.classic": "Классическая страница",
   "panel.editor.discard_question": "Отменить изменения в тексте? Они не применены.",
   "panel.editor.close": "Закрыть",
@@ -170,17 +170,17 @@ export const ru: Dictionary = {
   "panel.saved.event_ignored": "событие календаря не учитывается",
   "panel.saved.modes": "настройки страницы «Сезоны и режимы»",
   "panel.saved.choice_open": "Выбранные там сезон, режим или даты отпуска ещё не сохранены.",
-  "panel.saved.stop": "Запись остановлена для всего дома",
-  "panel.saved.release": "Запись снова разрешена",
+  "panel.saved.stop": "Пробный режим включён для всего дома",
+  "panel.saved.release": "Пробный режим выключен, Heatmaster снова управляет клапанами",
   "panel.toast.dismiss": "Закрыть",
   "panel.notice.config_unreadable":
     "Сохранённую конфигурацию не удаётся прочитать. Heatmaster не управляет комнатами, оставляет клапаны как есть и не может сохранять изменения, пока администратор её не исправит.",
   "panel.notice.unlinked":
     "Связь с Home Assistant не настроена, поэтому Heatmaster не управляет ни одной комнатой.",
   "panel.notice.held":
-    "Запись остановлена для всего дома. Изменения сохраняются, но не отправляются в клапаны, а источники тепла не переключаются. Снова разрешить запись может только администратор.",
+    "Для всего дома включён пробный режим. Изменения сохраняются, но не отправляются в клапаны, а источники тепла не переключаются. Выключить его может только администратор.",
   "panel.notice.held.unreadable":
-    "Запись остановлена для всего дома. Снова разрешить её может только администратор.",
+    "Для всего дома включён пробный режим. Выключить его может только администратор.",
   "panel.notice.link_down.fault": "Нет связи с клапанами: Zigbee2MQTT недоступен.",
   "panel.notice.link_fault.fault": "Отправить что-либо в клапаны нельзя: {reason}.",
   "panel.notice.ha_down.fault": "Нет связи с Home Assistant.",
@@ -490,8 +490,8 @@ export const ru: Dictionary = {
   "panel.quick.waits.meanwhile": "в комнате будет держаться {celsius}",
   "panel.quick.waits.meanwhile_low": "отопление комнаты будет снижено",
   "panel.unsent.held":
-    "Запись остановлена: изменение сохранится, но не попадёт в клапаны, пока администратор не разрешит запись.",
-  "panel.unsent.held.fault": "Запись остановлена, снова разрешить её может только администратор.",
+    "Включён пробный режим: изменение сохранится, но не попадёт в клапаны, пока администратор его не выключит.",
+  "panel.unsent.held.fault": "Включён пробный режим, выключить его может только администратор.",
   "panel.unsent.link_down.fault": "Сейчас нет связи с клапанами.",
   "panel.unsent.link_down":
     "Сейчас нет связи с клапанами: изменение сохранится и будет отправлено, когда она появится.",
@@ -1002,8 +1002,10 @@ export const ru: Dictionary = {
   "panel.settings.timezone_missing": "Выберите часовой пояс здесь: Home Assistant его не сообщил.",
   "panel.settings.timezone_now": "Сейчас действует часовой пояс {zone}.",
   "panel.settings.timezone_until_saved": "До сохранения действует часовой пояс {zone}.",
-  "panel.settings.writes_held": "Запись в клапаны остановлена для всего дома.",
-  "panel.settings.writes_running": "Запись в клапаны разрешена.",
+  "panel.dry_run.is_on":
+    "Включён: Heatmaster ничего не пишет в клапаны и не переключает источники тепла.",
+  "panel.dry_run.is_off":
+    "Выключен. Когда он включён, Heatmaster ничего не пишет в клапаны и не переключает источники тепла.",
   "panel.settings.advanced_holds":
     "Здесь настройки молчащих датчиков, запроса тепла и окон, замеченных по падению температуры.",
   "panel.settings.advanced_waits":
@@ -1126,12 +1128,12 @@ export const ru: Dictionary = {
   "header.status.connecting": "Подключение к Heatmaster…",
   "header.status.live": "Связь с Heatmaster есть",
   "header.status.lost": "Связь с Heatmaster потеряна. Пробуем снова…",
-  "header.held": "Запись в клапаны остановлена",
+  "header.held": "Включён пробный режим: в клапаны ничего не записывается",
   "header.not_held": "Heatmaster записывает настройки в клапаны",
-  "header.stop": "Остановить запись",
-  "header.release": "Разрешить запись",
+  "header.stop": "Включить пробный режим",
+  "header.release": "Выключить пробный режим",
   "header.release_question":
-    "Разрешить запись? Heatmaster снова начнёт писать в клапаны и сможет менять их настройки.",
+    "Выключить пробный режим? Heatmaster снова начнёт писать в клапаны и сможет менять их настройки.",
   "header.revision": "Версия конфигурации {revision}",
   "header.diagnostics": "Диагностика",
   "header.language": "Язык",
@@ -1409,18 +1411,18 @@ export const ru: Dictionary = {
   "plan.unreadable": "{setting}: прочитать не удалось",
   "plan.writes": "Запись в клапаны",
   "plan.nothing": "Ничего записано не будет.",
-  "plan.held": "После этого изменения запись остаётся остановленной.",
+  "plan.held": "После этого изменения пробный режим остаётся включённым.",
   "plan.not_held": "После этого изменения Heatmaster будет записывать настройки в клапаны.",
 
   "sync.in_sync": "согласовано",
   "sync.pending": "ждём клапан",
   "sync.not_holding": "клапан не сохраняет настройку",
   "sync.unverified": "ещё не проверено",
-  "sync.held": "запись остановлена",
+  "sync.held": "пробный режим",
   "sync.frozen": "заморожено",
 
   "sync_reason.frozen": "комната заморожена",
-  "sync_reason.writes_held": "запись в клапаны остановлена",
+  "sync_reason.writes_held": "включён пробный режим",
   "sync_reason.not_heard": "клапан ещё не ответил",
   "sync_reason.not_taken": "клапан не принял настройку",
   "sync_reason.waiting_for_budget": "ждём лимит записей",

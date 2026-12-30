@@ -33,8 +33,8 @@ const PRESET_IDS: readonly string[] = HOUSE_GROUPS.presets.map(({ id }) => id);
  * House settings, for admins: `HOUSE_FIELDS` as one form, in the groups of `HOUSE_GROUPS`. A family
  * member who comes by its address reads that only admins can open it, and no config is read.
  *
- * "Advanced" is an `AdvancedPart`. Whether writes are held is no field of the form: its button asks
- * and acts at once, as the header's does.
+ * "Advanced" is an `AdvancedPart`. Dry run mode, which holds every write, is no field of the form:
+ * its button asks and acts at once, also while no config can be read.
  */
 export class HmHouseSettings extends LitElement {
   static override properties = {
@@ -62,10 +62,6 @@ export class HmHouseSettings extends LitElement {
         flex-wrap: wrap;
         align-items: center;
         gap: var(--hm-space-2) var(--hm-space-3);
-      }
-      .writes {
-        border-top: 1px solid var(--hm-border);
-        padding-top: var(--hm-space-3);
       }
     `,
   ];
@@ -143,21 +139,24 @@ export class HmHouseSettings extends LitElement {
     );
   }
 
-  /** Whether writes are held, with the button for the other. */
+  /** Whether dry run mode is on, with the button for the other. */
   private writes(t: Translate): TemplateResult | typeof nothing {
     if (this.state === undefined) return nothing;
     const { held } = this.state;
-    return html`<div class="writes">
-      <span>${t(held ? "panel.settings.writes_held" : "panel.settings.writes_running")}</span>
-      <button
-        type="button"
-        @click=${() => {
-          emit(this, held ? "hm-release-writes" : "hm-stop-writing", {});
-        }}
-      >
-        ${t(held ? "panel.admin.release" : "panel.header.stop")}
-      </button>
-    </div>`;
+    return html`<section class="dry-run">
+      <h3>${t("panel.dry_run.title")}</h3>
+      <div class="writes">
+        <span>${t(held ? "panel.dry_run.is_on" : "panel.dry_run.is_off")}</span>
+        <button
+          type="button"
+          @click=${() => {
+            emit(this, held ? "hm-release-writes" : "hm-stop-writing", {});
+          }}
+        >
+          ${t(held ? "panel.dry_run.off" : "panel.dry_run.on")}
+        </button>
+      </div>
+    </section>`;
   }
 
   private groups(form: SettingsForm, t: Translate): TemplateResult {
@@ -185,7 +184,7 @@ export class HmHouseSettings extends LitElement {
       </section>
       <section class="house">
         <h3>${t("panel.settings.group.house")}</h3>
-        ${this.rows("house", form, t)} ${this.writes(t)}
+        ${this.rows("house", form, t)}
       </section>
       ${this.advanced.render(
         t("panel.settings.advanced_holds"),
@@ -219,7 +218,7 @@ export class HmHouseSettings extends LitElement {
           ? html`<p class="loading muted" role="status">${t("panel.picker.loading")}</p>`
           : nothing
     }
-    ${this.settings.notes()} ${this.settings.bar()}`;
+    ${this.writes(t)} ${this.settings.notes()} ${this.settings.bar()}`;
   }
 }
 

@@ -1,6 +1,6 @@
 import type { RoomView, StateView } from "@heatmaster/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DICTIONARIES, LANGUAGE_KEY } from "../i18n.ts";
+import { DICTIONARIES } from "../i18n.ts";
 import type { Result } from "../api.ts";
 import { fail, houseHoldView, ok, roomView, stateView } from "../../test/builders.ts";
 import { deepText, find, findAll, maybe, settled } from "../../test/dom.ts";
@@ -119,7 +119,7 @@ describe("hm-quick-change", () => {
       });
 
       it("writes them the Russian way in Russian", async () => {
-        const { app } = await openSheet({ state, stored: { [LANGUAGE_KEY]: "ru" } });
+        const { app } = await openSheet({ state, languages: ["ru"] });
         expect(presetTexts(app).slice(0, 2)).toEqual(["Комфорт 21°", "Эко 17,5°"]);
       });
     });

@@ -53,25 +53,22 @@ describe("hm-app", () => {
         expect(maybe(app, "hm-header", "hm-admin-menu")).toBeUndefined();
       });
 
-      it("shows Stop writing enabled", async () => {
+      it("shows no button beside the name: no dry run and no languages", async () => {
         const { app } = await setup({ me: { role: "family", name: "Kid" } });
-        const stop = find(app, "hm-header", "button.stop") as HTMLButtonElement;
-        expect(deepText(stop)).toBe(en["panel.header.stop"]);
-        expect(stop.disabled).toBe(false);
+        expect(maybe(app, "hm-header", "button")).toBeUndefined();
       });
     });
 
     describe("With an admin viewer and writes held", () => {
-      it("shows Writes stopped and Release writes in the admin menu", async () => {
+      it("offers to turn dry run off in the admin menu", async () => {
         const { app } = await setup({
           me: { role: "admin", name: "Parent" },
           state: stateView({ held: true }),
         });
-        expect(deepText(find(app, "hm-header", "button.stop"))).toBe(en["panel.header.stopped"]);
         find(app, "hm-header", "hm-admin-menu", "button.gear").click();
         await settled(app);
         const release = find(app, "hm-header", "hm-admin-menu", "button.release");
-        expect(deepText(release)).toBe(en["panel.admin.release"]);
+        expect(deepText(release)).toBe(en["panel.dry_run.off"]);
       });
     });
 
@@ -104,29 +101,32 @@ describe("hm-app", () => {
   });
 
   describe("language", () => {
-    describe("With ru chosen", () => {
-      it("stores it under heatmaster.language and sets document lang ru", async () => {
-        const { app, stored } = await setup();
-        find(app, "hm-header", 'button[data-language="ru"]').click();
-        await settled(app);
-        expect(stored.get(LANGUAGE_KEY)).toBe("ru");
+    describe("With Home Assistant in Russian", () => {
+      it("speaks Russian, whatever an older version stored", async () => {
+        const { app } = await setup({
+          languages: ["ru", "en-US"],
+          stored: { [LANGUAGE_KEY]: "en" },
+        });
+        expect(deepText(find(app, "hm-header", ".viewer"))).toBe(
+          DICTIONARIES.ru["panel.role.family"],
+        );
         expect(document.documentElement.lang).toBe("ru");
       });
     });
   });
 
-  describe("Stop writing", () => {
+  describe("Dry run turned on", () => {
     const press = async (yes: boolean) => {
       const confirm = vi.fn(() => yes);
       const panel = await setup({ confirm });
-      find(panel.app, "hm-header", "button.stop").click();
+      emit(panel.app, "hm-stop-writing", {});
       await settled(panel.app);
       return { ...panel, confirm };
     };
     describe("Confirmed", () => {
       it("calls stopWriting", async () => {
         const { client, confirm } = await press(true);
-        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.header.stop_question"]);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.dry_run.on_question"]);
         expect(client.stopWriting).toHaveBeenCalledTimes(1);
       });
     });
@@ -143,7 +143,7 @@ describe("hm-app", () => {
         const { app } = await setup({
           client: { stopWriting: vi.fn(() => Promise.resolve(fail("network"))) },
         });
-        find(app, "hm-header", "button.stop").click();
+        emit(app, "hm-stop-writing", {});
         await settled(app);
         expect(deepText(find(app, ".toast p"))).toBe(NO_ANSWER);
       });
@@ -713,15 +713,6 @@ describe("hm-app", () => {
         await push(held({ planned, reason: "near_home" }));
         expect(says(app)).toBe(before);
       });
-      it("speaks the language chosen since", async () => {
-        const { app } = await dates();
-        find(app, "hm-header", 'button[data-language="ru"]').click();
-        await settled(app);
-        const { ru } = DICTIONARIES;
-        expect(says(app)).toContain(
-          ru["panel.house.blocked"].replace("{mode}", ru["house.mode.home"]),
-        );
-      });
       it("does not say that nothing was sent when only a later link is down", async () => {
         const { app, push } = await dates();
         await push({ ...held({ planned }), links: { z2m: false } });
@@ -943,7 +934,7 @@ describe("hm-app", () => {
       const { app } = await setup({
         client: { stopWriting: vi.fn(() => Promise.resolve(fail("network"))) },
       });
-      find(app, "hm-header", "button.stop").click();
+      emit(app, "hm-stop-writing", {});
       await settled(app);
       find(app, ".toast button").click();
       await settled(app);
@@ -1436,7 +1427,7 @@ describe("hm-app", () => {
     it.each<
       readonly [string, string, (app: HTMLElement) => Promise<void>, readonly [string, ...string[]]]
     >([
-      ["Stop writing", "", (app) => send(app, "hm-stop-writing", {}), [".toast p"]],
+      ["Dry run", "", (app) => send(app, "hm-stop-writing", {}), [".toast p"]],
       [
         "Quick change",
         "",
@@ -1496,9 +1487,6 @@ describe("hm-app", () => {
       const { app } = await noAnswer({ hash });
       await act(app);
       expect(deepText(find(app, ...at))).toBe(NO_ANSWER);
-      find(app, "hm-header", 'button[data-language="ru"]').click();
-      await settled(app);
-      expect(deepText(find(app, ...at))).toContain(DICTIONARIES.ru["error.may_arrive"]);
     });
 
     describe("Once a state shows that it arrived", () => {

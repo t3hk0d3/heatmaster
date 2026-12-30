@@ -49,6 +49,7 @@ describe("hm-house-settings", () => {
           "Notifications",
           "House",
           "Advanced",
+          "Dry run mode",
         ]);
       });
     });
@@ -117,11 +118,8 @@ describe("hm-house-settings", () => {
           const panel = await mountHousePanel({
             config: { [CHILD_LOCK]: "when_away" },
             state: tracked,
+            languages: [language],
           });
-          if (language === "ru") {
-            find(panel.app, "hm-header", 'button[data-language="ru"]').click();
-            await settled(panel.app);
-          }
           const note = find(panel.row(CHILD_LOCK), ".about");
           expect(deepText(note)).toBe(DICTIONARIES[language]["panel.choice.child_lock.opens"]);
           expect(find(panel.row(CHILD_LOCK), "select").getAttribute("aria-describedby")).toBe(
@@ -316,9 +314,9 @@ describe("hm-house-settings", () => {
     });
   });
 
-  describe("writes", () => {
-    describe("With writes held", () => {
-      it('says so, with "Release writes", which asks first and saves nothing else', async () => {
+  describe("dry run mode", () => {
+    describe("While it is on", () => {
+      it("says so, with a button that turns it off, asks first and saves nothing else", async () => {
         const confirm = vi.fn(() => false);
         const panel = await mountHousePanel({
           config: { "settings.hold_writes": true },
@@ -326,7 +324,7 @@ describe("hm-house-settings", () => {
         });
         await panel.type(COMFORT, "21.5");
         expect(deepText(writes(panel))).toBe(
-          `${en["panel.settings.writes_held"]} ${en["panel.admin.release"]}`,
+          `${en["panel.dry_run.is_on"]} ${en["panel.dry_run.off"]}`,
         );
         await panel.press(find(writes(panel), "button"));
         expect(confirm).toHaveBeenCalledExactlyOnceWith(en["header.release_question"]);
@@ -339,15 +337,15 @@ describe("hm-house-settings", () => {
         expect(barNote(panel)).toBe(en["panel.setup.unsaved"]);
       });
     });
-    describe("With writes running", () => {
-      it('offers "Stop writing", which asks first', async () => {
+    describe("While it is off", () => {
+      it("offers to turn it on, and asks first", async () => {
         const confirm = vi.fn(() => false);
         const panel = await mountHousePanel({ confirm });
         expect(deepText(writes(panel))).toBe(
-          `${en["panel.settings.writes_running"]} ${en["panel.header.stop"]}`,
+          `${en["panel.dry_run.is_off"]} ${en["panel.dry_run.on"]}`,
         );
         await panel.press(find(writes(panel), "button"));
-        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.header.stop_question"]);
+        expect(confirm).toHaveBeenCalledExactlyOnceWith(en["panel.dry_run.on_question"]);
         expect(panel.client.stopWriting).not.toHaveBeenCalled();
       });
       it("leaves the unsaved changes, which a later save adds to the stop", async () => {
@@ -360,12 +358,12 @@ describe("hm-house-settings", () => {
         expect(panel.saved("settings.hold_writes")).toBe(true);
         expect(panel.saved(COMFORT)).toBe(21.5);
       });
-      it("keeps the focus on the button once they are stopped", async () => {
+      it("keeps the focus on the button once it is on", async () => {
         const panel = await mountHousePanel();
         const button = find(writes(panel), "button");
         await panel.press(button);
         await panel.arrive();
-        expect(deepText(button)).toBe(en["panel.admin.release"]);
+        expect(deepText(button)).toBe(en["panel.dry_run.off"]);
         expect(deepActive(document)).toBe(button);
       });
     });
@@ -532,13 +530,13 @@ describe("hm-house-settings", () => {
 
   describe("reading the settings", () => {
     describe("Before the configuration is read", () => {
-      it("shows that it is loading, and no empty group", async () => {
+      it("shows that it is loading, and no group but dry run mode", async () => {
         const panel = await mountHousePanel({ hash: "#/rooms" });
         panel.client.config.mockReturnValueOnce(new Promise(() => undefined));
         panel.hash.set("#/settings");
         await settled(panel.app);
         expect(deepText(panel.page())).toContain(en["panel.picker.loading"]);
-        expect(maybe(panel.page(), "section")).toBeUndefined();
+        expect(findAll(panel.page(), "h3").map(deepText)).toEqual([en["panel.dry_run.title"]]);
       });
     });
     describe("With a configuration that cannot be read", () => {
@@ -549,7 +547,7 @@ describe("hm-house-settings", () => {
         await settled(panel.app);
         expect(deepText(find(panel.page(), ".load-error"))).toBe(en["error.config_unreadable"]);
         expect(deepText(panel.page())).not.toContain(en["panel.picker.loading"]);
-        expect(maybe(panel.page(), "section")).toBeUndefined();
+        expect(findAll(panel.page(), "h3").map(deepText)).toEqual([en["panel.dry_run.title"]]);
       });
     });
   });

@@ -69,7 +69,6 @@ export type Done<T> = (result: Result<T>) => void;
  * for the few an element handles for its children, as noted.
  */
 export interface PanelEvents {
-  "hm-language": Readonly<{ language: Language }>;
   "hm-navigate": Readonly<{ route: Route }>;
   "hm-stop-writing": Readonly<Record<string, never>>;
   "hm-release-writes": Readonly<Record<string, never>>;
@@ -226,7 +225,6 @@ export interface PanelEvents {
 
 declare global {
   interface HTMLElementEventMap {
-    "hm-language": CustomEvent<PanelEvents["hm-language"]>;
     "hm-navigate": CustomEvent<PanelEvents["hm-navigate"]>;
     "hm-stop-writing": CustomEvent<PanelEvents["hm-stop-writing"]>;
     "hm-release-writes": CustomEvent<PanelEvents["hm-release-writes"]>;

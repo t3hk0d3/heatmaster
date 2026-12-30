@@ -4,9 +4,10 @@ Known follow-ups left after plans 1 and 2 (0.2.0). None blocks daily use. Each l
 
 ## Behaviour
 
-- ~~**Un-hold after a forced hold.**~~ Done in 0.13.0 as far as the panel goes: "Release writes" clears the in-memory
-  forced hold, and House settings never saves `hold_writes`. Left: applying `hold_writes: false` as YAML or through the
-  API does not clear it; then "Release writes" or a restart does. The error is on the side of holding.
+- ~~**Un-hold after a forced hold.**~~ Done in 0.13.0 as far as the panel goes: turning dry run mode off clears the
+  in-memory forced hold, and House settings never saves `hold_writes`. Left: applying `hold_writes: false` as YAML or
+  through the API does not clear it; then turning dry run mode off there or a restart does. The error is on the side
+  of holding.
 - **Refused registry retried every 5 s.** A registry list that Home Assistant always refuses (not a timeout) is asked
   for again every `HA_RETRY_MS` with a warning each time; back off instead.
 - **Device list through link loss.** After the first `bridge/devices` the Zigbee2MQTT device list is kept through a
@@ -404,8 +405,7 @@ The panel:
   for a removed frame. Keep the draft in the browser and offer it on return.
 - **Seasons and modes for the family.** The page is long and most of it is locked for them. Put the house mode and the
   planned vacation first, and fold the settings.
-- **"Stop writing" for the family.** It stands out most in the header, its Russian name reads as "stop recording", and
-  only an administrator can undo it. Rename it, and move it away from the top.
+- ~~**"Stop writing" for the family.** It stood out most in the header.~~ Done in 0.13.1: dry run mode, in House settings.
 - **A trip planned by hand** is shown on the Rooms tab only from a day before. Say its start in the strip.
 - **Settings are saved as a whole config,** so the browser has to merge and ask. Let the server take single fields and
   refuse each one by itself.
@@ -422,7 +422,7 @@ The panel:
 - **A refused entry of a list is not named:** "The same entity is listed twice" does not say which one.
 - **The time zone select** is one list of a few hundred zones, with no search.
 - **The first setup:** without a schedule a room's card says only that Heatmaster does not manage it, with no way to
-  the Schedules tab, which explains it. In a Russian Home Assistant the language still starts as English.
+  the Schedules tab, which explains it.
 - **The latest end of a Home over a vacation** ("… at the latest") is not so when the range is cleared, or the event
   is ignored or deleted: the Home can then stay until the next presence change, and that text does not say it.
 - **Without trackers and with a keep-home entity on** a calendar event does not begin, so a Home set by hand outlasts

@@ -55,6 +55,8 @@ export type PanelOptions = Readonly<{
   client?: Partial<ClientMocks>;
   /** What browser storage holds at the start. */
   stored?: Readonly<Record<string, string>>;
+  /** The languages of Home Assistant and the browser, the first one first; English when left out. */
+  languages?: readonly string[];
   /** A storage whose every call throws, as in a sandboxed frame. */
   storageThrows?: boolean;
   nowMs?: number;
@@ -104,7 +106,7 @@ export async function mountTestPanel(options: PanelOptions = {}) {
         stored.set(key, value);
       },
     },
-    browserLanguages: ["en-US"],
+    browserLanguages: options.languages ?? ["en-US"],
     confirm: options.confirm ?? (() => true),
     hash,
     nowMs: () => options.clock?.() ?? options.nowMs ?? Date.UTC(2026, 11, 17, 12),

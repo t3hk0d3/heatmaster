@@ -48,6 +48,14 @@ The config and `state.json` have no new keys.
   `"code": "role_unchecked"` in its `data`. A file that cannot be written on a full or read-only disk answers
   `io_failed` instead of `internal`.
 
+- **"Stop writing" is now called dry run mode,** and an administrator turns it on and off under the gear, in House
+  settings. The button in the panel's header is gone, so the family can no longer stop Heatmaster there; the button
+  in Home Assistant still can, and is now named "Turn on dry run". Entity ids stay as they are. While dry run mode
+  is on, the panel still says so above every page.
+- **The panel speaks the language of your profile in Home Assistant,** if that is English or Russian. For any other
+  language it takes one of the browser's that it knows, else English. The switch in the header is gone, and a
+  language chosen with it no longer counts.
+
 Fixes:
 
 - The calendar's line on the Seasons and modes tab no longer says that no event matches when the calendar could

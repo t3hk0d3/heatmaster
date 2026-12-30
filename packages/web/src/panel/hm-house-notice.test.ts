@@ -41,7 +41,7 @@ describe("hm-house-notice", () => {
     });
 
     describe("Writes held", () => {
-      it("says changes are saved but not sent, and that only an admin can start again", async () => {
+      it("says changes are saved but not sent, and that only an admin can turn it off", async () => {
         const element = await notice({ held: true });
         expect(deepText(element)).toBe(en["panel.notice.held"]);
         expect(en["panel.notice.held"]).toMatch(/saved.*not sent.*Only an admin/i);
@@ -113,7 +113,7 @@ describe("hm-house-notice", () => {
         for (const kind of ["held", "link_down", "ha_down"]) {
           expect(text(element, kind)).not.toMatch(/saved|sent when|keep running/);
         }
-        expect(text(element, "held")).toContain("Only an admin can start it again");
+        expect(text(element, "held")).toContain("Only an admin can turn it off");
       });
     });
   });

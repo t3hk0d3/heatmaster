@@ -154,7 +154,7 @@ export class HmHouseNotice extends LitElement {
                       emit(this, "hm-release-writes", {});
                     }}
                   >
-                    ${t("panel.admin.release")}
+                    ${t("panel.dry_run.off")}
                   </button>`
                 : nothing
             }

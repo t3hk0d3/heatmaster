@@ -21,10 +21,25 @@ const pageTimers: Timers = {
 };
 
 /**
+ * The language of the person's profile in Home Assistant, which its page around this one carries;
+ * undefined outside Home Assistant. A page of another origin cannot be read, and throws.
+ */
+export function haLanguage(view: Pick<Window, "parent">): string | undefined {
+  try {
+    if (view.parent === view) return undefined;
+    return view.parent.document.documentElement.lang || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * What both pages take from the browser: the API client and the event stream at the page's own
- * base (so both work through ingress), browser storage and languages, and `window.confirm`.
+ * base (so both work through ingress), browser storage, the languages (Home Assistant's first), and
+ * `window.confirm`.
  */
 export function pageAppDeps(): AppDeps {
+  const fromHa = haLanguage(window);
   const base = apiBase(location.pathname);
   const url = eventsUrl(location.href);
   return {
@@ -36,7 +51,7 @@ export function pageAppDeps(): AppDeps {
         nowMs: () => Date.now(),
       }),
     storage: pageStorage(),
-    browserLanguages: navigator.languages,
+    browserLanguages: [...(fromHa === undefined ? [] : [fromHa]), ...navigator.languages],
     confirm: (text) => window.confirm(text),
   };
 }
